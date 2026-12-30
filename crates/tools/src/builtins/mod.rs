@@ -164,17 +164,14 @@ pub const DELIVERED: &str = "Its completion reaches you automatically — when y
      ends, or at once if a todo row needs it or wake is \"now\".";
 
 /// The consequence of [`DELIVERED`], said wherever a job is found still running: waiting for that
-/// delivery with a clock of one's own buys nothing, because it arrives either way. One sentence
-/// for every tool that reports a running job, so the rule is stated once rather than per site.
-/// Names the file a model actually polls, since that is the shape the gate refuses
-/// (`AdjudicatedGate`'s own-job-poll rung) and a rule said in two vocabularies is two rules.
+/// delivery with a clock of one's own buys nothing. One sentence for every tool that reports a
+/// running job, naming the file a model polls, which the gate's own-job-poll rung refuses.
 pub const NO_POLL: &str = "So do not build your own clock: no `sleep`, no polling loop, no `until \
      test -f` on its output file — the completion arrives whether or not you are waiting for it.";
 
 /// What a CHILD may do instead of waiting, said wherever a job is found still running on a
 /// subagent: its ending is the child's answer, and the parent is not handed one until the child
-/// has replied again (harnessd's `children.rs::waiting_on_jobs`, the `held` row the parent reads).
-/// Ending the turn is therefore not abandoning the job - it is the wait.
+/// has replied again. Ending the turn is therefore not abandoning the job - it is the wait.
 pub const HELD_AND_WAIT: &str = "You may end your turn to wait: your parent gets no answer until \
      your job ends and you reply again.";
 
@@ -187,13 +184,12 @@ pub fn held_and_wait(ctx: &crate::runtime::InvokeCtx<'_>) -> &'static str {
     }
 }
 
-/// Where a command sends its own output instead of letting the job capture it, knowable from the text:
+/// Where a command sends its own output instead of letting the job capture it, knowable from text:
 /// ```text
 /// cargo build --release … > /tmp/release-build.log 2>&1
 /// ```
-/// That command's captured output is empty by construction. Returns the first file stdout is written
-/// to, or `None`. Only stdout counts: `2>/dev/null` leaves the capture full. Public because the daemon
-/// puts it on the wire, so a head need not parse shell.
+/// That command's capture is empty by construction; returns the first file stdout goes to, and
+/// only stdout counts (`2>/dev/null` leaves the capture full).
 pub fn output_redirect_path(command: &str) -> Option<String> {
     redirect_paths(command, |fd| matches!(fd, None | Some(1)))
         .into_iter()

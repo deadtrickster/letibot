@@ -362,8 +362,7 @@ fn memory_arg(p: &MemoryPolicy) -> String {
 
 /// The sentence the description ends with: the default in force and who set it, and the one class
 /// of command that is REFUSED under the built-in default instead of measured afterwards, with the
-/// two ways out. A model reads this before its first call, and a build killed at 64 MiB is the
-/// defect it exists to prevent.
+/// two ways out. A build killed at its cap is the defect this exists to prevent.
 fn default_sentence(p: &MemoryPolicy) -> String {
     format!(
         " **A call that names no `memory` runs under {}** ({}). When that default is the built-in \
@@ -422,8 +421,7 @@ fn memory_note(job: &crate::exec::jobs::Job, said: &mut Option<String>) -> Optio
 impl Bash {
     /// The cap this call runs under, or the result that says why it did not start. `machine` is the
     /// BACKEND's, read by the caller once so the build refusal and the decision see one reading: a
-    /// placement's cap is decided from its host's memory and never from this box's, and
-    /// [`decide_memory`] is where that rule is.
+    /// placement's cap is decided from its host's memory and never from this box's.
     fn memory_for(
         &self,
         ctx: &InvokeCtx<'_>,
@@ -439,9 +437,7 @@ impl Bash {
 
 /// The refusal a build meets under the BUILT-IN cap, or `None` when the cap in force is anybody's
 /// but the built-in default. A compile or a link outgrows 64 MiB and a job killed at its cap leaves
-/// what it was writing partial or gone, so this class is refused before anything starts instead of
-/// measured afterwards. Three facts and no more: the cap in force, why this command is in the class,
-/// and the two ways out.
+/// what it was writing partial or gone, so this class is refused before anything starts.
 fn refuse_a_build_under_the_default(
     policy: &MemoryPolicy,
     command: &str,
@@ -603,8 +599,7 @@ fn deadline_killed(body: &str, label: &str, secs: f32, search: bool) -> String {
 }
 
 /// What a job killed at its memory cap says: the numbers it died at, what its death may have
-/// broken, and the ask that sizes the next run. The damage half is not decoration - a linker
-/// deletes the file it was producing, so a killed build's output may not be there at all, and a
+/// broken, and the ask that sizes the next run. A linker deletes the file it was producing, so a
 /// model that assumed "the run failed" would read the tree as though nothing had changed.
 fn killed_at_cap_body(body: &str, label: &str, command: &str, clause: &str, next: &str) -> String {
     format!(
@@ -1554,8 +1549,7 @@ impl Tool for Bash {
         }
 
         // A host's placement root is the reaper's space, and a session that makes a tree there by
-        // hand has to hear it now: measured, three such trees lost `build` dirs holding 35G of
-        // objects and nothing had said the root was not scratch.
+        // hand has to hear it now: nothing else says the root is not scratch.
         let mut touched: Vec<std::path::PathBuf> = Vec::new();
         if let Some(dir) = args.get("cwd").and_then(|v| v.as_str()) {
             touched.push(std::path::PathBuf::from(crate::remote::expand_root(dir)));
@@ -1688,10 +1682,7 @@ fn stop_run(
 
 /// The rest of Ctrl+C on the operator's own run, when a head asked for it
 /// ([`ExecBackend::run_interrupt_requested`]): the interrupt character has already gone down the
-/// run's terminal from the thread that read the frame, which is the half that reaches a `! sudo`'s
-/// root processes. This is the other half - SIGINT to whatever is in the cgroup, [`OPERATOR_GRACE`]
-/// for it to go, and the SIGKILL - and the record of how the run ended, for the row. `None` when
-/// nobody asked, or when the ask named another job: one that is gone, and nobody's to take.
+/// run's terminal; this is SIGINT to the cgroup, the grace, the SIGKILL, and the row's record.
 fn operator_stop(
     ctx: &InvokeCtx<'_>,
     host: &dyn ProcessHost,

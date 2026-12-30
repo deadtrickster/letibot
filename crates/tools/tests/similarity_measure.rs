@@ -1,17 +1,12 @@
-//! A measurement of what the second tier scores on the cases the take-up logs hold, and
-//! what one round costs against the whole notes and skills corpus. Not a pass/fail test.
+//! A measurement of what the second tier scores on the cases the take-up logs hold, and what one
+//! round costs against the whole notes and skills corpus. Not a pass/fail test.
 //!
 //! ```text
 //! LETIBOT_R114_DATA=<cache dir> LETIBOT_R114_MODEL=<model dir> \
 //!   cargo test --release -p letibot-tools --test similarity_measure -- --ignored --nocapture
 //! ```
 //!
-//! The four benches and what each is handed, all of it paths to files this tree does not hold:
-//! `LETIBOT_R114_CASES` a case file to score, `LETIBOT_R114_PAIRS` control pairs whose answer is
-//! known, `LETIBOT_R114_MISSES` plus `LETIBOT_R114_CORPUS` the missed offers and a notes
-//! directory, and `LETIBOT_R114_SUBJECTS` twenty round texts for the cost. A case is one line
-//! `{"id","label","corpus","target","subject"}`: `corpus` is a notes directory or `skills`,
-//! `target` its path or name, and `label` only groups the report.
+//! `LETIBOT_R114_CASES`, `_PAIRS`, `_MISSES`+`_CORPUS` and `_SUBJECTS` name each bench's files.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -37,10 +37,8 @@ pub trait RoomLink: Send + Sync {
     }
 }
 
-/// No room behind this tool - a registry built without a daemon above it - and the sentence it says.
-/// It says what is true of every session that meets it, and the coordinator is not one of those
-/// facts: a session whose daemon opened a link joined by itself, so this refusal is not news about a
-/// box's room being down.
+/// No room behind this tool - a registry built without a daemon above it - and its sentence.
+/// It says what is true of every session that meets it, not that a box's room is down.
 pub struct NoRoom;
 
 impl RoomLink for NoRoom {
@@ -425,10 +423,9 @@ fn dispatch(
         Some(a) => a,
         None => args,
     };
-    // A param whose whole job is to carry words, on a verb that does not read it, is the line under
-    // the wrong name: a `says` on a `say`, a `question` on an `ask`. It is folded into the verb's
-    // own words field and said - the usage report counted 45 calls that answered ok and lost part
-    // of the message exactly this way. Only a param that points at a thing is refused, below.
+    // A param whose whole job is to carry words, on a verb that does not read it, is the line under the
+    // wrong name: a `says` on a `say`, a `question` on an `ask`. It is folded into the verb's own words
+    // field and said; only a param that points at a thing is refused, below.
     let folded = fold_words(&verb, args);
     let args = match &folded {
         Some(f) => &f.call,
@@ -611,9 +608,8 @@ fn item_of(args: &Value) -> Option<u64> {
 }
 
 /// Every verb this tool knows and the params it reads, as the daemon's `request_of` reads them.
-/// `claim` and `claim_item` read `text` because the daemon acks the claim with it. `body` on a
-/// `say` and `text` on a `post` are the alias above, so they are read too. A verb missing here is
-/// one the room refuses by name, which is a better sentence than a param list invented for it.
+/// `claim` and `claim_item` read `text` because the daemon acks the claim with it; `body` and
+/// `text` on `say`/`post` are the alias above. A verb missing here is refused by name.
 const READS: &[(&str, &[&str])] = &[
     ("post", &["tag", "body", "text"]),
     ("claim", &["tag", "text"]),

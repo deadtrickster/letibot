@@ -498,9 +498,8 @@ fn an_operator_origin_row_in_a_gone_plain_folder_is_kept() {
 }
 
 /// A package whose worktree is gone is put out of sight, with no owner row and no origin: those
-/// are the oldest packages, saved before the column existed. A worktree still on disk is work and
-/// stays, and a gone folder that is no worktree stays too - it may be a conversation somebody
-/// moved off this disk, and hiding that is not a rule's to do.
+/// are the oldest packages, saved before the column existed. A worktree still on disk stays, and a
+/// gone folder that is no worktree stays too - it may be a conversation somebody moved.
 #[test]
 fn a_gone_worktree_is_archived_and_a_live_or_plain_folder_is_kept() {
     let d = Dir::new("worktree-gone");
@@ -551,8 +550,7 @@ fn a_gone_worktree_is_archived_and_a_live_or_plain_folder_is_kept() {
 
 /// Every shape a worktree is made in on this box, gone and live. A package's worktree is
 /// `wt/<pkg>` or its `wt-*` sibling; git puts one under `worktrees/`, and Claude Code under
-/// `.claude/worktrees/<branch>` - the 60 folders that filled the Mac's listing. Live is work and
-/// stays; a gone folder of no shape at all is still nobody's rule.
+/// `.claude/worktrees/<branch>`. Live is work and stays; a gone folder of no shape is nobody's rule.
 #[test]
 fn every_worktree_shape_is_archived_when_gone_and_kept_when_live() {
     let d = Dir::new("worktree-shapes");

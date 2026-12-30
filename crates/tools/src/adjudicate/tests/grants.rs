@@ -682,10 +682,9 @@ fn a_bounded_script_run_with_a_piped_tail_is_offered_and_covered() {
     );
 }
 
-/// The wrapper chain lives in a shell FUNCTION inside the script -
-/// `n() { nice -n 19 taskset -c 24-31 "$@"; }` then `n cargo test …`. A body of nothing but
-/// reach-neutral wrappers handing the line to `"$@"` runs exactly that command, so it is offered
-/// the session rung as the inline spelling is, with the pin over the script's bytes.
+/// The wrapper chain lives in a shell FUNCTION inside the script - `n() { nice -n 19 taskset -c
+/// 24-31 "$@"; }` then `n cargo test ...`. A body of nothing but reach-neutral wrappers handing the
+/// line to `"$@"` runs that command, so it is offered the session rung as the inline one is.
 #[test]
 fn a_wrapper_function_in_a_script_is_offered_and_covered_by_its_chain() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -755,12 +754,9 @@ fn a_wrapper_function_in_a_script_is_offered_and_covered_by_its_chain() {
     );
 }
 
-/// The same rule's refusal side at the rung, which is the half that keeps it honest: a function whose
-/// body runs anything besides the wrappers must not become grantable by hiding behind a name. A body
-/// that runs `rm -rf`, that `eval`s the call's words, that writes to a file of its own, or that moves
-/// the `PATH` the program is found on, leaves the call unclassified — and the rung is still withdrawn,
-/// with the reason said. (`rm -rf` gets the always-ask sentence rather than the unclassified one:
-/// that list outranks it, and no standing permission reaches either.)
+/// The refusal side at the rung: a function whose body runs anything besides the wrappers
+/// must not become grantable by hiding behind a name. A body that runs `rm -rf`, that `eval`s the
+/// call's words, or moves the `PATH`, leaves the call unclassified and the rung still withdrawn.
 #[test]
 fn a_function_running_more_than_wrappers_is_still_refused_the_session_rung() {
     for (body, why, note_says) in [
@@ -1003,10 +999,9 @@ fn the_same_script_run_twice_on_one_line_is_pinned_as_one_run() {
     );
 }
 
-/// The half of the new rule that must NOT move: two DIFFERENT scripts on one line. The pin is one
-/// file at one digest, so a grant taken on that card would speak for a second file the operator was
-/// never shown - and the digest cannot help, because the second script's bytes are not in it. A line
-/// that runs two scripts keeps asking, however quiet the second one looks.
+/// Two DIFFERENT scripts on one line: the pin is one file at one digest, so a grant taken on that
+/// card would speak for a second file the operator was never shown. A line that runs two scripts
+/// keeps asking, however quiet the second one looks.
 #[test]
 fn two_different_scripts_on_one_line_keep_asking() {
     let mut g = AdjudicatedGate::closed()
@@ -1030,10 +1025,9 @@ fn two_different_scripts_on_one_line_keep_asking() {
         );
     }
 
-    // The same FILE under two spellings is two names. The pin - and the digest lookup that feeds it -
-    // is keyed on the path as spelled, so this asks again rather than pinning a file under a name the
-    // card did not show. Narrower than the truth on purpose, and this is the line that says so: a
-    // later change to canonicalise paths should have to come and edit this.
+    // The same FILE under two spellings is two names. The pin is keyed on the path as spelled, so
+    // this asks again rather than pinning a file under a name the card did not show. Narrower than
+    // the truth on purpose, so a change to canonicalise paths should have to come and edit this.
     let call = json!({"command": "sh scripts/a.sh && sh ./scripts/a.sh"});
     let scripts = [
         one_script("scripts/a.sh", "#!/bin/sh\nexec cargo clippy \"$@\"\n"),
@@ -1119,10 +1113,9 @@ fn the_pin_survives_a_status_echo_after_the_run() {
     );
 }
 
-/// The two spellings of the same verb that are NOT bystanders, and they are why the name alone is not
-/// the answer: an `echo` with a file redirection is a WRITE (the classifier sees it - a `> ~/.bashrc`
-/// comes back `write_file` in the home region), and an `echo` holding a word nobody could read is not
-/// plain text. Neither is excused behind the script's back.
+/// The two spellings of the same verb that are NOT bystanders: an `echo` with a file redirection is
+/// a WRITE (a `> ~/.bashrc` comes back `write_file` in the home region), and an `echo` holding a
+/// word nobody could read is not plain text. Neither is excused behind the script's back.
 #[test]
 fn an_echo_that_writes_a_file_or_holds_an_unread_word_is_not_a_bystander() {
     let mut g = AdjudicatedGate::closed()
@@ -1301,8 +1294,8 @@ fn a_gate_moves_to_a_new_point_and_leaves_its_grants_behind() {
     assert!(g.grants().is_empty());
     assert_eq!(g.mode().name, "always-ask");
 
-    // The new point is the one deciding: a write that writes-allowed admits unasked now reaches
-    // the adjudicator, and what stands afterwards is the new point's grant, not the old one.
+    // The new point is the one deciding: a write that writes-allowed admits unasked reaches the
+    // adjudicator, and what stands afterwards is the new point's grant, not the old one.
     let write = GateCall {
         name: "write",
         access: Access::Write,

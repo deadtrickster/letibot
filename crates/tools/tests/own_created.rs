@@ -1,7 +1,6 @@
-//! A session owns what its own commands create. A child ran `git worktree add` inside a container
-//! and every subpath of the tree it had just built was refused, one card per path: the boundary was
-//! asking about the session's own work. A tree that was not there before the call and is after it,
-//! under a place the command could write, joins the session's read-write view with no card.
+//! A session owns what its own commands create: a tree that was not there before the call and is
+//! after it, under a place the command could write, joins the session's read-write view with no
+//! card. A child's `git worktree add` in a container was refused one card per subpath.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -35,12 +34,8 @@ impl Gate for NeverAsked {
 }
 
 /// The tree a command creates is the session's own: `git worktree add` through a container client
-/// that was handed the place with `-v` leaves a directory that did not exist before the call, and a
-/// write inside it must not raise a card.
-///
-/// The container client is a stub this test writes, because what the command LINE says is the fact
-/// the rule reads: a `-v <place>:` handed to a `docker`-named program makes `<place>` a place the
-/// command could write. The stub makes the directory the real client would have made.
+/// handed the place with `-v` leaves a directory that did not exist before the call, and a write
+/// inside it must not raise a card. The stub client is what makes that line say `-v <place>:`.
 #[test]
 fn a_tree_the_sessions_own_command_created_raises_no_card() {
     let views = Arc::new(AtomicUsize::new(0));

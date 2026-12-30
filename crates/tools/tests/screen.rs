@@ -125,10 +125,9 @@ fn stop_ends_the_process() {
     );
 }
 
-/// A started program is one of the SESSION's commands, tmux included: `screen start` builds its own
+/// A started program is one of the SESSION's commands, tmux included: `screen start` builds its
 /// environment list and `exec/term.rs` clears the child's before it applies it, so a bare `tmux` in
-/// a screen would otherwise resolve the operator's socket. The pairs come from the host, read the
-/// same way a `bash` call's do.
+/// a screen would otherwise resolve the operator's socket. The pairs come from the host.
 #[test]
 fn a_started_program_receives_the_sessions_own_tmux_socket() {
     let Some(mut h) = seat() else { return };

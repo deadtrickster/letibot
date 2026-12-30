@@ -1,4 +1,4 @@
-//! `decisions`: what the gate decided and what the oracle said, third of the `transcript`/`digest` family.
+//! `decisions`: what the gate decided and what the oracle said.
 //!
 //! ```text
 //! bash {"command": "cd letibot; sqlite3 -line
@@ -7,10 +7,8 @@
 //!   WHERE request_id='adj-s-1789639478142928813-0225';\" …"}
 //! ```
 //!
-//! The model should not derive the storage: a hardcoded path and column names written from memory
-//! get one wrong, and `no such column` reads as the fact not being recorded. Every argument is a name
-//! a person would use. `verdict_basis` is the oracle's own sentence, kept nowhere else. A miss answers
-//! with the values present in each filtered field. Nothing here rules; labelling is `/gate ok|grant|revoke`.
+//! Every argument is a name a person would use; a miss answers with the values present in each
+//! filtered field. Nothing here rules; labelling is `/gate ok|grant|revoke`.
 
 use std::sync::Arc;
 

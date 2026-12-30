@@ -2446,10 +2446,9 @@ fn a_running_childs_row_says_its_model_and_the_moment_it_landed() {
     );
 }
 
-/// THE WIRING, not the clause: `task_result` ASKS its runner what the child answers on, so a daemon
-/// that knows puts it in the answer and one that does not (every fake, `NoTaskRunner`) is said
-/// exactly what it was said before. The clause itself is pinned by the test above; a runner that
-/// answers and a row that never asks look the same from there.
+/// The wiring, not the clause: `task_result` ASKS its runner what the child answers on, so a
+/// daemon that knows puts it in the answer and one that does not is said what it said before. A
+/// runner that answers and a row that never asks look the same from the clause's test.
 #[test]
 fn a_task_result_look_asks_its_runner_for_the_childs_model() {
     use crate::runtime::{Registry, ToolRuntime};
@@ -2707,10 +2706,9 @@ fn a_remote_placement_needs_a_host_the_operator_declared() {
     assert!(empty.contains("needs a name"), "{empty}");
 }
 
-/// From the Mac's arangodb session: `where: host:NAME` and `model: PROVIDER/MODEL` are the
-/// same shape — a word, a slash at most — so a provider's name typed into `where` was refused as an
-/// unknown host and said nothing about the file that did know it. The refusal has to name the other
-/// argument, and only for a word that really is a door.
+/// `where: host:NAME` and `model: PROVIDER/MODEL` share a shape - a word, a slash at most - so a
+/// provider's name typed into `where` is refused as an unknown host. The refusal has to name the
+/// other argument, and only for a word that really is a door.
 #[test]
 fn a_where_that_names_a_provider_says_where_that_word_lives() {
     use crate::runtime::{Registry, ToolRuntime};
@@ -3996,9 +3994,7 @@ fn the_stop_cause_round_trips_and_its_two_defaults_are_the_safe_ones() {
 
 /// The interrupt's ID names the act, and an ancestor's carries its handle: a session id is full of
 /// the `-` every reader of an id cuts on and holds no `:`, so the actor is the part after the colon
-/// and nothing else can be. The id is what a fixture and a parent's watcher match on; it is NOT how
-/// the cause comes back - that is a value on the interrupt itself (`crate::stop_cause`), because a
-/// head's real id is `h1-7` and names no door.
+/// and nothing else can be. It is NOT how the cause comes back - that is a value on the interrupt.
 #[test]
 fn the_interrupts_id_names_the_act_and_carries_an_ancestors_handle() {
     assert_eq!(StopBy::Person.interrupt_id("a1b2c3d4"), "job_kill-a1b2c3d4");

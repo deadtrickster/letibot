@@ -1,11 +1,6 @@
-//! One `git stash` list, shared by every worktree of one repository.
-//!
-//! Git files no owner on a stash entry and `refs/stash` lives in the COMMON git directory, so two
-//! package sessions take from one stack. The rule is a stamp
-//! (`git stash push -m "<session id>: …"`) and a refusal of any op that would take or clear an
-//! entry stamped as somebody else's; `list` and `show` stay free.
-//!
-//! The fixture repository is built with git in a temp directory, so no real stash is touched.
+//! One `git stash` list, shared by every worktree of one repository: `refs/stash` lives in the
+//! COMMON git directory, so the rule stamps entries with the session id and refuses an op on
+//! somebody else's entry. `list` and `show` stay free.
 
 use super::*;
 
@@ -26,8 +21,7 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// One repository and two package worktrees of it, in the shape
 /// [`crate::lifecycle::is_package_worktree`] recognises: `<base>/repo`, and
-/// `<base>/gc/<box>/s-<owner>/wt/<package>` - so the trees are two sessions' (`s-aaa` and
-/// `s-bbb`) and every one of them shares one `refs/stash`.
+/// `<base>/gc/<box>/s-<owner>/wt/<package>` - two sessions' trees sharing one `refs/stash`.
 struct Pair {
     /// The main checkout: the same repository, and not a package worktree.
     repo: PathBuf,
@@ -106,8 +100,8 @@ fn bash_in<'a>(workspace: &'a Path, args: &'a Value) -> GateCall<'a> {
 // ------------------------------------------------------- the list, as git leaves it
 
 /// The reflog file holds EXACTLY the live entries, oldest first, so the last line is
-/// `stash@{0}` - and a `drop` DELETES a line rather than appending one. Both facts are what the
-/// rule reads the list from a file for, and both are measured here rather than assumed.
+/// `stash@{0}` - and a `drop` DELETES a line rather than appending one. The rule reads the list
+/// from the file on both facts.
 #[test]
 fn the_reflog_holds_the_live_list_with_stash_zero_last_written() {
     let pair = Pair::new("reflog");
@@ -524,9 +518,8 @@ fn an_unreadable_entry_or_tree_is_not_assumed() {
 }
 
 /// A session whose own tree is NOT a package worktree is outside the rule: a person's own
-/// checkout, or a plain clone, has one `git stash` and it is theirs. The incident's command is
-/// admitted there, and so is one whose directory the grammar cannot read - the rule has no claim
-/// to make a refusal from.
+/// checkout, or a plain clone, has one `git stash` and it is theirs. A command whose directory the
+/// grammar cannot read is admitted too - the rule has no claim to make a refusal from.
 #[test]
 fn a_session_outside_a_package_worktree_is_unruled() {
     let pair = Pair::new("unruled");

@@ -234,9 +234,8 @@ impl crate::grant_ledger::GrantLedger for Rows {
 }
 
 /// The operator's No to this very action outlives the ruling: where a person's No is kept, the
-/// kill of the job they refused is refused again with no card, as any denied action is. Kept only
-/// for a call they may approve, which a floor makes this one - layer A reads a command-less call
-/// as a read, and a read's No is not kept.
+/// kill of the job they refused is refused again with no card. Kept only for an approvable call:
+/// a command-less call is a read, and a read's No is not kept.
 #[test]
 fn the_operators_no_to_this_very_action_still_refuses_it() {
     struct Approvable;

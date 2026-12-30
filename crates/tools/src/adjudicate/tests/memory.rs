@@ -95,11 +95,9 @@ fn a_session_grant_covers_a_later_ask_no_larger_than_the_grant() {
     assert_eq!(asked.load(Ordering::SeqCst), 3, "uncapped asks");
 }
 
-/// The report: 64 GiB granted at 22:49 with 40.8 GiB free, and the same command asked for
-/// 64 GiB again two minutes later and got a new card. A cap bounds the command and reserves
-/// nothing, and the amount worth granting is regularly larger than what happens to be free, so
-/// holding the grant against `MemAvailable` made it cover nothing - the grant could not even cover
-/// the ask it was given for.
+/// A cap bounds the command and reserves nothing, and the amount worth granting is regularly larger
+/// than what happens to be free, so holding it against `MemAvailable` makes it cover nothing -
+/// not even the ask it was given for.
 #[test]
 fn a_session_grant_covers_the_same_ask_while_the_box_has_less_than_that_free() {
     let (mut g, asked) = gate("grant_memory_session");
@@ -139,8 +137,7 @@ fn a_session_grant_covers_the_same_ask_while_the_box_has_less_than_that_free() {
 
 /// The grant is kept in the ledger, and every ask reads the ledger again first: what covers the
 /// next call must be the row, not the field this gate set for itself. A second gate over the same
-/// rows never saw the card and is covered by the row alone - which is also how a restart, and a
-/// revoke another daemon made, reach the number.
+/// rows never saw the card and are covered by the row alone, as a restart or a revoke is.
 #[test]
 fn a_session_grant_survives_a_reload_of_the_ledger() {
     let rows = Arc::new(Rows::default());
@@ -185,8 +182,7 @@ fn a_session_grant_survives_a_reload_of_the_ledger() {
 
 /// A session granted on one box and placed on a smaller one is asked about the other machine's
 /// memory, and a person's word about this box does not reach it: a cap that machine could never
-/// hold is refused with its numbers, not put to a person who could only be asked to approve a
-/// cap that cannot be given. This is the one place free memory still answers for a covered ask.
+/// hold is refused with its numbers. This is the one place free memory still answers a covered ask.
 #[test]
 fn a_grant_covers_nothing_the_machine_cannot_hold_and_says_so_without_a_card() {
     let (mut g, asked) = gate("grant_memory_session");

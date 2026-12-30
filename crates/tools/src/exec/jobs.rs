@@ -136,17 +136,15 @@ impl JobState {
         }
     }
 
-    /// Whether nothing was ever executed for this job, as opposed to a process that ran and
-    /// wrote nothing. `NotScoped` is the only such state, and an empty output window cannot
-    /// tell the two apart on its own.
+    /// Whether nothing was ever executed for this job, as opposed to a process that ran and wrote
+    /// nothing: `NotScoped` is the only such state.
     ///
     /// ```text
     /// not run (could not join its scope)      ← the header
     /// it wrote nothing at all.                ← and it never started
     /// ```
     ///
-    /// A bool rather than a sentence because the two readers draw different things from it:
-    /// one a line under a state word, the other a duration it may not claim.
+    /// A bool rather than a sentence because the two readers draw different things from it.
     pub fn never_ran(&self) -> bool {
         matches!(self, JobState::NotScoped)
     }
@@ -293,13 +291,9 @@ impl Stdin {
         }
     }
 
-    /// Ctrl+C on this run, from the daemon's side of its terminal: the interrupt character (`^C`,
-    /// 0x03) written to the master, which the line discipline turns into SIGINT to the terminal's
-    /// foreground process group. It is what the person at a keyboard would have pressed, and the one
-    /// way to reach a process this daemon cannot signal itself - every process in a `! sudo` is
-    /// root's. `Ok(true)`: it went down a terminal. `Ok(false)`: this run's input is a pipe, which
-    /// carries no signal, so the caller's SIGINT to the cgroup is the whole of it. `Err`: there is
-    /// no input, or it is closed - the run is ending some other way.
+    /// Ctrl+C on this run, from the daemon's side of its terminal: `^C` written to the master,
+    /// which the line discipline turns into SIGINT to the foreground group - the one way to reach
+    /// a `! sudo` root process. `Ok(false)` for a pipe, `Err` when input is absent or closed.
     pub fn interrupt(&self) -> Result<bool, String> {
         let Some(inner) = self.inner.as_ref() else {
             return Err(
@@ -545,8 +539,7 @@ pub struct OutputFile {
     /// Bytes in the file at the moment this was read.
     pub bytes: u64,
     /// Why the file stopped growing, when a write failed - `None` while it is keeping up. A file
-    /// that quietly stopped at 4 MiB while the job ran on would read as a job that stopped
-    /// printing, which is the defect the denominator rules exist against.
+    /// that quietly stopped while the job ran on would read as a job that stopped printing.
     pub problem: Option<String>,
 }
 
@@ -1119,10 +1112,9 @@ impl Job {
         self.capture.lock().expect("capture").env_report()
     }
 
-    /// What this job's memory has been counted at - `None` until it has been read once. On a tree
-    /// with a kernel memory controller that is at settle; on a host whose cap no kernel holds it is
-    /// there a second after the job started and every second after that, because
-    /// [`super::capwatch::CapWatch`] is what reads it.
+    /// What this job's memory has been counted at - `None` until it has been read once. On a
+    /// kernel-held cap that is at settle; on a host whose cap no kernel holds, `CapWatch` reads it
+    /// every second so a running job can show its memory.
     pub fn memory_used(&self) -> Option<super::scope::MemoryUse> {
         *self.memory_used.lock().expect("job memory")
     }
@@ -1480,10 +1472,7 @@ mod tests {
 
     /// A value the person hands over WHILE a command runs still cannot come back out of it: the
     /// mask a secret adds is added to the one the job started with, not put in its place.
-    ///
-    /// `Capture::mask` replaces the masker, so a second call would silently stop masking the token
-    /// the job's own environment gave it - which is exactly the shape of the bug a `sudo`
-    /// password in a long build would meet.
+    /// `Capture::mask` replaces the masker, so a second call would stop masking the job's token.
     #[test]
     fn a_value_given_mid_run_is_masked_beside_the_one_the_job_started_with() {
         let env_token = "gho_fixtureFIXTUREfixture0000000000000000";
@@ -1690,9 +1679,8 @@ mod tests {
     }
 
     /// A job whose shell marks its prompts gives up, per line it ran, the answer the shell gave
-    /// and how long that line's output was open. The marks stay in the bytes — a viewer
-    /// downstream still needs them — and a job that marks nothing has no records at all rather
-    /// than a list of zeros.
+    /// and how long that line's output was open. The marks stay in the bytes, and a job that
+    /// marks nothing has no records at all rather than a list of zeros.
     #[test]
     fn a_capture_reads_the_answers_out_of_its_own_marks() {
         let quiet = Capture::new(1024);

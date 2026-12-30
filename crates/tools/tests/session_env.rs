@@ -1,17 +1,12 @@
-//! A real shell says what it holds, and the next command is read against it.
-//!
-//! The shell's own tests cover the trailer and the filter, the resolver's cover the order and
-//! the card; only this file covers the join, which is the chain below.
+//! A real shell says what it holds, and the next command is read against it; only this file covers
+//! the join, since the shell's tests cover the trailer and the resolver's the card. No cgroup, no
+//! boundary (`ShellConfig::scope` is `None`), so it runs inside a confined session's own boundary.
 //!
 //! ```text
 //!   ShellSession::run("export LT_DIR=…")   →   the trailer's NAME=value pairs
 //!        →  SessionEnv::observe            →    Surroundings::with_session
 //!        →  Baseline::of_command("cat $LT_DIR/file")
 //! ```
-//!
-//! No cgroup and no boundary: `ShellConfig::scope` is `None`, so nothing writes `cgroup.procs`
-//! and nothing nests `bwrap`, which is what lets this run inside a confined session's own
-//! boundary. It needs a pty and a bash with `compgen -e`, and says so where either is absent.
 
 use std::time::Duration;
 

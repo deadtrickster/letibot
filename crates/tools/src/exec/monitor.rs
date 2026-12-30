@@ -28,9 +28,8 @@ pub const UNTIL_EVERY: Duration = Duration::from_secs(20);
 /// and a remote `test -f` is a connection.
 pub const UNTIL_EVERY_MIN: Duration = Duration::from_secs(5);
 /// The pace a monitor may speak at besides its TTL: one ring a window. A condition that holds every
-/// tick would otherwise spend a turn a tick. Thirty seconds is far below any TTL, and below the 60 s
-/// a foreground command runs before the runtime promotes it to the background
-/// ([`crate::builtins::bash::SLOW_FOREGROUND`]), so a ring never races that promotion.
+/// tick would otherwise spend a turn a tick. This stays below any TTL and below the foreground
+/// promotion, so a ring never races that promotion ([`crate::builtins::bash::SLOW_FOREGROUND`]).
 pub const FIRING_RATE: Duration = Duration::from_secs(30);
 
 /// What a monitor watches. The built-in conditions are the first-class, listable
@@ -79,9 +78,8 @@ pub trait Condition: Send + Sync {
     fn met(&self) -> Option<String>;
 
     /// Why the condition could not be evaluated at all, or `None` when it could be looked at.
-    /// A look that cannot happen is not the condition happening, and the two must never
-    /// collapse into one sentence: a watch whose command never ran read as news about what it
-    /// watched.
+    /// A look that cannot happen is not the condition happening: a watch whose command never ran
+    /// must not read as news about what it watched.
     fn broke(&self) -> Option<String> {
         None
     }
@@ -191,8 +189,7 @@ impl Watch {
 
 /// How a monitor ended. Five endings, and they never collapse: [`Fired::Expired`] is not a
 /// firing, because a monitor whose TTL passed learned nothing about the world, and
-/// [`Fired::Broke`] is not one either, because a command that would not run says nothing
-/// about the thing it was watching.
+/// [`Fired::Broke`] is not one either, because a command that would not run says nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fired {
     /// The condition happened, and `why` says what changed rather than that something did.
@@ -211,9 +208,7 @@ pub enum Fired {
     /// anybody is coming back for.
     OwnerEnded { scope: ScopeId, after: Duration },
     /// The condition could not be evaluated at all - the command would not start, or the shell
-    /// that ran it could not find the program. Measured: a watch on a remote build exited 127
-    /// twice and read as a firing, so the news was "your build finished" about a command that
-    /// never ran. This is that fact instead, and it ends the watch because no later look would
+    /// that ran it could not find the program. This ends the watch, because no later look would
     /// learn anything.
     Broke { why: String, after: Duration },
 }
@@ -711,9 +706,8 @@ impl Monitors {
     }
 
     /// Wire the daemon's record of an ENDING. Held as a hook because this crate has no store:
-    /// the daemon hands over a closure that closes the monitor's row, so a watch that is over
-    /// leaves the restore set at the moment it stops watching, and not at the next restart.
-    /// Called from every settling path, without the registry lock (the hook reads `get`).
+    /// the daemon hands over a closure that closes the monitor's row, called from every settling
+    /// path, without the registry lock (the hook reads `get`).
     pub fn set_settle_sink(&self, sink: SettleSink) {
         *self.settle_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
     }
@@ -1197,9 +1191,8 @@ pub struct CommandCondition {
     /// How many times the line has run, so a firing can say which attempt it was.
     tries: AtomicU32,
     /// The environment the command is given: `PATH` as this session's seat pins it, and the
-    /// pairs every command of it carries. `None` is the daemon's own environment, which is a
-    /// fact about how the daemon was started and not about the seat - measured, a watch whose
-    /// command needed `ssh` inherited a `PATH` without it.
+    /// pairs every command of it carries. `None` is the daemon's own environment, which is a fact
+    /// about how the daemon was started and not about the seat.
     env: Option<Vec<(String, String)>>,
     /// The running child, spawned lazily on the first look and re-checked each look.
     /// Behind the `Mutex` so a continuous monitor's `rearm` can restart it.
@@ -1301,23 +1294,9 @@ impl CommandCondition {
         Ok(())
     }
 
-    /// The declaring call's probe. Spawn the child HERE and watch it for `within`: a
-    /// child that is already dead fails its declare, instead of being accepted and quietly
-    /// dying between turns as a broken watch nobody hears from. What the window saw is a
-    /// [`CommandProbe`], because "still running", "already true" and "not yet" are three
-    /// different things to say back.
-    ///
-    /// Three refusals: a child that could not be spawned at all, one that exited with a
-    /// shell's 126/127 ("never ran", the same reading [`CommandCondition::met`] gives - and the
-    /// one answer `until: true` does not re-run, because no later attempt would change it), and -
-    /// for the ordinary one-shot shape - one that exited with any other non-zero code or by a
-    /// signal; each carries the tail of its stderr. An `until: true` line that exited non-zero is
-    /// `SaidNotYet`: the watch re-runs it `every` later.
-    ///
-    /// A child that exited inside the window is settled here too - drained and the slot emptied -
-    /// because a reaped `Child` reads `try_wait` as `Ok(None)` forever, and a slot left holding
-    /// one would be a monitor that never fires and never breaks. The first look spawns it again
-    /// (for `until`, only when the interval has passed) and it fires as the news it is.
+    /// The declaring call's probe: spawn the child HERE and watch it for `within`, so one
+    /// already dead fails its declare. A child that exited inside the window is settled here
+    /// too, because a reaped `Child` reads `try_wait` as `Ok(None)` forever.
     pub fn probe_start(&self, within: std::time::Duration) -> Result<CommandProbe, String> {
         self.ensure_spawned()?;
         let deadline = std::time::Instant::now() + within;
@@ -1476,10 +1455,9 @@ impl Condition for CommandCondition {
 }
 
 impl CommandCondition {
-    /// `until: true`'s look: one attempt at a time, re-run `every` after an attempt that said
-    /// "not yet" - the rhythm a `github` watch asks `gh` on, and for the same reason (each look
-    /// costs a connection). A firing is the exit 0; a 126/127 is [`Condition::broke`], because no
-    /// later attempt would change what the shell said about the program.
+    /// `until: true`'s look: one attempt at a time, re-run `every` after a "not yet" - the rhythm
+    /// a `github` watch asks `gh` on. A firing is the exit 0; a 126/127 is [`Condition::broke`],
+    /// because no later attempt would change what the shell said about the program.
     fn met_until(&self) -> Option<String> {
         let every = self.retry?;
         if self.child.lock().expect("command child").is_none() {
@@ -1534,8 +1512,7 @@ impl CommandCondition {
 
 /// Why a command that exited 126 or 127 never ran: those two are the shell's own answers about
 /// the PROGRAM (not found, or not executable), and with nothing on stdout there is no other
-/// reading. Measured on a fleet box: a watch on a remote build exited 127 twice and was reported
-/// as a firing, so the news was about a build that never started.
+/// reading.
 fn did_not_run(code: Option<i32>, out: &str, err: &str) -> Option<String> {
     let code = code?;
     if !matches!(code, 126 | 127) || !out.trim().is_empty() {
@@ -1678,8 +1655,7 @@ impl Condition for ChannelCondition {
         // The poller as it stands NOW, so a second install - the handover - is not lost to the
         // thread the first one started, which has held the receiver since.
         *self.signal.lock().expect("channel signal") = Some(Pinger(Arc::clone(&signal)));
-        // Take the receiver out and move it into a notifier thread that pings the
-        // poller per message, so the monitor fires the instant one lands.
+        // Move the receiver into a notifier thread that pings the poller per message.
         let Some(rx) = self.rx.lock().expect("channel rx").take() else {
             return;
         };
@@ -2180,8 +2156,6 @@ mod tests {
 
     /// A monitor runs in the seat's environment, not the daemon's: the `PATH` is the one the
     /// session's own commands get, so a bare name resolves to the same binary `bash` would run.
-    /// Measured on a fleet box, a watch on a remote build inherited a `PATH` with no `ssh` in it
-    /// and exited 127 twice.
     #[test]
     fn a_monitors_command_runs_with_the_environment_it_was_declared_with() {
         let dir = tmp();
@@ -2260,9 +2234,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The measured shape: a shell that could not find the program exits 127 with nothing on
-    /// stdout. That is the same news as a spawn that failed, and it must not be reported as
-    /// `the command exited 127` - which is what made three of one session's watches lie.
+    /// A shell that could not find the program exits 127 with nothing on stdout. That is the
+    /// same news as a spawn that failed, and it must not be reported as `the command exited 127`.
     #[test]
     fn a_command_that_exits_127_with_nothing_to_show_is_not_a_firing() {
         let dir = tmp();

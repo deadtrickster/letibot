@@ -1,9 +1,6 @@
-//! The disk half of the pass: caches removed at close, shared targets under their quota, firecode's
-//! run directories retired, and the remote hosts' own pass (`docs/lifecycle.md`, package G4).
-//!
-//! A step is done when the thing is ABSENT, not when a command returned, and nothing of class
-//! `work` is removed unless its archive was written in the same pass and read back. Everything that
-//! is not a local `remove_dir_all` goes through [`Hands`], so a test drives it against a fixture.
+//! The disk half of the pass: caches, shared targets under their quota, firecode's run
+//! directories, and the remote hosts' own pass (`docs/lifecycle.md`). A step is done when the
+//! thing is ABSENT, and class `work` only when its archive was written and read back in it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -644,8 +641,7 @@ pub(super) fn remote_hosts(
     };
     // The owners whose session is running here: the row is not past compute, and the daemon pid and
     // start time written when it opened are a live process. A lease stamp is no proof either way -
-    // the renewer walks open job records, so a session that runs its builds in the foreground and
-    // thinks between them never refreshes one, and this pass would read that as an abandoned tree.
+    // the renewer walks open job records, so a session building in the foreground never renews.
     let held: Vec<String> = owners
         .iter()
         .filter(|o| !o.state.compute_gone() && super::daemon_state(o, places) == Some(true))
@@ -663,10 +659,8 @@ pub(super) fn remote_hosts(
             Ok(pass) => {
                 absorb(store, &pass, now, report)?;
                 // The bundle comes home in the same pass when the owner's repository is known
-                // here: it is the only copy of that work, and a bundle left on a host is a copy
-                // nobody has read. One pass collects one path once however many owner homes name
-                // it, a file this box already fetched is not read again, and a fetch that failed
-                // waits to be tried again (see `remote::bundle_retry_ms`).
+                // here: it is the only copy of that work. One pass collects one path once, and a
+                // fetch that failed waits to be tried again (`remote::bundle_retry_ms`).
                 let scratch = places.gc_root.join("bundles");
                 let mut collected: Vec<String> = Vec::new();
                 let mut named: Vec<&remote::Bundle> = Vec::new();
@@ -828,13 +822,12 @@ pub(super) fn remote_hosts(
     Ok(())
 }
 
-/// How often a host's recorded dirs are sized for `letibot holds`: `du` over a 150G home is not a
+/// How often a host's recorded dirs are sized for `letibot holds`: `du` over a large home is not a
 /// once-a-minute cost. A row never measured is sized on the next pass regardless.
 pub const MEASURE_EVERY_MS: i64 = 30 * 60 * 1000;
 
-/// How long one removal on a host may take. A `target` of half a terabyte is millions of files, and
-/// `du -sk` plus `rm -rf` over them is minutes: a step's 20 s would kill the client half way and
-/// leave the rest to the next pass, which is why a removal is asked for on a budget of its own.
+/// How long one removal on a host may take: a step's own bound would kill the client half way
+/// through a large `target` and leave the rest to the next pass, so a removal gets its own.
 pub const REMOVAL_BOUND: std::time::Duration = std::time::Duration::from_secs(1800);
 
 fn by_owner(rows: Vec<HoldingRow>) -> BTreeMap<String, Vec<HoldingRow>> {
@@ -998,10 +991,8 @@ fn remove_remote(
         }
     }
     // One more look at each path the host could not find, a row at a time and resolved from that
-    // row's own handle: a batch asks every path in one script, and a row recorded under another
-    // root than the host's is looked for in the wrong place. Still nothing after that, the row
-    // stays as it was and the journal says the host has nothing there - which is not a free, and
-    // is not measured away either.
+    // row's own handle: a batch asks every path in one script, and a row under another root is
+    // looked for in the wrong place. Still nothing, the row stays and is not measured away either.
     for row in absent {
         let said = ops
             .hands
@@ -1068,9 +1059,8 @@ enum Sweeped {
 }
 
 /// Free one settled owner's build output inside its home on `host`, and its checkout when this box
-/// can prove the branch is home. A refusal of one half is a refusal of the whole owner: a process
-/// carrying its mark means the place is still in use, and a host that did not answer is not a host
-/// to guess about.
+/// can prove the branch is home. A refusal of one half refuses the whole owner: a process carrying
+/// its mark means the place is in use, and a host that did not answer is not one to guess about.
 #[allow(clippy::too_many_arguments)]
 fn sweep_home(
     store: &Store,
@@ -1470,8 +1460,8 @@ impl Hands for BoxHands {
         }
     }
 
-    /// A removal gets [`REMOVAL_BOUND`] and not a step's 20 s: a `target` of half a terabyte is
-    /// millions of files, and a client killed half way leaves the rest for the next pass.
+    /// A removal gets [`REMOVAL_BOUND`] and not a step's own bound: a client killed half way
+    /// through a large `target` leaves the rest for the next pass.
     fn host_removal(&self, host: &str, script: &str) -> Result<String, String> {
         let ssh = self.connection(host)?;
         match ssh.sh_once_within("the reaper's removal", script, REMOVAL_BOUND) {

@@ -392,10 +392,8 @@ fn every_kind_of_need_names_the_door_that_writes_it() {
 }
 
 /// The THIRD door onto a board: a row written onto a CHILD's board (`target`). A `wait_on` cannot
-/// ride with it - a wait is an edge on THIS board's rows and `target` writes a child's - but the
-/// row's own `needs` does, and `monitor` has been a `needs` kind since the board had one, so this
-/// door never refused it by name. What it DOES refuse, it refuses as a rule about boards and names
-/// no field, so a `wait_on` there can never read as an unknown wait.
+/// ride with it, but the row's own `needs` does, and `monitor` has always been a `needs` kind. What
+/// it refuses, it refuses as a rule about boards and names no field.
 #[test]
 fn a_monitor_need_reaches_a_childs_board_and_the_wait_on_door_names_no_field() {
     let own = Arc::new(TodoBoard::new(Vec::new()));

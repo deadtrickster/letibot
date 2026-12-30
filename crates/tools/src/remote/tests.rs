@@ -1,6 +1,6 @@
 /// A tree a session makes by hand under a host's placement root is the reaper's, and the sentence
-/// it gets names the root, the tree, what goes and how to keep it. Measured: three such trees lost
-/// `build` dirs holding 35G of objects without a word.
+/// it gets names the root, the tree, what goes and how to keep it, so a hand-made tree is warned
+/// about before its `build` dirs go without a word.
 #[test]
 fn a_tree_under_a_placement_root_is_named_with_what_the_reaper_takes() {
     let dir = std::env::temp_dir().join(format!("letibot-root-note-{}", std::process::id()));
@@ -521,8 +521,8 @@ fn hosts_toml_refuses_what_it_does_not_understand() {
     assert!(a.path.is_empty());
     assert_eq!(a.root, "~/letibot-remote");
     // The three keys a shared host needs default to nothing held back, which is the safe
-    // direction: a host nobody declared anything for behaves exactly as it did before this
-    // package, and only a file that says otherwise changes a teardown's reach.
+    // direction: a host nobody declared anything for behaves as it always has, and only a file
+    // that says otherwise changes a teardown's reach.
     assert_eq!(a.reserve, 0);
     assert!(a.flags.is_empty());
     assert!(a.never_touch.is_empty());
@@ -565,7 +565,7 @@ fn hosts_toml_reads_the_three_sharing_keys() {
 }
 
 /// The wrapper is withheld from a boundary with no network, and from nothing else. The rule is a
-/// free function because no boundary can be measured on every box a test runs on.
+/// free function because no boundary can be built on every box a test runs on.
 #[test]
 fn the_build_wrapper_is_withheld_only_inside_a_boundary_with_no_network() {
     use crate::exec::Egress;
@@ -582,7 +582,7 @@ fn the_build_wrapper_is_withheld_only_inside_a_boundary_with_no_network() {
 }
 
 /// `rustc_wrapper` and `sccache_dir`: the machine's compile cache, two plain paths, and the default
-/// is no cache at all - which is what every host did before this key existed.
+/// is no cache at all.
 #[test]
 fn hosts_toml_reads_the_build_wrapper_and_its_cache() {
     let h = Hosts::parse(
@@ -1139,7 +1139,7 @@ fn a_fetch_that_queued_for_a_slot_runs_on_what_is_left_of_its_bound() {
     let ssh = Ssh::connect(host, Some(program.clone()), paths).expect("the connection opens");
 
     // Eight fetches ahead of this one, as a fanout of eight closes would be: the slot comes free
-    // 800 ms into a 2 s bound, so a fresh bound for the run would take the call to 2.8 s.
+    // late in the bound, so a fresh bound for the run would overrun the call's deadline.
     let held: Vec<rpc::Entered> = (0..rpc::MAX_SESSIONS_PER_HOST)
         .map(|_| rpc::enter_git("git-deadline", Duration::from_secs(1)).expect("a free slot"))
         .collect();
@@ -1233,9 +1233,9 @@ fn a_fetch_that_is_killed_says_how_long_it_was_given() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// One path outside the view must not be the whole page's answer, which the trait reads as *the
-/// channel failed and says nothing about any file* - so every path in a page of 64 went back to
-/// one round trip of its own, for a verb's whole budget.
+/// One path outside the view must not be the whole page's answer, which the trait reads as the
+/// channel failing and saying nothing about any file, so one outside path must not send every
+/// other path in the page back to a round trip of its own.
 #[test]
 fn a_page_with_one_path_outside_the_view_still_reads_the_rest() {
     let seen = std::cell::RefCell::new(Vec::new());
@@ -1416,13 +1416,9 @@ fn a_silent_host_is_unknown() {
     let _ = std::fs::remove_dir_all(&rig.dir);
 }
 
-/// Pattern B's door, unit by unit: the argv carries a reverse socket forward in front of the
+/// The askpass door, unit by unit: the argv carries a reverse socket forward in front of the
 /// destination, the command carries the variables the three programs read, and the far side's
-/// helper is a script rather than a program it must already have.
-///
-/// The argv is what a fake ssh has to tolerate, so this is the whole of what a placement can
-/// prove on a box with no other machine: the forward exists, names BOTH ends, and rides every
-/// command the connection runs.
+/// helper is a script. A fake ssh is all a placement can prove here: the forward rides every call.
 #[test]
 fn a_placement_carries_the_askpass_forward_in_its_ssh_argv() {
     use super::*;

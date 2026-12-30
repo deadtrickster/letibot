@@ -1,9 +1,6 @@
 //! Can a firecode VM be booted on this box RIGHT NOW? Two directory walks answer it: which
 //! `fccode*` taps the host has, and which of them a live firecracker is holding. No `firecode`
-//! is run, so this is cheap enough to ask before a start commits to a two-minute boot.
-//!
-//! Every function answers `None` when a half of the facts cannot be read. A start must never be
-//! refused on a guess: no facts means boot as before and let firecode say what it says.
+//! is run. Every function answers `None` when a half of the facts cannot be read.
 
 use std::path::Path;
 
@@ -104,9 +101,8 @@ impl Capacity {
     }
 
     /// The taps with carrier that NO live VM's jail claims: the guest is gone and the tap was
-    /// never given back. These are the slots a start cannot use and no VM list explains, so a
-    /// refusal names them separately - and they are why `busy` counts carrier and not only the
-    /// live VMs.
+    /// never given back. A start cannot use them and no VM list explains them, so a refusal
+    /// names them separately - and they are why `busy` counts carrier and not only live VMs.
     pub fn stale(&self) -> Vec<String> {
         self.carrier
             .iter()

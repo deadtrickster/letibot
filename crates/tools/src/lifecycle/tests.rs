@@ -1,7 +1,5 @@
-//! G1's done-whens, each against a fixture rather than the box: a package owner with a stub VM,
-//! a scope and a daemon; a row deleted by hand; a stranger beside an owner root; the firecode
-//! copies accounted for by owner. The one box-dependent case (the real firecode cache) says so and
-//! skips loudly, which is the tree's rule for apparatus.
+//! G1's done-whens, each against a fixture rather than the box. The one box-dependent case (the
+//! real firecode cache) says so and skips loudly, which is the tree's rule for apparatus.
 
 use std::path::{Path, PathBuf};
 
@@ -161,8 +159,8 @@ impl Stub {
     }
 }
 
-/// **Done when** a test opens a package session with a stub VM and two jobs and finds one owner
-/// row, and holdings for the scope, the VM and the daemon, each with a stamp the discovery walk
+/// Done when a test opens a package session with a stub VM and two jobs and finds one owner row,
+/// and holdings for the scope, the VM and the daemon, each with a stamp the discovery walk
 /// re-derives from the filesystem alone.
 #[test]
 fn a_package_with_a_vm_two_jobs_and_a_daemon_is_one_owner_and_its_holdings() {
@@ -324,7 +322,7 @@ fn a_resource_that_vanished_is_gone_and_not_reaped() {
     assert_eq!(copy.state, HoldingState::Gone);
 }
 
-/// **Done when** a directory with no `owner.json` beside an owner root is listed under "looks like
+/// Done when a directory with no `owner.json` beside an owner root is listed under "looks like
 /// ours" and has no verdict that reaps.
 #[test]
 fn a_directory_with_no_stamp_is_reported_and_never_reaped() {
@@ -446,7 +444,7 @@ fn a_stamped_root_for_an_unknown_owner_is_reported_by_its_stamp() {
     assert!(plan.would_reap().0 == 0);
 }
 
-/// **Done when** the plan accounts for the VM copy-outs and booted copies under the firecode cache
+/// Done when the plan accounts for the VM copy-outs and booted copies under the firecode cache
 /// by owner, with sizes - read off a fixture here, and off `~/.cache/letibot/firecode` on a box
 /// that has one.
 #[test]

@@ -1,5 +1,5 @@
-//! `edit`: replace exact text in a file, and answer a miss with what is actually there. The first tool
-//! that can change the operator's tree, so the order of its checks is the design:
+//! `edit`: replace exact text in a file, and answer a miss with what is actually there. The first
+//! tool that can change the operator's tree, so the order of its checks is the design:
 //! ```text
 //!   arguments (clause 2, in the runtime)
 //!     → the GATE (clause 4, in the runtime) - refuses with no adjudicator
@@ -10,8 +10,7 @@
 //!               → apply, atomically
 //! ```
 //!
-//! Every `no` says more than the `yes`: a good miss report beats a model guessing at a file it is about
-//! to write. [`crate::files`] holds one fingerprint per shown line; an unseen or moved region is refused.
+//! Every `no` says more than the `yes`: a good miss report beats a model guessing at a file.
 
 use serde_json::Value;
 
@@ -303,8 +302,7 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
     let disk_lines = display_lines(&file.lf).len();
     // Which line of the file on disk each line of `text` came from, `0` for text a step of this
     // batch wrote. A refusal must name the disk: the `read offset=` it tells the model to call is
-    // aimed at the file, not at this buffer. Line 161 of the text step 1 left is line 160 of the
-    // file, and a hint at 161 shows the wrong line.
+    // aimed at the file, not at this buffer.
     let mut disk_of: Vec<usize> = (1..=disk_lines).collect();
     // The shown-lines gate over a batch's steps: each step is checked against the text as the steps
     // before it left it, on a checkout of the ledger that is thrown away unless the whole batch

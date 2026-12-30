@@ -69,9 +69,8 @@ pub struct Host {
     /// dependency into a path of its own, and sccache hashes that path.
     pub cargo_home: Option<String>,
     /// Mount every session's checkout and build directory at the same two fixed names inside its
-    /// own view (`stable_paths` in `hosts.toml`), so two sessions' compilers agree on every
-    /// absolute path they are handed and a shared build cache can hit. Off by default: it moves
-    /// every path a session's tools are given, so it is the operator's decision per machine.
+    /// own view (`stable_paths` in `hosts.toml`), so two sessions' compilers agree on every path
+    /// and a shared build cache can hit. Off by default: it moves every path a session sees.
     pub stable_paths: bool,
 }
 
@@ -204,9 +203,7 @@ impl Hosts {
 
     /// The file's grammar, and its refusals: `[host.NAME]` tables of thirteen keys, refused by name
     /// when unknown, stated twice, or not one line of quoted strings. Nothing beyond the grammar is
-    /// validated here; whether a host may be used is asked when it is used ([`Ssh::connect`]), and
-    /// whether its build wrapper, cargo home and fixed paths are really there is asked when a
-    /// session is placed.
+    /// validated here; use ([`Ssh::connect`]) and placement ask the rest when it matters.
     pub fn parse(text: &str) -> Result<Hosts, String> {
         let mut sections: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         let mut current: Option<String> = None;
@@ -796,7 +793,7 @@ pub fn flags(key: &Path, control: &Path, paths: &Paths) -> Vec<String> {
         ("ConnectTimeout", "20".to_string()),
         // A TCP connection that is up is not a host that is answering: ConnectTimeout covers only the
         // handshake, and a link that dies leaves a socket that accepts writes and answers nothing for
-        // ever. These two ask for a sign of life every 5 s and give up after three misses.
+        // ever. These two ask for a sign of life and give up after three misses.
         ("ServerAliveInterval", "5".to_string()),
         ("ServerAliveCountMax", "3".to_string()),
     ] {
@@ -892,9 +889,7 @@ pub fn root_path(root: &str) -> PathBuf {
 
 /// The sentence a session is owed when it writes into a host's placement root by hand, or `None`
 /// when every path it touched is somewhere else. The root is the reaper's: a tree under it that no
-/// `owner.json` explains is swept of its `target`, `build`, `tmp` and `.cache` once nothing has
-/// written it for `ORPHAN_FLOOR_S`, and nothing says so until the dirs are gone - measured, three
-/// trees made by hand lost `build` dirs holding 35G of objects.
+/// `owner.json` explains loses its `target`, `build`, `tmp` and `.cache` after `ORPHAN_FLOOR_S`.
 pub fn placement_root_note(roots: &[(String, PathBuf)], touched: &[PathBuf]) -> Option<String> {
     for (host, root) in roots {
         if !root.is_dir() {
@@ -971,8 +966,7 @@ fn control_path_for(host: &str, pid: u32, role: &str) -> PathBuf {
 
 /// Make [`rundir`] a directory only this user can enter. The `ControlMaster` socket in it is a
 /// handle on every session's connection to that host, and `rundir` is a directory in a shared
-/// `/tmp` whenever `XDG_RUNTIME_DIR` is unset. The temp fallback is the same directory under
-/// another name, for a socket too long for the runtime one.
+/// `/tmp` whenever `XDG_RUNTIME_DIR` is unset; the temp fallback is the same directory.
 fn private_rundir() {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     for dir in [rundir(), std::env::temp_dir().join("letibot")] {
@@ -1044,8 +1038,7 @@ fn quoted_entries(entries: &[String]) -> Option<Vec<String>> {
 
 /// One `path` entry as the remote shell must see it. A `~` handed to `quote()` would be a literal
 /// character, so `~/.cargo/bin` would name a directory called `~` on the far side; the tilde is
-/// expanded there, once, as `"$HOME/..."`, and the rest of the entry is quoted as any word is.
-/// `$HOME` is the same spelling written out, which is how a probe asks about a `[boundary]` grant.
+/// expanded there once as `"$HOME/..."`. `$HOME` is the same spelling, for a `[boundary]` probe.
 pub(crate) fn one_entry(e: &str) -> String {
     // The characters `quote()` leaves bare. An entry made only of them needs no quoting at all.
     let plain = |s: &str| {
@@ -1089,16 +1082,16 @@ pub const STEP_BOUND: Duration = Duration::from_secs(20);
 /// because a host busy building can take longer, and a retry minutes later works.
 pub const PLACE_STEP_BOUND: Duration = Duration::from_secs(60);
 
-/// A remote call that has run this long is reported to the session. Short against [`STEP_BOUND`]
-/// (20 s) because a read or write on a healthy host answers in milliseconds, so a few seconds of
-/// silence is already a stall worth seeing.
+/// A remote call that has run this long is reported to the session: short against [`STEP_BOUND`]
+/// because a read or write on a healthy host answers at once, so a little silence is already a
+/// stall worth seeing.
 pub const SLOW_AFTER: Duration = Duration::from_secs(8);
 
 /// The warning code a head shows for a slow remote call.
 pub const SLOW_CODE: &str = "remote_call_slow";
 
 /// The bound on one status poll ([`RemoteProcesses::refresh`]), shorter than [`STEP_BOUND`] because a
-/// poll's answer arrives for the next tick: a `job_wait` polling every 120 ms must still return within
+/// poll's answer arrives for the next tick: a `job_wait` polling frequently must still return within
 /// the deadline it was given.
 const POLL_BOUND: Duration = Duration::from_secs(5);
 
@@ -1213,9 +1206,9 @@ impl Asked {
 enum Reported {
     /// Every attempt goes into the ring: this is a call somebody asked for.
     Always,
-    /// Only the attempts that did not answer. A status poll is a heartbeat - once every 120 ms for as
-    /// long as a job is waited on - and [`crate::rpc::RECORD_RING`] entries of it would push out every
-    /// call that mattered. A poll that fails is news, and is kept.
+    /// Only the attempts that did not answer. A status poll is a heartbeat for as long as a job is
+    /// waited on, and [`crate::rpc::RECORD_RING`] entries of it would push out every call that
+    /// mattered. A poll that fails is news, and is kept.
     Failures,
 }
 
@@ -1493,10 +1486,9 @@ pub fn sweep_command(id: &str, ledger: &str) -> String {
 static MISE: std::sync::LazyLock<Mutex<BTreeMap<String, Option<String>>>> =
     std::sync::LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
-/// What a host said when it was asked whether it can confine a command, per process. The measurement
-/// is cached, not a boundary: the view is the session's, so a second session re-applies the same
-/// measurement to its own view. Keyed by the granted paths too, because those are the session's and
-/// the answer says where each one is there. A probe that did not answer is not cached.
+/// What a host said when asked whether it can confine a command, per process. The reading is
+/// cached, not a boundary: a second session re-applies it to its own view. Keyed by the granted
+/// paths too, since the answer says where each one is there; an unanswered probe is not cached.
 type ProbeKey = (String, Vec<String>);
 static CONFINE: std::sync::LazyLock<Mutex<BTreeMap<ProbeKey, crate::exec::confine::HostProbe>>> =
     std::sync::LazyLock::new(|| Mutex::new(BTreeMap::new()));
@@ -1578,14 +1570,9 @@ impl RemoteVm {
 /// too, so a dead link is asked once per interval rather than once per call.
 type MemoryReading = (Instant, Option<Meminfo>);
 
-/// What a session's commands on ANOTHER machine need so that a plain `sudo` there asks the
-/// person at this head.
-///
-/// Three pieces and one forward: a reverse unix-socket forward from the far side's
-/// `<dir>/ask.sock` to THIS daemon's askpass-only socket, a `sudo` shim that adds `-A` (the same
-/// one a local session gets), and a helper the three `*_ASKPASS` variables point at. A helper
-/// that cannot speak the protocol refuses rather than printing something - a password that is
-/// not a password is worse than a failed `sudo`.
+/// What a session's commands on ANOTHER machine need so a plain `sudo` there asks the person at
+/// this head: reverse socket to THIS daemon's askpass socket, a `sudo` shim adding `-A`, and a
+/// helper the `*_ASKPASS` variables point at. A helper that cannot speak the protocol refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskpassForward {
     /// The daemon's askpass-only socket, on this machine.
@@ -1876,9 +1863,9 @@ impl Ssh {
         }
     }
 
-    /// The wall clock this connection's own work is given. A test that wants a fake ssh's silence to be
-    /// measured in a second rather than in [`STEP_BOUND`] says so here; production never calls it, which
-    /// is why the default is the constant and not a field a caller has to fill in.
+    /// The wall clock a connection's own work is given. A test that wants a fake ssh's silence to
+    /// end sooner than [`STEP_BOUND`] says so here; production never calls it, which is why the
+    /// default is the constant and not a field a caller has to fill in.
     pub fn with_bound(mut self, within: Duration) -> Ssh {
         self.bound = within;
         self
@@ -1938,8 +1925,7 @@ impl Ssh {
 
     /// This machine's memory, from the reading this connection last took if it is younger than the
     /// interval, and one round trip otherwise. Cached because a cap is decided per call and a
-    /// builder's free memory does not move in half a minute; a host that did not answer is cached
-    /// too, as `None`, so a dead link does not put a round trip in front of every call.
+    /// builder's free memory moves slowly; a dead link's `None` is cached too.
     pub fn meminfo(&self) -> Option<Meminfo> {
         let mut cache = self.meminfo.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, said)) = *cache
@@ -1953,10 +1939,8 @@ impl Ssh {
     }
 
     /// The reading itself, in one round trip over the link this connection already has. `None` is a
-    /// host that did not answer — or one with no `/proc/meminfo` — and the caller must say *unknown*
-    /// rather than fall back to the numbers of the box it is running on. Recorded only when
-    /// it fails: a read every half minute is a heartbeat, and a ring of heartbeats evicts the calls a
-    /// reader could act on.
+    /// host that did not answer, or one with no `/proc/meminfo`, and the caller must say unknown
+    /// rather than fall back to this box's numbers. Recorded only on failure, not as a heartbeat.
     fn read_meminfo(&self) -> Option<Meminfo> {
         let within = MEMINFO_BOUND.min(self.bound);
         match self.call(
@@ -2252,9 +2236,8 @@ impl Ssh {
     }
 
     /// Ask the host whether it can confine a command, once per process. The script is
-    /// [`crate::exec::confine::probe_script`]'s, run the way every other remote command is run, so the
-    /// argv it measures is the argv a command will be wrapped in. Only an answer is cached, and the
-    /// cache is keyed by the paths asked about too: two sessions on one host grant different ones.
+    /// [`crate::exec::confine::probe_script`]'s, run as every remote command is, so the argv it
+    /// measures is the one a command wraps in. The cache is keyed by the paths asked about too.
     fn confinement_probe(
         &self,
         view: &crate::exec::ViewSpec,
@@ -2311,9 +2294,8 @@ impl Ssh {
     }
 
     /// One command of the model's: [`SshBackend::run`]'s door, and the only caller. It keeps the
-    /// deadline it is given and nothing else, and it is at most once, so a call that died in flight
-    /// is reported by [`Ssh::unknown`] and never re-sent. `secrets` is the payload the script's own
-    /// prelude takes off this session's stdin, and it goes nowhere near the argv.
+    /// deadline it is given, and is at most once, so a call that died in flight is reported by
+    /// [`Ssh::unknown`] and never re-sent. `secrets` goes nowhere near the argv.
     fn sh_run(
         &self,
         step: &str,
@@ -2516,8 +2498,8 @@ impl Ssh {
     }
 
     /// A status poll: the same call, but only a poll that fails is recorded.
-    /// [`RemoteProcesses::refresh`] runs this every 120 ms for as long as a job is waited on, and the
-    /// record ring is 256 entries, so successful heartbeats would evict every call a reader could act on.
+    /// [`RemoteProcesses::refresh`] runs this while a job is waited on, and the record ring
+    /// is small, so successful heartbeats would evict every call a reader could act on.
     fn sh_poll_within(
         &self,
         step: &str,
@@ -3185,9 +3167,9 @@ impl Ssh {
         .map(|_| ())
     }
 
-    /// The wall clock one streamed write gets: the connection's bound, plus a second for every
-    /// 512 KiB it carries. A write is the one step whose cost is the payload's, and a single 20 s
-    /// bound would be a regression for a 19 MB bundle on a slow link.
+    /// The wall clock one streamed write gets: the connection's bound, plus a second per chunk
+    /// carried. A write is the one step whose cost is the payload's, and a fixed bound would
+    /// be a regression for a large bundle on a slow link.
     fn write_bound(&self, len: usize) -> Duration {
         self.bound + Duration::from_secs((len / (512 * 1024)) as u64)
     }
@@ -3389,7 +3371,7 @@ pub struct Facts {
     /// host, and [`Facts::confine`] carries that answer once anything has asked.
     pub bwrap: Option<String>,
     /// Whether a command on this host would run inside a boundary, from the cache a placement fills:
-    /// `confined (bubblewrap 0.11.1 ...)`, or the measured refusal. `None` means nothing has asked in
+    /// `confined (bubblewrap ...)`, or the refusal it found. `None` means nothing has asked in
     /// this process, which is said rather than guessed either way.
     pub confine: Option<String>,
     /// The firecode taps the host has made - its VM slots. `None` when the machine has no
@@ -3501,9 +3483,9 @@ pub fn probe(
     }
     let mut facts = facts_of(&said);
     facts.calls = crate::rpc::report(&host.name);
-    // What this process has already measured about a boundary on the host, when anything has. It is
-    // the cache a placement fills ([`CONFINE`]) and not a second probe, so its absence is reported as
-    // *nothing has asked yet* rather than guessed at.
+    // What this process has already learned about a boundary on the host, when anything has. It is
+    // the cache a placement fills ([`CONFINE`]), not a second probe, so its absence is reported as
+    // nothing has asked yet rather than guessed at.
     facts.confine = confined_here(&host.name);
     Ok(facts)
 }
@@ -3569,9 +3551,9 @@ pub fn folder_on(
     Ok(folder_facts_of(&said))
 }
 
-/// The boundary a host was measured with, in this process: the cache, or `None`. `Some("confined
+/// The boundary a host was found to have, in this process: the cache, or `None`. `Some("confined
 /// (...)")` is a boundary that really runs; `Some("nothing was confined ...")` is a host that
-/// answered and cannot; `None` is *nobody has asked here yet*.
+/// answered and cannot; `None` is nobody has asked here yet.
 fn confined_here(host: &str) -> Option<String> {
     let probe = CONFINE
         .lock()
@@ -3608,14 +3590,9 @@ fn confined_here(host: &str) -> Option<String> {
     )
 }
 
-/// The command line a confined remote spawn becomes: the helper's argv, `--`, then the command's own
-/// argv. One function for both spawns, because two spellings is how the group kill gets lost. The
-/// refusal is returned, not swallowed: running unconfined is the boundary quietly not being there.
-///
-/// The line is secret-free on both machines, and the secrets it left out come back with it: the
-/// helper reads them from a descriptor (`--args`), which the caller fills from the session's stdin.
-/// `secrets` are the pairs whose VALUE is the secret - a perimeter's `TOKEN = { file = ... }` may
-/// be called anything - so they are payload even when their name says nothing.
+/// The command line a confined remote spawn becomes: the helper's argv, `--`, then the command's
+/// own argv. One function for both spawns, because two spellings lose the group kill.
+/// The line is secret-free; secrets return as payload from a descriptor, never the argv.
 fn wrap_confined(
     confine: &crate::exec::Bwrap,
     cwd: &str,
@@ -3679,16 +3656,14 @@ fn secrets_from_the_file(line: &str, secrets: Option<Vec<u8>>) -> String {
 }
 
 /// Where a host with `stable_paths` mounts a session's checkout, and the build directory beside it.
-/// Both are under `/run`, which every view makes a fresh tmpfs of its own: nothing of that machine
-/// is ever beneath it, so neither name can be a path the host has, and neither can shadow one. Two
-/// sessions on one host therefore compile at the same absolute paths and a shared cache hits.
+/// Both are under `/run`, which every view makes a fresh tmpfs of: nothing of the machine is ever
+/// beneath it, so neither name can shadow a host path. Two sessions then compile at the same paths.
 pub const STABLE_WORK: &str = "/run/letibot/work";
 pub const STABLE_TARGET: &str = "/run/letibot/target";
 
 /// The two spellings of one session's tree on a host that rebinds it. Every path this backend hands
-/// a command is the fixed one; every path it hands the machine itself — a read, a write, a listing,
-/// a stat, the ledger, the branch coming home — is the real one. These three methods are the whole
-/// of that translation; nothing else in the tree spells a fixed path.
+/// a command is the fixed one; every path it hands the machine itself - a read, a write, a listing,
+/// a stat, the ledger - is the real one. These three methods are the whole of that translation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stable {
     /// The checkout, where the machine really has it.
@@ -3785,8 +3760,7 @@ impl Tree<'_> {
 
 /// One session's view on a host, and the boundary measured for it, or the reason there is none. The
 /// view is the policy a local confined session gets, spelled for the far machine: the checkout
-/// writable at its own path, the system roots and toolchain read-only, `$HOME` letibot's own, and the
-/// operator's own grants — which the host answers for, because a `~/` there is not a `~/` here.
+/// writable, system roots and toolchain read-only, `$HOME` letibot's, and the operator's grants.
 fn confine_a_checkout(
     ssh: &Ssh,
     tree: &Tree<'_>,
@@ -3922,16 +3896,14 @@ struct CacheServer {
 }
 
 /// The first port a session's own cache server may hold, and how many sessions can be told apart.
-/// Below the ephemeral range (`32768`), so an assignment is never a port the kernel hands an
-/// outgoing connection, and well away from sccache's own default of 4226 — the host's own server,
-/// which is exactly the one a session must not talk to.
+/// Below the ephemeral range, so an assignment is never a port the kernel hands an outgoing
+/// connection, and well away from sccache's own default - the host's server a session must not use.
 const SCCACHE_PORT_FIRST: u16 = 22000;
 const SCCACHE_PORT_SPAN: u16 = 4096;
 
 /// The port one session's cache server holds on a host: a function of the owner id, so every
 /// command of the session asks the same server and two sessions ask different ones. A collision
-/// is possible (4096 slots) and its symptom is a client talking to another view's server; it is
-/// bounded by the fact that the ids are session ids, not something a caller can choose at will.
+/// is possible; its symptom is a client talking to another view's server. The ids are session ids.
 fn sccache_port(owner: &str) -> u16 {
     // FNV-1a, written out: a hash that must be the same in every process and every version.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -3944,8 +3916,7 @@ fn sccache_port(owner: &str) -> u16 {
 
 /// What a host's `rustc_wrapper`, `sccache_dir` and `cargo_home` become for one session. Asked of the
 /// host once, at placement, because a path the operator configured and the machine has not got must
-/// never fail a build — cargo refuses a `RUSTC_WRAPPER` that names nothing, and writes its own files
-/// under a `CARGO_HOME` it cannot — so each is skipped, with one note, instead.
+/// never fail a build: each is skipped, with one note, instead.
 fn build_cache(ssh: &Ssh, host: &Host, notes: &mut Vec<String>) -> BuildCache {
     let (wrapper, cache_dir, home) = (
         host.rustc_wrapper.as_deref(),
@@ -4088,12 +4059,8 @@ fn build_cache(ssh: &Ssh, host: &Host, notes: &mut Vec<String>) -> BuildCache {
         .env
         .push(("RUSTC_WRAPPER".to_string(), wrapper.clone()));
     // The wrapper's own directory, read-only: a wrapper outside the toolchain grants (`~/.cargo`,
-    // `~/.rustup`) is a file the view could not reach. Both binds are `-try`, so the ordinary case
-    // — a wrapper inside `~/.cargo` — is a redundant mount and not a failure. Left out when the
-    // shared cargo home is INSIDE it: a read-only parent bind would take the home's writability
-    // away again, and a fetch would fail on a directory nobody can write. The sccache program is
-    // granted the same way, because it is the client on a host whose tree is rebound and it is not
-    // always in the wrapper's directory.
+    // `~/.rustup`) is a file the view could not reach. Left out when the shared cargo home is
+    // inside it, since a read-only parent bind would take the home's writability away again.
     for tool in [Some(&wrapper), program.as_ref()].into_iter().flatten() {
         if let Some(dir) = Path::new(tool).parent() {
             let dir = dir.display().to_string();
@@ -4133,13 +4100,9 @@ const SESSION_SCCACHE_SIZE: &str = "150G";
 /// Seconds an idle per-session server lives, in case the close never reaches it.
 const SESSION_SCCACHE_IDLE: &str = "600";
 
-/// What a session whose view mounts the fixed names must be told about the cache. The client becomes
-/// the `sccache` program itself, on a port of this session's own, because the SERVER is what writes
-/// the objects and the dep-info files: a server outside the view would write `/run/letibot/...` on a
-/// machine where nothing is mounted there, and fail the build. A wrapper is a script that may pin a
-/// cache port, and one pinned port is one server for every session, outside every view — so it is
-/// not the client here. Where there is no program to name, the wrapper is withheld instead: a cold
-/// build is right where the alternative is one that cannot write its own dep-info.
+/// What a session whose view mounts the fixed names is owed about the cache: the client becomes
+/// the `sccache` program on a port of its own, because the server writes the objects and dep-info
+/// files. No program to name, the wrapper is withheld: a cold build beats one that cannot write.
 fn a_server_of_its_own(
     build: &BuildCache,
     owner: &str,
@@ -4166,8 +4129,8 @@ fn a_server_of_its_own(
     }
     env.retain(|(k, _)| k != "SCCACHE_SERVER_PORT");
     env.push(("SCCACHE_SERVER_PORT".to_string(), port.to_string()));
-    // A server trims the shared dir to its own cap at start-up, and sccache's default is 10 GiB, so
-    // every session names the host's size. The idle exit backs up the close's `--stop-server`.
+    // A server trims the shared dir to its own cap at start-up, so every session names the host's
+    // size rather than sccache's default. The idle exit backs up the close's `--stop-server`.
     for (key, value) in [
         ("SCCACHE_CACHE_SIZE", SESSION_SCCACHE_SIZE),
         ("SCCACHE_IDLE_TIMEOUT", SESSION_SCCACHE_IDLE),
@@ -4195,8 +4158,7 @@ fn under(path: &str, dir: &str) -> bool {
 
 /// Whether a session's boundary makes the build wrapper a liability rather than a saving. A view
 /// whose egress is denied runs under `--unshare-net`, so the command's own loopback is a namespace
-/// away: a cache client whose server cannot start there exits non-zero instead of compiling. One
-/// rule in one place, so it can be tested where no boundary can be measured.
+/// away: a cache client whose server cannot start there exits non-zero instead of compiling.
 fn wrapper_withheld(confined: bool, egress: &crate::exec::Egress) -> bool {
     confined && !egress.allowed()
 }
@@ -4269,9 +4231,8 @@ pub(crate) fn quote(s: &str) -> String {
 }
 
 /// The shell that gives `tmp` the mode of the file it is about to replace. Without it a rewritten
-/// script comes back 0644: `mv` publishes the temp's own mode, and a package's commit records that
-/// loss (lead 75). `stat` is spelled differently by GNU and BSD, and a machine with neither leaves
-/// the mode to the umask rather than failing the write.
+/// script comes back 0644: `mv` publishes the temp's own mode. `stat` is spelled differently by
+/// GNU and BSD, and a machine with neither leaves the mode to the umask rather than failing.
 fn keep_mode(target: &str, tmp: &str) -> String {
     format!(
         "if [ -e {t} ]; then\n\
@@ -4312,12 +4273,11 @@ pub struct SshSpec {
     /// variable, because a test that set `$HOME` would race every other reader of it.
     pub paths: Option<Paths>,
     /// The wall clock every call that is not a command is given, when the caller names one. `None`
-    /// is [`STEP_BOUND`]. A test's door: a fake ssh that never answers should be measured in a
-    /// second rather than in twenty.
+    /// is [`STEP_BOUND`]. A test's door: a fake ssh that never answers should time out sooner.
     pub bound: Option<Duration>,
     /// The wall clock an ARRANGING step is given, when the caller names one. `None` is
-    /// [`PLACE_STEP_BOUND`]: these are the steps a loaded host makes wait. A test's door, measured in
-    /// seconds where production gives a minute.
+    /// [`PLACE_STEP_BOUND`]: these are the steps a loaded host makes wait. A test's door, shorter
+    /// where production waits longer.
     pub place_bound: Option<Duration>,
     /// The session's network rule, as the confined view expresses it. A field rather than a
     /// constant, because the answer is a decision made above this file: a mode that admits
@@ -4390,7 +4350,7 @@ pub struct SshBackend {
     home: Home,
     processes: Option<Arc<RemoteProcesses>>,
     writable: bool,
-    /// The boundary this session's commands run inside, when there is one: measured on the host by
+    /// The boundary this session's commands run inside, when there is one: found on the host by
     /// [`Ssh::confinement_probe`] and applied to this session's own view. `None` with
     /// [`SshBackend::unconfined`] set is a host that cannot confine, which the mode and cards read.
     confine: Option<crate::exec::Bwrap>,
@@ -4406,9 +4366,8 @@ pub struct SshBackend {
     /// under the session's own empty `$HOME` and finds no toolchain.
     confined_env: Vec<(String, String)>,
     /// The perimeter's own pairs for every command of this session: `[boundary] env` and
-    /// `[perimeter.<name>.env]`, filtered by [`crate::exec::boundary::env_for_a_placement`] where
-    /// they arrived. The first list may be spelled; the second is a secret's value and rides the
-    /// descriptor, never an argv.
+    /// `[perimeter.<name>.env]`, filtered by [`crate::exec::boundary::env_for_a_placement`]. The
+    /// second is a secret's value and rides the descriptor, never an argv.
     env: Vec<(String, String)>,
     env_secrets: Vec<(String, String)>,
     /// Why it is not confined, when it is not: the probe's own reason.
@@ -4490,8 +4449,7 @@ impl SshBackend {
 
         // The askpass door, attached BEFORE anything is arranged: every step below is an ssh
         // command, and a forward made later would leave the arranging steps without it. A VM
-        // placement carries none: the guest is a second machine behind this one, and a socket
-        // forwarded to the host is not a socket the guest can reach.
+        // placement carries none: a socket forwarded to the host is not one the guest can reach.
         if let Some(forward) = spec.askpass.clone()
             && !spec.vm
         {
@@ -4560,9 +4518,8 @@ impl SshBackend {
         let ledger = format!("{root}/{JOBS_DIR}/{short}");
 
         // The askpass door's three files, put there before any command of this session runs: the
-        // `sudo` shim, the helper, and the small client the helper falls back to. Base64 because
-        // the bodies are shell and python and a quoting bug in a one-line `printf` is a helper
-        // that prints the wrong thing to `sudo`.
+        // `sudo` shim, the helper, and the small client the helper falls back to. Base64, because
+        // a quoting bug in a one-line `printf` would make a helper that prints the wrong thing.
         if let Some(forward) = ssh.askpass().cloned() {
             let dir = format!("{root}/askpass/{short}");
             let mut body = format!("mkdir -p {}", quote(&format!("{dir}/shims")));
@@ -4581,10 +4538,9 @@ impl SshBackend {
             ssh = ssh.with_askpass(AskpassForward { dir, ..forward });
         }
 
-        // **The owner's stamp on this machine** (`docs/lifecycle.md` d.4, d.10): the lease a
-        // host-local reaper judges, the tree whose work it will bundle, and the ledger its pids are
-        // in. Written before the checkout exists - a row with no resource is harmless, a resource
-        // with no row is the leak - into the owner's home on that host.
+        // The owner's stamp on this machine: the lease a host-local reaper judges, the tree whose
+        // work it will bundle, and the ledger its pids are in. Written before the checkout exists,
+        // because a row with no resource is harmless and a resource with no row is the leak.
         {
             let home = format!("{root}/{HOME_DIR}/{short}");
             let stamp = crate::lifecycle::RemoteOwner {
@@ -4769,10 +4725,8 @@ impl SshBackend {
         .map_err(place)?;
 
         // And the tree says whose it is, in the git state beside its own `HEAD` - the same file
-        // `lifecycle::stamp_worktree` writes on this box. A checkout's directory name carries eight
-        // characters of the session id, and two sessions share eight characters whenever the tails
-        // of their ids agree; the host's own listing reads this file back, so a reaper asks the
-        // tree rather than its name.
+        // `lifecycle::stamp_worktree` writes here. A directory name carries only part of the session
+        // id, so the host's listing reads this file back and a reaper asks the tree, not its name.
         ssh.must(
             "stamping this session's checkout on that machine",
             &format!(
@@ -4788,9 +4742,8 @@ impl SshBackend {
         .map_err(place)?;
 
         // The project's `.env` files: untracked, so the bundle does not bring them, and the operator
-        // has to name this host before they travel (a VM on it needs the second switch too). Written
-        // BEFORE `vm_up`: the guest's tree is a copy of this checkout, so a file that must not reach a
-        // guest is a file that is never written. Values are never said - the line names files.
+        // has to name this host before they travel. Written BEFORE `vm_up`: the guest's tree is a
+        // copy of this checkout, so a file that must not reach a guest is never written there.
         let mut dotenv_said = Vec::new();
         let carry_dotenv = match spec.vm {
             true => spec.dotenv.carries_to_vm(&host),
@@ -4845,7 +4798,7 @@ impl SshBackend {
             ));
         }
 
-        // What the operator declared for this host's builds, asked before the boundary is measured
+        // What the operator declared for this host's builds, asked before the boundary is probed
         // because the view has to bind what a build writes, and kept as pairs every command of this
         // session carries (they are applied below, under a perimeter's own).
         let mut build = build_cache(&ssh, &spec.host, &mut notes);
@@ -4898,8 +4851,7 @@ impl SshBackend {
                     };
                     // The session's home, its `/tmp` beside it (same lifetime, so a file one call
                     // wrote is there in the next), and its build directory when this host rebinds.
-                    // The build directory must exist BEFORE the view is measured: a mount of a
-                    // missing path is silently absent, and cargo would build into the view's tmpfs.
+                    // Build dir must exist BEFORE the view is measured: a missing mount is gone.
                     let mut dirs = vec![dir.clone(), format!("{dir}/tmp")];
                     if stable {
                         dirs.push(tree.target());
@@ -4941,12 +4893,9 @@ impl SshBackend {
             ));
         }
         let mut confined_env = toolchain_env(confine.as_ref());
-        // A boundary with no network is the second way the wrapper would fail a build rather than
-        // speed one up: `--unshare-net` gives the command a namespace whose loopback is its own and
-        // down, and a cache client whose server cannot start there exits non-zero instead of
-        // compiling. Measured after the boundary, so the sentence is about the boundary there is.
-        // The shared cargo home is NOT withheld with it: a registry already fetched is exactly what
-        // a session with no egress needs, and nothing about reading it wants a socket.
+        // A boundary with no network is the second way the wrapper would fail a build: `--unshare-net`
+        // gives the command a loopback that is its own and down, so a cache client cannot start.
+        // The shared cargo home is NOT withheld with it: a registry already fetched needs no socket.
         let mut build_env = std::mem::take(&mut build.env);
         let mut cache_server = None;
         if wrapper_withheld(confine.is_some(), &spec.egress)
@@ -4961,7 +4910,7 @@ impl SshBackend {
                 k != "RUSTC_WRAPPER" && k != "SCCACHE_DIR" && k != "SCCACHE_SERVER_PORT"
             });
         }
-        // The fixed names are mounts, so only a measured view can hold them. A VM's copy, a session
+        // The fixed names are mounts, so only a confined view can hold them. A VM's copy, a session
         // with no exec, and a host that could not make a namespace all keep their own paths, and the
         // operator is told once that what they asked for is not in force.
         let rebound = match (&confine, session_home.as_deref()) {
@@ -5010,10 +4959,8 @@ impl SshBackend {
             }
         }
         // This session's own tmux server on THAT machine too: a bare `tmux` there resolves the
-        // operator's server there. The base is the session's home on that machine, already made and
-        // in the view at its own path, so confined and unconfined commands name the same directory
-        // well inside `sun_path`. LAST, so nothing sets it back; a replaced pair is said. A guest
-        // gets none: `firecode in` runs on another machine, where this path does not exist.
+        // operator's server. The base is the session's home there, in the view at its own path, so
+        // confined and unconfined commands agree. LAST, so nothing sets it back; a guest gets none.
         if !spec.vm {
             let dir = crate::remote::owner_home(&root, &spec.name);
             let theirs = env.len();
@@ -5031,10 +4978,8 @@ impl SshBackend {
             env.push((crate::exec::tmux::SOCKET_DIR.to_string(), dir));
         }
         // The project's `.env` pairs, for a host the operator named. A value a FILE gave is a
-        // secret, so it rides the descriptor a secret rides and never an argv - and it comes FIRST,
-        // so a perimeter pair of the same name still wins. A VM has no second channel (`firecode
-        // in` carries no stdin), so its commands would all be refused: a VM there gets the file
-        // itself and no pair, which `docs/config/dotenv.md` says out loud.
+        // secret, so it rides the descriptor and never an argv, and comes FIRST so a perimeter pair
+        // of the same name wins. A VM has no second channel, so it gets the file and no pair.
         let mut secret_pairs = match spec.vm || !spec.dotenv.carries_to(&host) {
             true => Vec::new(),
             false => crate::dotenv::pairs(&local_repo),
@@ -5234,9 +5179,8 @@ impl SshBackend {
     }
 
     /// The session's end when there is NOTHING to bring home: a child stopped before its first turn
-    /// ran made no commits, so the branch is never fetched back and the guest's tree is not
-    /// collected. What still has to go, goes: its processes on that machine are swept, the
-    /// VM comes down, and the owner home's build output is freed.
+    /// ran made no commits, so the branch is never fetched back. What still has to go, goes: its
+    /// processes on that machine are swept, the VM comes down, and its build output is freed.
     fn abandon(&self) -> String {
         let mut said: Vec<String> = Vec::new();
         if let Some(server) = &self.cache_server {
@@ -5341,9 +5285,9 @@ impl SshBackend {
         }
     }
 
-    /// The boundary this session's commands run inside, when there is one: the measured view, so a
-    /// caller answers *is this path inside it* and *what is the disclosure* from the same fact that
-    /// produced the argv.
+    /// The boundary this session's commands run inside, when there is one: the confined view, so a
+    /// caller answers whether a path is inside it and what the disclosure is from the same fact
+    /// that produced the argv.
     pub fn confinement(&self) -> Option<crate::exec::Boundary> {
         self.confine
             .as_ref()
@@ -5357,17 +5301,16 @@ impl SshBackend {
         self.unconfined.as_deref()
     }
 
-    /// Is a command run by this backend inside a measured boundary? `false` for a host whose
-    /// probe failed, which is the fact `harnessd` reads as `backend_confined` and the gate reads
-    /// for its boundary facts.
+    /// Is a command run by this backend inside a boundary? `false` for a host whose probe failed,
+    /// which is the fact `harnessd` reads as `backend_confined` and the gate reads for its
+    /// boundary facts.
     pub fn is_confined(&self) -> bool {
         self.confine.is_some()
     }
 
     /// The script a command becomes, confined where there is a boundary: the helper's argv, then
     /// `--`, then the command's own `argv`. The argv is spliced rather than wrapped in another
-    /// shell, since `Command::argv` is already the shell the caller chose. With it, the secret pairs
-    /// the script leaves out, for the session's stdin to carry.
+    /// shell, since `Command::argv` is already a shell. The secret pairs ride the session's stdin.
     fn confined_script(
         &self,
         cwd: &str,
@@ -5457,9 +5400,8 @@ impl SshBackend {
     }
 
     /// Is this path in the view at all: the question a command's own sandbox answers, asked of a
-    /// path the session's own tools spell. `Ok(abs)` when there is no view or the path is inside it,
-    /// [`BackendError::Outside`] when not - which is how the never-write list holds on a path this
-    /// box cannot resolve.
+    /// path the session's own tools spell. `Ok(abs)` when there is no view or the path is inside
+    /// it, [`BackendError::Outside`] when not, which is how the never-write list holds.
     fn in_view(&self, path: &str) -> Result<String, BackendError> {
         let abs = self.as_the_session_says(path);
         match &self.view {
@@ -5586,9 +5528,8 @@ fn refusal_of(fetched: &Result<FetchEnded, String>) -> String {
 const FREE_AT_CLOSE: Duration = Duration::from_secs(300);
 
 /// What a settled placement frees on its host: the owner home's regenerable output, and the
-/// checkout once the branch is home. A branch that did not come home keeps its tree - the checkout
-/// is then the only copy of that work - and every line here is said, so a close reads what was
-/// freed and what stayed.
+/// checkout once the branch is home. A branch that did not come home keeps its tree, and every
+/// line here is said, so a close reads what was freed and what stayed.
 fn free_the_build(
     ssh: &Ssh,
     owner: &str,
@@ -5867,10 +5808,8 @@ fn ssh_program_default() -> PathBuf {
 }
 
 /// Carry a project's `.env` files into the checkout `worktree` on the far side of `ssh`, read from
-/// the directories in order (the source and the repository's own root are usually one directory).
-/// 0600 on that machine, and git-ignored there so a carried credential is never a commit. Returns
-/// the names carried; a file that cannot be read is left out and costs no placement, and a caller
-/// that has to say so reads the same list the copy did.
+/// the directories in order. 0600 on that machine, and git-ignored there so a carried credential
+/// is never a commit. Returns the names carried; an unreadable file is left out.
 fn carry_dotenv_files(ssh: &Ssh, worktree: &str, dirs: &[&PathBuf]) -> Vec<String> {
     let dirs: Vec<PathBuf> = dirs.iter().map(|d| (*d).clone()).collect();
     let files = crate::dotenv::carry::found(&dirs);
@@ -6190,10 +6129,9 @@ pub fn collect(spec: &CollectSpec) -> Result<String, BackendError> {
         base,
     };
     let fetched = home.fetch(&ssh, &format!("the session on {host} was collected"));
-    // A collect names its session from its caller and holds no proof beside that name that the
-    // session stopped. The fetch above is a read; what follows removes, so this box's own row is
-    // asked first - the rule `gc --settle` and the reaper's `held` both use - and a session still
-    // standing keeps its tree. The far side's liveness check stays as the second lock.
+    // A collect names its session from its caller and holds no proof that the session stopped.
+    // The fetch above is a read; what follows removes, so this box's own row is asked first - the
+    // rule `gc --settle` and the reaper's `held` use - and a session that stands keeps its tree.
     if let Some(state) = owner_state_here(spec.store.as_deref(), &spec.session)
         && matches!(state, OwnerState::Live | OwnerState::Closing)
     {
@@ -6783,7 +6721,7 @@ impl ExecBackend for SshBackend {
     }
 
     /// What this backend will call the root of the boundary: the checkout, when a boundary was
-    /// measured, and nothing when it was not. [`Self::in_view`] is the narrower truth, since the
+    /// found, and nothing when it was not. [`Self::in_view`] is the narrower truth, since the
     /// view holds the system roots and the toolchain read-only too. Unconfined it is `None`.
     fn root_path(&self) -> Option<String> {
         if self.vm.is_some() {
@@ -6950,8 +6888,8 @@ impl ExecBackend for SshBackend {
 
     fn describe(&self) -> String {
         // What the boundary IS, or why there is none, and never a fixed sentence: a banner that
-        // asserts what it did not measure is the shape `Boundary::describe`'s own doc warns about.
-        // `bwrap` was measured on the host, so the first arm prints the view that runs.
+        // asserts what it did not check is the shape `Boundary::describe`'s own doc warns about.
+        // `bwrap` was probed on the host, so the first arm prints the view that runs.
         let boundary = match (&self.confine, &self.unconfined) {
             // A VM is a boundary by construction rather than by measurement, so the sentence
             // says which it is instead of borrowing `bwrap`'s.
@@ -7208,8 +7146,7 @@ impl RemoteProcesses {
 
     /// [`wrap_confined`] with this session's own environment folded in, for a launcher FILE: a job
     /// outlives the connection and its stdin is `/dev/null`, so the secrets sit in that file as
-    /// base64 on a descriptor instead — still on no argv, and the helper reads them as it would
-    /// locally.
+    /// base64 on a descriptor, still on no argv, and the helper reads them as it would locally.
     fn confined_line(
         &self,
         cwd: &str,
@@ -7428,10 +7365,8 @@ impl RemoteProcesses {
         let exit = format!("{jobs}/{n}.exit");
         let script_path = format!("{jobs}/{n}.sh");
         // One directory, two spellings, because the two halves of a launcher run in different
-        // places: the `cd` below is the OUTER shell, on the machine, and must name the real
-        // directory; the helper's `--chdir` is inside the view and must name the fixed one. A host
-        // that rebinds the tree is the only case where those differ, and it is the case the whole
-        // feature exists for: a background build has to compile at the same paths as the rest.
+        // places: the `cd` below is the OUTER shell and must name the real directory; the helper's
+        // `--chdir` is inside the view and must name the fixed one. Only a rebound host differs.
         let asked = if req.cwd.trim().is_empty() {
             self.worktree.clone()
         } else if req.cwd.starts_with('/') {
@@ -7759,12 +7694,9 @@ impl RemoteProcesses {
         };
         let started = Instant::now();
         // Who is ending it, recorded before the signal: the settle loop below takes a poll while
-        // the signal lands, and without this a `job_kill` this daemon sent is recorded as
-        // *something on the remote ended it*.
+        // the signal lands, and without this a `job_kill` this daemon sent is recorded as another.
         *job.armed_kill.lock().unwrap_or_else(|e| e.into_inner()) = Some(by.to_string());
-        // A second `kill -TERM` after a timeout could reach a pid the first one ended and
-        // something else reused. Sent once; a failure is reported by the read-back below rather
-        // than papered over.
+        // Sent once: a second `kill -TERM` could reach a pid the first one ended and reused.
         let _ = self.ssh.sh_once(
             &format!("ending pid {target}"),
             &format!("kill -TERM {target} 2>/dev/null || true"),
@@ -7853,13 +7785,9 @@ impl ProcessHost for RemoteProcesses {
         self.launch(req)
     }
 
-    /// One argv on the machine, over the session's own link: the door a placed
-    /// session's process watches go through on every poll, and the same machine the jobs above
-    /// run on. A non-zero exit is the answer, not an error - `ps -p` over a pid that is not
-    /// there exits 1 and still prints the rest - so only a link that cannot be reached is an
-    /// `Err`, and a poll that gets one keeps watching. The probe is a read-only `ps`, and the
-    /// session's boundary is not put in front of it: a boundary bounds the view a command
-    /// works in, and the process table is the machine's, confined or not.
+    /// One argv on the machine, over the session's own link: the door a placed session's process
+    /// watches go through on every poll. A non-zero exit is the answer, not an error (`ps -p` over
+    /// a pid that is not there exits 1), and the boundary is not put in front of the probe.
     fn probe(&self, argv: &[String]) -> Result<String, ExecError> {
         if argv.is_empty() {
             return Err(ExecError::Unsupported("an empty probe".into()));
@@ -7927,7 +7855,7 @@ impl ProcessHost for RemoteProcesses {
         };
         let started = Instant::now();
         // Polled, and the interval is the trade: every check is a round trip to another
-        // machine, so 120 ms is the fastest that does not cost more than the work.
+        // machine, so the tick is the shortest that does not cost more than the work.
         let tick = Duration::from_millis(120);
         // Every status query this wait made, and how many of them the host answered: a wait that
         // asked and was never answered learnt nothing, and says so as `silent`.

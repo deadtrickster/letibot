@@ -121,7 +121,7 @@ fn a_read_moves_no_version_and_changes_no_row() {
 }
 
 /// The refusal a model met when it sent an empty `todo_write` to LOOK at the board: it names the
-/// read, and it no longer reads as though the call had tried to clear the board.
+/// read, rather than reading as though the call had tried to clear the board.
 #[test]
 fn the_empty_write_refusal_names_todo_read() {
     let (rt, _board) = runtime_with(every_state());

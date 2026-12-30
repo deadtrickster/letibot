@@ -1,7 +1,6 @@
 //! G6's done-whens as the PASS sees them: a close takes the owner's containers and networks by
 //! label and leaves a stranger's alone, a named volume survives the close and is in the plan with
-//! its size, and it goes at settle. The engine is a stub on a unix socket (`testing::docker`):
-//! this box has no docker, and a test may never reach a real engine.
+//! its size, and it goes at settle. The engine is a stub on a unix socket.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

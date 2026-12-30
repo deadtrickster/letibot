@@ -1,11 +1,6 @@
 //! Putting an owner's work where a removal cannot lose it: `refs/letibot/archive/<owner>/…`
-//! (`docs/lifecycle.md` d.8).
-//!
-//! Three properties of that namespace are the whole reason it is the one used: it is outside
-//! `refs/heads`, so no branch list shows it and no default push or fetch moves it; its commits stay
-//! reachable, so `git gc` never prunes them; and a ref costs nothing, so a copy is always kept
-//! rather than judged worth keeping. A dirty tree is committed first, with a scratch index, so the
-//! tree a command left uncommitted is in the archive too and the source's own index is untouched.
+//! (`docs/lifecycle.md` d.8), outside `refs/heads` and reachable so `git gc` never prunes it.
+//! A dirty tree is committed first with a scratch index, leaving the source's index untouched.
 
 use std::path::Path;
 
@@ -223,9 +218,8 @@ pub fn fetch_bundle(repo: &Path, bundle: &Path, owner: &str, tag: &str) -> Resul
 }
 
 /// The branches a bundle carries, as `<sha> <ref>` lines sorted the way the host's own
-/// `for-each-ref --format='%(objectname) %(refname)' refs/heads` sorts them. It is the identity of
-/// what a bundle *holds*, so a host can say whether the tree it still has is the one this box
-/// fetched - without the bundle having to be there any more.
+/// `for-each-ref` sorts them. It is the identity of what a bundle holds, so a host can tell
+/// whether its tree is the one this box fetched without the bundle still being there.
 pub fn bundle_heads(bundle: &Path) -> Result<Vec<String>, String> {
     let out = std::process::Command::new("git")
         .args(["bundle", "list-heads"])

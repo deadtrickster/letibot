@@ -1,13 +1,6 @@
 //! The firecode verbs letibot drives as an owner: pool, state and gc, each a client call with a
 //! deadline that answers JSON. One module, so a lifecycle step, a reviewer's dispatch and
-//! `letibot holds` all speak to one CLI in one vocabulary.
-//!
-//! Nothing here boots or runs a VM - that is [`super::FirecodeBackend`]. These are the calls about
-//! a run AFTER it exists: what owns it, whether its work came out, and what the box may reap.
-//!
-//! A box with no firecode is not an error here: [`Failure::Missing`] is the one answer a caller
-//! turns into a notice and a no-op, so a lifecycle pass on such a box says one line and never
-//! loops on a refusal nobody can fix (`docs/lifecycle.md` d.5).
+//! `letibot holds` all speak to one CLI. Nothing here boots; a box with no firecode is a notice.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

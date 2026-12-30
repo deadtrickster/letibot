@@ -1,6 +1,6 @@
-//! The `.env` parser, the precedence a command's env is built in, and the carry rules measured
-//! through a real spawn. A box with no cgroup v2 still runs these: `PlainTree` is a scope tree over
-//! plain directories, so the host path under test is the host's own and not a fake of it.
+//! The `.env` parser, the precedence a command's env is built in, and the carry rules through a
+//! real spawn. A box with no cgroup v2 still runs these: `PlainTree` is a scope tree over plain
+//! directories, so the host path under test is the host's own and not a fake of it.
 
 use std::sync::Arc;
 
@@ -235,7 +235,7 @@ fn the_file_is_reread_when_it_changes() {
 }
 
 /// Docker compose's precedence, at the one place it is decided: a pair letibot itself set wins
-/// over the file, and a pair the CALL named wins over both. Measured at the spawn, where the four
+/// over the file, and a pair the CALL named wins over both. Checked at the spawn, where the four
 /// lists are merged, because that is the order a reading of the code has to be checked against.
 #[test]
 fn the_file_loses_to_letibots_own_env_and_to_the_calls_own_pair() {
@@ -335,8 +335,8 @@ fn the_load_switch_turns_the_files_off() {
 }
 
 /// The operator's own case: a project `.env` names a kubeconfig, and the command `kubectl` runs
-/// reads that file. Measured through the bash tool, confined where this box can make a namespace:
-/// where it cannot, the same assertion runs unconfined and says which half it measured.
+/// reads that file, through the bash tool, confined where this box can make a namespace. Where it
+/// cannot, the same assertion runs unconfined and says which half it checked.
 #[test]
 fn a_kubectl_shaped_command_reads_the_config_its_env_names() {
     let dir = TempDir::new();

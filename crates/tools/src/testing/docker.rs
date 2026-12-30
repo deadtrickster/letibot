@@ -87,9 +87,8 @@ fn socket_path(dir: &Path, name: &str) -> PathBuf {
 
 impl StubEngine {
     /// Bind `<dir>/engine.sock` and answer it until this value drops. A unix socket's path is capped
-    /// at `SUN_LEN` (104 bytes with its NUL on macOS, 108 on Linux), and a fixture directory under a
-    /// long `TMPDIR` with a descriptive test name runs past it - so when `<dir>` would not fit, the
-    /// socket lives under `/tmp` and the fixture keeps its directory.
+    /// at `SUN_LEN`, and a fixture directory under a long `TMPDIR` with a descriptive test name runs
+    /// past it, so when `<dir>` would not fit the socket lives under `/tmp`.
     pub fn start(dir: &Path) -> StubEngine {
         std::fs::create_dir_all(dir).expect("fixture dir");
         let socket = socket_path(dir, "engine.sock");

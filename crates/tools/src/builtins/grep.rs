@@ -578,8 +578,7 @@ fn window<'a>(files: &[&'a DirEntry]) -> Window<'a> {
 
 /// The search as `rg` runs it on the machine the backend reads, when that machine has one. `None`
 /// is the in-process scan's turn: no `rg`, a backend that cannot run a command, a dialect that
-/// refuses the pattern, or a run that failed. Nothing here is ever approximated - an answer this
-/// cannot give exactly is an answer it does not give.
+/// refuses the pattern, or a run that failed. Nothing here is ever approximated.
 fn pushed_down(
     ctx: &mut InvokeCtx<'_>,
     pattern: &Pattern,
@@ -859,12 +858,7 @@ fn match_slice(
 
 /// The answer's first `max` hits by `(path, line)`. Both readings answer in this order, so the
 /// result does not depend on which files a substrate happened to read first, and a cap then cuts
-/// the same hits wherever the search ran.
-///
-/// A CAPPED answer is the one place the two can disagree about WHICH hits they keep: the in-process
-/// scan stops a page after it has enough (see `read_and_match`), so a tree of more than one page can
-/// hand it a different `max` than a host's `rg` saw. The count, and the note about the cap, are the
-/// same either way, and both are true of a tree the model asked to truncate.
+/// the same hits wherever the search ran. A capped answer may keep different hits on either path.
 struct Best {
     max: usize,
     hits: Vec<Hit>,
@@ -1844,9 +1838,8 @@ mod pushdown_tests {
     }
 
     /// A fixture tree holding every shape the two readings have to agree about: a gitignored tree,
-    /// the repository's own exclude file, the operator's global excludes file, a hidden file, a
-    /// binary file, one over the ceiling, context lines, CRLF, Cyrillic/CJK/emoji, and a line far
-    /// longer than a hit shows.
+    /// the repository's own exclude file, the global excludes file, a hidden file, a binary file,
+    /// one over the ceiling, context lines, CRLF, Cyrillic/CJK/emoji, and a very long line.
     struct Tree(TempDir);
 
     impl Tree {

@@ -265,9 +265,8 @@ pub struct ModelBrief {
     /// standing in for.
     unplaced: usize,
     /// The command as written, and only when the reading did not resolve. A reading that resolved
-    /// IS the meaning the shell produces, and showing the string as well invites a second meaning
-    /// the shell never produces; one that did not resolve has no meaning to show, so the text is
-    /// the only evidence there is and the reviewer judges it.
+    /// IS the meaning the shell produces, and showing the string as well invites a second meaning;
+    /// one that did not resolve has no meaning to show, so the text is the only evidence there is.
     written: Option<String>,
 }
 
@@ -360,8 +359,7 @@ impl ModelBrief {
 
     /// The bytes the model is given: one question, the facts it needs, and the trail. Each
     /// section is a label and its facts. The safety rules are CHECKS (`verdict::check`,
-    /// `ShadowOracle`), not prompt text. An empty section is absent, not "none": a skimmed prompt
-    /// gets an empty answer.
+    /// `ShadowOracle`), not prompt text; an empty section is absent, not "none".
     pub fn render(&self) -> String {
         format!("{}{}", self.header(), self.body())
     }
@@ -492,8 +490,7 @@ impl ModelBrief {
 
 /// The command as the model wrote it, for a reading that did not resolve. Capped at
 /// [`WRITTEN_BYTES`] with the tail kept: an unclosed quote or a `for` body is usually at the end,
-/// and the lexical screens that refuse privilege or a write outside the workspace see the whole
-/// string whether or not this does.
+/// and the lexical screens see the whole string whether or not this does.
 fn written_of(req: &AdjudicationRequest) -> Option<String> {
     let text = req.arguments.get("command")?.as_str()?.trim();
     if text.is_empty() {
@@ -1233,14 +1230,9 @@ impl Breaker {
         }
     }
 
-    /// Record a refusal, by the decider the audit row names.
-    ///
-    /// Only an ANSWER counts: a person or a model said no, and asking the same thing again is the
-    /// loop this breaker exists to stop. A refusal a RULE made is not counted - the same call is
-    /// refused identically however many times it is repeated, nobody was asked, and there is no
-    /// loop to break. At `allow-all` the flow rule is the only thing that refuses at all, so
-    /// counting its refusals closed `bash` for a session on three commands nobody had been shown,
-    /// and only a person could open it again - which in that mode is nobody.
+    /// Record a refusal, by the decider the audit row names. Only an ANSWER counts: a person or a
+    /// model said no, and asking again is the loop this breaker exists to stop. A refusal a RULE
+    /// made is not counted - the same call is refused identically, and nobody was asked.
     pub fn refused(&mut self, d: &TaskDirection, by: &str) -> BreakerState {
         if decided_by_a_rule(by) {
             return self.state(d);
@@ -1296,8 +1288,7 @@ impl Breaker {
 
 /// Is this decider one of the deterministic rules rather than a person or a model? `boundary:*` is
 /// layer A's own reading of the command, `gate:permission` and `gate:mode` are the operator's
-/// written rules: none of them is asked anything, and none of them can answer differently the
-/// second time.
+/// written rules: none of them is asked anything, and none can answer differently the second time.
 fn decided_by_a_rule(by: &str) -> bool {
     by.starts_with("boundary:") || matches!(by, "gate:permission" | "gate:mode")
 }
@@ -1607,8 +1598,7 @@ pub struct CorpusRow {
     pub tier: &'static str,
     /// What the session owned that made this call its own work (`worktree`, `temp`, `created`,
     /// `in_scope_unresolved`, `unread_owned_cwd`), when automode admitted it for that reason. It
-    /// reaches the corpus sink; it is NOT yet a column on the `adjudication` table, so the store
-    /// drops it - the one step left on the measurement this row exists for.
+    /// reaches the corpus sink; it is not yet a column on the `adjudication` table.
     pub ownership: Option<String>,
 
     // The input unnormalised: `action` above is layer A's reading, and keeping only the reading makes

@@ -80,8 +80,7 @@ pub fn mach_services(wide: bool) -> Vec<&'static str> {
 
 /// Denied for read and write after every allow, whatever the view grants, and relative to the
 /// operator's home: a deny, because it has to win over a grant of the whole home. The credential
-/// stores are [`crate::secrets::STORES`]; what is here is what only a policy can express. The
-/// letibot store is listed whole, and [`super::store`] cuts its readable data out of the deny.
+/// stores are [`crate::secrets::STORES`]; the letibot store is cut by [`super::store`].
 pub const SEAT_UNDER_HOME: &[&str] = &[
     "Library/Cookies",
     "Library/Messages",
@@ -471,10 +470,9 @@ pub fn render_profile(view: &ViewSpec, egress: &Egress, l: &Layout) -> String {
     }
 
     s.push_str("\n; --- denied AFTER the allows above, so a grant cannot undo them ---\n");
-    // The store is the one deny with a hole: its data is readable (never writable) and its
-    // secrets are neither, so it is rendered by `store` rather than as a plain subpath. The
-    // session's config directory is the second: masked whole, with `known_hosts`, `keys/` and
-    // whatever the operator granted inside it left readable (see `config_dir`).
+    // The store is the one deny with a hole: its data is readable (never writable) and its secrets
+    // are neither, so it is rendered by `store`. The session's config directory is masked whole,
+    // with `known_hosts`, `keys/` and whatever the operator granted inside it left readable.
     let config = l.operator_home.join(super::config_dir::CONFIG_REL);
     let plain: Vec<&PathBuf> = l
         .deny
@@ -1428,10 +1426,9 @@ mod tests {
         );
     }
 
-    /// The config directory is masked with one hole, the ssh pair: `known_hosts` (public host
-    /// keys) and `keys/` (fleet keys for sessions), so a declared host needs no card. A granted
-    /// file reads through the same hole; the providers file, the seed and the directory itself
-    /// stay denied. A plain subpath deny would refuse `known_hosts`, so its absence is asserted.
+    /// The config directory is masked with one hole, the ssh pair: `known_hosts` (public host keys)
+    /// and `keys/` (fleet keys for sessions), so a declared host needs no card. A grant reads
+    /// through the same hole; the providers file, the seed and the directory itself stay denied.
     #[test]
     fn the_config_directory_denies_everything_but_the_ssh_pair_and_a_granted_file() {
         let mut l = layout();

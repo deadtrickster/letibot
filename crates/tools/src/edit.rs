@@ -51,11 +51,9 @@ impl FileText {
     }
 }
 
-/// Every exact occurrence of `needle`, as byte offsets into `hay`. Non-overlapping and left to right,
-/// which is what a replacement needs: two overlapping occurrences cannot both be replaced, and counting
-/// them as two would make the ambiguity report a lie. Every offset answered is a char boundary of
-/// `hay` (a `find` answers one, and a boundary plus a matched needle's length is one), which is what
-/// the callers slicing with them rely on.
+/// Every exact occurrence of `needle`, as byte offsets into `hay`: non-overlapping, left to right,
+/// and each one a char boundary of `hay`, which is what a replacement and the callers slicing with
+/// them rely on.
 pub fn occurrences(hay: &str, needle: &str) -> Vec<usize> {
     if needle.is_empty() {
         return Vec::new();

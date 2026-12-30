@@ -1,9 +1,6 @@
-//! A session's own tmux server: a bare `tmux` in a tool call reaches a server the session
-//! started, and never the operator's.
-//!
-//! A bare `tmux` resolves `/tmp/tmux-<uid>/default`, the operator's socket, and `tmux kill-server`
-//! there takes every window and head with it. Every session's commands carry `TMUX_TMPDIR` into a
-//! directory of their own and no `TMUX`.
+//! A session's own tmux server: a bare `tmux` in a tool call reaches a server the session started,
+//! never the operator's. Every session's commands carry `TMUX_TMPDIR` to a directory of their own
+//! and no `TMUX`, so a bare `tmux` cannot resolve `/tmp/tmux-<uid>/default` and kill every window.
 
 use letibot_tools::exec::{ProcessHost, tmux};
 use letibot_tools::testing::{Harness, runner_harness};

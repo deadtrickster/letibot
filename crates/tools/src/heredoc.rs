@@ -1,6 +1,5 @@
-//! A heredoc through `bash` is a write, and the one shell shape where that is decidable: a
-//! model that writes a file with `cat > f <<'TAG'` leaves no diff row, gives the gate an exec
-//! instead of a path, and says `bash` rather than what it did.
+//! A heredoc through `bash` is a write, and the one shell shape where that is decidable: the
+//! model leaves no diff row and the gate sees an exec instead of a path.
 //!
 //! ```text
 //! [cd <dir> &&] cat  > <path> <<[']TAG['] … TAG      (a file's whole contents)
@@ -9,8 +8,7 @@
 //! [cd <dir> &&] tee -a <path> <<[']TAG['] … TAG
 //! ```
 //!
-//! The conservatism is the design: a shape refused here runs as it always did and loses
-//! only the record, while one accepted wrongly writes bytes the shell would not have.
+//! The conservatism is the design: a shape refused here runs as before and loses only the record.
 
 use letibot_code::shell::{self, Context, RedirectOp, RedirectTarget, Stage, Word};
 
@@ -141,12 +139,8 @@ pub fn as_a_write(
 }
 
 /// The one line a command that writes a file through a heredoc gets when it is not converted.
-/// Conservative on purpose: `cargo build | tee out.log` is a program doing its job, not file
-/// contents written by hand.
-///
-/// Both halves must be the SAME stage's, and its program must hand stdin to the file (`cat > f`,
-/// `tee f`): `python3 - <<'PY' … PY > /tmp/out` writes the program's OUTPUT. `cat <<'EOF' | tee f`
-/// is not nudged either - reading a pipe is not this module's to model.
+/// Conservative on purpose: both halves must be the same stage's, and its program must hand
+/// stdin to the file (`cat > f`, `tee f`), never a program writing its own output.
 pub fn nudge(command: &str, tools: crate::runtime::WritesWith) -> Option<String> {
     let normalised = shell::normalise(command);
     let body_to_a_file = normalised.stages.iter().any(|stage| {
@@ -621,10 +615,9 @@ mod tests {
         assert!(leading_cd("cd $HOME && ls").is_none());
     }
 
-    /// From the Mac's arangodb session: the two halves of the test were collected over the
-    /// whole command, so a heredoc anywhere plus a redirect anywhere was "a write through a
-    /// heredoc". A program that reads the body from stdin and has its output redirected — or piped
-    /// to `tee` — writes its OUTPUT, not the body, and is not told anything.
+    /// A heredoc anywhere plus a redirect anywhere must not read as a write through a heredoc:
+    /// a program that reads the body from stdin and redirects its output writes its OUTPUT, not
+    /// the body, and is not told anything.
     #[test]
     fn the_nudge_does_not_fire_on_a_program_that_reads_a_heredoc() {
         let both = crate::runtime::WritesWith {

@@ -1,12 +1,6 @@
-//! The tool runtime and the built-ins: everything between a `ToolCall` leaving the
-//! parser and a `TranscriptItem::ToolResult` returning to the transcript.
-//!
-//! A miss is self-correcting in the same call ([`builtins`]), malformed input is
-//! salvaged ([`args`]), outcomes are closed ([`result`]), the gate sees every non-read
-//! ([`schema::Access`]), and output is spilled, never truncated ([`spill`]).
-//!
-//! A tool schema is a stable prefix, so every tool ships even where this box cannot
-//! back it: the refusal comes from the gate or the backend, and it names which.
+//! The tool runtime and the built-ins: everything between a `ToolCall` leaving the parser and a
+//! `TranscriptItem::ToolResult` returning to the transcript. A tool schema is a stable prefix, so
+//! every tool ships even where this box cannot back it; the gate or backend refuses, naming which.
 //!
 //! ```text
 //!   ToolCall ──salvage──> args ──gate?──> Tool::invoke ──spill──> ToolResult
@@ -431,12 +425,9 @@ mod tests {
 
     #[test]
     fn the_m1_tool_set_fits_under_the_ceiling() {
-        // The seat's ceiling is a hard stop, and the set that ships must be seatable by
-        // the role that ships it.
-        //
-        // `todo_write` is a session tool, so it is not in `read_only_tools` - but the role
-        // names it, and a role naming a tool nobody registers is the failure this test
-        // exists to catch.
+        // The seat's ceiling is a hard stop, and the set that ships must be seatable by the role
+        // that ships it. `todo_write` is a session tool, so it is not in `read_only_tools`, but the
+        // role names it; a role naming a tool nobody registers is what this test catches.
         let reg = session_registry();
         // The ceiling binds what a SESSION is given, not what the registry holds: this one
         // is a superset on purpose, so the number that has to fit is the resolved seat's.
@@ -449,9 +440,8 @@ mod tests {
     }
 
     /// The board's read is where the board's write is: the registry a session opens against holds
-    /// both, and both seats that are not the operator's own name it - a `task` child (`coder`,
-    /// which is the seat a profile naming none gets) and a session `leticode` starts for a Claude
-    /// Code conversation. `tests/wired.rs` is the same claim over the real sessions.
+    /// both, and both seats that are not the operator's own name it - a `task` child (`coder`) and
+    /// a session `leticode` starts for a Claude Code conversation.
     #[test]
     fn todo_read_is_registered_and_both_seats_name_it() {
         let reg = session_registry();

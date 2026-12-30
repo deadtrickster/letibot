@@ -26,9 +26,8 @@ pub struct HeldVm {
 }
 
 impl HeldVm {
-    /// *"fccode1: firecracker pid 861706, run firecode-20261014-191759-812644 started
-    /// 2026-10-14 19:17:59"* - the VM half of a capacity notice's line; the owner half is the
-    /// daemon's.
+    /// The VM half of a capacity notice's line: `firecracker pid <n>, run <run> started <time>`;
+    /// the owner half is the daemon's.
     pub fn line(&self) -> String {
         let pids = match self.pids.as_slice() {
             [] => "no firecracker pid".to_string(),

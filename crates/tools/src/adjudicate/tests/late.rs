@@ -44,9 +44,8 @@ fn timed_out_gate(
 }
 
 /// The work the operator was watching: a message kept OUTSIDE the session's own tree and then
-/// committed. Nobody answered the card, so the call did not run - and the model's own retry of it
-/// is what the grant has to let through. The place is deliberately not `/var/tmp`: automode owns
-/// the temp directories, so a card about one never exists to be answered late.
+/// committed. Nobody answered the card, so the call did not run - and the model's own retry is what
+/// the grant has to let through. The place is deliberately not `/var/tmp`, which automode owns.
 fn kept_outside<'a>(args: &'a Value) -> GateCall<'a> {
     GateCall {
         name: "bash",

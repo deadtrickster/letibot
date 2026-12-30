@@ -10,9 +10,8 @@ use super::confine::{ChildSpills, Grant, HomeView, TmpView, ViewSpec};
 use super::seat::SeatView;
 
 /// What a file tool may not touch, and why. Two rules, one list: a path the view masks is denied,
-/// and a tight view holds nothing else - the same two the shell obeys. The one exception is this
-/// session's own directory in the letibot store, which is the part of it a session writes (its
-/// plugins).
+/// and a tight view holds nothing else. The exception is this session's own directory in the
+/// letibot store, which is the part of it a session writes (its plugins).
 #[derive(Debug, Clone, Default)]
 pub struct FileFence {
     /// Every path the view masks, read and write: the credential stores, the profiles, `hide`.
@@ -40,9 +39,8 @@ pub struct FileFence {
     /// and `keys/` — and the files the operator granted inside it (see [`super::config_dir`]).
     config_readable: Vec<PathBuf>,
     /// Roots granted AFTER the view was measured: a card answered mid-session widens the shell's
-    /// view in the same step ([`crate::backend::HostBackend`]'s `grant_into_view`), and the file
-    /// tools ask this fence, so without them a `read` of what `bash` was just let into stays
-    /// refused in the boundary's own words. Shared, so every clone of a backend sees the widening.
+    /// view in the same step, and the tools ask this fence, so a `read` of what `bash` was just
+    /// let into is not refused. Shared, so every clone of a backend sees the widening.
     later: Arc<Mutex<Vec<(PathBuf, bool)>>>,
 }
 
@@ -207,9 +205,8 @@ impl FileFence {
     }
 
     /// The root of the view that holds `path`, and whether it is writable. A wide view holds
-    /// everything, so its answer is the path itself, writable. The roots a card granted after the
-    /// fence was measured are roots too: the shell runs with both lists, so the file tools must
-    /// refuse with neither, and the deepest match wins as it does among the measured ones.
+    /// everything, so its answer is the path itself, writable. Roots granted after the fence was
+    /// measured are roots too: the shell runs with both lists, and the deepest match wins.
     fn holder(&self, path: &Path) -> Option<(PathBuf, bool)> {
         fn deepest(roots: &[(PathBuf, bool)], path: &Path) -> Option<(PathBuf, bool)> {
             roots

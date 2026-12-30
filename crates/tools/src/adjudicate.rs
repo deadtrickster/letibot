@@ -424,16 +424,9 @@ impl OptionKind {
     }
 }
 
-/// The ladder for a path the boundary hid. A READ refusal offers readable, read and write, or no:
-/// one button for both would make an operator pick the wider to get anything done, so read-only
-/// is first and is where Enter lands.
-///
-/// A WRITE refusal offers only read-and-write and no, write first: the session already reads the
-/// path (that is what "this session's view holds read-only" says), so a read-only rung would change
-/// nothing and the next call would fail in the same words.
-///
-/// `folder` is the whole tree the path sits in, offered beside the path itself: one answer for a
-/// worktree is one card, where the path alone would ask again at every sibling.
+/// The ladder for a path the boundary hid: read-only first on a read refusal, read-and-write first
+/// on a write refusal (a read-only rung would change nothing), and `folder` beside the path so a
+/// worktree takes one card rather than one per sibling.
 pub fn view_grant_options(
     access: crate::view::ViewAccess,
     folder: Option<&std::path::Path>,
@@ -487,10 +480,9 @@ fn folder_rung(option_id: &str) -> Option<bool> {
     }
 }
 
-/// The rung a permission card offers when every construct in it only READS: the directory the
-/// reads named, bound into this session's view read-only, instead of the command. The id is the
-/// whole of what a head sends back, and [`read_grant_dir`] re-derives the path from the same
-/// reading the card was built from, so an answer cannot widen a tree the card did not offer.
+/// The rung a permission card offers when every construct only READS: the directory the reads
+/// named, bound read-only. [`read_grant_dir`] re-derives the path from the card's own reading,
+/// so an answer cannot widen a tree the card did not offer.
 pub const GRANT_READ: &str = "grant_read";
 
 /// What a card says beside that rung, because its label is one line: the grant is the directory,
@@ -499,12 +491,8 @@ pub const READ_GRANT_NOTE: &str = "`grant read` binds the directory into this se
      READ-ONLY: every read under it then needs no card, and a write there still asks";
 
 /// The directory a card's reads name, when every construct only reads and they all name one place
-/// below the operator's home: the answer that settles the NEXT read, which a command grant cannot.
-///
-/// `None` when the reading is not read-only, when the reads meet only at the home or above it (a
-/// grant of `~` answers every later question for ever, which is not what two log files asked for),
-/// or when the place they meet is a secret store. The other half of the refusal - a target that is
-/// not really there - is [`crate::view::read_root`]'s, because it reads the filesystem.
+/// below home: the answer that settles the NEXT read, which a command grant cannot. `None` when
+/// the meeting place is home or above, or a secret; `crate::view::read_root` checks existence.
 pub fn read_grant_dir(
     baseline: &crate::intent::Baseline,
     home: Option<&str>,
@@ -1361,8 +1349,7 @@ pub struct AdjudicationRow {
     pub remembered_shape: bool,
     /// What the session owned that made this call its own work (`worktree`, `temp`, `created`,
     /// `unread_owned_cwd`, and [`OWN_RESOURCE`] for a job, scope or subagent it started), when a
-    /// screen admitted it for that reason. One word per row, so the corpus can count the calls
-    /// that never reached a model with a `GROUP BY`.
+    /// screen admitted it for that reason; one word per row, so a corpus counts by `GROUP BY`.
     pub ownership: Option<String>,
 }
 
@@ -1469,9 +1456,8 @@ fn turn_seq(turn_id: &str) -> Option<u64> {
 pub const NO_PROGRAM: &str = "<tool>";
 
 /// What a grant is keyed on: every program the call runs, after the reach-neutral unwrapping of
-/// [`crate::intent::Baseline::grant_keys`] - `timeout 900 cargo test` is keyed on `cargo`, since a
-/// deadline is not what the operator approved. Empty keys fall back to `programs` only for a call
-/// built without the stage walk.
+/// [`crate::intent::Baseline::grant_keys`] - `timeout 900 cargo test` keys on `cargo`, since a
+/// deadline is not what was approved. Empty keys fall back to `programs` (no stage walk).
 fn grant_program(baseline: &crate::intent::Baseline) -> String {
     let keys = if baseline.grant_keys.is_empty() {
         &baseline.programs
@@ -1569,10 +1555,9 @@ pub struct AdjudicatedGate {
     /// Where the authorisation trail comes from. See
     /// [`crate::authorise::AuthorisationTrail`] for what must install it.
     trail_source: Option<Box<TrailSource>>,
-    /// Where the sentence this session opened with comes from — its brief. Installed by the
-    /// harness, which is the only layer that knows which utterance that was, and `None` by
-    /// default: a gate nobody wired has no brief and admits nothing on this ground. Read by
-    /// [`crate::briefed`] for one purpose, the paths it names; see the rung at *4c*.
+    /// Where the sentence this session opened with comes from - its brief. Installed by the
+    /// harness, and `None` by default: a gate nobody wired has no brief and admits nothing on this
+    /// ground. Read by [`crate::briefed`] for the paths it names.
     brief: Option<std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>>,
     /// Where denials go so the operator sees them when they happen.
     denials: Option<Box<dyn crate::authorise::DenialSink>>,
@@ -1617,8 +1602,7 @@ pub struct AdjudicatedGate {
     admissions: Option<Box<dyn AdmissionSink>>,
     /// The paths the operator granted into this session's view, shared with its whole tree: a
     /// grant on a directory covers what is under it, and a grant made for one subagent is not
-    /// asked about again by its siblings or its parent. `None` in a gate nobody wired one to,
-    /// which asks as it did before the record existed.
+    /// asked about again by its siblings or its parent. `None` in a gate nobody wired one to.
     view: Option<std::sync::Arc<crate::view::ViewGrants>>,
     /// The roots the measured view holds beyond the workspace, read when a call is judged: a
     /// folder the operator granted writable IS a workspace to layer A's scope rules and to the
@@ -1879,10 +1863,9 @@ impl AdjudicatedGate {
         self
     }
 
-    /// The session's own checkout under every OTHER name the placement gives it. A host with
-    /// `stable_paths` mounts the tree at one fixed name, so the session's tools spell it
-    /// `/run/letibot/work` while the machine has it elsewhere - and a call naming either spelling
-    /// is that same tree. Handed in from the backend, which is the only thing that knows both.
+    /// The session's own checkout under every OTHER name the placement gives it: `stable_paths`
+    /// mounts the tree at one fixed name, so the tools spell it `/run/letibot/work` while the
+    /// machine has it elsewhere. Handed in from the backend, which knows both.
     pub fn with_owned_roots(mut self, roots: Vec<String>) -> Self {
         self.own_roots = roots
             .into_iter()
@@ -1892,14 +1875,9 @@ impl AdjudicatedGate {
         self
     }
 
-    /// The temp directory this session was opened with: `<owner root>/tmp/session`, which the
-    /// daemon makes 0700 for this session alone, binds as a confined command's `/tmp`, hands to
-    /// `close()` to be removed, and prints to the model as its scratch. The file tools are fenced
-    /// to write there and the prompt names it as the session's own place to write, so a `write`
-    /// into it is the session writing where it was told to write - and the gate asked, because
-    /// nothing told it the path: [`crate::intent::Surroundings::scratch`] is the DAEMON's scratch
-    /// root, which a confined session cannot even reach. Handed in rather than read: the gate sees
-    /// no filesystem, and only the opener knows which directory it made.
+    /// The temp directory this session was opened with: `<owner root>/tmp/session`, made 0700 for
+    /// this session alone, bound as a confined command's `/tmp`, and named to the model as its
+    /// scratch. Handed in because the gate sees no filesystem; the daemon's scratch is out of reach.
     pub fn with_session_tmpdir(mut self, dir: Option<String>) -> Self {
         self.own_tmp = dir
             .filter(|d| !d.trim().is_empty())
@@ -1909,10 +1887,7 @@ impl AdjudicatedGate {
 
     /// The directory this session's tool output spills to: `<owner root>/tmp/spill`, made 0700 for
     /// this session alone, bound read-write into its view and allowed by its file fence - the same
-    /// three facts [`Self::with_session_tmpdir`] rests on, for the overflow of the session's own
-    /// calls rather than for the scratch its prompt names. The gate asked about a `write` there
-    /// because nothing had told it the path. From the backend, as that one is: a session
-    /// placed on another box has no directory of THIS one's to own.
+    /// three facts as `with_session_tmpdir`. From the backend; a session on another box has none.
     pub fn with_session_spilldir(mut self, dir: Option<String>) -> Self {
         self.own_spill = dir
             .filter(|d| !d.trim().is_empty())
@@ -2064,9 +2039,8 @@ impl AdjudicatedGate {
     }
 
     /// The directory a `grant read` answer gave, kept: the tree's record (so a later read under it
-    /// is covered rather than asked) and the ledger at the scope the answer named, which is the
-    /// same pair every other view grant is written to. The runtime binds it into this session's
-    /// view before the call that was just admitted runs - see [`Gate::read_grant_taken`].
+    /// is covered rather than asked) and the ledger at the scope the answer named. The runtime binds
+    /// it into this session's view before the admitted call runs - see [`Gate::read_grant_taken`].
     fn keep_read_grant(
         &mut self,
         dir: &std::path::Path,
@@ -2258,8 +2232,7 @@ impl AdjudicatedGate {
 
     /// The one tool whose calls are judged at a HOST seat's point rather than this session's:
     /// `host` on a VM seat, whose own point is `allow-all` and would admit it unasked. The VM is
-    /// the boundary for what runs INSIDE it; a command that runs on this box crosses it, and the
-    /// card is what says so. `None` is every other session, and then this gate decides as before.
+    /// the boundary for what runs INSIDE it; a command on this box crosses it, the card says so.
     pub fn with_host_seat_tool(mut self, tool: Option<String>) -> Self {
         self.host_seat_tool = tool;
         self
@@ -2337,10 +2310,9 @@ impl AdjudicatedGate {
         self
     }
 
-    /// Where the sentence this session opened with comes from. Installed by the harness, which is
-    /// the layer that saw it arrive, and `None` by default: a gate nobody wired admits nothing on
-    /// this ground. A closure rather than a value because a resumed session learns its brief
-    /// after the gate is built, when the trail is seeded from the log.
+    /// Where the sentence this session opened with comes from. Set by the harness, and `None`
+    /// by default: a gate nobody wired admits nothing on this ground. A closure because a resumed
+    /// session learns its brief after the gate is built, when the trail is seeded from the log.
     pub fn with_brief_source(
         mut self,
         f: impl Fn() -> Option<String> + Send + Sync + 'static,
@@ -2546,18 +2518,8 @@ impl AdjudicatedGate {
     }
 
     /// The sentence refusing a `grant read` rung for a path this session already reaches, or `None`
-    /// when the rung is a real widening.
-    ///
-    /// The rung exists because the next READ should not be a question, and a directory the session
-    /// already holds is not a question answered twice: worse, a read-only bind over a writable path
-    /// is an `EROFS` for every later write, which is what one card did to a session's own workspace.
-    /// The question is `ViewSpec::read_grant_adds_reach` - the same one the runtime asks before it
-    /// binds an answer - plus the roots that are not a bind at all: the workspace, the other names a
-    /// placement gives it, the scratch, and a grant already recorded.
-    ///
-    /// A WIDE view is the machine, so its masks are the only thing a grant can add: refusing there
-    /// on `wide` alone would take away the one grant that shows a file through
-    /// `~/.config/letibot`, which every seat masks.
+    /// when it is a real widening. A read-only bind over a writable path is an `EROFS` for every
+    /// later write. A WIDE view's masks are the only thing a grant can add there, so allow it.
     fn already_reaches(&self, dir: &std::path::Path) -> Option<String> {
         let at = crate::view::key(dir);
         let measured = self.boundary.as_ref().map(|b| &b.view);
@@ -2657,15 +2619,8 @@ impl AdjudicatedGate {
             )
         });
         // On a host with no boundary a call that runs the project's code offers no standing rung:
-        // the durable rule outlives the session, and the file it approves is not the file that will
-        // run, so the next run is a different program.
-        //
-        // A PIN answers that sentence for the session rung, and only for that one. The refusal's
-        // reason is that nothing re-reads the file between the answer and the next call - which is
-        // exactly what the digest does: the next run is the same program at these bytes or it is
-        // not covered, and a rewritten script asks again. The durable rule stays withheld, because
-        // it outlives the session and nothing checks the bytes when it fires; only the session rung,
-        // which is checked against the file on every call, comes back.
+        // the durable rule outlives the session and approves a file that may be rewritten. A PIN
+        // restores only the session rung, whose digest is checked against the file on every call.
         let unconfined =
             self.runs_project_code_unconfined(Self::judged_access(call, baseline), baseline);
         if let Some(runs) = &unconfined
@@ -2967,12 +2922,9 @@ impl AdjudicatedGate {
         // the note that explains a missing one are the same fact, and computing it twice is two
         // chances for a card to say a rung was left off while offering it.
         let offer = self.offer_for(call, baseline, class);
-        // The directory this card can offer to READ instead of the command: every construct in it
-        // only reads and they all name one place, and the point keeps session grants at all - this
-        // rung IS one, and a point whose grants are `Once` would offer a button its effect is
-        // dropped for. Then the rung itself, and the sentence that refuses it: a directory the
-        // session already reaches is refused HERE, at ask time, because an offer to grant what the
-        // session already has is a button whose only effect on it is `EROFS`.
+        // The directory this card can offer to READ instead of the command: every construct only
+        // reads and they all name one place, and the point keeps session grants at all. A directory
+        // the session already reaches is refused here, since granting it would only cause `EROFS`.
         let read_target = (self.mode.grants == crate::mode::GrantScope::Session)
             .then(|| read_grant_dir(baseline, self.surroundings.home.as_deref()))
             .flatten();
@@ -3017,10 +2969,9 @@ impl AdjudicatedGate {
             // not `AlwaysAsk` and a point that grants for the session, and every narrowing here
             // moves with them, or an operator is shown a button whose effect is dropped.
             options: {
-                // One computation, and every rung reads it: `derived` is what *Always allow*
-                // would write, `session` is whether a grant taken now could cover a later call,
-                // and `note` says why whichever is missing is missing. The point's own `grants`
-                // is the last word on the session rung, which is why it is the builder's.
+                // One computation every rung reads: `derived` is what *Always allow* would write,
+                // `session` whether a grant now could cover a later call, `note` why anything
+                // missing is missing; the point's `grants` is the last word on the session rung.
                 if matches!(baseline.tier, Tier::AlwaysAsk { .. }) {
                     always_ask_options()
                 } else {
@@ -3170,11 +3121,9 @@ impl AdjudicatedGate {
         let mode = self.mode.name.to_string();
         let advice = self.advice.take();
         let standing = self.standing.take();
-        // At `supervised` the label is already in hand, so it is written now: they just
-        // answered this call with the model's verdict in front of them, and re-ruling it from a
-        // list afterwards would ask the same question twice. No advice, no label.
-        // A row the shadow settled has no operator answer to label it, so it never counts as
-        // agreement with itself.
+        // At `supervised` the label is written now: they answered this call with the model's
+        // verdict in front of them, and re-ruling it from a list would ask the same question twice.
+        // A shadow-settled row has no operator answer to label it, so it never counts as agreement.
         let shadow = decision.by.starts_with(crate::grant_ledger::SHADOW_BY);
         let operator = match (&advice, asked, &standing) {
             _ if shadow => None,
@@ -3520,8 +3469,7 @@ impl AdjudicatedGate {
 
     /// At a point the model decides, its advisor answers a may-approve view ask first. Its allow
     /// is the decision; anything else goes to the person with the advice beside it. A WRITE ask is
-    /// never the model's: every rung here is a grant for the rest of the session, and the read rung
-    /// it may pick would not answer a write.
+    /// never the model's: every rung is a session grant, and the read rung cannot answer a write.
     fn view_by_model(&mut self, req: &AdjudicationRequest) -> Option<AdjudicationDecision> {
         if self.mode.decider != crate::mode::Decider::Model
             || !matches!(req.tier, Tier::MayApprove)
@@ -3569,8 +3517,7 @@ impl AdjudicatedGate {
 impl Gate for AdjudicatedGate {
     /// The ladder, stopped where a card would be raised. The same body as [`Gate::admit`] with
     /// the adjudicator, the guard model and the circuit breaker switched off, so a look a plugin
-    /// declared can never block on a head or close the session's gate to its own model. Standing
-    /// answers are for calls that ask, and none of them reaches a call that may not.
+    /// declared can never block on a head or close the session's gate to its own model.
     fn admit_unasked(&mut self, call: &GateCall<'_>) -> GateDecision {
         let breaker = std::mem::take(&mut self.breaker);
         self.unasked = true;
@@ -3601,13 +3548,9 @@ impl Gate for AdjudicatedGate {
             mode: self.mode.name.to_string(),
         }
     }
-    /// The question the boundary could not ask. A real adjudication, so it lands in the corpus
-    /// beside every other decision, but not a tool call: nothing runs, the subject is a path and
-    /// the answer widens a view. `NotAsked` when there is nobody to ask, never a refusal.
-    ///
-    /// Under that: the tree's grant record answers first. A path a grant already covers raises no
-    /// card at all, and a path with a card already up waits for that card's answer instead of
-    /// putting the same question to somebody twice.
+    /// The question the boundary could not ask. A real adjudication, so it lands in the corpus,
+    /// but not a tool call: nothing runs and the answer widens a view. `NotAsked` when there is
+    /// nobody to ask. The tree's grant record answers first; a card already up waits for that answer.
     fn grant_view(
         &mut self,
         path: &std::path::Path,
@@ -3617,11 +3560,9 @@ impl Gate for AdjudicatedGate {
         use crate::runtime::ViewGrant;
         use crate::view::{Answer, Claim, ViewAccess};
         self.refresh_grants();
-        // At the door a view opens: a point that admits everything covers a path outside
-        // this session's bind too - the word that opened the box was not scoped to one directory.
-        // The claim settles by the mode rather than by a card, and nothing is kept in the ledger
-        // for it: the point is the reason, it is revocable only by moving the point, and a row
-        // here would read later as a grant somebody made.
+        // At the door a view opens: a point that admits everything covers a path outside this
+        // session's bind too - the word that opened the box was not scoped to one directory. Nothing
+        // is kept in the ledger for it, since a row here would later read as a grant somebody made.
         let writable_bind = matches!(access, ViewAccess::Write);
         let Some(view) = self.view.clone() else {
             if self.mode.admits_everything() {
@@ -3737,11 +3678,8 @@ impl Gate for AdjudicatedGate {
         }
         self.refresh_grants();
         // The operator's word is the whole answer: a session grant of N covers any later ask up to
-        // N for the rest of the session. What is free at the moment is NOT part of it - a cap bounds
-        // the command and reserves nothing, and the amount worth granting is regularly larger than
-        // what happens to be free, so holding the grant against `MemAvailable` made it cover
-        // nothing at all and the same ask came back as a new card. Uncapped is covered only
-        // by an uncapped grant, which is the operator's word about the box itself.
+        // N for the rest of the session. What is free at the moment is NOT part of it, since a cap
+        // reserves nothing. Uncapped is covered only by an uncapped grant.
         let covered = match (self.memory_session, ask.bytes) {
             (Some(None), _) => Some(None),
             (Some(Some(up_to)), Some(b)) if b <= up_to => Some(Some(up_to)),
@@ -3910,10 +3848,9 @@ impl Gate for AdjudicatedGate {
         ask: &crate::exec::perimeter::PerimeterAsk,
     ) -> crate::exec::perimeter::PerimeterGrant {
         use crate::exec::perimeter::PerimeterGrant;
-        // At the door a spawn opens: a point that admits everything covers a child doing
-        // this session's own work - the child inherits the point, the widening lands on that one
-        // child, and everything the wider perimeter would let it do the parent's word already
-        // admits. A card here is a card in allow-all, which is the bug whatever the class.
+        // At the door a spawn opens: a point that admits everything covers a child doing this
+        // session's own work - the child inherits the point, and everything the wider perimeter
+        // would let it do the parent's word already admits. A card here is a card in allow-all.
         if self.mode.admits_everything() {
             return PerimeterGrant::Granted;
         }
@@ -4010,12 +3947,8 @@ impl Gate for AdjudicatedGate {
     }
 
     /// A config read or a proposed change, as a card the OPERATOR and nobody else answers.
-    ///
-    /// `AlwaysAsk` with the always-ask ladder, which has no standing rung: a rule or a session
-    /// grant that covered the next one would be a permission to edit letibot's own configuration
-    /// taken once and spent for ever. The answer is then checked for WHO gave it, because the
-    /// ladder is only the first half - a guard model at an automode point and a bridge seat both
-    /// reach a person-shaped channel in this tree, and neither is the operator.
+    /// `AlwaysAsk` with no standing rung: a session grant over it would be a permission to edit
+    /// letibot's configuration, taken once and spent for ever. Check WHO gave the answer.
     fn ask_config(
         &mut self,
         ask: &crate::builtins::config::ConfigAsk,
@@ -4274,10 +4207,8 @@ impl Gate for AdjudicatedGate {
 
     fn admit(&mut self, call: &GateCall<'_>) -> GateDecision {
         // A call that leaves this seat is judged at the HOST seat's point: `host` on a VM seat runs
-        // a command on this box, and the VM's own `allow-all` is the boundary for what runs inside
-        // it, not for what crosses out of it. `automode` is that point - a card wherever a host
-        // seat would raise one. The recursion is one deep: `AUTO` does not admit everything, so the
-        // second call runs the ladder itself.
+        // a command on this box, and the VM's own `allow-all` does not cover what crosses out of it.
+        // Recursion is one deep: `AUTO` does not admit everything, so the next call runs the ladder.
         if self.host_seat_tool.as_deref() == Some(call.name) && self.mode.admits_everything() {
             let own = std::mem::replace(&mut self.mode, crate::mode::Mode::AUTO);
             let decision = self.admit(call);
@@ -4305,9 +4236,8 @@ impl Gate for AdjudicatedGate {
         let breaker_state = self.breaker.state(&direction);
 
         // 0. The breaker, before anything else asks anything. Three consecutive refusals in one
-        //    direction and the loop stops: the fallback is a human, and another verdict would be
-        //    the one-call-at-a-time behaviour the breaker exists to stop. Not for a call on the
-        //    session's own resource (4a): that one asks nothing, so it is no loop of refusals.
+        //    direction and the loop stops: the fallback is a human. Not for a call on the session's
+        //    own resource (4a): that one asks nothing, so it is no loop of refusals.
         if !self.own_resource
             && let BreakerState::Open { consecutive } = breaker_state
         {
@@ -4337,9 +4267,7 @@ impl Gate for AdjudicatedGate {
 
         // 1a. Layer A's own refusals, before any adjudicator. `NotRun` first: an action nobody
         //     could read is not one anybody can decide about. Except at a point that admits
-        //     everything, where an unreadable command goes on and the row says it ran unread - and
-        //     in automode, where a command that runs in the session's own worktree runs: the
-        //     operator's data is that an unreadable check in their own tree is the session's work.
+        //     everything, where an unreadable command runs and the row says it ran unread.
         let ran_unread = match &baseline.verdict {
             BaselineVerdict::NotRun { why } if self.mode.admits_everything() => {
                 Some(why.lines().next().unwrap_or("").to_string())
@@ -4413,12 +4341,8 @@ impl Gate for AdjudicatedGate {
         }
 
         // 2. The `never` rows, overridable by none. Only a call that can WRITE is judged by its
-        // spelling, or a read of the repository's own HEAD is refused in every mode.
-        // `never_hit` asks it of the spelling and [`ssh_resolution_hit`] of the resolved path.
-        // A point that admits everything has no list: the operator confirmed this box and its own
-        // ssh material is theirs to use. `Tier::Blocked` above still holds - that is a flow rule.
-        // And a call whose tools run in a GUEST has no list either: every one of these rows is a
-        // path on THIS box, and a guest's filesystem has none of them - see `Surroundings::guest`.
+        // spelling, or a read of the repository's own HEAD is refused in every mode. A point that
+        // admits everything and a GUEST have no list: these rows name paths on THIS box.
         let lists_hold = !self.mode.admits_everything() && !self.surroundings.guest;
         let refused = (lists_hold && matches!(access, Access::Write | Access::Exec))
             .then(|| {
@@ -4473,9 +4397,7 @@ impl Gate for AdjudicatedGate {
 
         // 2b. ONE SHARED `git stash` across a repository's package worktrees: every worktree takes
         //     from the same `refs/stash` and git records no owner. A session stamps its pushes, and
-        //     taking or clearing another session's (or an unstamped) entry is refused. `list` and
-        //     `show` stay free. Holds at `allow-all`, since it protects ANOTHER session's work;
-        //     steps aside in a guest or on a placed host, where this filesystem is not the one run.
+        //     taking another's (or an unstamped) entry is refused. Holds at `allow-all` and off-box.
         if call.name == "bash" && !self.surroundings.guest && self.host.is_none() {
             let basis = call
                 .args
@@ -4514,9 +4436,7 @@ impl Gate for AdjudicatedGate {
 
         // 2c. A session waiting on one of its OWN jobs with a clock of its own: a `sleep` in a
         //     command that also names that job's spill file, or a `while`/`until` loop over it.
-        //     Refused with the handle in every mode: the wait produces nothing, each poll dies at
-        //     the foreground bound, and `job_wait` is one call away. Not a permission question, so
-        //     `allow-all` does not pass it and the oracle is not asked. Below the `never` rows.
+        //     Refused in every mode: the wait produces nothing and `job_wait` is one call away.
         if let Some(n) = &baseline.command
             && let Some(job) = own_job_poll(call, n, self.own_spill.as_deref())
         {
@@ -4623,18 +4543,15 @@ impl Gate for AdjudicatedGate {
                     return GateDecision::Admit;
                 }
                 // A rule is a standing answer, and this call is not covered by one: an `allow`
-                // keyed on a program and a pattern was written about a file that no longer
-                // exists. It is not deleted, it simply does not settle this call.
+                // keyed on a program and pattern may name a gone file; it stays, unapplied.
                 crate::permission::Action::Allow => {}
                 crate::permission::Action::Ask => {}
             }
         }
 
         // 4a-0. Automode, and every path the call writes or destroys was created by this session's
-        //     own command ([`crate::ownership::admits_created_paths`], exact to the record: a
-        //     parent is not its child's record). Ahead of the owned-tree rung, because `rm` is on
-        //     the always-ask list that `ownership::admits` refuses by name. A `deny` rule and the
-        //     operator's No to this call still win.
+        //     own command ([`crate::ownership::admits_created_paths`], exact to the record). Ahead
+        //     the owned-tree rung, since `rm` is always-ask. The operator's No still wins.
         if self.mode.decider == crate::mode::Decider::Model
             && self.refusal_for(&req).is_none()
             && let Some(basis) = crate::ownership::admits_created_paths(&baseline, &self.owned())
@@ -4665,8 +4582,7 @@ impl Gate for AdjudicatedGate {
 
         // 4a. The session's OWN resource - a job, scope or subagent it started
         //     (`Tool::owns_target`). The operator's ruling: a model manages its own resources
-        //     without a card. Refusals above and the operator's No still hold; the breaker is not
-        //     told, since this is neither a refusal nor an answer.
+        //     without a card. Refusals above and the operator's No still hold.
         if self.own_resource
             && !matches!(req.tier, Tier::AlwaysAsk { .. })
             && self.refusal_for(&req).is_none()
@@ -4686,9 +4602,7 @@ impl Gate for AdjudicatedGate {
 
         // 4b. Automode, and every effect this call has lands in what the session owns: its
         //     worktree, its scratch, a temp directory, a path its own command created. Nobody is
-        //     asked and no model is called - the operator approved essentially every one of these
-        //     cards for months. The always-ask list is not reachable here: `ownership::admits`
-        //     refuses it and `Blocked` by name.
+        //     asked and no model is called. The always-ask list is not reachable here.
         if self.mode.decider == crate::mode::Decider::Model
             && let Some(ws) = self.surroundings.workspace.clone()
             && let Ok(landed) =
@@ -4725,10 +4639,8 @@ impl Gate for AdjudicatedGate {
         }
 
         // 4c. Automode, and the delete is of a path the session's own brief named. The trail an
-        //     adjudicator sees is only the last few utterances, so a turn-1 brief is long gone, and
-        //     it arrives as a peer prompt the oracle cannot cite. So the brief is matched by path,
-        //     exact to the character ([`crate::briefed`]), and only for the always-ask entry it is
-        //     the exception to. The operator's No to this call still holds.
+        //     adjudicator sees is only the last few utterances, so the brief is matched by path,
+        //     exact to the character ([`crate::briefed`]); the operator's No still holds.
         let briefed = if self.mode.decider == crate::mode::Decider::Model
             && self.refusal_for(&req).is_none()
         {
@@ -4802,15 +4714,12 @@ impl Gate for AdjudicatedGate {
 
         // 6. The point this session sits at. It governs `Tier::MayApprove` and nothing else, so
         //    this arm cannot widen what a point may not. Exec is excepted unless the mode follows
-        //    it, `ran_unread` widens nothing (an unreadable exec asks where a readable one does),
-        //    and a look that may not ask (`admit_unasked`) is admitted here only as a read - a
-        //    plugin's tool carries an access its own layer declared.
+        //    it, and `admit_unasked` is admitted here only as a read.
         if (access != Access::Exec
             || self.exec_follows_mode
             // At a point that admits everything exec follows too, whatever substrate was built to
             // follow it: a session moved to `/mode allow-all` mid-run must stop asking as well.
-            // A review-queue seat is NOT an exception: its limits narrow every point that
-            // can still ask, and a point that admits everything has no card left to narrow.
+            // A review-queue seat is NOT an exception: its limits narrow every point that can ask.
             || self.mode.admits_everything())
             && self.mode.admits_unasked(&req.tier, access)
             && (!self.unasked || access == Access::Read)
@@ -4841,8 +4750,7 @@ impl Gate for AdjudicatedGate {
 
         // 6b. An action the operator DENIED. It is refused here, before the shapes and the grants
         //     below, because a refusal is the later word on the same action; no card is raised,
-        //     because they already answered it; and they are not told again, because `/permissions`
-        //     lists the row and the notice went out when they made it.
+        //     since they already answered it, and `/permissions` lists the row.
         if !self.mode.admits_everything()
             && let Some(by) = self.refusal_for(&req)
         {
@@ -4922,9 +4830,8 @@ impl Gate for AdjudicatedGate {
         }
 
         // A pin answers the unconfined half for the session rung, as `offer_for` reads it: the
-        // next run is these bytes or it is not covered. A lookup that refused every unconfined
-        // call would never consult a grant the card offered over a script on a host with no
-        // boundary, and the operator's answer would buy nothing.
+        // next run is these bytes or it is not covered. Otherwise a grant the card offered over a
+        // script on a host with no boundary would buy nothing.
         if (unconfined_code.is_none() || script_pin.is_some())
             && !self.unasked
             && let Some(g) = self.grants.iter().find(|g| {
@@ -5018,10 +4925,7 @@ impl Gate for AdjudicatedGate {
 
         // At a point whose decider is the MODEL, the model's admit IS the decision: otherwise
         // `automode` is `supervised` under another name. Still bounded by the always-ask list,
-        // the oracle's earned scope, and `Blocked` refused at 1b - and it admits once.
-        // And the model's BLOCK is a decision too: the call does not run, the reason goes back to
-        // the agent as the tool result, and no card is raised. A card about a call the reviewer has
-        // already answered is what taught the operator to press allow-all.
+        // the oracle's earned scope, and `Blocked` refused at 1b. The model's BLOCK is a decision.
         if self.mode.decider == crate::mode::Decider::Model
             && let Some(a) = self.advice.clone()
             && a.consulted
@@ -5079,8 +4983,7 @@ impl Gate for AdjudicatedGate {
 
         // 11b. The guard was asked and nothing came back: a refused connection, a timeout, a body
         // nothing could read. A card is for a seat with a person, and a review-queue seat has none
-        // ([`Self::with_reviewer_limits`]), so there the silence is the answer: the call is refused
-        // back with the guard's own words, and the reviewer rewrites it or asks somebody itself.
+        // ([`Self::with_reviewer_limits`]), so there the silence is the answer.
         if self.reviewer_limits && self.the_guard_did_not_answer() {
             let a = self.advice.clone().expect("the guard was consulted");
             let id = req.id.clone();
@@ -5114,14 +5017,9 @@ impl Gate for AdjudicatedGate {
         self.file_exchange();
         let typed_pattern = self.adjudicator.last_pattern();
         let typed_bounded = self.adjudicator.last_pattern_bounded();
-        // The directory a `grant read` answer grants, re-derived from the same reading the card was
-        // built from - which is what stops an answer naming a path the card did not offer - and read
-        // here because the arms below are branches of one answer. Only a card that OFFERED the rung
-        // reaches this: an answer naming one it did not is refused as non-conforming above. The
-        // reach is asked again here because a directory can become the session's own while the card
-        // stands (a `--grant-rw` from another card, a sibling's answer), and then nothing is widened.
-        // ONE code path: a head's answer and a seat's `leticode_answer` both arrive as
-        // `Reply::Permission` at the same sink and are read here.
+        // The directory a `grant read` answer grants, re-derived from the reading the card was
+        // built from, so an answer cannot name a path the card did not offer. Reach is asked again
+        // because a directory can become the session's own while the card stands.
         let names_read_rung = matches!(&decision.outcome,
             DecisionOutcome::Selected { option_id } if option_id == GRANT_READ);
         let read_asked = names_read_rung
@@ -5147,10 +5045,8 @@ impl Gate for AdjudicatedGate {
                 match kind {
                     Some(k) if k.admits() => {
                         // The shape, remembered only from a person's "for the session" at a point
-                        // whose grants are per session: "once" means once, and an
-                        // always-ask shape would be the standing grant the tier exists to refuse.
-                        // Not from the read rung: that answer granted a DIRECTORY, and remembering
-                        // the command with it would be a grant nobody made.
+                        // whose grants are per session: "once" means once. Not from the read rung,
+                        // which granted a DIRECTORY.
                         if k == OptionKind::AllowSession
                             && !names_read_rung
                             && self.mode.grants == crate::mode::GrantScope::Session
@@ -5191,8 +5087,7 @@ impl Gate for AdjudicatedGate {
                         {
                             // The operator's own glob wins over the derived one. A bounded glob, from
                             // a person without an owner's token, may narrow it and never widen it.
-                            // No rule is written where none could match (`derived_pattern` answers
-                            // `None` for a heredoc).
+                            // No rule is written where none could match (a heredoc has none).
                             let derived = derived_pattern(call, &baseline, &self.permission);
                             let pattern = match typed_pattern.filter(|p| !p.trim().is_empty()) {
                                 None => derived,
@@ -5243,17 +5138,13 @@ impl Gate for AdjudicatedGate {
                             && self.mode.grants == crate::mode::GrantScope::Session
                             && !matches!(req.tier, Tier::AlwaysAsk { .. })
                             // And the pin stands in for the unconfined fact here too, because
-                            // the card offered the rung over it (`offer_for`): an answer to a
-                            // rung that was offered must record the grant, or the session is
-                            // asked about the same script again the next call. The durable rule
-                            // above stays withheld — it outlives the session and nothing checks
-                            // the bytes when it fires.
+                            // the card offered the rung over it (`offer_for`): an answer to an
+                            // offered rung must record the grant, or the next call asks again.
                             && (unconfined_code.is_none() || script_pin.is_some())
                         {
                             // The grant is scoped, not blanket: keyed on the program and the
                             // class with the intents a subset of what the call was shown to carry,
-                            // and one that could never cover anything is not recorded at all - and
-                            // the row says so, because the card offered the rung this answer took.
+                            // and one that could never cover anything is not recorded at all.
                             let why = format!(
                                 "granted for this session by an answer to {}: {}",
                                 req.id, decision.basis
@@ -5307,10 +5198,7 @@ impl Gate for AdjudicatedGate {
                         }
                         // A person's No is sticky: the shape and the target they refused are kept
                         // for this session's tree, so the same action is refused without another
-                        // card until they revoke the row. Only a call the ladder put to them
-                        // (`MayApprove`), only from a person - a reviewer's refusal is about this
-                        // call - and never at a mode that admits everything, which the operator's
-                        // own rule leaves untouched.
+                        // card until they revoke the row. Only from a person, never at allow-all.
                         let sticky = matches!(req.tier, Tier::MayApprove)
                             && decision.by.starts_with("human")
                             && !self.mode.admits_everything();
@@ -5642,11 +5530,7 @@ pub fn shape_of(b: &crate::intent::Baseline) -> Option<String> {
 
 /// A bash command waiting on one of THIS session's own jobs with a clock of its own, and the job
 /// it waits on: a `sleep` beside the job's spill file, or a `while`/`until` loop that reads it.
-///
-/// The spill file carries the handle: the host writes `<scratch>/job-<id>.out` (and `exec::detach`
-/// its `.raw` and `.status`) into the directory the gate was handed at open
-/// ([`AdjudicatedGate::with_session_spilldir`]), so no live job table is needed. A plain
-/// `sleep 30` names no job and is left alone.
+/// The spill file carries the handle; a plain `sleep 30` names no job.
 fn own_job_poll(
     call: &GateCall<'_>,
     n: &letibot_code::shell::Normalised,
@@ -5692,10 +5576,9 @@ fn spill_job_handle(word: &str, spill: &std::path::Path) -> Option<String> {
     (!id.is_empty()).then(|| id.to_string())
 }
 
-/// The refusal's words: what the call was doing, why it cannot help, and the calls that do — with
-/// the handle in them, since every tool that waits or reads properly takes one. `seat` is what this
-/// session holds, so a seat narrowed below the job verbs is told the sentence it can act on rather
-/// than one naming a tool it has not got.
+/// The refusal's words: what the call was doing, why it cannot help, and the calls that do - with
+/// the handle in them, since every tool that waits takes one. `seat` is what this session holds, so
+/// a seat narrowed below the job verbs is told the sentence it can act on.
 pub(crate) fn own_job_poll_why(command: &str, job: &str, seat: crate::runtime::Seat) -> String {
     // Quoted as the model wrote it, clipped: the shape is what it has to recognise, and a long
     // loop body would push the two calls it should use off the end of the sentence.

@@ -1,7 +1,6 @@
 //! What an `edit` or `write` call would change, worked out before it runs, so the permission card
-//! can show the diff it is asking about. Exact matching only, as the tool applies. A call that would
-//! not resolve is not silenced: the card gets the tool's own sentence for why, over the text the
-//! call asked to write, because a card that shows neither is a card the person cannot answer.
+//! can show the diff it is asking about. Exact matching only, as the tool applies; a call that
+//! does not resolve still gets the tool's own sentence, over the text the call asked to write.
 
 use serde_json::Value;
 
@@ -31,11 +30,9 @@ pub fn excerpt_of(edit: &FileEdit) -> ToolEditExcerpt {
     edit.excerpt(CONTEXT, CAP)
 }
 
-/// The excerpt the call would produce, or `None` when it names no file, is not a file edit, or would
-/// change nothing. `read` returns the file's bytes, `Ok(None)` when it does not exist.
-///
-/// An `edit` whose text does not resolve still gets an excerpt: its `note` is the sentence the tool
-/// would answer with, and `before`/`after` are the call's proposal rather than a change to the file.
+/// The excerpt the call would produce, or `None` when it names no file, is not a file edit, or
+/// changes nothing. `read` gives the bytes or `Ok(None)` when missing; a call that does not resolve
+/// still gets an excerpt: the tool's sentence in `note`, and the proposal in `before`/`after`.
 pub fn preview(
     tool: &str,
     args: &Value,

@@ -444,11 +444,9 @@ fn scoped_writes(x: &Baseline) -> Vec<String> {
         .collect()
 }
 
-/// The survey's shape (`adj-s-1794057745451974498-3192`, 35 prompts): a build run through `env`,
-/// and the brief listed every word of the wrapper's own argument list as a file the call writes —
-/// `write_file GH_TOKEN`, `write_file CARGO_TARGET_DIR=/data/target-preview`, `write_file cargo`.
-/// `env` puts its flags and its assignments into the child's environment; the words before the
-/// program it names are arguments of nothing that touches a file.
+/// A build run through `env`: the brief listed every word of the wrapper's own argument list as
+/// a file the call writes. `env` puts its flags and assignments into the child's environment; the
+/// words before the program it names are arguments of nothing that touches a file.
 #[test]
 fn an_env_wrappers_words_are_not_files_the_wrapped_program_writes() {
     let run = "env -u GH_TOKEN -u GITHUB_TOKEN CARGO_TARGET_DIR=/data/target-preview \
@@ -544,9 +542,8 @@ fn a_runners_operands_are_not_the_files_it_writes() {
 }
 
 /// The same misreading one flag away: `git worktree add ../x -b agent/preview-reload master`
-/// names a DIRECTORY, a branch and a ref, and it creates exactly one of them. A branch with a
-/// `/` in it is a ref as `master` is - `git_names_a_ref` says so of a bare word and cannot say
-/// it of this one - and `-b` is what makes it a branch rather than an operand.
+/// names a DIRECTORY, a branch and a ref, and it creates exactly one. `-b` is what makes the
+/// slash-bearing word a branch rather than an operand.
 #[test]
 fn a_git_worktree_branch_is_not_a_file_the_call_writes() {
     let x = b("git worktree add ../x -b agent/preview-reload master");
@@ -623,12 +620,8 @@ fn a_git_global_option_does_not_hide_the_subcommand() {
 }
 
 /// The read-only git verbs are the session looking at its own repository, and the write form of
-/// the SAME verb is not. Three defects sat on this line. `git remote -v` was `Network`, which is
-/// the word that ends `ownership::admits` and sent a whole status-report compound to the guard
-/// model (the deslop run of 2026-12-28). `git_subcommand` answers ONE word, so `git reflog expire`
-/// read as `reflog` - a read, admitted even at `always-ask` - while the write arm's `reflog-expire`
-/// row could never match. And a listing FLAG was read as the verb for the subcommands whose verb is
-/// a WORD: `git worktree add -v <dir>` creates a tree, and `git branch --list -D x` deletes one.
+/// the SAME verb is not: `git remote -v` is not `Network`, and a listing FLAG is not the verb
+/// where the verb is a word: `git worktree add -v` creates, `git branch --list -D x` deletes.
 #[test]
 fn a_read_only_git_verb_reads_and_the_write_form_of_it_does_not() {
     for cmd in [
@@ -909,11 +902,9 @@ fn a_redirect_that_hides_stdout_does_not_hide_the_flow() {
     assert!(matches!(x.tier, Tier::Blocked { .. }), "{:?}", x.tier);
 }
 
-/// From the Mac's arangodb session: `grep -rn k ~/.ssh/ 2>/dev/null | head -20` is a
-/// read, and its basis said the command "copies it to a location with weaker protection".
-/// What travels down descriptor 2 is error text about a file, not the file, and `/dev/null`
-/// keeps none of what it is given: neither is a copy. A read of the store is refused, and the
-/// basis now says the read — the copy wording is left to the commands that really copy.
+/// `grep -rn k ~/.ssh/ 2>/dev/null | head -20` is a read, not a copy: what travels down
+/// descriptor 2 is error text about a file, and `/dev/null` keeps none of what it is given, so the
+/// basis says the read and the copy wording stays for commands that really copy.
 #[test]
 fn a_read_of_a_secret_store_is_refused_as_a_read_not_as_a_copy() {
     for (cmd, discarded) in [
@@ -1038,8 +1029,8 @@ fn a_tool_call_over_a_secret_path_gets_the_same_tier_as_the_shell_spelling() {
 
 #[test]
 fn a_web_search_query_merely_mentioning_a_secret_store_is_not_denied() {
-    // The measured false positive `NEVER_WRITE` produces: a query is not a path, and the
-    // flow rule looks at where bytes go rather than at spellings.
+    // A query is not a path: the flow rule looks at where bytes go rather than at spellings,
+    // so a mention of a secret store in a search query is not a read of one.
     let x = Baseline::of_paths([], false, true, &env());
     assert!(!x.tier.is_blocked(), "{:?}", x.tier);
     // Even as a shell command, the mention is an argument to a search, not a read.
@@ -1894,8 +1885,8 @@ fn the_summary_is_one_line_and_names_the_tier() {
 
 // The parameters a call already fixes
 
-/// The measured command resolves because `$PWD` is the call's own directory: where the
-/// call runs is the directory the harness already places every relative operand against.
+/// The command resolves because `$PWD` is the call's own directory: where the call runs is the
+/// directory the harness already places every relative operand against.
 #[test]
 fn the_measured_command_resolves_because_pwd_is_the_calls_own_directory() {
     let cmd = "cd /home/dead/Projects/letibot && export CARGO_TARGET_DIR=$PWD/target \
@@ -2046,12 +2037,9 @@ fn a_name_reassigned_from_itself_is_the_whole_word() {
     );
 }
 
-/// `$HOME` and a variable the same command assigned are values; nothing else is. A
-/// substitution's value is not in the text, or nothing assigned it, or bash expands the
-/// argument list before a prefix assignment lands.
-///
-/// Asked of the TEXT, not of `Baseline::resolved`: a `$VAR` handed to a program that only reads
-/// resolves the CALL while its bytes stay unknown, and this test is about the splice.
+/// `$HOME` and a variable the same command assigned are values; nothing else is. Asked of the
+/// TEXT, not of `Baseline::resolved`: a `$VAR` handed to a program that only reads resolves the
+/// CALL while its bytes stay unknown, and this test is about the splice.
 #[test]
 fn home_and_an_earlier_assignment_resolve_and_nothing_else_does() {
     let spliced = |cmd: &str| -> bool {
@@ -2096,11 +2084,8 @@ fn home_and_an_earlier_assignment_resolve_and_nothing_else_does() {
 }
 
 /// A value written with a leading `~` is a path the shell expanded before the program saw it, so
-/// the line that uses it is one reading: the operator's own case, a git-dependency checkout read
-/// through a variable. What "simple" means is the value being in the text - one word, no
-/// substitution and nothing that runs - and one expansion of a leading `~`, which is what makes it
-/// a path at all. So `R=/a/b`, `R=~/a/b` and `R=$OTHER/x` resolve where `OTHER` does; `R=$(…)` and
-/// a name nobody assigned read as they always did.
+/// the line that uses it is one reading. "Simple" is the value being in the text - one word, no
+/// substitution - plus one leading `~`; `R=$(…)` and a name nobody assigned read as before.
 #[test]
 fn an_assignment_whose_value_is_a_home_path_resolves_the_line_after_it() {
     for sep in [";", "&&"] {
@@ -2157,8 +2142,7 @@ fn an_assignment_whose_value_is_a_home_path_resolves_the_line_after_it() {
 
 /// `$(pwd)` is `$PWD`, and nothing else inside a substitution is touched: `$(pwd -P)`,
 /// `$(cd /x && pwd)` and `$(date)` are not written out, and the inner command is still its own
-/// stage. What resolves the CALL is a different question - see [`resolved_by_rule`] - so this asks
-/// the text.
+/// stage. What resolves the CALL is a different question - see [`resolved_by_rule`].
 #[test]
 fn a_substitution_that_is_pwd_resolves_as_the_directory_the_call_runs_in() {
     let x = b("cd /home/dead/Projects/letibot && cat $(pwd)/Cargo.toml");
@@ -2317,10 +2301,8 @@ fn the_grant_is_named_by_the_stage_that_does_the_work() {
 }
 
 /// The second half: a wrapper that only bounds or schedules the command does not decide what a
-/// grant is keyed on. `timeout 900 cargo test` read as `timeout`, and `runs_its_arguments` refuses a
-/// grant over one, so the rung was never offered and the session was asked about the same build every
-/// time it ran - the card said "it runs a program its arguments name" about a word that adds a
-/// deadline.
+/// grant is keyed on. `timeout 900 cargo test` read as `timeout`, which `runs_its_arguments`
+/// refuses, so the rung was never offered and the card spoke of a word that adds a deadline.
 #[test]
 fn a_bounding_wrapper_does_not_decide_what_a_grant_is_keyed_on() {
     for cmd in [
@@ -2761,9 +2743,8 @@ fn a_read_only_name_writes_through_its_flag() {
     }
 }
 
-/// `git -C DIR` runs git in DIR without moving the shell, so THIS stage's relative operands
-/// are placed there - `git clean -fdx docs` run with `-C /build/wt` cleans a path in that tree, and
-/// its region says where the path is. What the move changes is observable in the region: the scoped
+/// `git -C DIR` runs git in DIR without moving the shell, so THIS stage's relative operands are
+/// placed there - `git clean -fdx docs` with `-C /build/wt` cleans a path in that tree. The scoped
 /// target keeps the word as written, and the region is where the word will be opened.
 #[test]
 fn a_git_dash_c_stage_places_its_relative_operands_in_that_directory() {
@@ -2810,10 +2791,9 @@ fn a_git_dash_c_move_is_the_stages_own() {
     );
 }
 
-/// `cd "$(git rev-parse --show-toplevel)"` - a substitution that is exactly git's
-/// question "where am I" - resolves to the workspace, so a session that `cd`ed out and back is
-/// judged in the tree it was opened in. Every other unresolved target leaves the directory
-/// where the last literal `cd` put it.
+/// `cd "$(git rev-parse --show-toplevel)"` resolves to the workspace, so a session that `cd`ed out
+/// and back is judged in the tree it was opened in; every other unresolved target leaves the
+/// directory where the last literal `cd` put it.
 #[test]
 fn a_cd_to_the_tree_asked_of_git_resolves_to_the_workspace() {
     let back = b("cd /home/dead && cd \"$(git rev-parse --show-toplevel)\" && rm -rf docs");
@@ -2830,13 +2810,9 @@ fn a_cd_to_the_tree_asked_of_git_resolves_to_the_workspace() {
     assert_eq!(literal.cwd(), Some("/home/dead/sub"));
 }
 
-/// The shape a gate script reaches for when it wants its build low-priority and pinned to some
-/// cores: the wrapper chain is not in the call, it is in a shell FUNCTION above the call —
-/// `n() { nice -n 19 taskset -c 24-31 "$@"; }` and then `n cargo test …`. The call's program word is
-/// then `n`, which no table has ever heard of, so the reading carried [`Intent::Unknown`] and the
-/// session rung was withdrawn (a grant covers nothing an entry never named) — every rerun of the
-/// same build asked again. The body is nothing but reach-neutral wrappers handing the line to
-/// `"$@"`, so the call runs exactly the inline spelling, word for word, and is read as it.
+/// The wrapper chain can sit in a shell FUNCTION above the call - `n() { nice -n 19 taskset -c
+/// 24-31 "$@"; }` - and then `n` is a program word no table knows, so the reading carried
+/// `Unknown` and the session rung was withdrawn. A body of reach-neutral wrappers reads as inline.
 #[test]
 fn a_wrapper_function_reads_as_the_chain_it_hands_the_line_to() {
     for chain in [
@@ -2878,10 +2854,9 @@ fn a_wrapper_function_reads_as_the_chain_it_hands_the_line_to() {
     }
 }
 
-/// The other half, which is the half that keeps the rule above honest. Every one of these bodies is
-/// a function that runs something besides the wrappers — a program of its own, the call's words as
-/// code, a redirect, a moved `PATH`, a second statement — and in every one the call must stay
-/// unclassified, because a name that runs `rm -rf` cannot be read as a name that runs `cargo`.
+/// The other half, which keeps the rule above honest: each of these bodies runs something besides
+/// the wrappers, so the call must stay unclassified - a name that runs `rm -rf` cannot be read as
+/// a name that runs `cargo`.
 #[test]
 fn a_function_body_that_is_not_only_wrappers_stays_unclassified() {
     for (body, why) in [

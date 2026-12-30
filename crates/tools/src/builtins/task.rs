@@ -64,9 +64,8 @@ fn placement_seam(placement: &Placement) -> String {
 }
 
 /// The `where` argument, refused when it cannot be honoured here: nothing is spawned and the
-/// refusal names `host` as the way on. `firecode` is the CLI to look for when the caller names
-/// one; the hosts are passed in so a test can say which file, and so are the provider doors, which
-/// a refusal reads for the reason [`provider_not_a_host`] gives.
+/// refusal names `host` as the way on. `firecode` is the CLI to look for when the caller names one;
+/// the hosts are passed in so a test can say which file, and the providers a refusal reads.
 #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
 fn placement_arg(
     args: &serde_json::Value,
@@ -206,12 +205,9 @@ const NO_OP_WORDS: &[&str] = &[
     "nil",
 ];
 
-/// Why `cmd` cannot be an acceptance check, or `None` when it can.
-///
-/// Two shapes a placeholder takes: too short to be a program (`x`, `..`), and a single word that no
-/// shell on this box can run - which is what `verify: "x"` was, and it was accepted, spawned, and
-/// recorded as a failed check nobody had written. `resolves` is the caller's answer to *is
-/// this word a program here*, so a test says which words exist instead of inheriting a box.
+/// Why `cmd` cannot be an acceptance check, or `None` when it can. Two shapes a placeholder
+/// takes: too short to be a program (`x`, `..`), and a single word no shell can run.
+/// `resolves` is the caller's 'is this a program here', so a test names words, not a box.
 pub fn verify_placeholder(cmd: &str, resolves: &dyn Fn(&str) -> bool) -> Option<String> {
     let cmd = cmd.trim();
     if cmd.is_empty() {
@@ -260,8 +256,7 @@ fn a_program_here(word: &str) -> bool {
 /// The refusal a `task` call gets for a name a RUNNING child of this session already answers to.
 ///
 /// One sentence, in the tool's own words, because a caller that named a child it is already running
-/// meant to reach that child: silently starting a second under `<name>-2` is two agents on one job,
-/// and no answer says so.
+/// meant to reach that child: silently starting a second under `<name>-2` is two agents on one job.
 pub fn a_running_child_has_that_name(slug: &str) -> String {
     format!("`{slug}` is running; `task_message` reaches it; another slug starts a new child")
 }
@@ -400,10 +395,9 @@ pub struct ChildModel {
 /// A switch that landed, said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LandedModel {
-    /// The model the switch landed ON. Carried because the record outlives the switch: a per-turn
-    /// override, a fleet move or a `/models` that landed by another door changes what the child
-    /// answers on without writing one, and a moment paired with a model it was not taken on says
-    /// "on X since 22:41" about a switch somebody made about Y.
+    /// The model the switch landed ON. Carried because the record outlives the switch: another door
+    /// changes what the child answers on without writing one, and a moment paired with a model it was
+    /// not taken on says "on X since 22:41" about a switch somebody made about Y.
     pub model: String,
     pub when: String,
     /// The clock it landed at, as the daemon renders it (`22:41`).
@@ -417,11 +411,9 @@ pub struct WaitingModel {
     pub when: String,
 }
 
-/// Whether the spawn a tree PLACEMENT belongs to has been stopped while it opened.
-///
-/// The opening thread asks at every step it can leave (each file of the copy, a `firecode up`,
-/// each ssh step), so a `job_kill` on an unopened child ends the work rather than waiting for a
-/// copy and a boot nobody wants. A flag, not a message: the reader is blocked inside a call.
+/// Whether the spawn a tree PLACEMENT belongs to has been stopped while it opened. The opening
+/// thread asks at every step it can leave (each file of the copy, a `firecode up`, each ssh step),
+/// so a `job_kill` on an unopened child ends the work rather than waiting for a copy and a boot.
 #[derive(Clone, Default)]
 pub struct Stop(Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>);
 
@@ -475,9 +467,8 @@ pub struct TaskSpec {
     pub role: String,
     pub downgrade: Downgrade,
     pub placement: Placement,
-    /// Whether `placement` is somebody's ASK or only the field's default. `Placement::Host` is
-    /// both an empty spec's value and the word `host`, and the two are not the same thing: a
-    /// child nobody placed gets `[seat] default` (a VM unless the file says otherwise), and a
+    /// Whether `placement` is somebody's ASK or only the field's default. `Placement::Host` is both
+    /// an empty spec's value and the word `host`: a child nobody placed gets `[seat] default`, and a
     /// child whose caller wrote `where: "host"` runs here whatever the file says.
     pub placement_asked: bool,
     /// Which model the child runs on. `None` inherits the parent's, `Some("local")` is the
@@ -516,9 +507,8 @@ pub struct TaskSpec {
     pub widen: Vec<crate::exec::perimeter::WidenItem>,
     pub widen_because: Option<String>,
     /// The session whose point this child takes in place of its parent's: the review queue's
-    /// reviewer, whose row names the session that put the branch up. `None` is the parent's,
-    /// which is every child's rule. Whether the named one has a point to hand down is the
-    /// runner's question, asked at the spawn.
+    /// reviewer, whose row names the session that put the branch up. `None` is the parent's. Whether
+    /// the named one has a point to hand down is the runner's question, asked at the spawn.
     pub point_of: Option<String>,
 }
 
@@ -541,10 +531,9 @@ pub struct WorktreeSpec {
     /// a session may run a level above its repositories, and then the root is in none. Relative
     /// to the session root, or absolute. `None` is the session root's own repository.
     pub repo: Option<String>,
-    /// The path the caller named for the child's tree, when it named one: a checkout that is
-    /// already there, or the place a worktree is to be created. `None` is the default, where the
-    /// runner picks the path under the repository. This is the door a parent briefing work in
-    /// ANOTHER repository uses: the child opens in that tree, not in the parent's.
+    /// The path the caller named for the child's tree, when it named one: a checkout already there,
+    /// or the place a worktree is to be created. `None` lets the runner pick under the repository.
+    /// This is the door a parent briefing work in ANOTHER repository uses.
     pub path: Option<String>,
     /// The branch a created tree is cut on, when the caller named one. `None` and
     /// `agent/<slug>` is the default. Ignored for a checkout that already exists, which is on
@@ -672,13 +661,9 @@ pub struct ChildName {
     pub lost: Option<LostChild>,
 }
 
-/// One RUNNING child's process table, handed to the session that started it so that a parent can
-/// say what its children are running. `label` is [`subagent_label`] — the name the parent calls the
-/// child by — and is what a row is tagged with.
-///
-/// The host is read-only in practice: every job tool resolves a handle in the CALLING session's own
-/// host, so a parent that names a child's job is refused rather than answered. This is a listing, not
-/// a hand-over of ownership.
+/// One RUNNING child's process table, handed to the session that started it. `label` is
+/// [`subagent_label`] - the name the parent calls the child by - and what a row is tagged with.
+/// The host is read-only in practice: every job tool resolves a handle in its own session.
 #[derive(Clone)]
 pub struct ChildHost {
     pub label: String,
@@ -953,12 +938,9 @@ fn patched_crates(text: &str) -> Vec<String> {
     out
 }
 
-/// The paths a brief names that the child's OWN view will not hold, so the spawn's answer says
-/// so while the parent still has the words in front of it. Nothing is widened and nothing is
-/// refused; the parent copies the file into the child's tree or rephrases.
-///
+/// The paths a brief names that the child's OWN view will not hold, so the spawn's answer says so
+/// while the parent still has the words in front of it. Nothing is widened and nothing is refused.
 /// A child in the parent's own tree inherits the parent's view, so the fence answers instead.
-/// System roots every view binds (`/usr`, `/etc`, …) are never named.
 pub fn outside_the_childs_view(
     prompt: &str,
     backend: &dyn crate::backend::ExecBackend,
@@ -1092,8 +1074,7 @@ fn under_a_system_root(path: &std::path::Path) -> bool {
 pub enum TaskStatus {
     /// Not answered yet. `note` is the daemon's own one-line account of it (see
     /// [`TaskRunner::collect`] and `TaskSlot::note`): the progress line its spawn wrote while it
-    /// opened, or - for a child whose turn ended over jobs it started and could not settle - the
-    /// wait it is on. It is NOT the child's last word, and nothing prints it as one.
+    /// opened, or the wait it is on. It is NOT the child's last word.
     Running {
         note: Option<String>,
         /// What the daemon can see about the child right now, or `None` when it keeps no record.
@@ -1217,10 +1198,7 @@ pub enum Finished {
 
 /// WHO stopped a child, kept in `subagent_run.stopped_by` and read at the resume door. A stop by a
 /// PERSON or the PARENT is final; a stop the DAEMON made for its own reasons (session close, VM
-/// reap, shutdown) leaves the child resumable.
-///
-/// `as_word`/`from_word` are the column's words. A `killed` row with no cause predates the column,
-/// when only a person or a parent could write it, so `None` reads as `Person`.
+/// reap, shutdown) leaves the child resumable. A `killed` row with no cause reads as `Person`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopBy {
     /// A person stopped this child - an act on the child itself, from outside its parent.
@@ -1228,12 +1206,9 @@ pub enum StopBy {
     /// Its parent session stopped it: the parent's own `job_kill`, or the parent's turn being
     /// interrupted and its children going with it.
     Parent,
-    /// A session ABOVE its parent stopped it - a grandparent's `job_kill` reaching a grandchild,
-    /// or a session's stop running down a subtree it does not own directly. `String` is that
-    /// session's handle, empty when the door did not carry one: the actor is named in the row
-    /// whenever the act arrived with one, and the reading is the same either way. Final like a
-    /// parent's, because an ancestor's `job_kill` is as much an act against the child as its own
-    /// parent's is, and a resume would undo a thing somebody asked for.
+    /// A session ABOVE its parent stopped it - a grandparent's `job_kill` reaching a grandchild, or
+    /// a session's stop running down a subtree it does not own directly. `String` is that session's
+    /// handle, empty when the door did not carry one. Final like a parent's: a resume would undo it.
     Ancestor(String),
     /// The daemon closed the session the child was running under. This is the idle reaper's act,
     /// and the one that took a planner's whole subtree mid-turn with nobody asking for it.
@@ -1248,10 +1223,8 @@ pub enum StopBy {
     /// - but not said as one, because naming a person here would be a lie about an act nobody took.
     JobsKilled,
     /// A LIVE stop whose door did not say who acted: an interrupt whose id is neither a tag of ours
-    /// nor a head's own. Filing it as a person's was the last place the tree invented an actor - a
-    /// daemon's own act, read as somebody's. Final like a person's, because refusing a resume is
-    /// the safe way to be wrong; said as nobody, because no person stood there. A ROW whose column
-    /// is `NULL` is still [`StopBy::Person`]: a row written before the column has no other meaning.
+    /// nor a head's own. Final like a person's, because refusing a resume is the safe way to be
+    /// wrong; said as nobody, because no person stood there. A `NULL` column is still `Person`.
     Unsaid,
 }
 
@@ -1341,10 +1314,8 @@ impl StopBy {
     }
 
     /// The id the interrupt goes out under: the tag and the child's short id, and for an ancestor's
-    /// the ACTOR after a trailing `:`. A session id holds no `:`, so the split is unambiguous.
-    ///
-    /// The id is what fixtures and a parent's watcher match on, not how the cause is read back: the
-    /// cause is a value on the interrupt (`CommandKind::Interrupt`'s `by`).
+    /// the ACTOR after a trailing `:`. A session id holds no `:`, so the split is unambiguous, and
+    /// the id is what fixtures and a parent's watcher match on, not how the cause is read back.
     pub fn interrupt_id(&self, child_short: &str) -> String {
         match self {
             StopBy::Ancestor(actor) if !actor.is_empty() => {
@@ -1507,10 +1478,8 @@ pub trait TaskRunner: Send + Sync {
     }
 
     /// The process tables of the children that are RUNNING right now, so a parent's job listing can
-    /// say what its children are running. A child that has finished is NOT here: its jobs went with
-    /// its session, and a row for a child nobody can act on is the noise this must not become.
-    ///
-    /// The default is none, which is what a runner that starts no processes of its own has.
+    /// say what its children are running. A child that has finished is NOT here. The default is
+    /// none, which is what a runner that starts no processes of its own has.
     fn child_hosts(&self) -> Vec<ChildHost> {
         Vec::new()
     }
@@ -1530,18 +1499,16 @@ pub trait TaskRunner: Send + Sync {
         None
     }
 
-    /// What this spawn's answer has to add about where the child really went, when the runner
-    /// had to move it off a door that cannot pay onto the same model on a sibling door. `None` for
-    /// the ordinary spawn - a caller that asked for `glm` and got `glm` owes nobody a sentence, and
-    /// the answer already names the model it was given.
+    /// What this spawn's answer has to add about where the child really went, when the runner had
+    /// to move it off a door that cannot pay onto the same model on a sibling door. `None` for the
+    /// ordinary spawn: the answer already names the model it was given.
     fn moved_at_spawn(&self, _handle: &str) -> Option<String> {
         None
     }
 
-    /// The doors this session can answer on, each with the model a bare word for it sends.
-    /// `task`'s description is built from this, so a model that has been told "use X subagents" can
-    /// name a door it can see instead of guessing at one and spending a spawn on it. Empty for a
-    /// runner with no configuration of its own, and the description then says nothing at all.
+    /// The doors this session can answer on, each with the model a bare word for it sends. `task`'s
+    /// description is built from this, so a model told "use X subagents" can name a door it can
+    /// see. Empty for a runner with no configuration of its own, and the description says nothing.
     fn doors(&self) -> Vec<DoorOffer> {
         Vec::new()
     }
@@ -1572,9 +1539,7 @@ pub trait TaskRunner: Send + Sync {
 
     /// Stop a subagent. `Ok` is what was done, in the words the operator gets; `Err` is why it
     /// could not be. A subagent is not a process, so the kill is an interrupt of the child's turn.
-    ///
-    /// The door for a caller that cannot say WHO stood at it; a caller that knows (a person's tool
-    /// call, an ancestor session) uses [`Self::kill_by`], so the row records rather than infers.
+    /// A caller that knows WHO stood at the door uses [`Self::kill_by`].
     fn kill(&self, handle: &str) -> Result<String, String> {
         Err(format!(
             "this session's runner cannot stop `{handle}`: a subagent is stopped by \
@@ -1584,12 +1549,8 @@ pub trait TaskRunner: Send + Sync {
     }
 
     /// Stop one child and record WHO stopped it - the fact that decides whether the child may be
-    /// brought back later, so a runner that keeps a row about the child overrides THIS one and not
-    /// `kill`. The default has no row to write, so the cause is nothing to record and it forwards.
-    ///
-    /// A cause already recorded and FINAL is not rewritten by a later call: the row keeps the act
-    /// over whatever policy reached the child afterwards, which is the rule [`StopBy::is_final`] is
-    /// read by at the resume door.
+    /// brought back later, so a runner that keeps a row about the child overrides THIS one. A cause
+    /// already recorded and FINAL is not rewritten by a later call, which the resume door reads.
     fn kill_by(&self, handle: &str, by: StopBy) -> Result<String, String> {
         let _ = by;
         self.kill(handle)
@@ -1607,9 +1568,8 @@ pub trait TaskRunner: Send + Sync {
     }
 
     /// Move a live subagent onto another model, in `/models`' own words, to be taken at `when`. A
-    /// runner that holds no session of its own refuses: a child's model is the answer of the session
-    /// that answers with it, and only the runner that started one can put a new one in place. Nothing
-    /// is changed on the refusal.
+    /// runner that holds no session of its own refuses: only the runner that started one can put a
+    /// new model in place. Nothing is changed on the refusal.
     fn set_model(&self, handle: &str, _model: &str, _when: ModelWhen) -> Result<String, String> {
         Err(format!(
             "this session's runner cannot move `{handle}` to another model: a subagent answers \
@@ -1626,11 +1586,8 @@ pub trait TaskRunner: Send + Sync {
     }
 
     /// Stop every child this session still owns: a parent being stopped stops its children first,
-    /// so the tree never leaves work computing for nobody. The children, not the subtree, so the
-    /// walk down is one level per session, one result each. Not a restart policy.
-    ///
-    /// `by` is WHO is stopping them, and each child's row keeps the word: a daemon closing the
-    /// session is not a person stopping a child, and only the second is final at the resume door.
+    /// so the tree never leaves work computing for nobody. The children, not the subtree. `by` is
+    /// WHO is stopping them, and each child's row keeps the word: a daemon's close is not final.
     fn stop_all(&self, _by: StopBy) -> Vec<(String, Result<String, String>)> {
         Vec::new()
     }
@@ -1663,12 +1620,9 @@ pub trait TaskRunner: Send + Sync {
         Vec::new()
     }
 
-    /// Announce the children this session ALREADY has on its own hub, as the spawn announces one -
-    /// the other half of a session's open, and the one that covers the child nothing spawns:
-    /// a child this daemon holds is `subagent_record::decide`'s `Leave`, so no thread runs to say
-    /// it is there, and a session reopened inside one daemon drew no row for a child that had been
-    /// working all along. The answer is how many were announced; a runner that keeps no records
-    /// announces none.
+    /// Announce the children this session ALREADY has on its own hub, as the spawn announces one.
+    /// A child this daemon holds is `subagent_record::decide`'s `Leave`, so no thread runs to say it
+    /// is there. The answer is how many were announced; a runner that keeps no records announces none.
     fn announce_children(&self) -> usize {
         0
     }
@@ -1860,10 +1814,9 @@ impl TaskTool {
                     .unwrap_or(self.roles[0].name.as_str())
             )
         };
-        // And the doors, with the model a bare word for each sends. A model told "use darwin
-        // subagents" had no way to see which door that is: it read the word as a machine, tried
-        // `local`, and then `darwin/darwin`, which died of `404 Unknown model id`. Three spawns for
-        // one line. The runner answers live, so a door appended to providers.toml is here.
+        // And the doors, with the model a bare word for each sends: a model told "use darwin
+        // subagents" had no way to see which door that is. The runner answers live, so a door
+        // appended to providers.toml is here.
         let doors = {
             let doors = self.runner.doors();
             if doors.is_empty() {
@@ -2075,9 +2028,8 @@ impl Tool for TaskTool {
             Err(refused) => return refused,
         };
         // A child placed in a tree of its OWN, when the parent's work is elsewhere: `worktree`
-        // names a checkout that is already there, or a path to create as a worktree of
-        // `repository` on `branch`. A child born in the parent's project while its work is in
-        // another repository sees none of its own files.
+        // names a checkout already there, or a path to create as a worktree of `repository` on
+        // `branch`. A child born in the parent's project sees none of its own files.
         let worktree = args
             .get("worktree")
             .and_then(|v| v.as_str())
@@ -2175,10 +2127,9 @@ impl Tool for TaskTool {
             ),
             None => String::new(),
         };
-        // Where the child really went, when the runner had to move off a door that cannot
-        // pay. The answer names the model the CALLER asked for above, so the two lines together say
-        // both halves - and a caller who is not told would go on believing the child is on the door
-        // it named.
+        // Where the child really went, when the runner had to move off a door that cannot pay. The
+        // answer names the model the CALLER asked for above, so a caller who is not told would go
+        // on believing the child is on the door it named.
         let moved = match self.runner.moved_at_spawn(&handle) {
             Some(said) => format!("\n\n{said}"),
             None => String::new(),
@@ -2693,10 +2644,9 @@ impl Tool for TaskStartTool {
             );
         };
 
-        // The refusal of an existing path, by name and without spawning anything: a path that
-        // already exists, a directory or a worktree an earlier `task_start` made, is refused here
-        // rather than by a child that never started. A path the caller NAMED is its own answer:
-        // the runner uses it when it is a checkout and refuses it when it is not.
+        // The refusal of an existing path, by name and without spawning anything: a path that is
+        // there, a directory or a worktree an earlier `task_start` made, is refused here. A path the
+        // caller NAMED is its own answer: the runner uses it when it is a checkout.
         if !main_tree && at.is_none() {
             // Under the named repository, when there is one - the runner arranges it there.
             let under = match &repo {
@@ -3606,9 +3556,8 @@ impl Tool for TaskMessageTool {
 }
 
 /// `task_model`: move a live subagent onto another model, from the parent's seat, at one of the
-/// four moments the `/models` card offers (`turn-end` when the argument is left off). What travels
-/// is the same line `/models` resolves, and the answer names the moment it took - the honest answer
-/// to a call is only *queued*; `task_result`'s row is where the child's model is read.
+/// four moments the `/models` card offers (`turn-end` when the argument is left off). The answer
+/// names the moment it took; `task_result`'s row is where the child's model is read.
 pub struct TaskModelTool {
     runner: Arc<dyn TaskRunner>,
     reach: TaskReach,

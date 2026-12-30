@@ -1,9 +1,6 @@
 //! The session's own checkout, under every name a placement gives it.
-//!
-//! A host with `stable_paths` mounts a session's checkout at one fixed name and keeps it somewhere
-//! else on that machine, so one tree has two spellings: `/run/letibot/work/...` for the session's
-//! own commands and `/letibot-remote/<repo>/<short>/...` on the disk. Both are the session's work,
-//! and neither is a widening - a path outside both still asks.
+//! A host with `stable_paths` mounts a session's checkout at one fixed name and keeps it elsewhere,
+//! so one tree has two spellings; both are the session's work, and neither is a widening.
 
 use super::*;
 
@@ -160,12 +157,9 @@ fn a_bash_call_that_runs_in_the_tree_is_placed_there() {
     assert_eq!(g.log[0].ownership.as_deref(), Some("unread_owned_cwd"));
 }
 
-/// And a `bash` call that RUNS in the tree is placed there: the checkout is what it reads, so a
-/// command whose cwd is the session's own is the session's own work.
-///
-/// A command that NAMES the checkout's real path is a read of it, and layer A places that path as
-/// the host's rather than the workspace's: nothing is admitted on that reading, and it is left as
-/// the ask it was rather than widened here.
+/// A `bash` call that RUNS in the tree is placed there: the checkout is what it reads, so a
+/// command whose cwd is the session's own is the session's own work. A command that NAMES the
+/// checkout's real path is a read of it, and layer A places that path as the host's.
 #[test]
 fn a_bash_call_whose_cwd_is_the_tree_is_the_sessions_own_work() {
     for command in ["git status .", "head -1 TODO.md"] {

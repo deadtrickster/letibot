@@ -1,33 +1,15 @@
-//! `~/.config/letibot` as a seat sees it: the two halves of an ssh call, and the files the operator
-//! granted, readable inside a mask that covers the directory.
-//!
-//! The directory is masked whole in every seat — `providers.toml` and its API keys,
-//! `permission.json`, `leticode.toml`, `plugin-trust.json`, `hosts.toml` — and this is the rule that
-//! says what the mask leaves through. Two things, and nothing else:
-//!
-//! * `known_hosts` and `keys/`, which are one ssh call. `ssh` opens the host keys *before* it
-//!   authenticates and loads the identity file after, so a view holding one half and not the other
-//!   fails with "Operation not permitted" at whichever it opened first and never reaches the far
-//!   machine. The keys are in the hole because the operator put them there for this: `keys/<host>`
-//!   is a fleet key letibot's own ssh presents ([`crate::remote::Paths::default_key`]), not
-//!   `~/.ssh`, which is a deny of its own and stays masked from every seat.
-//! * a path INSIDE the directory the operator granted into this session's view — a host's identity
-//!   file answered for on a card, or a `--grant-ro`. The mask is a mask, not a widening ban: what
-//!   the operator put in the view is in it.
-//!
-//! Never the directory itself, and never a file nobody named. A rule that lists what is readable
-//! is a rule a file added later cannot fall into; a rule that lists what is *not* would.
+//! `~/.config/letibot` as a seat sees it: the directory is masked whole, and the mask leaves two
+//! things through: `known_hosts` and `keys/` (one ssh call needs both), and a path the operator
+//! granted into this session's view. Never the directory itself, and never a file nobody named.
 
 use std::path::{Path, PathBuf};
 
 /// The directory, relative to the operator's home.
 pub const CONFIG_REL: &str = ".config/letibot";
 
-/// The names inside it that are readable in every seat, whatever any config says: letibot's
-/// known-hosts file and the directory of hosts' identity files. One ssh call needs both, and
-/// neither is the operator's own secret — the host keys are public data and `keys/<host>` is the key
-/// letibot's ssh presents to a declared host. `providers.toml`, `permission.json`, `leticode.toml`
-/// and `hosts.toml` are not here, and a name added to the directory later does not fall in.
+/// The names inside it readable in every seat, whatever any config says: letibot's known-hosts file
+/// and the directory of hosts' identity files, since one ssh call needs both and neither is the
+/// operator's own secret. A name added to the directory later does not fall in.
 pub const ALWAYS_READABLE: &[&str] = &[crate::remote::KNOWN_HOSTS_FILE, crate::remote::KEYS_DIR];
 
 /// The paths inside `dir` a mask leaves readable: [`ALWAYS_READABLE`], then every granted path that
@@ -55,14 +37,9 @@ mod tests {
         PathBuf::from("/h/.config/letibot")
     }
 
-    /// The ssh pair reads — the host keys and the identity keys — and nothing else in the directory
-    /// does: not the providers file, not the seed, not the directory itself. This is the whole
-    /// policy, and it is a list of names on purpose: anything the rule does not name stays under the
-    /// mask.
-    ///
-    /// The identity files are here because the operator put them there for sessions to use, and
-    /// `ssh` needs both halves: it opens the host keys before it authenticates and loads the key
-    /// after, so `known_hosts` alone dies at `Load key … Operation not permitted`.
+    /// The ssh pair reads (the host keys and the identity keys), and nothing else in the directory
+    /// does: not the providers file, not the directory itself. It is a list of names on purpose:
+    /// anything the rule does not name stays under the mask; `ssh` needs the host keys first.
     #[test]
     fn the_ssh_pair_reads_and_the_rest_of_the_directory_does_not() {
         let d = dir();

@@ -1,5 +1,4 @@
-//! What a box's `leticode.toml` says about disks: where owner roots live, which build targets
-//! are shared, and where firecode keeps its state (`docs/lifecycle.md` d.4, d.5, d.7).
+//! What a box's `leticode.toml` says about disks: owner roots, shared targets, firecode state.
 //!
 //! ```toml
 //! [gc]
@@ -22,10 +21,8 @@
 //! runs = "/build/firecode/runs"    # FIRECODE_RUNS
 //! ```
 //!
-//! `[gc] root` is the one that matters: on a box whose root disk is small, every owner's build
-//! target and `/tmp` land here instead, which is the whole of "builds never fill the root disk".
-//! A key this build does not know is refused by name, never defaulted - a typo in `quota` that
-//! quietly meant "no quota" is a disk filling without a reason anybody can read.
+//! `[gc] root` matters most: on a small root disk every owner's target and `/tmp` land there.
+//! An unknown key is refused by name - a typo in `quota` must not mean "no quota".
 
 use std::path::{Path, PathBuf};
 
@@ -269,9 +266,8 @@ struct FirecodeTable {
     pool_per_project: Option<u32>,
 }
 
-/// What the box's `[firecode]` table says about the reaper, with the tree's own answers where the
-/// file says nothing: 150 GiB of state, nothing older than two weeks, and two pooled VMs per
-/// project. Item 5 of the wiring hands each of them to firecode verbatim.
+/// What the box's `[firecode]` table says about the reaper, with the tree's defaults where the
+/// file says nothing; the wiring hands each value to firecode verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirecodePolicy {
     pub budget: String,

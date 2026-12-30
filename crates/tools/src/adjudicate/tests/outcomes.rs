@@ -34,9 +34,8 @@ fn a_python_heredoc_that_only_writes_is_an_edit_at_the_gate() {
     });
 
     // The class, and the headline a person reads: exec asks at every point, so calling this
-    // `exec` would put the edit path out of reach. The point is `writes allowed`, not automode:
-    // in automode the ownership screen admits an edit inside the session's own worktree before the
-    // mode's write rule is read, and THAT rule is what this half is about.
+    // `exec` would put the edit path out of reach. The point is `writes allowed`, not automode,
+    // where the ownership screen admits an edit before the mode's write rule is read.
     let (mut g, asked) = gate(crate::mode::Mode::WRITES_ALLOWED);
     let row = g.request_for(&bash(&write));
     assert_eq!(row.class.access, Access::Write, "{}", row.summary);
@@ -949,9 +948,8 @@ fn an_unreadable_command_runs_at_allow_all_and_is_still_refused_elsewhere() {
 }
 
 /// `allow-all` follows exec whatever the substrate was built to follow: a session that opens at a
-/// narrower point and is moved to `/mode allow-all` mid-run must stop asking too, and the gate does
-/// not get rebuilt at a move. A review-queue seat is NOT the exception it was: its limits
-/// narrow every point that can still ask, and a point that admits everything asks nobody.
+/// narrower point and is moved to `/mode allow-all` mid-run must stop asking too. A review-queue
+/// seat is NOT an exception: its limits narrow every point that can ask, and this one asks nobody.
 #[test]
 fn a_point_that_admits_everything_follows_exec_without_the_substrate_flag() {
     use crate::mode::Mode;
@@ -1141,10 +1139,9 @@ fn a_bare_command_name_is_not_run_when_the_shell_was_not_declared_fixed() {
     }
 }
 
-/// A review-queue seat at `allow-all` asks NOTHING: the operator's word was for the whole
-/// box, so its clone limits narrow a point that can still ask and never the one that admits
-/// everything. Its probes ran unasked before too — only the step they are admitted at changed — and
-/// a narrower point is unchanged: a write outside the clone, a push or a first contact still ask.
+/// A review-queue seat at `allow-all` asks NOTHING: the operator's word was for the whole box, so
+/// its clone limits narrow a point that can still ask and never the one that admits everything.
+/// A narrower point is unchanged: a write outside the clone, a push or a first contact still ask.
 #[test]
 fn a_reviewers_seat_at_allow_all_asks_nothing_and_a_narrower_point_is_unchanged() {
     use crate::mode::Mode;

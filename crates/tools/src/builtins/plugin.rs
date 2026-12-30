@@ -4,9 +4,8 @@
 //! scaffold → edit the view → build → test → load → (edit → build → load again, hot)
 //! ```
 //!
-//! `scaffold` writes a source, `build` compiles it, `test` calls one hook, `load` proves the layer on a shadow stack
-//! before applying it hot. The live `Stack` is the daemon's, reached through [`PluginDesk`]. Scope is the session;
-//! only `read` is granted.
+//! `scaffold` writes a source, `build` compiles it, `test` calls one hook, `load` proves the layer
+//! on a shadow stack before applying it hot. Scope is the session; only `read` is granted.
 
 use std::sync::Arc;
 

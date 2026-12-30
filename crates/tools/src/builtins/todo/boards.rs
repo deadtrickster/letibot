@@ -1,7 +1,6 @@
 //! A `todo` wait that names ANOTHER board: an external seat's, kept in `seat_todo`, or another
-//! session's of this project, kept in `todo`. One reader for the tool's refusal, the daemon's wait
-//! sweep and the bridge's, so the three cannot disagree about what a name means or about when the
-//! wait it carries has ended.
+//! session's of this project, kept in `todo`. One reader for the tool's refusal and the daemon's
+//! and bridge's wait sweeps, so the three cannot disagree about what a name means or when it ended.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -141,10 +140,8 @@ pub fn check_wait(rows: &[TodoItem], content: &str) -> Result<(), String> {
 }
 
 /// The word a FOLDER is known by: its own name, cleaned the way `bridge::rooms::base_name` cleans a
-/// handle, so the two spellings meet. One word and not two: a handle's folder part is the folder
-/// around the repository, and a session's workspace is the repository itself - which is why a
-/// `cc@etcd:etcd-a36` handle carries BOTH and a project is compared on the words the two sides
-/// share.
+/// handle, so the two spellings meet. A handle's folder part is the folder around the repository
+/// and a session's workspace is the repository itself, so a project is compared on shared words.
 pub fn folder_words(path: &Path) -> Vec<String> {
     path.file_name()
         .map(|name| clean(&name.to_string_lossy()))

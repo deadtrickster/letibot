@@ -12,14 +12,9 @@ fn file(p: &Path, bytes: usize) {
     std::fs::write(p, vec![b'x'; bytes]).unwrap();
 }
 
-/// `down_all` brings down every live backend in the process, other tests' included - so
-/// the test of it and a test that asserts a VM stays up must not run at the same time. The
-/// attach test failed about one run in five on the parent's VM being "downed" under it.
-///
-/// The rescue tests are the same hazard with a quieter failure: `down` carries the guest's work
-/// out only while this backend still holds the VM in the list (`was_live`), so a `down_all` that
-/// empties it first leaves the rescue unsaid and `close` reports a copy that "changed nothing" -
-/// the very sentence the rescue test exists to refuse.
+/// `down_all` brings down every live backend in the process, other tests' included - so the
+/// test of it and a test that asserts a VM stays up must not run at the same time. A `down_all`
+/// that empties the list first also leaves a rescue unsaid, which `DOWN_ALL` serialises.
 static DOWN_ALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A stub firecode: `<root>/bin/firecode`, a shell script whose `case "$1"` arms are
@@ -104,9 +99,8 @@ fn a_child_attached_to_its_parents_vm_leaves_it_up() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A placement that fails leaves no copy behind - FIRECODE-NOTES: *"A failed spawn leaks
-/// its copy. The very first attempt left 286 MB in ~/.cache/letibot/firecode/; the error
-/// path remove_dir_alls on a refused status but not on a spawn error."*
+/// A placement that fails leaves no copy behind: a failed spawn's error path must remove the copy
+/// it made, as a refused status does.
 #[test]
 fn a_firecode_that_cannot_be_run_leaves_no_copy_behind() {
     let root = tmp("unrunnable");
@@ -189,9 +183,8 @@ fn a_firecode_without_layer_inherit_still_places_the_vm_and_says_so() {
     );
 }
 
-/// `down` waits while firecode says the copy-out is still running, however long that is: a
-/// fixed wait reported a child's work missing while it was still being delivered, and the
-/// directory appeared two minutes later. The stub's copy-out takes 12 s; the old wait gave up at 10.
+/// `down` waits while firecode says the copy-out is still running: a fixed wait would report a
+/// child's work missing while it is still being delivered.
 #[test]
 fn down_waits_while_the_copy_out_is_pending() {
     let root = tmp("pending");
@@ -453,9 +446,8 @@ fn the_acceptance_check_is_handed_to_firecode_up() {
 }
 
 /// The dependency sources are bound READ-ONLY at the paths they have here, so a `~/.cargo/git`
-/// checkout a child wants to read exists INSIDE the guest. Read-only is what firecode's flag IS
-/// ("extra host dir, read-only at the same path it has out here"), so the assertion is that it is
-/// the ONLY door these paths take: no `--disk`, which attaches writable blocks, no `--mount-rw`.
+/// checkout a child wants to read exists INSIDE the guest. Read-only is what firecode's flag IS,
+/// so the assertion is that no `--disk` and no `--mount-rw` is the only door these paths take.
 #[test]
 fn a_boot_binds_the_cargo_dependency_sources_read_only() {
     let root = tmp("dep-sources");
@@ -508,8 +500,7 @@ fn a_boot_binds_the_cargo_dependency_sources_read_only() {
 
 /// What is bound is this box's dependency sources and nothing else: `<cargo home>/git` and
 /// `<cargo home>/registry`, each only when it is there, and never `~/.cargo` itself - that holds
-/// `credentials.toml`, and firecode refuses a directory containing a credential instead of
-/// mounting it.
+/// `credentials.toml`, and firecode refuses a directory containing a credential.
 #[test]
 fn the_dependency_sources_are_the_two_under_the_cargo_home_that_exist() {
     let root = tmp("dep-sources-in");
@@ -608,8 +599,8 @@ fn the_answer_carries_the_checks_verdict_and_where_the_work_is() {
     }
 }
 
-/// A failed copy-out is said as one, and points at the copy that is now the only place
-/// the work is, never "nothing appeared within 10 s".
+/// A failed copy-out is said as one, and points at the copy that is now the only place the work
+/// is, never as silence.
 #[test]
 fn a_failed_copy_out_is_reported_as_a_failure_not_as_silence() {
     let root = tmp("copy-failed");
@@ -1246,8 +1237,8 @@ const BLOCKS_UNTIL_DOWN: &str = "in) shift
     sh -c \"$cmd\" ;;
 down) touch \"$ROOT/up-down\"; mkdir -p \"$ROOT/runs/r1\"; printf 'none\\n' > \"$ROOT/runs/r1/copy_out\" ;;";
 
-/// A package VM boots 32 GiB of layer, not the image's own 16: a debug build of this workspace's
-/// test binaries fills that, and `ld` dies of a bus error when it does.
+/// A package VM boots a layer larger than the image's own: a debug build of this workspace's test
+/// binaries fills the image layer.
 #[test]
 fn a_boot_names_the_layer_size_a_debug_build_needs() {
     let root = tmp("layer-env");
@@ -1474,11 +1465,9 @@ fn a_rescue_reads_out_the_bundle_its_own_guest_staged() {
     );
 }
 
-/// A copy of a WORKTREE must not keep the source's `gitdir` link. A worktree's `.git` is a
-/// file naming `<main>/.git/worktrees/<name>`, so a copy that keeps it is a second working tree
-/// attached to the same admin entry: `git add` in the copy writes the source's index and `git
-/// commit` moves the source's branch. The copy gets a repository of its own - a bare clone that
-/// alternates on the source's objects - and this asserts the source is not touched.
+/// A copy of a WORKTREE must not keep the source's `gitdir` link: a worktree's `.git` is a file
+/// naming `<main>/.git/worktrees/<name>`, so a copy that keeps it writes the source's index and
+/// moves its branch. The copy gets a bare clone alternating on the source's objects.
 #[test]
 fn a_copied_worktree_gets_a_repository_of_its_own() {
     let root = tmp("own-git");
@@ -1771,9 +1760,8 @@ fn a_stop_during_the_boot_kills_it_and_brings_the_vm_down() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Second half: a child that ran no turn has nothing to collect, so its end asks firecode for
-/// no copy-out at all - `down --discard --no-wait` - instead of copying a 5 GiB tree back to deliver
-/// nothing.
+/// Second half: a child that ran no turn has nothing to collect, so its end asks firecode for no
+/// copy-out at all - `down --discard --no-wait` - instead of copying the whole tree back.
 #[test]
 fn a_session_that_ran_no_turn_asks_firecode_for_no_copy_out() {
     let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());

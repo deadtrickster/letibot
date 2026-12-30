@@ -259,9 +259,8 @@ pub fn allow_all() -> Box<dyn crate::runtime::Gate> {
 }
 
 /// The gate that refuses every gated call, with a workspace in its surroundings, so a refusal's
-/// payload can be asserted on: the test reads what the model would read. It stands at
-/// `always-ask`, so that "every gated call" includes the ones automode would admit as the
-/// session's own work - an owned write is gated at this point and refused.
+/// payload can be asserted on. It stands at `always-ask`, so even a session's own write is gated
+/// here and refused.
 pub fn deny_all() -> Box<dyn crate::runtime::Gate> {
     use crate::adjudicate::{AdjudicatedGate, AdjudicationDecision, AskAdjudicator};
     let surroundings = crate::intent::Surroundings::from_env("/home/dead/Projects/letibot");
@@ -543,13 +542,9 @@ pub fn confined_harness_with_gate(
     })
 }
 
-/// A session whose commands really RUN (a plain process-group tree, which needs no cgroup) while
-/// the view the runtime reasons about is one a real boundary measured. On a box whose `bwrap`
-/// cannot make a namespace there is no measured boundary to test against, and what such a test can
-/// still measure is everything the runtime decides ABOUT the view: which places a command could
-/// write, what a grant does to it, and which of a call's findings become a card. `wrap` returns no
-/// argv, so the boundary is described and not enforced - and a test over it must not read its
-/// success as proof that the boundary holds.
+/// A session whose commands really RUN while the view the runtime reasons about is one a real
+/// boundary measured. `wrap` returns no argv, so the boundary is described and not enforced, and a
+/// test over it must not read its success as proof that the boundary holds.
 pub fn carrying_view_harness(
     gate: Box<dyn crate::runtime::Gate>,
     view: impl FnOnce(&std::path::Path) -> crate::exec::confine::ViewSpec,
@@ -1225,10 +1220,9 @@ impl Retrieval for Scripted {
     }
 }
 
-/// A fixture's `git` with none of this box's configuration. The one spelling lives in
-/// `letibot-testenv`, which every crate's tests already reach; this is the name the fixture code
-/// here and in `tests/` of the crates above was written against.
-/// Covers commands a TEST runs; code under test inherits the daemon's env, see [`repo_config`].
+/// A fixture's `git` with none of this box's configuration, the name the fixture code here and in
+/// `tests/` of the crates above was written against. Covers commands a TEST runs; code under test
+/// inherits the daemon's env, see [`repo_config`].
 pub fn git(dir: &std::path::Path) -> std::process::Command {
     letibot_testenv::git_in(dir)
 }
@@ -1286,9 +1280,8 @@ pub fn wait_within(limit: std::time::Duration, cond: impl FnMut() -> bool) -> bo
 }
 
 /// A backend that answers [`ExecBackend::host_label`] with a host name: a session placed on
-/// another machine. Nothing runs and no file is read - every operation refuses - so a
-/// tool that reaches for this machine instead of the placement says so by running it, and the
-/// refusal it owes is the only answer it can get.
+/// another machine. Nothing runs and no file is read, so a tool that reaches for this machine
+/// instead of the placement says so by running it.
 pub struct PlacedHost {
     /// The name [`ExecBackend::host_label`] answers, as `SshBackend` spells one.
     pub host: String,
@@ -1331,11 +1324,9 @@ impl crate::backend::ExecBackend for PlacedHost {
     }
 }
 
-/// A placed machine that ANSWERS: a canned `ps` table and the pids `kill` succeeds on.
-/// Both doors a placed session's process tools go through - the backend's `run` and the
-/// monitor poller's [`crate::exec::ProcessHost::probe`] - dispatch into the same table, so a
-/// test says once what the machine's processes are and every tool answers from there. A
-/// successful `kill` removes the row, as a real machine's table does once the process is dead.
+/// A placed machine that ANSWERS: a canned `ps` table and the pids `kill` succeeds on. Both doors
+/// a placed session's process tools go through dispatch into the same table, so a test says once
+/// what the machine's processes are and every tool answers from there.
 pub struct PlacedMachine {
     /// The machine's process table, in the columns `ps -eo user=,pid=,ppid=,state=,etimes=,pcpu=,rss=,args=`
     /// prints: `user pid ppid state etimes pcpu rss args…`. The user column is the machine's
@@ -1358,10 +1349,9 @@ impl PlacedMachine {
         }
     }
 
-    /// One command's answer, as the machine would give it: (stdout, exit). The commands are
-    /// the ones [`crate::exec::placed`] sends - `sh -c` for the table, `ps -p … -o …`,
-    /// `kill -N pid` - and a command that is none of those gets a shell's 127, so a test whose
-    /// tool started sending something else fails loudly instead of quietly.
+    /// One command's answer, as the machine would give it: (stdout, exit). A command that is not
+    /// one [`crate::exec::placed`] sends gets a shell's 127, so a test whose tool started sending
+    /// something else fails loudly instead of quietly.
     pub fn step(&self, argv: &[String]) -> (String, i32) {
         match argv.first().map(|s| s.as_str()) {
             Some("kill") => {
@@ -1484,10 +1474,9 @@ impl PlacedMachine {
     }
 }
 
-/// A placement that ANSWERS: [`ExecBackend::host_label`] names the machine, `run` goes
-/// to a [`PlacedMachine`], and `processes_arc` hands out the process host the monitor polls
-/// through - the shape a placed session's `ps`, `pkill` and `monitor` tests need. `processes`
-/// is `None` for the tools that never reach a process host, and the monitor tests fill it in.
+/// A placement that ANSWERS: [`ExecBackend::host_label`] names the machine, `run` goes to a
+/// [`PlacedMachine`], and `processes_arc` hands out the process host the monitor polls through.
+/// `processes` is `None` for the tools that never reach a process host.
 pub struct PlacedRemote {
     /// The name [`crate::backend::ExecBackend::host_label`] answers, as `SshBackend` spells one.
     pub host: String,
@@ -1593,8 +1582,7 @@ mod git_fixture {
 
 /// Write an executable stub and return only once it can be exec'd: a file written then exec'd
 /// races every fork, since a child holds the write descriptor until its own exec. The probe runs
-/// the stub with no arguments, so a no-argument run must be harmless and quick; a stub whose bare
-/// run leaves a mark or blocks takes [`write_exec`] and runs through [`spawn_exec`].
+/// the stub with no arguments, so a no-argument run must be harmless and quick.
 #[cfg(unix)]
 pub fn write_stub(path: &std::path::Path, body: &str) {
     write_exec(path, body.as_bytes());
@@ -1619,9 +1607,7 @@ pub fn write_stub(path: &std::path::Path, body: &str) {
 
 /// Write an executable file so its name never exists half written: the bytes go to a unique name
 /// beside the target, are fsync'd and chmod'd, the descriptor is closed, and only then is it
-/// renamed into place. `fs::write` + `set_permissions` holds the real name open for writing for
-/// the whole write, and every fork of the process keeps that descriptor until its own exec:
-/// exec'ing the name in that window is `ETXTBSY`, and reading it is a truncated script.
+/// renamed into place. `fs::write` + `set_permissions` would hold the real name open instead.
 #[cfg(unix)]
 pub fn write_exec(path: &std::path::Path, body: &[u8]) {
     install_exec(path, body, 0o755);
@@ -1686,8 +1672,7 @@ pub fn exec_temp_name(path: &std::path::Path) -> std::path::PathBuf {
 
 /// The last step of an install: the descriptor is the caller's to have closed, and the rename is
 /// what makes the name exist. `File::create` sets `O_CLOEXEC`, so the only holder the target name
-/// can gain is a fork made while the temp file was open that reaches its own exec after this rename
-/// — which is what [`spawn_exec`] waits out.
+/// can gain is a fork that reaches its own exec after this rename, which [`spawn_exec`] waits out.
 #[cfg(unix)]
 pub fn rename_exec(tmp: &std::path::Path, path: &std::path::Path) {
     std::fs::rename(tmp, path).unwrap_or_else(|e| {
@@ -1767,9 +1752,8 @@ exec python3 "$(dirname "$0")/lbt_stub.py" --socket "$sock"
 #[cfg(unix)]
 pub const STUB_PROBE: &str = "LETIBOT_STUB_PROBE";
 
-/// The race [`write_exec`] and [`spawn_exec`] close, forced to happen, so the fix is measured rather
-/// than waited for: the real failure is one run in three hundred under load. Linux only, since
-/// `ETXTBSY` is its own.
+/// The race [`write_exec`] and [`spawn_exec`] close, forced to happen, so the fix is tested rather
+/// than waited for. Linux only, since `ETXTBSY` is its own.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -1781,9 +1765,8 @@ mod tests {
     const BODY: &str = "#!/bin/sh\n[ $# -eq 0 ] && exit 0\nexit 3\n";
 
     /// The race, in the shape the fix has to survive: a name whose inode a process holds open for
-    /// writing is `ETXTBSY` to `execve`, and the window a plain write leaves is every fork inside
-    /// it. Installing a fresh inode closes the name for good, and the descriptor one fork already
-    /// carries is waited out by the spawn. Linux only, since `ETXTBSY` is its own.
+    /// writing is `ETXTBSY` to `execve`, and installing a fresh inode closes the name for good. The
+    /// descriptor one fork already carries is waited out by the spawn.
     #[test]
     fn a_stub_a_forked_child_holds_is_replaced_whole_and_runs_at_once() {
         let dir = std::env::temp_dir().join(format!("letibot-write-stub-{}", std::process::id()));
@@ -1874,10 +1857,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The helper hammered, at the volume a loaded test run reaches: 200 write-and-exec rounds over
-    /// eight threads, with a ninth forking children without pause because an inherited descriptor
-    /// is the whole cause. A round fails if the name was busy and not waited out, or if the script
-    /// ran short — a truncated one leaves the shell's own exit, not the stub's `7`.
+    /// The helper hammered: 200 write-and-exec rounds over eight threads, with a ninth forking
+    /// children without pause because an inherited descriptor is the whole cause. A round fails if
+    /// the name was busy and not waited out, or if the script ran short.
     #[test]
     fn two_hundred_write_and_exec_rounds_over_eight_threads_all_run_whole() {
         use std::sync::atomic::{AtomicBool, Ordering};

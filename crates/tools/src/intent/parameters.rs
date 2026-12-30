@@ -84,9 +84,8 @@ fn numeric_text(text: &str) -> bool {
 pub(super) struct Fixed {
     pub text: String,
     pub notes: Vec<String>,
-    /// Where the value that resolved `$PATH` came from, when one did.
-    /// A `PATH` this command's own text fixed must not turn a stage into a refusal, but one
-    /// that needed the session's environment is the new capability and stays unread.
+    /// Where the value that resolved `$PATH` came from, when one did: a `PATH` fixed by this
+    /// command's own text must not turn a stage into a refusal; one from the session stays unread.
     pub path: Option<Source>,
 }
 

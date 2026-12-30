@@ -1,7 +1,4 @@
-//! `digest`: send a large finding to a subagent and get back the answer, which is the size of an answer.
-//!
-//! A sweep routinely matches more than the window it is read into, so `digest` re-runs the search
-//! and folds its chunks through a subagent; the bytes never cross this context.
+//! `digest`: send a large finding to a subagent and get back the answer, not the bytes.
 //!
 //! ```text
 //!   transcript(match: "compaction")  ->  412 matched, 12 shown, and an offer
@@ -9,19 +6,8 @@
 //!                                    ->  one paragraph, 412 rows read by someone else
 //! ```
 //!
-//! Folding, not map-reduce, oldest-first: each chunk is answered with the previous conclusions in hand.
-//!
-//! A question about a sweep that matched hundreds of rows is read one of two ways. Every
-//! matched row is folded; or, where the box has a second similarity tier, the question is ranked
-//! against the rows and only the most alike are read, in one pass. The fold is the fallback and the
-//! default: no tier, a ranking that does not separate from the rows under the cut, or `all: true`.
-//!
-//! It does not answer from its own knowledge: a subagent that found nothing says so, and this tool
-//! passes that through.
-//!
-//! A ctrl-o mid-fold moves the parts not yet read to a job of the session's own table: the
-//! turn goes on, and the answer arrives as that job's settlement, the way a promoted command's
-//! output does.
+//! Folding, not map-reduce, oldest-first; where the box has a second similarity tier, only the
+//! rows the question ranks highest are read. A ctrl-o mid-fold moves the rest to a job.
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -409,8 +395,7 @@ impl Tool for DigestTool {
 
         // Ranked or whole. The fold reads every matched row, a part per chunk, and a
         // question about a sweep that matched hundreds is minutes of serial reads. Where the box
-        // has a second tier, the question is asked of the rows and only the ones it ranks highest
-        // are read; every other case keeps the fold.
+        // has a second tier, only the rows it ranks highest are read; otherwise the fold.
         let most = keep_top(args);
         let asked_top = args.get("top").is_some();
         let reading = if args.get("all").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -500,11 +485,9 @@ impl Tool for DigestTool {
                 cut_short_at = Some(n - 1);
                 break;
             }
-            // A ctrl-o mid-fold is this call's too: the promote flag is taken here and
-            // the parts not yet read move to a job of the session's table, so the turn goes on
-            // and the answer arrives as that job's settlement. Only asked where a host exists,
-            // since a handle with nowhere to live would settle nowhere - and the flag would
-            // then be left for the next `bash` to take by mistake.
+            // A ctrl-o mid-fold is this call's too: the promote flag is taken here and the parts
+            // not yet read move to a job of the session's table. Only asked where a host exists,
+            // since a handle with nowhere to live would settle nowhere and the flag would go stale.
             if let Some(host) = ctx.backend.processes_arc()
                 && let Some(identity) = ctx.backend.promote_requested()
             {
@@ -596,11 +579,9 @@ struct Carry {
 }
 
 impl DigestTool {
-    /// ctrl-o landed mid-fold: the parts not yet read move to a job of this session's
-    /// own table, the call answers `Backgrounded`, and the fold continues on the job's thread.
-    /// The answer is the job's settlement, so it arrives when the work ends - the way a
-    /// promoted command's output does. `Err` is the table refusing the handle, which the
-    /// caller says in the answer and keeps folding with.
+    /// ctrl-o landed mid-fold: the parts not yet read move to a job of this session's own table,
+    /// the call answers `Backgrounded`, and the fold continues on the job's thread. `Err` is the
+    /// table refusing the handle, which the caller says in the answer and keeps folding with.
     fn moved_to_background(
         &self,
         ctx: &mut InvokeCtx<'_>,
@@ -731,8 +712,7 @@ impl DigestJob {
 
     /// The fold on this job's own thread: the remaining parts in order, the journal saying which
     /// part is being read, and the answer settled when the last one is. A kill ends it at the
-    /// next boundary - a part being read is a read-only child, and [`DigestRunner`] has no door
-    /// to one, so the ending is said and it comes.
+    /// next boundary - a part being read is a read-only child, and [`DigestRunner`] has no door.
     fn track_loop(&self) {
         let mut so_far = self
             .so_far
@@ -930,9 +910,8 @@ const TOP_MIN: usize = 30;
 const TOP_MAX: usize = 50;
 
 /// How far above the rows under the cut the weakest kept row must sit for the cut to be trusted:
-/// one standard deviation, and at least this much of the score in absolute terms. Both are needed,
-/// because a compressed embedding gives a tiny deviation to everything - the z alone would call a
-/// rounding difference a separation, and the lift alone would call a wide corpus a ranking.
+/// one standard deviation, and at least this much of the score in absolute terms. Both are needed:
+/// a compressed embedding gives a tiny deviation to everything, so either alone would mislead.
 const SEPARATED_Z: f64 = 1.0;
 const SEPARATED_LIFT: f64 = 0.01;
 /// A deviation this small is a corpus of identical scores, not a distribution to measure.
@@ -950,12 +929,7 @@ enum Ranked {
 
 /// Ask the question of every matched row through the box's second tier - the same `Corpus` and
 /// `Tier` a note or a skill is scored through - and keep the best `most` when the cut is separated
-/// from the rows it leaves behind.
-///
-/// The rows are embedded on their first [`bounded`] characters: the model reads at most that much
-/// and drops the rest, so a 40 KB tool result costs the same as its opening. Nothing here is
-/// lexical-only: `Corpus` blends the words with the meaning, and the call's own `match` usually
-/// weighs nothing by then (a term in every row has no idf), which leaves the meaning to rank.
+/// from the rows it leaves behind. Rows are embedded on their first [`bounded`] characters.
 fn rank_rows(
     rows: &[super::transcript::TranscriptRow],
     question: &str,
@@ -1344,11 +1318,9 @@ mod tests {
         );
     }
 
-    /// A ctrl-o mid-fold: the promote flag is THIS call's too. The parts not yet read
-    /// move to a job of the session's table, the call answers `Backgrounded` with the operator
-    /// named, the flag is taken (not left for the next `bash`), the completion is wanted the
-    /// moment it exists, and the remaining parts fold on the job's own thread - the answer
-    /// settles as the job's report, the way a promoted command's output arrives.
+    /// A ctrl-o mid-fold: the promote flag is THIS call's too. The parts not yet read move to a
+    /// job of the session's table, the call answers `Backgrounded`, the flag is taken, and the
+    /// remaining parts fold on the job's own thread as its report.
     #[test]
     fn a_promote_mid_fold_moves_the_remaining_parts_to_a_job() {
         use crate::exec::{JobId, JobState, ProcessHost as _};

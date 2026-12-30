@@ -1,8 +1,6 @@
 //! The temp directory the daemon opened for this session, and nothing else under that name.
-//!
 //! A confined session's `<owner root>/tmp/session` is 0700 for that session, bound as its `/tmp`,
 //! fenced in, removed at close and shown as its scratch, so a write there is its own work.
-//! [`crate::intent::Surroundings::scratch`] is the DAEMON's scratch root, which the view lacks.
 
 use super::*;
 
@@ -68,10 +66,9 @@ fn the_same_write_asks_when_the_gate_was_never_told_the_path() {
     );
 }
 
-/// The screen is about THIS session's temp and not about paths that look like it. A sibling
-/// owner root is another session's - `lifecycle::child_prefix` puts a child beside this session,
-/// never under it - and the daemon's scratch root, where every session's spill lives, is not one
-/// directory the opener handed over.
+/// The screen is about THIS session's temp and not about paths that look like it. A sibling owner
+/// root is another session's, and the daemon's scratch root, where every session's spill lives,
+/// is not one directory the opener handed over.
 #[test]
 fn a_write_to_another_sessions_temp_still_asks() {
     for path in [

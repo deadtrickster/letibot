@@ -11,9 +11,8 @@
 //! prune_label = ["com.docker.compose.project=bench-*"]
 //! ```
 //!
-//! `[gc.docker]` is the one part of this the timer acts on, and it removes nothing unless the
-//! operator wrote it: letibot cannot prove another project's images are its own, so the default is
-//! a report (`letibot gc --docker-report`) and never a prune (`docs/lifecycle.md` d.7).
+//! `[gc.docker]` is the one part the timer acts on, and it removes nothing unless the operator
+//! wrote it: the default is a report (`letibot gc --docker-report`) and never a prune.
 
 use std::path::{Path, PathBuf};
 

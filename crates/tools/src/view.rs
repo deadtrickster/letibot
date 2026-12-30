@@ -1,11 +1,6 @@
 //! The paths the operator granted into a session's filesystem view, and the one card a path gets.
-//!
-//! A grant on a directory covers every path under it at that access: a read-write grant covers
-//! reads and writes below it, a read-only one covers reads below it. The record belongs to a
-//! session TREE rather than to one session, because a grant made for one subagent is the same
-//! answer for its siblings and its parent - a card per child for one path is one question asked
-//! as many times as there are children. And a path already being asked about gets no second
-//! card: the asker that finds one open waits for its answer instead.
+//! A grant covers every path under it at that access, and the record belongs to a session TREE:
+//! a path already being asked about gets no second card, and the asker waits for its answer.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -66,10 +61,9 @@ struct Granted {
 /// The one reader of the granted roots: what the boundary's view holds, read when it is asked.
 type Reader = Arc<dyn Fn() -> Vec<(PathBuf, bool)> + Send + Sync>;
 
-/// The roots the operator granted into this session's view, READ AT ASK TIME. The measured view
-/// is the one authority for what a session may reach beyond its workspace - the boundary binds
-/// these and the file fence denies by the same list - so this reader is not a second source: a
-/// grant answered mid-session counts from its answer on, and a revoked one stops at once.
+/// The roots the operator granted into this session's view, READ AT ASK TIME. The boundary binds
+/// these and the file fence denies by the same list, so a grant answered mid-session counts from
+/// its answer on and a revoked one stops at once.
 #[derive(Clone, Default)]
 pub struct GrantedRoots(Option<Reader>);
 
@@ -109,18 +103,13 @@ impl GrantedRoots {
 }
 
 /// The canonical key of a path: the tree's one rule, kept in `letibot_paths` so the plugin trust
-/// book keys its write records the same way, and re-exported here because every comparison made in
-/// this file (and `letibot_harnessd`'s shadow guard) reads it as `view::key`. A grant is compared
-/// against a path a command may be about to CREATE, so the tail that does not exist yet is keyed
-/// under its deepest existing ancestor rather than as the literal a caller spelled.
+/// book keys its write records the same way. A grant is compared against a path a command may be
+/// about to CREATE, so the tail that does not exist yet is keyed under its deepest existing ancestor.
 pub use letibot_paths::key;
 
 /// The folder a card offers beside the path itself: a path inside a git worktree offers the
-/// worktree's root, and anything else the nearest existing parent directory. `None` when there is
-/// no folder to offer - the filesystem root, or a path that IS its own nearest directory.
-///
-/// A worktree root is worth offering because a session's work usually lives in one: four cards for
-/// four paths inside one tree is one question asked four times with a narrower answer each time.
+/// worktree's root, and anything else the nearest existing parent directory. `None` at the
+/// filesystem root, or for a path that IS its own nearest directory.
 pub fn folder_for(path: &Path) -> Option<PathBuf> {
     let key = key(path);
     // Every ancestor, the path itself first: a worktree's root is the nearest one holding a `.git`
@@ -148,9 +137,7 @@ pub fn folder_for(path: &Path) -> Option<PathBuf> {
 
 /// The directory a set of READ targets names, when they name one place: each target counts as
 /// itself when it is a directory and as its parent when it is a file, and the answer is the
-/// deepest directory that holds them all. `None` when they do not meet at one place below the
-/// filesystem root - `~/Logs/a` and `/etc/hosts` meet only at `/` - or when a target is not
-/// really there, because a grant binds something that has to exist to be read.
+/// deepest directory that holds them all. `None` when they do not meet, or a target is not there.
 pub fn read_root(targets: &[PathBuf]) -> Option<PathBuf> {
     let mut root: Option<PathBuf> = None;
     for t in targets {
@@ -223,9 +210,8 @@ pub enum Answer {
     Granted {
         writable: bool,
         /// The root the operator granted, when the card offered the folder above the path and that
-        /// is what was chosen. The record holds THIS rather than the file that raised the card: a
-        /// revoke names what the operator granted, and an entry for the file below a revoked folder
-        /// would keep the widening after the revoke.
+        /// is what was chosen. The record holds THIS rather than the file that raised the card,
+        /// because a revoke names what was granted and the widening must not outlive it.
         at: Option<PathBuf>,
     },
     Refused(String),

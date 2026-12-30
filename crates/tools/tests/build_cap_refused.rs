@@ -1,7 +1,6 @@
 //! A build that names no `memory` is refused at the door, on a box whose memory cap can be set: the
 //! fixture's own process host lists no job afterwards, which is what "no process was spawned" means
-//! here. A box with no `/proc/meminfo` (a Mac) runs every command uncapped, so there is nothing to
-//! refuse and this test measures nothing there.
+//! here. A box with no `/proc/meminfo` runs every command uncapped, so there is nothing to refuse.
 
 use letibot_tools::ProcessHost;
 use letibot_tools::testing::runner_harness;
@@ -14,9 +13,7 @@ const APPARATUS: &str =
     "a cgroup v2 subtree this user may write, and a machine whose memory can be read";
 
 /// The cap is in force, the command is a build, and nothing starts: `NotRun`, the sentence, and an
-/// empty job list. The three controls in the same test are what make it a rule rather than a blanket
-/// refusal - the same build with `memory` named runs, a version check runs under the default, and a
-/// command that is not a build runs.
+/// empty job list. The three controls in the same test make it a rule rather than a blanket refusal.
 #[test]
 fn a_build_under_the_built_in_cap_is_refused_and_nothing_is_spawned() {
     let Some(_) = letibot_tokencore::apparatus::applies(APPARATUS, cfg!(target_os = "linux"))

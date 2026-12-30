@@ -169,15 +169,9 @@ fn a_refused_ask_writes_nothing_and_says_why() {
     }
 }
 
-/// THE ROW IS WRITTEN FIRST, AND THE ROOM IS ASKED SECOND - the order this tool chose, measured
-/// rather than claimed: the fake room snapshots the board as it answers, so what it sees is what a
-/// reader of the board had at that instant. It is the call the operator reported - a row marked in
-/// progress and the wait it is in progress for, in one `todo_write` - with one half of the wait in
-/// a room.
-///
-/// The cost is stated too: such a call bumps the version TWICE, once for the rows and once for the
-/// ask's edge, and both bumps are inside the one call, so the version-gated whole-board flush
-/// still writes and announces one board.
+/// THE ROW IS WRITTEN FIRST, AND THE ROOM IS ASKED SECOND: the fake room snapshots the board as it
+/// answers, so what it sees is what a reader of the board had at that instant. Such a call bumps
+/// the version twice, and both bumps are inside the one call, so the flush still writes one board.
 #[test]
 fn the_row_is_written_before_the_room_is_asked() {
     let board = Arc::new(TodoBoard::new(Vec::new()));
@@ -218,9 +212,8 @@ fn the_row_is_written_before_the_room_is_asked() {
 }
 
 /// The failure a call pays for that order: a room that refuses leaves the row WRITTEN and the ask
-/// not made, and the sentence says which half is which. The alternative - ask first - left a
-/// question standing in the room for a row the board then refused, which is a peer nagged about
-/// something no row of this session will ever settle.
+/// not made, and the sentence says which half is which. Asking first would leave a question
+/// standing in the room for a row the board then refused.
 #[test]
 fn a_refused_ask_leaves_the_row_written_and_the_ask_not_and_says_so() {
     let board = Arc::new(TodoBoard::new(vec![item(ROW, TodoStatus::Pending)]));

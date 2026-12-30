@@ -266,9 +266,8 @@ fn detach_restores_the_row() {
 }
 
 /// The shape is refused by name: two waits in one entry, an unknown field, and `wait_on` beside
-/// `target` - through the real runtime, so the top-level door is the one under test. `todos` and
-/// `update` ARE allowed beside it, which is the whole point of the one-write call; `target` is not,
-/// because a wait is an edge on THIS board and `target` writes a child's.
+/// `target`, through the real runtime. `todos` and `update` ARE allowed beside it, the point of
+/// the one-write call; `target` is not, since a wait is an edge on THIS board.
 #[test]
 fn a_malformed_wait_on_is_refused_and_writes_nothing() {
     let (rt, board) = runtime_with(vec![item(CRITERION, TodoStatus::InProgress)]);
@@ -545,9 +544,8 @@ fn a_job_named_in_needs_is_stored_as_its_handle() {
 }
 
 /// A NEW `job` edge on an ended job is refused in `wait_on`'s own words ("already ended"), from
-/// either door. An edge the row ALREADY carries is kept, because a plan is restated whole and an
-/// ending the sweep has not cleared must not make it unwritable. Once resolved the edge is off the
-/// row, so a re-send is new and refused: one ending, one wake.
+/// either door. An edge the row ALREADY carries is kept, since a plan is restated whole and an
+/// ending the sweep has not cleared must not make it unwritable. Once resolved, a re-send is new.
 #[test]
 fn a_new_job_need_on_an_ended_job_is_refused_and_a_restated_one_is_kept() {
     let board = Arc::new(TodoBoard::new(vec![waiting_on_a_job(CRITERION, "j7")]));
@@ -838,11 +836,9 @@ fn a_row_wait_closing_a_cycle_through_a_needs_edge_is_refused() {
 
 // -- a monitor, and a queue row --------------------------------
 
-/// A monitor is a wait the board already honours - `needs` has taken one since it existed - and the
-/// `wait_on` door had never heard of its name. The row carries the monitor by the name it was armed
-/// under, is quiet while it watches, and is the check's again once it has ended. Nothing here can
-/// look a monitor up and nothing needs to: a name that is not watching IS a monitor that ended,
-/// which is the reading a `needs` monitor already gets.
+/// A monitor is a wait the board already honours through `needs`, and the row carries it by the
+/// name it was armed under: quiet while it watches, the check's again once it has ended. Nothing
+/// here can look a monitor up, and nothing needs to: a name not watching IS a monitor that ended.
 #[test]
 fn a_monitor_wait_quiets_the_row_until_the_monitor_ends() {
     const ROW: &str = "look at the soak again";

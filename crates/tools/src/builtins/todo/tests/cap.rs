@@ -251,9 +251,8 @@ fn a_parents_target_write_follows_the_same_bounds() {
 // -- the cap counts OPEN rows --------------------------------------
 
 /// The case that made the rule: completed rows never leave the board, so a cap over EVERY row
-/// wedges a busy session out, and the refusal's own hint ("mark finished work completed") is no
-/// help - the board was 254 completed + 2 open = 256 rows and refused a new row anyway. The cap
-/// counts pending and in_progress rows only; the completed rows stay on the board.
+/// wedges a busy session out and the refusal's own hint ("mark finished work completed") is no
+/// help. The cap counts pending and in_progress rows only; completed rows stay on the board.
 #[test]
 fn a_board_holding_completed_rows_accepts_a_new_row_past_the_cap() {
     let mut rows: Vec<TodoItem> = (0..300)

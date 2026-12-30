@@ -48,9 +48,7 @@ pub fn named_only(
 
 /// `text` with every value masked to its own length, and a value shorter than eight bytes left
 /// alone: a mask that ate a two-letter word would be a mask nobody trusts.
-///
-/// One function so the environment's masker and the one a given secret adds cannot disagree
-/// about what masking means.
+/// One function so the environment's masker and the one a given secret adds cannot disagree.
 pub fn mask_values(text: &[u8], values: &[&str]) -> Vec<u8> {
     let mut out = text.to_vec();
     for v in values {

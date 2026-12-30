@@ -554,11 +554,9 @@ fn a_chain_that_bottoms_out_in_a_working_child_says_nothing_can_start_nothing() 
     assert!(said.contains("s-pkg"), "{said}");
 }
 
-/// The reported failure. A board whose every open row waits on something that cannot be moved
-/// here read as "NOTHING can start … a plan where nothing can start is a plan to fix" the moment one
-/// of those waits passed its two-hour silence: a lapsed `external` wait stopped counting as a wait, so
-/// a mixed board (one row on a person, one outside) fell past the parked path into the sentence that
-/// tells the model to fix a plan that has nothing wrong with it.
+/// The reported failure: a board whose every open row waits on something that cannot be moved here
+/// read as "a plan to fix" the moment one wait passed its two-hour silence, because a lapsed
+/// `external` wait stopped counting as a wait and a mixed board fell past the parked path.
 #[test]
 fn an_all_waiting_board_is_never_called_a_plan_to_fix() {
     const WAITED: u64 = 1_700_000_000_000;
@@ -614,9 +612,8 @@ fn an_all_waiting_board_is_never_called_a_plan_to_fix() {
 }
 
 /// The cadence: an `external` wait is asked about ONCE at two hours and then once per doubling
-/// window (2 h, 6 h, 14 h), not every pass. The clock is armed for the re-ask instant; the ladder is
-/// not in it, because a notice whose text carries an age reads as news every minute and re-arms the
-/// ladder at its shortest step forever.
+/// window, not every pass. The clock is armed for the re-ask instant, since a notice whose text
+/// carries an age reads as news every minute and would re-arm the ladder at its shortest step.
 #[test]
 fn an_external_wait_past_its_window_wakes_once_and_then_at_the_doubled_instant() {
     const WAITED: u64 = 1_700_000_000_000;
@@ -716,9 +713,8 @@ fn a_wait_naming_no_row_is_a_wait_and_not_a_plan_to_fix() {
 }
 
 /// Which checks say something the model can ACT on. The two that name no act - PARKED on the
-/// operator's answer, and the WAITING re-ask of a wait that reports its own ending - are said for
-/// the record and open no turn; a free head and "nothing can start" both name a move on the board,
-/// and their turn runs. The one predicate both doors read is pinned here, where the sentences are.
+/// operator's answer, and the WAITING re-ask - are said for the record, opening no turn; free head
+/// and "nothing can start" name a move on the board, and their turn runs.
 #[test]
 fn only_the_parked_line_and_the_re_ask_name_no_act() {
     let none = ChildSessions::none();

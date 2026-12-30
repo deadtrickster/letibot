@@ -4,8 +4,7 @@
 //!   QuestionAnswer { option: Option<usize>, note: Option<String>, free: Option<String>,
 //!                    abstain: bool }
 //! ```
-//! Separate fields keep a note with the option it qualifies; [`QuestionAnswer::validate`] is the only
-//! door into an `Ok`. An abstention has its own class, `Abstained`, not `not_run`.
+//! [`QuestionAnswer::validate`] is the only door into an `Ok`, so a malformed answer is refused.
 
 use letibot_transcript::ToolOutcome;
 use serde_json::Value;

@@ -1,6 +1,4 @@
-//! A named point in the four axes this harness already had: role, tier policy, grant
-//! scope and adjudicator. Four independent knobs are four ways to be wrong; a named
-//! coordinate is one an operator can hold in their head.
+//! A named point over four knobs: role, tier policy, grant scope and adjudicator.
 //!
 //! ```text
 //! Mode { name: "writes allowed",
@@ -9,13 +7,8 @@
 //!        requires: [WritableBackend, ReachableAdjudicator] }
 //! ```
 //!
-//! A point declares what it [`requires`](Mode::requires) and selecting it checks
-//! them: an unmet prerequisite refuses by name, saying what is missing and how to
-//! attach it, never a silent downgrade to a weaker point.
-//!
-//! A point governs [`Tier::MayApprove`] and nothing else, so a standing permission
-//! cannot cover an always-ask entry: [`crate::adjudicate::Adjudicable`] is minted only
-//! for `MayApprove`, and no point widens [`Tier::AlwaysAsk`] or `Blocked`.
+//! Selecting one checks its [`requires`](Mode::requires) and refuses by name when one is unmet.
+//! A point governs [`Tier::MayApprove`] only: no point widens `AlwaysAsk` or `Blocked`.
 
 use crate::adjudicate::Tier;
 use crate::schema::Access;
@@ -365,8 +358,7 @@ impl Mode {
 
     /// Everything is admitted, nothing asks, and nothing confines: this is the operator's own
     /// shell. Only sane where the action is structural - inside a VM, or on their box with their
-    /// word for it ([`Mode::ALLOW_ALL_HERE`]) - and the `Confinement` prerequisite is what refuses
-    /// it on a bare host they have not confirmed.
+    /// word for it ([`Mode::ALLOW_ALL_HERE`]); the `Confinement` prerequisite refuses it otherwise.
     pub const ALLOW_ALL: Mode = Mode {
         name: "allow-all",
         role: "coder",
@@ -386,11 +378,9 @@ impl Mode {
                   prerequisite is what refuses this point on a bare host.",
     };
 
-    /// `allow-all` on a box with no boundary, which the operator consented to: the boundary
-    /// is `OperatorConsented` and there is no confinement to require. It is not in
-    /// [`Mode::NAMED`], so only a head that asked the operator first selects it. The tools run
-    /// with no boundary at all - no bubblewrap and no fence on the file tools - which is what
-    /// the confirmation buys; the cgroup a command still gets is job tracking, not a permission.
+    /// `allow-all` on a box with no boundary, which the operator consented to: the boundary is
+    /// `OperatorConsented` and there is no confinement to require. It is not in [`Mode::NAMED`], so
+    /// only a head that asked the operator first selects it; the tools run with no boundary at all.
     pub const ALLOW_ALL_HERE: Mode = Mode {
         name: "allow-all (this box, consented)",
         role: "coder",
@@ -493,11 +483,9 @@ impl Mode {
     pub fn admits_unasked(&self, tier: &Tier, access: Access) -> bool {
         match tier {
             Tier::Auto | Tier::MayApprove => self.disposition(access) == Disposition::Admit,
-            // Inside a structural boundary there is nobody the list protects, and a
-            // consented box took it off with the list in front of them - see [`Boundary`].
-            // Written as "not `Operator`" so a third boundary is a compile error here. The
-            // access still has to be one this point admits: a boundary is a reason nobody is
-            // asked about what the point grants, never a grant for what it asks about.
+            // Inside a structural boundary there is nobody the list protects, and a consented box
+            // took it off with the list in front of them - see [`Boundary`]. The access still has
+            // to be one this point admits: a boundary is not a grant for what the point asks about.
             Tier::AlwaysAsk { .. } => {
                 self.boundary != Boundary::Operator
                     && self.disposition(access) == Disposition::Admit
@@ -661,8 +649,7 @@ fn plural(n: usize, word: &str) -> String {
 
 /// What an unseen project starts at, and what a project whose row was removed goes back to: the
 /// model answers within its earned scope, so a box nobody configured still runs unattended work.
-/// A box with no oracle cannot carry it and says so by name ([`Mode::check`]) rather than falling
-/// back to `always-ask` - see `docs/boundary-and-adjudication.md` §4e.
+/// A box with no oracle cannot carry it and says so by name ([`Mode::check`]).
 pub const UNSEEN_PROJECT: Mode = Mode::AUTO;
 
 #[cfg(test)]

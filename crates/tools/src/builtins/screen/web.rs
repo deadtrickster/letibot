@@ -1,14 +1,6 @@
 //! `screen web` and `screen dom`: a page rendered by headless Chrome or Chromium inside the seat,
-//! one process and throwaway profile per call. The PNG comes back as base64 on stdout, so no file
-//! crosses the boundary. Look-only: clicking would need a DevTools session.
-//!
-//! A page that keeps a connection open (SSE, websockets, a long poll) must not hold the capture:
-//! Chrome's `--virtual-time-budget` pauses virtual time while a fetch is pending, so the settled
-//! pass is wall-clock capped and a load-time pass follows it. Whatever was painted is returned.
-//!
-//! Google Chrome's `--headless=new` hangs on live http(s) URLs on lab2x1 (it connects and sends
-//! nothing), so discovery prefers Playwright's `chrome-headless-shell` and falls back down the
-//! list; a pass with a blank picture and an empty page retries once with the next browser.
+//! one process and throwaway profile per call, look-only. A page with an open stream must not hold
+//! the capture, so the settled pass is wall-clock capped and a load-time pass follows it.
 
 use std::time::Duration;
 
@@ -32,9 +24,8 @@ const DOM_BYTES: usize = 48 * 1024;
 const MAX_TEXT_CHARS: usize = 4_000;
 
 /// The browser search and the run, as one `sh` script reading its inputs from the environment so
-/// no value is ever quoted into it. Two passes: the settled one (virtual time, capped on the
-/// wall clock because a pending stream pauses virtual time forever), then one that captures at
-/// load with Chrome's own load timeout, so a long-lived connection cannot block the picture.
+/// no value is ever quoted into it. Two passes: the settled one, wall-clock capped because a
+/// pending stream pauses virtual time forever, then one at load with Chrome's own timeout.
 const SCRIPT: &str = r#"
 unreadable=""
 cands=""

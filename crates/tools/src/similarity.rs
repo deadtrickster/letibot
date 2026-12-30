@@ -1,17 +1,12 @@
-//! One similarity score, with four uses - lexical, local, deterministic.
-//!
 //! ```text
 //! similarity(a, b) = Σ_t w_a(t)·w_b(t) / (‖a‖·‖b‖)
 //! w_x(t)           = (1 + ln tf_x(t)) · idf(t)
 //! idf(t)           = ln(N / df(t))
 //! ```
 //!
-//! The document side is a note's title, abstract and headings ([`index_text`]), what the injected index leads with.
-//! The subject is the prompt and the turn's tool results, never the whole conversation.
-//!
-//! Cosine, not a containment ratio, which punishes a note for having more headings. `ln(N/df)` makes a term every
-//! note uses count at exactly nothing, without a stopword list; a one-note corpus scores zero, the honest reading
-//! of "similar to what" and the safe one for a write gate that cannot discriminate.
+//! One lexical, local score with four uses. The document side is a note's title, abstract and
+//! headings ([`index_text`]); the subject is the prompt and the turn's tool results. Cosine, not
+//! containment, and `ln(N/df)` makes a shared term count at nothing without a stopword list.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

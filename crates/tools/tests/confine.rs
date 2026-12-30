@@ -65,10 +65,9 @@ fn no_boundary_or_host(e: &ExecError, test: &str) {
     no_boundary_for(e, test, &[Need::Boundary, Need::Host]);
 }
 
-/// Which apparatus a refusal is about. The two are different promises - a namespace to hold the
-/// view, a tree to hold the process - and a test written for one must not be skipped by the
-/// other's absence: the skip line would name the wrong thing, and a run demanding the first
-/// would never notice that the second is what is gone.
+/// Which apparatus a refusal is about. A namespace to hold the view and a tree to hold the process
+/// are different promises, and a test written for one must not be skipped by the other's absence,
+/// because the skip line would name the wrong thing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Need {
     Boundary,

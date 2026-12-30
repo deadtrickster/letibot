@@ -711,9 +711,8 @@ impl Ready {
         }
     }
 
-    /// How often this check may be asked, and the three numbers are three different costs: a port is a
-    /// TCP connect there, a log line is one read, and a `check` is a job of its own, so asking it every
-    /// 150 ms would spend two hundred processes on a thirty-second wait.
+    /// How often this check may be asked: the three numbers are three different costs, a port is a
+    /// TCP connect there, a log line is one read, and a `check` is a job of its own.
     pub fn pace(&self) -> Duration {
         match self {
             Ready::Port(_) | Ready::Lease => Duration::from_millis(150),

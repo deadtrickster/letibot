@@ -212,10 +212,9 @@ impl Meminfo {
     }
 }
 
-/// The most a watched job is held to when it asked for nothing: 16 GiB. The cap itself is a
-/// fraction of the box ([`POLL_CAP_FRACTION`]); this is the ceiling on it, because a 512 GiB box
-/// does not need a 128 GiB bound to stop a loop that grows without end, and a job that genuinely
-/// wants more than 16 GiB is a job that should say so and be asked.
+/// The most a watched job is held to when it asked for nothing. The cap itself is a fraction of
+/// the box ([`POLL_CAP_FRACTION`]); this is the ceiling on it, because a huge box does not need a
+/// huge bound to stop a loop that grows without end, and a job wanting more should say so.
 pub const POLL_CAP_MAX: u64 = 16 << 30;
 
 /// The fraction of the box's RAM a watched job is held to by default: a quarter. Enough for a
@@ -244,9 +243,8 @@ pub fn total_ram() -> Option<u64> {
 }
 
 /// The machine a command's cap is decided against: this box, or a placement and what its
-/// `/proc/meminfo` last said. Two spellings rather than one optional number, because *this box has
-/// no controller* (macOS) runs a command uncapped while *a placement did not answer* has an answer
-/// nobody here can give — a cap sized from this box's figures is the fault this type exists to end.
+/// `/proc/meminfo` last said. Two spellings because a box with no controller runs uncapped while
+/// a placement that did not answer cannot be sized from this box's figures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Machine {
     /// This box. `None` is a platform with no `/proc/meminfo`.
@@ -691,8 +689,8 @@ mod tests {
         let gib = 1u64 << 30;
         assert_eq!(poll_default_cap(Some(4 * gib)), gib);
         assert_eq!(poll_default_cap(Some(32 * gib)), 8 * gib);
-        // The ceiling, and why: a 512 GiB box needs a bound on a loop that grows without end
-        // just as much as a 16 GiB one does, and 128 GiB is not that bound.
+        // The ceiling, and why: a huge box needs a bound on a loop that grows without end just
+        // as much as a small one does.
         assert_eq!(poll_default_cap(Some(512 * gib)), 16 * gib);
         assert_eq!(poll_default_cap(Some(POLL_CAP_MAX)), 4 * gib);
         // A box that cannot say how much RAM it has still gets a bound rather than none: the

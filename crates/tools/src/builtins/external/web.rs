@@ -557,8 +557,7 @@ pub enum FetchError {
     },
     /// The server answered with a bot check instead of a page: a browser challenge from
     /// Cloudflare, Akamai, DataDome or an unnamed WAF. It is not the status the page would
-    /// have carried, so it is not reported as one: what the site blocked is the automated
-    /// read, and a person's browser is a reader it will answer.
+    /// have carried, so it is not reported as one.
     BotCheck {
         code: u16,
         url: String,

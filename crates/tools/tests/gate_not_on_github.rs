@@ -126,10 +126,9 @@ fn no_workflow_runs_the_gate() {
     }
 }
 
-/// And the repository still has a gate to run, because the queue holds every branch of a
-/// repository whose `AGENTS.md` declares none. Deleting the workflow must not have deleted the
-/// definition with it. The FULL tier is the one this asks about: it is the section that has every
-/// step of the long gate, whichever heading it is under.
+/// The repository still has a gate to run: the queue holds every branch of one whose `AGENTS.md`
+/// declares none, so deleting the workflow must not delete the definition. The FULL tier is the
+/// section that has every step of the long gate, whichever heading it is under.
 #[test]
 fn the_repository_still_declares_its_gate() {
     let path = ["AGENTS.md", "agents.md", "Agents.md"]

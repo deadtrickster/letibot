@@ -1,8 +1,6 @@
 //! The fixed tool set of the prompt HEAD: every built-in tool this build ships, with the
-//! invariant schema [`Tool::head_schema`] gives it. A seat's own table narrows what can be CALLED
-//! (the runtime registry), not what the head advertises; a call to a tool the seat does not hold
-//! refuses by name in the runtime. The set and its text are a function of this build alone, so
-//! every session on every box gets the same bytes and one server checkpoint serves them all.
+//! invariant schema [`Tool::head_schema`] gives it. A seat's own table narrows what can be CALLED,
+//! not what the head advertises; a call to a tool the seat does not hold refuses by name.
 
 use std::sync::Arc;
 

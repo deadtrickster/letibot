@@ -911,8 +911,7 @@ fn the_head_goes_out_and_the_branch_comes_back() {
 
 /// Close leaves what it did where a stop of the same session reads it: the branch home, and the
 /// sentence the settle's own sweep answered - freed or not, with the pids read at its own end.
-/// Without it a stop waits for a daemon that never settles, or sweeps while the close's marked ssh
-/// steps still run on the host.
+/// Without it a stop waits for a daemon that never settles, or sweeps while marked ssh steps run.
 #[test]
 fn a_close_leaves_the_settle_a_stop_waits_on() {
     let mut rig = Rig::new("settle-record");

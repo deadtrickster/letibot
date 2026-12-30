@@ -1,5 +1,6 @@
 //! `[boundary]` in `leticode.toml`: what a command's view holds beyond the built-in toolchain
-//! list, as data with its origin, and the one place that refuses what config may never grant.
+//! list, as data with its origin. The parser lives in `leticode-config`, but this side owns the
+//! rules so a seat built without a file obeys them too; the defaults are `GRANT_CANDIDATES`.
 //!
 //! ```toml
 //! [boundary]
@@ -9,9 +10,6 @@
 //! env = { RUST_LOG = "info" }         # constants handed to every command
 //! firecode_only = ["npm"]             # programs a call may only run inside firecode
 //! ```
-//!
-//! The defaults are [`super::confine::GRANT_CANDIDATES`]. The parser lives in `leticode-config`;
-//! this side owns the rules so a seat built without a file obeys them too.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -156,10 +154,8 @@ pub fn env_shape_refusal(name: &str) -> Option<&'static str> {
 }
 
 /// The pairs a PLACEMENT's commands may be given, and what was left out: the table's own shape
-/// rule asked again at the door, because these cross to another machine's shell and a caller that
-/// never read the table can hand them over too. A secret's NAME is not refused here - a value a
-/// file or a command gave may legitimately be called `GH_TOKEN` - so keeping its value off every
-/// argv is the caller's job; a literal that carried one was refused when the table was read.
+/// rule asked again at the door, because these cross to another machine's shell. A secret's NAME is
+/// not refused here; keeping its value off every argv is the caller's job.
 pub fn env_for_a_placement(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<String>) {
     let mut kept = Vec::new();
     let mut refused = Vec::new();

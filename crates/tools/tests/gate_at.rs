@@ -49,10 +49,9 @@ fn gate_with_path(tag: &str, steps: &[&str], cargo_body: &str, path: Option<&str
     gate_with(tag, steps, cargo_body, path, &[], None, None)
 }
 
-/// The same, with the three things a changed-test case needs: extra environment for the gate,
-/// a commit of its own on top of `the-base` (path, contents) so there is a diff to read, and a stub
-/// `letibot-test-changes` to point the check at. The stub is written INSIDE the scratch the gate runs
-/// on, which `scratch` would otherwise have just wiped.
+/// The same, with what a changed-test case needs: env, a commit on top of `the-base` (path,
+/// contents) so there is a diff to read, and a stub `letibot-test-changes` written inside the
+/// scratch the gate runs on, which `scratch` would otherwise have just wiped.
 fn gate_with(
     tag: &str,
     steps: &[&str],

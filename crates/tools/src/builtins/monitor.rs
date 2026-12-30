@@ -137,8 +137,7 @@ impl Tool for Monitor {
                 let Some(f) = monitors.retire(name, "the model") else {
                     return unknown_monitor(host, name);
                 };
-                // This rendered "it had retired by the model after 30s left",
-                // and "It never fired" was false of a repeat monitor that had.
+                // Only a cancelled firing has an age; a monitor that fired is not "never fired".
                 let age = match &f.fired {
                     Fired::Cancelled { after, .. } => format!(" after {:.0}s", after.as_secs_f32()),
                     _ => String::new(),
@@ -280,12 +279,9 @@ impl Tool for Monitor {
             )))
         } else if let Some(pid) = args.get("pid").and_then(|v| v.as_u64()) {
             let pid = u32::try_from(pid).unwrap_or(u32::MAX);
-            // The watch is over a process of the machine the session's tools run on.
-            // On a placement the pid is resolved through that machine's backend and polled
-            // through its process host; the local fast path is unchanged. The daemon's
-            // self-and-ancestors check is the local path's: the process that evaluates your
-            // calls is on THIS box, and a watch over a remote pid cannot watch it - a remote
-            // pid is a number on that machine, and only that machine's table says what it is.
+            // On a placement the pid is resolved through that machine's backend and polled through
+            // its process host; the daemon's self-and-ancestors check stays local, since a remote
+            // pid is a number on that machine and only that machine's table says what it is.
             if let Some(h) = ctx.backend.host_label() {
                 let Some(poller) = ctx.backend.processes_arc() else {
                     return unpollable(&h, "pid");
@@ -343,11 +339,9 @@ impl Tool for Monitor {
                     "give a string. Nothing was declared.",
                 );
             }
-            // As the pid arm: on a placement the pattern is matched against the placed
-            // machine's table, through its backend, and the watch polls that machine. The
-            // daemon's protected set is not consulted there - it names processes of the
-            // daemon's box, and a remote match against it would be a claim about the wrong
-            // machine.
+            // As the pid arm: on a placement the pattern matches the placed machine's table,
+            // through its backend. The daemon's protected set names processes of its own box, so
+            // it is not consulted there.
             if let Some(h) = ctx.backend.host_label() {
                 let Some(poller) = ctx.backend.processes_arc() else {
                     return unpollable(&h, "process");
@@ -452,9 +446,8 @@ impl Tool for Monitor {
                     "give a command. Nothing was declared.",
                 );
             }
-            // `until: true` re-runs the line until it exits 0 - the shape a condition that
-            // is not true YET needs (`ssh host 'test -f X'`), which the one-shot shape refuses
-            // because its exit has already happened. `every_s` is how often, and it means nothing
+            // `until: true` re-runs the line until it exits 0 - the shape a condition that is not
+            // true YET needs (`ssh host 'test -f X'`). `every_s` is how often, and means nothing
             // without `until`.
             let until = match args.get("until") {
                 None => false,
@@ -491,26 +484,19 @@ impl Tool for Monitor {
                 }
             }
             until_arm = until;
-            // The line runs through a shell, the way a `bash` call's line does, so a
-            // loop, a pipe or a quote is a line and not an argv whose first word is a
-            // program name - `while ssh …; do …; done` was split on whitespace and `while`
-            // was exec'd, which is ENOENT. The gate already reads this arg as shell text
-            // (`AdjudicatedGate::baseline_for`), so nothing changes at the gate.
+            // The line runs through a shell, as a `bash` call's line does, so a loop, a pipe or a
+            // quote is one line and not an argv whose first word is a program name.
             let argv = vec!["sh".to_string(), "-c".to_string(), cmd.to_string()];
-            // The seat's `PATH` and the pairs every command of this session carries, not
-            // the daemon's own environment: a watch that says `ssh` must resolve the same
-            // binary a `bash` call of this session would, or it answers about a different
-            // machine.
+            // The seat's `PATH` and the pairs every command of this session carries, not the
+            // daemon's own environment: a watch that says `ssh` must resolve the same binary a
+            // `bash` call would.
             let cond = match until {
                 true => CommandCondition::until_zero_in(argv, host.command_env(), every),
                 false => CommandCondition::any_in(argv, host.command_env()),
             };
-            // The declaring call probes the child for two seconds. A line that is already
-            // dead - could not start, a shell's 126/127, or (one-shot) any non-zero exit - fails
-            // HERE, with its exit code and the tail of its stderr, instead of being accepted and
-            // dying between turns as a broken watch nobody hears from. At a restart that failing
-            // declare is what makes the notice say "NOT re-armed" rather than "re-armed" for a
-            // monitor that never started.
+            // The declaring call probes the child for two seconds, so a line already dead -
+            // could not start, a shell's 126/127, a one-shot non-zero exit - fails HERE with
+            // its exit code and stderr tail. A failing declare at restart says "NOT re-armed".
             const PROBE: Duration = Duration::from_secs(2);
             match cond.probe_start(PROBE) {
                 Ok(CommandProbe::Running) => {}
@@ -1738,10 +1724,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A command that is already dead fails the DECLARE - with its exit code and
-    /// the tail of its stderr - instead of being accepted and dying between turns as a
-    /// broken watch nobody hears from. This is also what makes a restart's notice say
-    /// "NOT re-armed" for a dead monitor: the re-declare fails the same way.
+    /// A command that is already dead fails the DECLARE - with its exit code and the tail of its
+    /// stderr - instead of being accepted and dying between turns. That same failing re-declare is
+    /// what makes a restart's notice say "NOT re-armed" for a dead monitor.
     #[test]
     fn a_command_that_dies_at_once_fails_the_declare_with_its_exit_and_stderr() {
         let (rt, monitors) = declaring_runtime();

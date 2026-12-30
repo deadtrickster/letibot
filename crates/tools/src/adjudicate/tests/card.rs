@@ -4,11 +4,8 @@
 use super::*;
 
 /// `Grant::covers` refuses an unresolved action before it looks at coverage, so a session grant
-/// over such a call could never cover anything: the operator would take it, be asked again, and
-/// the audit row would show a standing permission that never fires.
-///
-/// The fixture is a redirect's target, which stays unresolved however read-only the program is: the
-/// value decides WHICH file the bytes go to, and no stage of the reading shows that.
+/// over such a call could never cover anything. The fixture is a redirect's target, which stays
+/// unresolved however read-only the program is: the value decides WHICH file the bytes go to.
 #[test]
 fn an_unreadable_command_is_never_offered_a_session_grant() {
     let mut g = AdjudicatedGate::closed().with_surroundings(pinned());

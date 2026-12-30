@@ -520,8 +520,7 @@ pub struct StoredOutput {
 
 /// The one function that turns an over-cap output into the stored form: progress redraws collapse
 /// to their last state, binary never inlines, and text keeps a head and a tail around a seam. The
-/// shape is [`letibot_transcript::stored::bound`]'s; this only hands it the store. Blob storage
-/// replaces the pointer this returns, not the callers.
+/// shape is [`letibot_transcript::stored::bound`]'s; this only hands it the store.
 pub fn stored_output(
     payload: &str,
     tool: &str,

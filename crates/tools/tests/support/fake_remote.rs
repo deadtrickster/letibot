@@ -50,12 +50,8 @@ impl Rig {
         let ssh = bin.join("ssh");
         let log = dir.join("ssh.log");
         // One name in the argv is a machine that is down; everything else runs the command here,
-        // with `HOME` on the fake remote. Matched on the HOSTNAME and never on the bare word: a
-        // job directory named after the call would otherwise take a healthy host down.
-        //
-        // The four build variables are UNSET first: the far side is a machine of its own, and this
-        // process's `CARGO_HOME` is a fact about the box the test builds on, not about that host. A
-        // placement that sets one of them sets it on the command line, which is what a test reads.
+        // with `HOME` on the fake remote. Matched on the HOSTNAME, never the bare word. The build
+        // variables are UNSET first: the far side is its own machine, not the box this built on.
         let script = format!(
             "#!/bin/bash\n\
              [ $# -eq 0 ] && exit 0\n\

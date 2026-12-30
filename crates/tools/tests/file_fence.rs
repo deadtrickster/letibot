@@ -422,10 +422,9 @@ fn a_wide_seat_file_read_refuses_flow_rule_secrets() {
     let _ = std::fs::remove_dir_all(f.root());
 }
 
-/// A card answered on a `bash` call widens the shell's view in that step, and the file tools' fence
-/// is the same step: `read` of the tree `bash` was just let into must not be refused with the
-/// boundary's own sentence. The fence is shared by every clone of a backend, which is what makes
-/// one call on the backend's fence reach the harness's `read`.
+/// A card answered on a `bash` call widens the shell's view in that step, and the file-tool fence
+/// is the same step: `read` of the tree `bash` was just let into must not be refused. The fence is
+/// shared by every clone of a backend, which is what makes one call reach the harness's `read`.
 #[test]
 fn a_grant_answered_after_the_view_was_measured_widens_the_file_tools_in_the_same_step() {
     let f = Fixture::new("latergrant");

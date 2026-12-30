@@ -1,13 +1,11 @@
-//! `write_plan` - the scoped write plan mode keeps. The boundary is the target, not the verb: this tool
-//! takes a `name`, not a `path`.
+//! `write_plan` - the scoped write plan mode keeps. The boundary is the target, not the verb.
 //! ```text
 //!   write      path: "src/main.rs"        →  not seated in plan mode at all
 //!   write_plan name: "rewrite-the-parser" →  plans/rewrite-the-parser.md
 //!   write_plan name: "../src/main.rs"     →  refused: that is not a name
 //! ```
-//!
-//! No argument can spell a path to `src/`: the tool composes the path from [`PLAN_DIR`] and one segment,
-//! refusing `/`, `..`, a leading `.` or NUL. Still [`Access::Write`], so the gate decides it.
+//! No argument can spell a path to `src/`: the tool composes the path from [`PLAN_DIR`] and one
+//! segment, refusing `/`, `..`, a leading `.` or NUL.
 
 use serde_json::Value;
 

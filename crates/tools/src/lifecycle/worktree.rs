@@ -1,12 +1,6 @@
 //! Owned worktrees and branches: make one row-first, prove one is an owner's, keep what it holds
-//! in `refs/letibot/archive/<owner>/`, and only then remove it (`docs/lifecycle.md` d.4, d.8).
-//!
-//! Two properties shape every function here. A worktree is `work`: it may hold the only copy of
-//! something a person wants, so a step that removes one ends by reading back the archive it wrote,
-//! and a step that cannot is `stuck`, never a delete. And the proof that a worktree is an owner's
-//! lives OUTSIDE the tree the agent works in - a file in the worktree's own git directory and a key
-//! in the repository's config - because a name in a namespace shared with people is a candidate
-//! and never an answer.
+//! in `refs/letibot/archive/<owner>/`, and only then remove it (`docs/lifecycle.md`). A worktree
+//! is `work`: a removal reads back its archive, and a step that cannot is `stuck`, not a delete.
 
 use std::path::{Path, PathBuf};
 
@@ -55,10 +49,7 @@ pub fn package_dir(package: &str) -> Result<String, String> {
 
 /// Is this workspace a package's worktree - a tree [`make`] cut, rather than a folder somebody
 /// opened a conversation in? Two shapes: `<gc root>/<box>/<owner>/wt/<package>`, and the
-/// `wt-<something>` sibling a second tree of one owner gets. An owner is a session id, so the mark
-/// is a `wt…` directory directly under one. A row written before `session.origin` existed has no
-/// other trace of what it was, and a listing or an archive rule that guesses "the operator's" for
-/// it offers a finished package's brief as a conversation to continue.
+/// `wt-<something>` sibling a second tree of one owner gets, directly under an `s-` owner.
 pub fn is_package_worktree(workspace: &str) -> bool {
     let parts: Vec<&std::ffi::OsStr> = Path::new(workspace)
         .components()
@@ -76,8 +67,7 @@ pub fn is_package_worktree(workspace: &str) -> bool {
 
 /// Is this a path a worktree lives at, by the conventions this box meets? [`is_package_worktree`]
 /// plus the two every other tool uses: `worktrees/<name>` (git's) and `.claude/worktrees/<name>`
-/// (Claude Code's, where the folder is a branch). Only a GONE folder is a rule's to act on, and
-/// the caller decides that - a shape test cannot see a disk.
+/// (Claude Code's). Only a GONE folder is a rule's to act on; a shape test cannot see a disk.
 pub fn is_worktree_path(workspace: &str) -> bool {
     if is_package_worktree(workspace) {
         return true;
@@ -103,13 +93,8 @@ pub struct Place {
 }
 
 /// Create `<gc root>/<box>/<owner>/wt/<package>` on branch `pk/<sid8>/<package>` from the HEAD of
-/// `source`, then stamp both. `repo` is the repository the branch and the worktree admin live in;
-/// `source` is the worktree the caller NAMED, which may be a linked worktree ahead of `repo`.
-/// The caller writes the owner ROW first: a row with no resource is harmless, a resource with no
-/// row is the leak this package exists to stop (d.2).
-///
-/// This is the explicit-HEAD cut (`base: head`); a caller that wants the repository's queue
-/// target resolves the commit first and calls [`make_from`].
+/// `source`, then stamp both. The caller writes the owner ROW first: a row with no resource is
+/// harmless, a resource with no row is the leak this package exists to stop (d.2).
 pub fn make(
     places: &Places,
     owner: &str,
@@ -322,9 +307,8 @@ impl Archived {
 }
 
 /// d.8 steps 1-5 for one worktree: the branch's ref, a detached HEAD's ref, the dirty tree as a
-/// `wip` commit made with a SCRATCH index (the worktree's own index is never touched), the 512 MB
-/// guard that moves the tree to `<gc root>/<box>/.trash/` instead of committing it, a read-back of
-/// every ref, and only then the worktree - and the branch - removed.
+/// `wip` commit made with a SCRATCH index (the worktree's own index is never touched), the size
+/// guard that moves an oversized tree to `.trash/` instead of committing it, and a read-back.
 pub fn archive_and_remove(
     places: &Places,
     repo: &Path,

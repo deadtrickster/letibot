@@ -1,7 +1,6 @@
 //! A path the session's own command created - a worktree it added, a file it wrote, a directory it
 //! made - is owned for the session's lifetime, so writing and removing inside it is admitted at
-//! automode. A path the session did NOT create still asks, and a PURE read - even of the record's
-//! own path - is judged by the ladder, not by the record.
+//! automode. A path the session did NOT create still asks; a pure read is judged by the ladder.
 
 use super::*;
 
@@ -39,9 +38,8 @@ fn verdict(g: &mut AdjudicatedGate, command: &str) -> Result<String, String> {
 }
 
 /// Case 1: the worktree the session added is the session's own work, so removing it lands in what
-/// the session owns. `git worktree remove` itself carries no scoped operand - it finds the tree from
-/// the repository - so what the record admits is the part of the same removal a person can name:
-/// clearing the tree, the writes a `remove --force` stands for, before the removal itself.
+/// the session owns. `git worktree remove` carries no scoped operand, so what the record admits is
+/// the clearing of the tree, the writes a `remove --force` stands for.
 #[test]
 fn a_worktree_the_session_added_is_removed_without_a_card() {
     for mode in [crate::mode::Mode::AUTO, crate::mode::Mode::AUTO_EDITS] {
@@ -104,8 +102,7 @@ fn a_destruction_of_nothing_created_still_asks() {
 
 /// Case 3: reading the tree the session added - `git -C` into it - is judged with the tree as the
 /// call's own directory, and a read whose every placed path is the record's own lands in what the
-/// session owns (the `effects` region screen consults the record). The row says the record, not
-/// the mode: `gate:owned`, with the tree named.
+/// session owns. The row says the record, not the mode: `gate:owned`, with the tree named.
 #[test]
 fn a_read_of_a_created_tree_is_admitted_on_the_record() {
     for mode in [crate::mode::Mode::AUTO, crate::mode::Mode::AUTO_EDITS] {

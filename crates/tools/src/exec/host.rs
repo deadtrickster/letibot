@@ -143,15 +143,12 @@ pub struct JobView {
     /// was not given one and for one whose trailer has not arrived; the harness observes the
     /// `Ok` pairs and treats an `Err` as a report it cannot believe.
     pub env_report: Option<Result<String, String>>,
-    /// What this job's own output said about the lines it ran: the OSC 133 prompt marks paired
-    /// into commands, each with the exit code its `D` carried and how long its output was open.
-    /// Empty for a program that marks nothing — an absence, never a zero — and always empty for a
-    /// job of another machine's, whose bytes never passed this box's capture.
+    /// OSC 133 prompt marks paired into commands, each with its exit code and output span.
+    /// Empty for a program that marks nothing (an absence, never a zero) and for a job of
+    /// another machine, whose bytes never passed this box's capture.
     pub marks: Vec<super::marks::Command>,
-    /// What its cgroup holds at this instant: the processes in it and what they are, what it has
-    /// burned, and how recently the kernel killed one of them at its cap. `None` for a job that is
-    /// not running (its cgroup is gone), for a job of jobs (its work is on other machines) and for
-    /// a backend that cannot read a cgroup at all.
+    /// What its cgroup holds now: processes, CPU burned, and recent cap kills. `None` for a
+    /// job that is not running, for a job of jobs, and for a backend that cannot read a cgroup.
     pub holding: Option<super::scope::Holding>,
     /// The job's io total: `io.stat` at its settle, or the last sample.
     pub io: Option<super::diskio::IoUse>,
@@ -173,10 +170,9 @@ pub fn job_label(slug: Option<&str>, id: &str) -> String {
 }
 
 impl JobView {
-    /// One clause about this job's memory, or `None` unless there is something to say. A job that
-    /// is RUNNING always says what it holds: a cap it is living at is the fact a reader needs, and
-    /// `peak` alone cannot tell that job from one the cap ended. An ended job says nothing unless
-    /// the cap is what ended it - the peak on every row was a number to size work by.
+    /// One clause about this job's memory, or `None`. A running job always says what it holds:
+    /// `peak` alone cannot tell a job living at its cap from one the cap ended. An ended job
+    /// says nothing unless the cap is what ended it.
     pub fn memory_clause(&self) -> Option<String> {
         match (&self.memory_cap, &self.memory) {
             (MemoryCap::Uncapped { asked, why }, _) => Some(format!(
@@ -194,9 +190,8 @@ impl JobView {
         }
     }
 
-    /// `17 GiB now, peak 32 GiB of a 32 GiB cap — 591 processes killed at the cap, last 12.0s
-    /// ago`. The word KILLED belongs to an ending: a running job at its cap is one the kernel is
-    /// killing processes out of, and calling that KILLED is the sentence that lost a fuzz job.
+    /// The live memory clause: a running job at its cap is one the kernel is killing processes
+    /// out of, so KILLED is reserved for an ending.
     fn live_memory_clause(&self, u: &super::scope::MemoryUse) -> String {
         let mut s = u.live_clause();
         if u.oom_kills > 0 {
@@ -343,21 +338,16 @@ pub trait ProcessHost: Send + Sync {
     /// disclosure that only lists the guarantees reads as a claim about the rest.
     fn describe(&self) -> String;
 
-    /// The environment a command this HARNESS runs on the session's behalf is given - a
-    /// monitor's `command`, which is nobody's `bash` call: `PATH` as the seat pins it and the
-    /// pairs every command of the session carries. `None` on a host with no such list, which
-    /// leaves the child with this daemon's own environment.
+    /// The environment a command this HARNESS runs on the session's behalf is given: `PATH`
+    /// as the seat pins it and the pairs every command carries. `None` leaves the child with
+    /// this daemon's own environment.
     fn command_env(&self) -> Option<Vec<(String, String)>> {
         None
     }
 
-    /// Run one argv on the machine this host's processes live on, and answer its stdout. The
-    /// door a placed session's process watches go through on every poll: a monitor's
-    /// condition outlives the call that declared it, so it holds an owned handle to the machine
-    /// and asks this, once per poll, for the pids it watches. A non-zero exit is the answer,
-    /// not an error - `ps -p` over a pid that is not there exits 1 and still prints the rest;
-    /// `Err` is a machine that cannot be reached or a command that cannot run, and a poll that
-    /// gets one keeps watching rather than firing.
+    /// Run one argv on the machine this host's processes live on, and answer its stdout.
+    /// A non-zero exit is the answer, not an error (`ps -p` over a gone pid exits 1 and still
+    /// prints the rest); `Err` is unreachable or unrunnable, and a poll keeps watching on it.
     fn probe(&self, argv: &[String]) -> Result<String, ExecError> {
         let _ = argv;
         Err(ExecError::Unsupported(
@@ -365,12 +355,9 @@ pub trait ProcessHost: Send + Sync {
         ))
     }
 
-    /// The pairs that give this session a tmux server of its own ([`super::tmux`]): `TMUX_TMPDIR`
-    /// naming a directory of the session's, and never `TMUX`. Empty on a host nobody wired one to.
-    ///
-    /// An exec path that builds its OWN list - a `screen` start, whose program runs under
-    /// `env_clear()` in [`super::term`] - asks here rather than building one, so the answer stays
-    /// in one place. Every path that goes through [`Self::spawn`] gets them without asking.
+    /// The pairs that give this session its own tmux server ([`super::tmux`]): `TMUX_TMPDIR`
+    /// naming a session directory, never `TMUX`. Empty on a host nobody wired one to; an exec
+    /// path that builds its own env asks here so the answer stays in one place.
     fn tmux_env(&self) -> Vec<(String, String)> {
         Vec::new()
     }
@@ -410,9 +397,8 @@ pub trait ProcessHost: Send + Sync {
     }
 
     /// A value the person gave this session: nothing this host produces from now on may carry
-    /// it. Defaulted to nothing because a host that keeps no capture of its own has nothing to
-    /// mask here - the bytes of a job on another machine are masked where they are read
-    /// (`HostProcesses::add_secret`'s third arm), and a backend that does keep one overrides this.
+    /// it. Defaulted to nothing because a host that keeps no capture has nothing to mask here;
+    /// a backend that does keep one overrides this.
     fn add_secret(&self, value: &str) {
         let _ = value;
     }
@@ -427,9 +413,8 @@ pub trait ProcessHost: Send + Sync {
     fn jobs(&self) -> Vec<JobView>;
 
     /// What makes a reused pid not this job: the stamp the SPAWN took at its join (`start:<n>`),
-    /// empty for a process already gone when it joined. Read here rather than from `/proc` again,
-    /// which can lose the race with a process that ends at once. `None` for a host that records no
-    /// stamps and for a handle it does not hold.
+    /// read here rather than from `/proc` again, which can lose the race with a process that
+    /// ends at once. `None` for a host that records no stamps or a handle it does not hold.
     fn identity_of(&self, _job: &JobId) -> Option<String> {
         None
     }
@@ -846,10 +831,9 @@ impl Deadlines {
     }
 }
 
-/// The dead check: a running job is ended only when it is DEAD - no output and no CPU progress for
-/// the whole window - because a wall clock cannot tell a fuzz campaign from a wedged `sleep`. A job
-/// that has been given a deadline is skipped here: the caller asked for that clock, and two answers
-/// to *when is it out of time* is one too many.
+/// The dead check: a running job is ended only when it is DEAD - no output and no CPU progress
+/// for the whole window. A job with a deadline is skipped: the caller asked for that clock, and
+/// two answers to when it is out of time is one too many.
 pub struct Liveness {
     /// The window, or `None` when the operator turned the check off. Behind a lock because the
     /// daemon sets it after the host is built and every tool shares the host.
@@ -1188,10 +1172,9 @@ pub struct HostProcesses {
     /// is docker compose's rule and the opposite order would let a project file rewrite `PATH`.
     dotenv_env: Mutex<Vec<(String, String)>>,
     secret_env: Mutex<super::seat::SecretEnv>,
-    /// Values a secret the person gave may not appear as, for the rest of this session: the
-    /// vault's, pushed in the moment they are given so a running command cannot print one back
-    /// and a later one cannot either. Grows, never shrinks - a value given once is a value this
-    /// session knows.
+    /// Values a secret the person gave may not appear as, for the rest of this session: pushed
+    /// in the moment they are given so a running command cannot print one back and a later one
+    /// cannot either. Grows, never shrinks.
     given_secrets: Mutex<Vec<String>>,
     /// A directory put in FRONT of the pinned `PATH`: the daemon's shims, so a
     /// `sudo` the session runs is the one that asks the head instead of a tty.
@@ -1246,8 +1229,8 @@ pub struct HostProcesses {
 /// Distinguishes the scopes two sessions in one process open.
 static SCOPE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// How long to wait before looking at the join again. A millisecond is a busy loop that adds to the
-/// load which is already delaying the wrapper, so the first 50 ms ask cheaply and then back off.
+/// How long to wait before looking at the join again. A millisecond is a busy loop that adds to
+/// the load which is already delaying the wrapper.
 fn join_pause(waited: Duration) -> Duration {
     if waited < Duration::from_millis(50) {
         Duration::from_millis(1)
@@ -1306,12 +1289,12 @@ impl std::fmt::Debug for HostProcesses {
     }
 }
 
-/// 8 MiB per job. Large enough that an ordinary build never drops a byte, small
-/// enough that a runaway `yes` cannot take the box.
+/// Large enough that an ordinary build never drops a byte, small enough that a runaway `yes`
+/// cannot take the box.
 pub const DEFAULT_CAPTURE_BYTES: usize = 8 * 1024 * 1024;
 
-/// How much SETTLED output one host keeps, across all its jobs: 64 MiB, eight full captures.
-/// The capture of a settled job has done its work, so past this budget the oldest are released
+/// How much SETTLED output one host keeps across all its jobs. The capture of a settled job
+/// has done its work, so past this budget the oldest are released
 /// ([`super::jobs::Capture::release`]) and the row and its counts stay. A running job keeps its.
 pub const SETTLED_CAPTURE_BUDGET: usize = 64 * 1024 * 1024;
 
@@ -1331,10 +1314,8 @@ pub const DEFAULT_TASKS_MAX: u32 = 512;
 const TASK_CAP_TICK: Duration = Duration::from_millis(100);
 
 /// How long a process a finished job left in its own scope gets to stop on its own before the
-/// scope's kill, which is a SIGKILL nothing can refuse (see [`super::scope::ask_to_stop`]). Short
-/// on purpose: the thread that reaps is the job's waiter, and a leftover that will not take a
-/// SIGTERM is not going to take a longer one. Two seconds is what a compiler flushing a file or a
-/// server closing a socket takes, and it is paid only when something was actually left behind.
+/// scope's kill, a SIGKILL nothing can refuse (see [`super::scope::ask_to_stop`]). Short on
+/// purpose: a leftover that will not take a SIGTERM is not going to take a longer one.
 const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
 
 /// Keep `records` to `limit`, dropping the OLDEST first: the newest is the one a caller asking *what
@@ -1489,10 +1470,9 @@ fn keeps_on_restart(job: &Job) -> bool {
         && matches!(life.owner.kind, ScopeKind::Session | ScopeKind::Explicit)
 }
 
-/// The same look, remembering a scope that could not be released: the last process in it can leave
-/// long after its leader, and the only other moment this host touches the tree is a spawn.
-/// `io.stat` outlives the processes, so the settle reads the whole total. Without it the guard's
-/// last sample stays.
+/// The same look, remembering a scope that could not be released: the last process can leave long
+/// after its leader, and the only other moment this host touches the tree is a spawn. `io.stat`
+/// outlives the processes, so the settle reads the whole total instead of the guard's last sample.
 fn record_io_at_settle(job: &Job) {
     let dir = job.lifetime().scope.path;
     if dir.join("io.stat").exists()
@@ -1502,19 +1482,9 @@ fn record_io_at_settle(job: &Job) {
     }
 }
 
-/// End a job's own scope now that its leader has gone, and take everything still in it with it.
-///
-/// A process a command backgrounded is the COMMAND's: nothing else lives in the job's scope, and
-/// the tree's kill reaches every member (`cgroup.kill`, or `killpg` on macOS). A populated scope
-/// left alive is unowned (`caffeinate -ims &` keeping a display awake forever). A process that
-/// means to outlive the job leaves the group (`setsid`), as the `bash` description promises.
-///
-/// SIGTERM first, for [`LEFTOVER_GRACE`], then [`ScopeTree::end`]. A reap that still leaves
-/// something pushes the scope back onto `kept` and its record names the survivors.
-///
-/// An empty scope records nothing, so clean jobs do not evict real killings from the reap log
-/// ([`RECORD_LIMIT`]). The count is taken BEFORE the SIGTERM, since polite leftovers are gone
-/// by the kill.
+/// End a job's own scope now its leader is gone, taking everything still in it: a backgrounded
+/// process belongs to the command, and only `setsid` outlives the job. SIGTERM first, then
+/// [`ScopeTree::end`]; an empty scope records nothing, and survivors go back onto `kept`.
 fn settle_scope(
     tree: &dyn ScopeTree,
     kept: &Mutex<Vec<ScopeId>>,
@@ -1533,10 +1503,9 @@ fn settle_scope(
     if r.observed.is_empty() {
         return;
     }
-    // Which of the two did the work is a fact worth keeping. A leftover that stops on the ask leaves
-    // the tree's kill with nothing to signal, and `end` names its own mechanism accordingly ("nothing
-    // to kill"); a note that said "terminated (SIGTERM, then killpg)" then describes a kill that did
-    // not happen. So the two cases are said apart, and the tree's mechanism word is quoted in both.
+    // Which of the two did the work is worth keeping: a leftover that stops on the ask leaves the
+    // tree's kill with nothing to signal, and `end` names its mechanism accordingly. So the two
+    // cases are said apart, with the tree's mechanism word quoted in both.
     let why = if stubborn.is_empty() {
         format!(
             "the job's leader exited with {} of its own process(es) still running in its scope; they \
@@ -1594,10 +1563,8 @@ impl HostProcesses {
     }
 
     /// The scopes whose reap at a job's end left a process behind (see [`settle_scope`]), looked at
-    /// again: a survivor of a SIGKILL is a process in uninterruptible sleep, and a spawn is when this
-    /// host already does this housekeeping. `end` is idempotent, and the SIGTERM is NOT asked again —
-    /// it was asked once, and a spawn must not stall behind a grace. A scope that has since gone
-    /// empty is dropped from the list whether or not its directory came away with it.
+    /// again at spawn: `end` is idempotent, and the SIGTERM is not asked again. A scope that has
+    /// since gone empty is dropped whether or not its directory came away with it.
     fn release_kept_scopes(&self) {
         let dirty: Vec<ScopeId> = self
             .kept_scopes
@@ -1851,7 +1818,7 @@ impl HostProcesses {
     }
 
     /// Give a run that nothing bounds a file keeping everything it prints, in the session's
-    /// scratch directory as `job-<id>.out`; a run with a deadline keeps the 8 MiB window instead,
+    /// scratch directory as `job-<id>.out`; a run with a deadline keeps its bounded window instead,
     /// and `None` means an ended run, no scratch directory, or an open that failed on stderr.
     fn spill_output(&self, job: &Job) -> Option<OutputFile> {
         if let Some(existing) = job.output_file() {
@@ -2040,10 +2007,8 @@ impl HostProcesses {
     }
 
     /// A value the person gave, which this session's commands must never be able to show again.
-    ///
     /// Applied three ways because a command can already be running when the value arrives: every
-    /// job's own capture from the next byte on, every later spawn's masker, and every aggregate
-    /// slice - whose bytes were produced on another machine and never passed a capture here.
+    /// job's own capture, every later spawn's masker, and every aggregate slice.
     pub fn add_secret(&self, value: &str) {
         // A value shorter than eight bytes matches ordinary text too often, and a mask that eats
         // a path or a word is a reader that stops trusting the mask. Same floor as
@@ -2426,9 +2391,8 @@ impl ProcessHost for HostProcesses {
     }
 
     /// `PATH` as the seat pins it (with the daemon's shim directory in front, which is what makes
-    /// a session's `sudo` ask the head) and the pairs every command of it carries - including this
-    /// session's own tmux socket, because a monitor's command is one of its commands and runs under
-    /// [`CommandCondition::any_in`] with exactly this list.
+    /// a session's `sudo` ask the head) and the pairs every command of it carries, including this
+    /// session's own tmux socket, because a monitor's command runs with exactly this list.
     fn command_env(&self) -> Option<Vec<(String, String)>> {
         let path = self.prefixed_path();
         let standing = self
@@ -2451,10 +2415,8 @@ impl ProcessHost for HostProcesses {
     }
 
     /// One argv on the machine this host's processes live on: through the session's own
-    /// confinement, the way [`Self::spawn`] puts a command - for a firecode VM that is the
-    /// `firecode in` prefix and the guest's shell, for anything else the host's own. The command
-    /// travels as ONE string after the wrapper, as spawn's does: the guest runs it under
-    /// `bash -lc`, and a wrapper like bwrap ends in `--` with a shell after it.
+    /// confinement, the way [`Self::spawn`] puts a command. The command travels as ONE string
+    /// after the wrapper, as spawn's does: a wrapper like bwrap ends in `--` with a shell after it.
     fn probe(&self, argv: &[String]) -> Result<String, ExecError> {
         let Some(program) = argv.first() else {
             return Err(ExecError::Unsupported("an empty probe".into()));
@@ -2547,10 +2509,9 @@ impl ProcessHost for HostProcesses {
         // confinement and has none refuses here, and refusing after the `mkdir` would leave an
         // empty scope directory that a later listing reads as somebody's work.
         let confined = self.confine.read().expect("confinement");
-        // First of the four lists, and filtered against what letibot itself sets: a `.env` pair
+        // First of the four lists, filtered against what letibot itself sets: a `.env` pair
         // loses to anything the daemon put in the environment, so a project file cannot rename
-        // `HOME` or this session's id. The seat's pairs and the request's own come after it in
-        // `plan_env` and win by order.
+        // `HOME` or this session's id. The seat's pairs and the request's come after and win.
         let dotenv_env: Vec<(String, String)> = {
             let dotenv = self
                 .dotenv_env
@@ -2736,9 +2697,8 @@ impl ProcessHost for HostProcesses {
         // an expected ending, and its dumps fill the user manager's unit table.
         super::scope::keep_no_core(&mut cmd);
         // And a deliberate `oom_score_adj` rather than the inherited one, scoped or not: a job at
-        // `-1000` cannot be killed at its cap, so the cap becomes an OOM loop and the kernel log is
-        // what pays. Here, before the join and the boundary, because the score is inherited
-        // by everything the command forks.
+        // `-1000` cannot be killed at its cap, so the cap becomes an OOM loop. Here, before the
+        // join and the boundary, because the score is inherited by everything the command forks.
         super::scope::raise_oom_score(&mut cmd);
         cmd.arg("-c")
             .arg(join_script())
@@ -2823,12 +2783,8 @@ impl ProcessHost for HostProcesses {
             cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         }
         // On a tree whose scope IS the process group (`scope::ProcessGroups`) a run without a pty
-        // (the pty branch's `setsid` already made it a leader) must lead a group of its own, or the
-        // `$$` the wrapper records names a group it is not in — and then nothing about the job's
-        // tree can be read back, killed, or measured. The tree answers this rather than the
-        // platform: macOS has no cgroup tree to ask, and a Linux test that builds a process-group
-        // tree needs the rule the mac run gets. A cgroup tree says no, and the process group is
-        // left alone, which is what a shell's job control expects.
+        // must lead a group of its own, or the `$$` the wrapper records names a group it is not in.
+        // A cgroup tree says no, leaving the process group to the shell's job control.
         #[cfg(unix)]
         if pty.is_none() && self.tree.scope_is_process_group() {
             use std::os::unix::process::CommandExt;
@@ -2854,11 +2810,9 @@ impl ProcessHost for HostProcesses {
                 ))
             })?
         };
-        // The operator's own run must be able to take a SIGINT: Esc at a head writes the interrupt
-        // character down its terminal and the stop SIGINTs its cgroup. An ignored signal is inherited
-        // through every exec, bash's included, so a daemon started with SIGINT ignored - a wrapper
-        // or a screen's child - would leave the run deaf to both and only the SIGKILL would end it.
-        // Reset in the child, before exec, as a login shell resets the two for a job it starts.
+        // The operator's own run must be able to take a SIGINT: Esc writes the interrupt character
+        // down its terminal and the stop SIGINTs its cgroup. An ignored signal is inherited through
+        // every exec, so reset it in the child before exec, as a login shell does.
         if req.tty {
             use std::os::unix::process::CommandExt;
             // SAFETY: between fork and exec, in a single-threaded child; `signal` is
@@ -2958,7 +2912,7 @@ impl ProcessHost for HostProcesses {
         }
 
         // A run nothing bounds gets its file here, before a single byte is drained, and one
-        // that already has it keeps it. Not for a run with a deadline: an 8 MiB window is what
+        // that already has it keeps it. Not for a run with a deadline: its bounded window is what
         // bounds a foreground `yes` ([`HostProcesses::spill_output`]).
         if req.background || req.tty {
             self.spill_output(&job);
@@ -3130,17 +3084,15 @@ impl ProcessHost for HostProcesses {
             .expect("jobs by id")
             .insert(job.id.clone(), Arc::clone(&job));
         // Watched from the spawn: a job with no deadline is ended only when it is dead, and the
-        // clock that decides that starts here rather than at its first byte. Not for the OPERATOR's
-        // own run - a person's shell waiting for them to type looks exactly like a wedged job, and
-        // it is theirs to end.
+        // clock that decides that starts here. Not for the OPERATOR's own run - a person's shell
+        // waiting for them to type looks exactly like a wedged job, and it is theirs to end.
         if !req.tty {
             self.liveness.watch(Arc::clone(&job));
             self.io.watch(Arc::clone(&job));
         }
         // The memory cap is watched whatever the lifetime rule says. A tty run is not watched for
-        // LIVENESS because a person's shell waiting for them to type looks exactly like a wedged
-        // job; a shell at a prompt holds almost no memory, and a run that reaches a quarter of the
-        // box is not a person thinking. It is the box stopping.
+        // liveness because a person's shell at a prompt looks like a wedged job; a shell holds
+        // almost no memory, and a run that reaches a quarter of the box is the box stopping.
         self.capwatch.watch(Arc::clone(&job));
         self.jobs.lock().expect("jobs").push(job);
         self.release_settled_captures(SETTLED_CAPTURE_BUDGET);
@@ -3535,9 +3487,7 @@ impl ProcessHost for HostProcesses {
                 }
                 continue;
             };
-            // Already handed to the daemon that opens this session next. A child session settles
-            // its own ending after the daemon's run enders have run - and, when the stop interrupts
-            // a turn, before them - so both doors reach the same job: a second hand-over is no
+            // Already handed to the daemon that opens this session next: a second hand-over is no
             // hand-over, and the one thing that must not happen here is a kill.
             if f.is_detached() {
                 continue;
@@ -3972,8 +3922,7 @@ impl ProcessHost for HostProcesses {
 
 /// The reaper lives at the creation site: a sweeper cannot tell debris from a deliberate
 /// long-lived resource. The session scope goes, with every turn scope and job under it; an
-/// explicit scope does not. A job handed to the next restart is spared - see the body for what
-/// is still ended then.
+/// explicit scope does not. A job handed to the next restart is spared.
 impl Drop for HostProcesses {
     fn drop(&mut self) {
         // The deadline watchdog goes with its host (see `Deadlines::closed`).
@@ -3988,8 +3937,7 @@ impl Drop for HostProcesses {
         let session = self.session.lock().expect("session scope").clone();
         // A job handed to the next restart must still be running when that daemon finds it, and
         // both trees' kill takes the whole subtree, so with one alive the session's OWN scope
-        // cannot be ended. The rest must still go: the session scope when nothing is spared, and
-        // otherwise every scope under it that holds no spared job.
+        // cannot be ended. The rest must still go: every scope under it that holds no spared job.
         let spared: Vec<PathBuf> = self
             .detached
             .lock()

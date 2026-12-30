@@ -1,7 +1,6 @@
 //! `config`: a session proposes a change to letibot's own configuration, and the OPERATOR applies
-//! it by answering a card. The config dir stays masked inside a session — a model that edits its
-//! own boundary grants itself anything — so this is a door, not a hole: nothing here is written
-//! except on the operator's own answer, and no answer but theirs counts.
+//! it by answering a card. The config dir stays masked inside a session - a model that edits its
+//! own boundary grants itself anything - so this is a door, not a hole.
 
 use std::sync::Arc;
 
@@ -169,11 +168,9 @@ fn text<'a>(args: &'a Value, field: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-/// The file a call names, refused by name unless it is one the reference describes.
-///
-/// This runs before any card is raised, and for a better reason than cost: a card asking the
-/// operator to approve a path a tool should never have offered teaches them to answer without
-/// reading.
+/// The file a call names, refused by name unless it is one the reference describes. This runs
+/// before any card is raised: a card asking the operator to approve a path a tool should never
+/// have offered teaches them to answer without reading.
 pub fn file_named(args: &Value) -> Result<&'static letibot_config_ref::File, String> {
     let Some(name) = text(args, "file") else {
         return Err(format!(
@@ -216,11 +213,8 @@ pub fn known_files() -> Vec<&'static str> {
 }
 
 /// Whether `path` sets or changes a credential, as the refusal's words, or `None` for a key that
-/// is an ordinary setting.
-///
-/// The whole path is walked, not the leaf: `perimeter.p.env.GH_TOKEN` is a secret whatever the
-/// last segment is called, and a session that could write one could hand itself a token the
-/// operator never granted.
+/// is an ordinary setting. The whole path is walked, not the leaf: `perimeter.p.env.GH_TOKEN` is a
+/// secret whatever the last segment is called, and writing it hands out a token nobody granted.
 pub fn credential_path(path: &str) -> Option<String> {
     for segment in path.split('.') {
         let leaf = segment.trim();
@@ -364,9 +358,8 @@ impl Tool for ConfigTool {
                 "required": ["action"]
             }),
             // Read at the gate, and the write is behind a card of its own: what this tool writes
-            // is answered by the operator and by nobody else, so a second, weaker class here
-            // would be a second question about one file — and at a mode that admits writes
-            // unasked it would be no question at all.
+            // is answered by the operator and by nobody else, so a second, weaker class here would
+            // be a second question about one file.
             Access::Read,
         )
     }

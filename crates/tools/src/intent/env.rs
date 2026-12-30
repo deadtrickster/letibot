@@ -195,9 +195,8 @@ impl SessionEnv {
     }
 
     /// The pairs a shell reported and nothing else, in name order: what the next call's spawn is
-    /// given on top of the pairs the harness always gives. The harness's own names are absent on
-    /// purpose - and so is every name [`denied`] refuses, which is what keeps a secret out of a
-    /// command's spawn even where the card may show it masked.
+    /// given on top of the harness's own. Harness names are absent, and so is every name [`denied`]
+    /// refuses, which keeps a secret out of a spawn even where the card may show it masked.
     pub fn shell_pairs(&self) -> Vec<(String, String)> {
         self.values
             .iter()
@@ -209,8 +208,7 @@ impl SessionEnv {
 
 /// The names a shell's report is never carried for: a value here changes what a later command does
 /// with no text saying so. The boundary's own list is the first half ([`boundary::env_refusal`], so
-/// the two cannot disagree and one sentence covers both); the shell's machinery about itself, which
-/// no boundary sees, is the rest.
+/// the two cannot disagree); the shell's own machinery, which no boundary sees, is the rest.
 pub fn denied(name: &str) -> bool {
     boundary::env_refusal(name).is_some()
         || matches!(
@@ -345,10 +343,9 @@ mod tests {
         assert!(e.get("PATH").is_none(), "a denied name is never held");
     }
 
-    /// R95's carry-over reads the BOUNDARY's own list, so a name a `[boundary] env` line may not
-    /// write is a name a shell's report does not add to every later command either - and it is the
-    /// same sentence, not a second wording. The shell's machinery is the module's own, because no
-    /// boundary has an opinion about `SHLVL`.
+    /// The carry-over reads the boundary's own list, so a name a `[boundary] env` line may not
+    /// write is a name a shell's report does not add to every later command either, and in the
+    /// same sentence. The shell's machinery is the module's own, because no boundary sees `SHLVL`.
     #[test]
     fn the_carry_over_refuses_through_the_boundarys_own_list() {
         use crate::exec::boundary::env_refusal;

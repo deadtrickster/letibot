@@ -111,9 +111,9 @@ impl Pty {
         self.master.try_clone()
     }
 
-    /// The name of the device this pty's slave is - `/dev/pts/N` on this box.
-    /// [`super::ask`] reads it: *the run is blocked reading its terminal* is only a fact
-    /// if the terminal is this one, and `/dev/ptmx` answers nothing.
+    /// The name of the device this pty's slave is - `/dev/pts/N`. [`super::ask`] reads it: the
+    /// run is blocked reading its terminal only if the terminal is this one, and `/dev/ptmx`
+    /// answers nothing.
     pub fn slave_path(&self) -> &str {
         &self.slave_path
     }

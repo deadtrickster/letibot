@@ -1,8 +1,7 @@
 //! What would be reaped and why - the read-only plan (`docs/lifecycle.md` d.6 step 4, d.9).
 //!
-//! Nothing here acts. A verdict is a sentence and a time, and G1's whole contract is that running
-//! this changes neither the store nor the disk: the pass reads what is there, judges it from the
-//! owner's state, and says so. The hands are G2 (compute), G3 (work) and G4 (caches and records).
+//! Nothing here acts: the pass reads what is there, judges it from the owner's state and says so,
+//! changing neither the store nor the disk. The hands are G2, G3 and G4.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -152,9 +151,8 @@ impl OwnerView {
     }
 
     /// What the kernel says this owner holds in memory right now, and the most it ever did: its
-    /// session cgroup and its VM's run cgroup, read from `memory.current`/`memory.peak` by the
-    /// discovery walk (G5, `docs/lifecycle.md` d.7). `(0, 0)` is an owner that runs nothing, which
-    /// is a fact; a cgroup nobody could read is simply not counted and says so on its own row.
+    /// session cgroup and its VM's run cgroup. `(0, 0)` is an owner that runs nothing; a cgroup
+    /// nobody could read is not counted and says so on its own row.
     pub fn memory(&self) -> (u64, u64) {
         let mut now = 0;
         let mut peak = 0;
@@ -349,9 +347,8 @@ pub struct Plan {
     /// Daemon logs, store journals and job captures: the box's files that grow on their own.
     pub bounded: Vec<super::logs::BoundedHolding>,
     /// The `target/` of every gate placement on this box: the merge gate's build caches. No owner
-    /// row names one - a gate leaves no owner - so this is the one holding read off the disk with
-    /// no stamp, and it is read only by a caller that knows where the gates build
-    /// ([`Plan::read_gate_caches`]).
+    /// row names one, so this is read off the disk with no stamp, only by a caller that knows where
+    /// the gates build ([`Plan::read_gate_caches`]).
     pub gate_caches: Vec<super::gate_cache::Placement>,
     /// The instant the plan was built.
     pub now_ms: i64,

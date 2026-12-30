@@ -1,4 +1,4 @@
-//! Tools this build no longer offers. A stored transcript may still name one, so a call to it is
+//! Tools this build retired: a stored transcript may still name one, so a call to it is
 //! answered with what replaced it rather than as a misspelling.
 
 /// The retired tool names. Both spoke to a flowy node; `crates/flowy` and `intent::chat` keep the

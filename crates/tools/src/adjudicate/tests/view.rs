@@ -695,10 +695,9 @@ fn an_unreadable_ledger_unbinds_the_view_grants_it_held() {
     assert_eq!(view.covers(path, ViewAccess::Read), None);
 }
 
-/// At the door a view opens: a point that admits everything binds a hidden path by the
-/// mode rather than putting a card up, and settles the claim so a later look is covered. The
-/// other points still ask - a path outside the bind is a question wherever somebody has to be
-/// standing inside one.
+/// At the door a view opens: a point that admits everything binds a hidden path by the mode
+/// rather than putting a card up, and settles the claim so a later look is covered. Other points
+/// still ask, since a path outside the bind needs somebody standing inside one.
 #[test]
 fn a_point_that_admits_everything_binds_a_hidden_path_without_a_card() {
     for mode in [

@@ -1,10 +1,6 @@
 //! `host`: one command on the machine itself, for a session whose tools run somewhere else.
-//!
-//! A VM seat is the whole point of the seat default - nothing inside it can reach this box - and
-//! that is exactly what makes "help me set up ssh" impossible from there. This is the way back:
-//! ONE command, run here, under the host seat's own adjudication (so a card is raised where a host
-//! seat would raise one), with no lifetime of its own beyond the call. The file tools stay where
-//! the work is; a whole session of host work is `leticode_start { vm: false }`.
+//! A VM seat cannot reach this box, which is what makes "help me set up ssh" impossible from
+//! there. This is the way back: ONE command, run here, under the host seat's own adjudication.
 
 use serde_json::Value;
 

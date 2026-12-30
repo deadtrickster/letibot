@@ -1,16 +1,10 @@
 //! One long-lived shell per session, with a terminal, whose state is the shell's: a `!` line
-//! is a line typed at that shell, not a `/bin/sh -c` for it, and the shell answers for the
-//! cwd, the status and the environment - [`ShellSession::cwd`] never remembers one.
+//! is a line typed at that shell, and [`ShellSession::cwd`] never remembers one.
 //!
-//! A prompt is not a protocol: it is a string the operator's rc chooses, it can appear inside
-//! a command's own output, and an interactive shell prints one before it reads each line. So
-//! the framing is a sentinel - the line sent for `run("ls")` is the command and then this:
 //! ```text
 //!   ls
 //!   __lt_end_<nonce>
 //! ```
-//!
-//! and `__lt_end_<nonce>` is a shell function defined once at session start:
 //!
 //! ```text
 //!   __lt_end_<nonce>() {
@@ -18,9 +12,7 @@
 //!   }
 //! ```
 //!
-//! The model may propose a line but never run one: a line here is one a person typed.
-//! A secret stays a person's card: the trailer's `$PWD` and `$?` are read back, and the
-//! exported environment is never printed, never on the wire and never in `Debug`.
+//! A prompt is not a protocol, so the framing is a sentinel; the environment is never printed.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -43,8 +35,7 @@ const MARK_CLOSE: u8 = 0x07;
 pub const READY: Duration = Duration::from_secs(10);
 
 /// How long a line gets before the session is called desynchronised. The caller may override
-/// it per line; this is what a `!` line uses, and it is the same order as the 300 s budget a
-/// tool call gets because a build is a command a person typed.
+/// it per line; this is what a `!` line uses, the same order as a tool call's budget.
 pub const WAIT: Duration = Duration::from_secs(300);
 
 /// How many bytes of shell output one turn may accumulate before it is called a runaway: a
@@ -217,13 +208,8 @@ pub const BASE_PAIRS: usize = ENV_PAIRS * 4;
 pub const BASE_BYTES: usize = ENV_BYTES * 2;
 
 /// The function body that dumps the exported environment, shared by the persistent shell's
-/// trailer and the one-shot call's so the two filters are one list: the `compgen` guard, the
-/// plain-word case and the three caps are written once here.
-///
-/// Two passes: first what differs from `base` (the session's own exports), then the rest, so
-/// a large inherited environment cannot spend the caps before the session's own names. With no
-/// `base` string every name is in the first pass. `base` is a space-delimited `NAME=value ` list
-/// rather than an associative array, so bash 3.2 (macOS `/bin/sh`) runs it too.
+/// trailer and the one-shot call's: first what differs from `base`, then the rest, so a large
+/// inherited environment cannot spend the caps. `base` is a space-delimited `NAME=value ` list.
 fn env_dump_fn(env_fn: &str, base: &str) -> String {
     format!(
         "{env_fn}() {{ command -v compgen >/dev/null 2>&1 || return; local n v p s c=0 b=0; \
@@ -263,10 +249,8 @@ pub fn trailer_definition(fn_name: &str) -> String {
 }
 
 /// The lines appended to a one-shot `bash` call so it reports its own environment on the way out.
-/// The dump runs in a child `bash` that inherits exactly what the command exported; the command's
-/// `$?` is saved and the last line exits with it, and `mark` is the nonce that takes it back out.
-/// `started_with` is what the spawn handed the command, so the report can list what the command
-/// itself exported before what it inherited - the order the persistent trailer's base gives.
+/// The dump runs in a child `bash` that inherits what the command exported; `mark` is the nonce,
+/// and `started_with` is what the spawn handed the command, so its own exports list first.
 pub fn oneshot_trailer(mark: &str, started_with: &[(String, String)]) -> String {
     let saved = format!("__lt_s_{mark}");
     let base = format!("__lt_base_{mark}");
@@ -282,15 +266,9 @@ pub fn oneshot_trailer(mark: &str, started_with: &[(String, String)]) -> String 
     )
 }
 
-/// The `NAME=value ` list the one-shot dump compares against, so a name is in the first pass only when
-/// the command exported it. A pair left out here (a name that is not an identifier, a value that
-/// is not one plain word, one past the bounds) simply stays in the first pass: a value this build
-/// could not carry is not one it can compare against either. `intent::env` holds the same three
-/// filters, and this text is argv, so the caller hands no secret's value to it.
-///
-/// The bounds are [`BASE_PAIRS`] and [`BASE_BYTES`], not the report's: the base decides ORDER and
-/// the caps decide what is CARRIED, so a base the size of the report would make the tail of a large
-/// inherited environment read as the command's own export - the misorder it exists to prevent.
+/// The `NAME=value ` list the one-shot dump compares against, so a name is in the first pass only
+/// when the command exported it. A pair left out simply stays in the first pass. The bounds are
+/// [`BASE_PAIRS`] and [`BASE_BYTES`]: the base decides order, the caps decide what is carried.
 fn base_declaration(base: &str, started_with: &[(String, String)]) -> String {
     let mut list = String::from(" ");
     let mut pairs = 0usize;
@@ -1178,10 +1156,9 @@ mod tests {
         );
     }
 
-    /// A bash that sourced [`super::super::marks::bash_snippet`] writes the four marks for its
-    /// own lines, and they survive this module's framing: the trailer is taken out of the
-    /// turn and the marks are left in it, for whatever screen reads the bytes. The `7` is the
-    /// fact — the shell's own status, in the stream, for a line nobody read a trailer for.
+    /// A bash that sourced [`super::super::marks::bash_snippet`] writes the four marks for its own
+    /// lines, and they survive this module's framing: the trailer is taken out of the turn and the
+    /// marks are left in it. The `7` is the shell's own status, in the stream.
     #[test]
     fn a_shell_that_marks_its_prompts_writes_marks_the_scanner_reads() {
         let Some(_) =
@@ -1302,10 +1279,8 @@ mod tests {
     }
 
     /// A one-shot report lists what the command itself exported before what it started with, and
-    /// that export is not lost when the inherited environment alone would spend the caps. The dump's
-    /// two passes are the rule the persistent trailer's base gives; without a base the one-shot
-    /// reported in `compgen -e` order, so the export landed wherever the hash put it and a large
-    /// enough inherited set pushed it past `ENV_PAIRS` and out of the report altogether.
+    /// that export is not lost when the inherited environment alone would spend the caps. Its two
+    /// passes are the rule the persistent trailer's base gives.
     #[test]
     fn a_oneshot_report_lists_the_calls_own_export_before_what_it_started_with() {
         if !oneshot_bash() {

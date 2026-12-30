@@ -1,11 +1,6 @@
-//! Bounded directory sizes, and the background cache an MCP request path reads instead.
-//!
-//! A request handler must not walk a build tree: an owner's `target/` and `wt/` are gigabytes
-//! across hundreds of thousands of files, and the bridge serves status on a five-second cadence.
-//! The cache answers `None` until its worker has measured the path, then answers the last
-//! measurement with its age, refreshing at most once per [`REFRESH_MS`] per path. A directory
-//! whose modification time has not moved is not walked again: its size cannot have changed by
-//! anything the directory itself records.
+//! Bounded directory sizes, and the background cache an MCP request path reads instead: a request
+//! handler must not walk a build tree, so the cache answers the last measurement with its age and
+//! a directory whose modification time has not moved is not walked again.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

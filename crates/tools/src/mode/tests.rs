@@ -62,8 +62,7 @@ fn the_sixth_point_is_named_and_reachable() {
 
 /// The launcher's `--mode` help names the six points in this spelling (`read-only |
 /// always-ask | writes-allowed | automode | automode-edits | allow-all`), so each one has to
-/// parse exactly as the help writes it: a help that names a value the parser refuses is a
-/// refusal a person cannot act on.
+/// parse exactly as the help writes it: a help that names a refused value is one nobody can act on.
 #[test]
 fn every_documented_point_parses_in_the_spelling_the_help_uses() {
     for m in Mode::NAMED {
@@ -420,9 +419,8 @@ fn an_unknown_mode_names_the_four_rather_than_defaulting() {
 }
 
 /// An unseen directory starts at `automode`: the model answers within its earned scope, so a
-/// project nobody configured still runs unattended work. Not read-only - the complaint that
-/// started this was a session that could not edit and had no way to change that in place - and not
-/// `always-ask`, which puts every call to a person on a box built to run without one.
+/// project nobody configured still runs unattended work. Not read-only, and not `always-ask`,
+/// which puts every call to a person on a box built to run without one.
 #[test]
 fn an_unseen_project_starts_at_automode() {
     assert_eq!(UNSEEN_PROJECT.name, "automode");

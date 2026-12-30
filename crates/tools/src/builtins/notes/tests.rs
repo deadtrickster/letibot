@@ -525,9 +525,8 @@ fn a_claim_needs_both_halves_and_a_name_that_misses_is_said_so() {
     );
 }
 
-/// The floor's two sides as numbers, so a change to the arithmetic cannot move the gate
-/// quietly: the fixtures are built to the measured shapes, and the numbers they hold are
-/// the ones `crate::similarity` records.
+/// The floor's two sides as numbers, so a change to the arithmetic cannot move the gate quietly:
+/// the fixtures hold the shapes and numbers `crate::similarity` records.
 #[test]
 fn the_gate_floor_sits_between_the_measured_shapes() {
     let corpus = similarity::Corpus::new(&[
@@ -720,8 +719,8 @@ fn the_other_doors_into_the_notes_dir_are_refused_and_the_tool_still_writes() {
         std::fs::read_to_string(h.notes_project_dir().join("scored.md")).unwrap(),
         "the gate scored this one before it landed\n"
     );
-    // And the gate on that door is still the gate - a verbatim copy under a new
-    // name is the shape the floor was measured against.
+    // And the gate on that door is still the gate - a verbatim copy under a new name is the
+    // shape the floor is set against.
     let r = h.call(
         "notes",
         r#"{"action":"add","name":"scored-again","text":"the gate scored this one before it landed"}"#,
