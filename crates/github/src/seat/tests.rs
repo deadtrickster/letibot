@@ -511,8 +511,8 @@ fn a_worker_seat(sessions: FakeSessions, config: Config) -> (Seat, Worker<FakeSe
 /// A session's answer that is a review: a summary and one comment on a line.
 const A_REVIEW: &str = "This loads the widget once now.\n\ncrates/tui/src/widget.rs:42: this leaks";
 
-/// A push is one more draft, and its brief is the new commits only. A second review of the same
-/// commits is the defect this measures: the row is owed one review per push and no more.
+/// A push is one more draft, and its brief is the new commits only. The row is owed one review per
+/// push and no more.
 #[test]
 fn a_new_push_is_one_more_draft_and_its_brief_is_the_new_commits() {
     let source = a_source();
