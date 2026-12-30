@@ -11,6 +11,10 @@ use crate::room::Refused;
 
 /// The room every session on the host is in.
 pub const HOST_ROOM: &str = "host";
+/// The one room the linked boxes' interactive seats all read: the fleet room. Declared with the
+/// other room names, because the routing that takes a seat in it and the sentence that points a
+/// seat at it are both this crate's.
+pub const FLEET_ROOM: &str = "fleet";
 /// The pseudo room a principal's direct messages are read from. A DM has no room of its own.
 pub const DM_ROOM: &str = "dm";
 /// The name a delivered header gives the default watch: a session's unaddressed post counts as
