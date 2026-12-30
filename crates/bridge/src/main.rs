@@ -248,7 +248,12 @@ fn serve() -> i32 {
                 bridge.say_what_im_on();
             }
             loop {
-                std::thread::sleep(std::time::Duration::from_secs(30));
+                // The same constant the frame declares its window from: the poll and the window
+                // are one fact, and a hardcoded second copy of either is how a live seat came to
+                // be drawn as `unknown` for half of every pass.
+                std::thread::sleep(std::time::Duration::from_millis(
+                    letibot_bridge::rooms::SEAT_REPORT_MS,
+                ));
                 let Some(bridge) = reporting.upgrade() else {
                     return;
                 };

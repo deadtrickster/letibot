@@ -5050,6 +5050,13 @@ impl Server {
             .into_iter()
             .filter(|a| a.open())
         {
+            // A settled ask is already out by the `open` filter. An OPEN one whose other end is
+            // gone past the grace is a wait nobody here can settle: the room has escalated it to
+            // the operator, and a seat held "waiting on" it reads blocked on a dead line forever
+            // (one seat on lab2x1 carried a days-old ask this way). It is not that seat's wait.
+            if self.ask_beyond_answer(&a, now) {
+                continue;
+            }
             waits.push(format!("ask #{} of {}", a.seq, a.target));
             pending.push(Pending::new(
                 PendingKind::Question,
@@ -5090,6 +5097,21 @@ impl Server {
         view
     }
 
+    /// Whether the other end of an open ask is past answering it: gone, or on a box whose link is
+    /// gone, for at least [`ASK_GRACE_MS`]. The same fact the escalation is drawn from, and the
+    /// reason presence stops calling it a wait: a question nobody can reach owes a person a
+    /// restart, not a seat that cannot act.
+    fn ask_beyond_answer(&self, ask: &chat::AskView, now: u64) -> bool {
+        // The asker's presence is what is derived here, so the end that must be reachable is the
+        // target.
+        let peer = &ask.target;
+        let gone = match self.remote_host(peer) {
+            Some(host) => self.link_gone_since(&host),
+            None => self.gone_since(peer),
+        };
+        gone.is_some_and(|at| now.saturating_sub(at) >= self.ask_grace_ms())
+    }
+
     /// A seat on another box, as its own box last announced it. An older peer forwards no facts, and
     /// then `doing` stays empty so the announced task and branch are the fallback rather than an
     /// unknown sentence. An away box's seats are stopped, whatever they were doing when it left.
@@ -5121,6 +5143,7 @@ impl Server {
                 says: "unknown: its box forwards no facts".into(),
                 doing: String::new(),
                 owns: Vec::new(),
+                cards: Vec::new(),
             };
         };
         let state = facts.state.clone().unwrap_or_else(|| SeatState::Unknown {
@@ -5148,6 +5171,9 @@ impl Server {
             last_call: None,
             working,
             owns: Vec::new(),
+            // A peer forwards the state's words and never the contents of a card, so a card a
+            // turn is parked on crosses inside `on` and a card between turns does not cross.
+            cards: Vec::new(),
         }
     }
 

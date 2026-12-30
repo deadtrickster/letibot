@@ -8,7 +8,8 @@ use crate::item::duration;
 pub use letibot_transcript::pending::{Pending, PendingKind};
 
 /// Facts older than this, on a seat that is still connected, are unknown rather than idle: a
-/// daemon that stopped reporting is a sensor that went dark, not a seat with nothing to do.
+/// daemon that stopped reporting is a sensor that went dark, not a seat with nothing to do. A
+/// reporter that cannot beat this fast declares its own window, see [`SeatFacts::stale_after_ms`].
 pub const SEAT_STALE_MS: u64 = 15_000;
 
 /// A declared status lives this long unless the seat names another TTL.
@@ -140,6 +141,12 @@ pub struct SeatFacts {
     /// The recent edits with their instants, newest first: what renews a path claim.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<Edit>,
+    /// How long these facts stand on a seat that is still connected. `None` is [`SEAT_STALE_MS`];
+    /// a shorter ask is not honoured, since the floor is the point of the check. A Claude Code
+    /// bridge has no daemon ticking every second: it folds its facts into a slow poll, so it says
+    /// how often it reports and a live bridge is not read as a sensor that went dark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_after_ms: Option<u64>,
 }
 
 /// One file edit and when it landed.
@@ -170,8 +177,9 @@ pub enum SeatState {
         at_ms: u64,
         error: String,
     },
-    /// Blocked on somebody else: an operator card, an ask, a queue wait. `on` is the words,
-    /// `pending` the same entries typed, which is what a mark is read from.
+    /// Blocked on somebody else: an operator card while a turn is parked on it, an ask, a queue
+    /// wait. `on` is the words, `pending` the same entries typed, which is what a mark is read
+    /// from. A card that is open with no turn in flight is not here: it is on the view's `cards`.
     Waiting {
         on: Vec<String>,
         #[serde(default)]
@@ -268,6 +276,11 @@ pub struct SeatView {
     /// Its live ownership claims, worded: `crates/room/** 52m left`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owns: Vec<String>,
+    /// The operator's cards that are open on the seat, whatever its state: a card a person has
+    /// not answered is visible even when nothing parks a turn on it. `Waiting`'s `pending` holds
+    /// these too, but only while a turn is parked on them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<Pending>,
 }
 
 /// What the coordinator knows beside the facts: the connection and what the seat waits on in the room.
@@ -285,51 +298,43 @@ pub struct RoomSide {
 
 /// Derive a seat's view. `facts` is `None` for a seat whose daemon never reported.
 pub fn derive(facts: Option<&SeatFacts>, room: &RoomSide, now: u64) -> SeatView {
-    let state = state_of(facts, room, now);
+    let cards = facts.map(operator_cards).unwrap_or_default();
+    let state = state_of(facts, &cards, room, now);
     let working = facts.map(|f| f.working.clone()).unwrap_or_default();
     let last_call = facts.and_then(|f| f.last_call.clone());
+    let mut says = state.line(now, last_call.as_ref());
+    // A card the seat does not wait on is still a card a person owes. It says so at the end of
+    // the line, so a seat that is idle with an open question is not read as one with nothing on it.
+    if !cards.is_empty() && !matches!(state, SeatState::Waiting { .. }) {
+        says.push_str(&format!(" · {}", card_words(&cards).join(", ")));
+    }
     SeatView {
-        says: state.line(now, last_call.as_ref()),
+        says,
         doing: working.line(),
         state,
         connected: room.connected,
         last_call,
         working,
         owns: Vec::new(),
+        cards,
     }
 }
 
-fn state_of(facts: Option<&SeatFacts>, room: &RoomSide, now: u64) -> SeatState {
-    if !room.connected {
-        return SeatState::Stopped {
-            since_ms: room.gone_since_ms,
-        };
+/// The operator's cards on these facts, typed. A daemon older than `pending` sends the count
+/// alone, and its cards are then of no known kind.
+fn operator_cards(f: &SeatFacts) -> Vec<Pending> {
+    if !f.pending.is_empty() {
+        return f.pending.clone();
     }
-    let Some(f) = facts else {
-        return SeatState::Unknown {
-            why: "its daemon reports no facts".into(),
-        };
-    };
-    let age = room.heard_ms.map(|h| now.saturating_sub(h));
-    if let Some(age) = age.filter(|a| *a > SEAT_STALE_MS) {
-        return SeatState::Unknown {
-            why: format!("facts {} old", duration(age)),
-        };
-    }
-    if let Some(until) = f.limited_until_ms.filter(|u| *u > now) {
-        return SeatState::RateLimited {
-            until_ms: until,
-            words: f.limit.clone(),
-        };
-    }
-    let mut cards = f.pending.clone();
-    // A daemon older than `pending` sends only the count, and its cards are of no known kind.
-    if cards.is_empty() && f.cards > 0 {
-        cards = (0..f.cards)
-            .map(|_| Pending::new(PendingKind::Other, "", ""))
-            .collect();
-    }
-    let mut on: Vec<String> = [
+    (0..f.cards)
+        .map(|_| Pending::new(PendingKind::Other, "", ""))
+        .collect()
+}
+
+/// The cards as the words a wait or a line is drawn from: `the operator's approval`,
+/// `2 operator questions`, one clause per kind present.
+fn card_words(cards: &[Pending]) -> Vec<String> {
+    [
         PendingKind::Approval,
         PendingKind::Question,
         PendingKind::Other,
@@ -348,16 +353,53 @@ fn state_of(facts: Option<&SeatFacts>, room: &RoomSide, now: u64) -> SeatState {
             n => Some(format!("{n} operator {word}s")),
         }
     })
-    .collect();
+    .collect()
+}
+
+fn state_of(facts: Option<&SeatFacts>, cards: &[Pending], room: &RoomSide, now: u64) -> SeatState {
+    if !room.connected {
+        return SeatState::Stopped {
+            since_ms: room.gone_since_ms,
+        };
+    }
+    let Some(f) = facts else {
+        return SeatState::Unknown {
+            why: "its daemon reports no facts".into(),
+        };
+    };
+    // The reporter's own window, never shorter than the floor: a bridge whose facts ride a slow
+    // poll is a live seat with a slow sensor, not one that went dark.
+    let stale_ms = f.stale_after_ms.unwrap_or(SEAT_STALE_MS).max(SEAT_STALE_MS);
+    let age = room.heard_ms.map(|h| now.saturating_sub(h));
+    if let Some(age) = age.filter(|a| *a > stale_ms) {
+        return SeatState::Unknown {
+            why: format!("facts {} old", duration(age)),
+        };
+    }
+    if let Some(until) = f.limited_until_ms.filter(|u| *u > now) {
+        return SeatState::RateLimited {
+            until_ms: until,
+            words: f.limit.clone(),
+        };
+    }
+    let in_turn = f.turn_since_ms.is_some();
+    // A card holds the seat only while a turn is parked on it. Between turns it is an open offer
+    // and not a block: a message reaches the seat anyway, so the state stays what the facts say
+    // and the card rides on the view, counted, rather than reading as held.
+    let mut on: Vec<String> = if in_turn {
+        card_words(cards)
+    } else {
+        Vec::new()
+    };
     on.extend(room.waits.iter().cloned());
     if !on.is_empty() {
         let held = !cards.is_empty();
-        let mut pending = cards;
+        let mut pending: Vec<Pending> = if in_turn { cards.to_vec() } else { Vec::new() };
         pending.extend(room.pending.iter().cloned());
         return SeatState::Waiting {
             on,
             pending,
-            turn: f.turn_since_ms.is_some() && !held,
+            turn: in_turn && !held,
         };
     }
     if let Some(since) = f.turn_since_ms {
@@ -405,6 +447,97 @@ mod tests {
     }
 
     #[test]
+    fn a_card_between_turns_is_idle_with_the_card_counted_not_held() {
+        let now = 100_000;
+        // The seat is between turns and a card is open on its board. It answers a message right
+        // now, so it is not held: the state is what the facts say and the card is counted.
+        let f = SeatFacts {
+            idle_since_ms: Some(now - 30_000),
+            cards: 2,
+            ..SeatFacts::default()
+        };
+        let v = derive(Some(&f), &here(now), now);
+        assert!(matches!(v.state, SeatState::Idle { .. }), "{v:?}");
+        assert_eq!(v.says, "idle 30s · 2 operator cards");
+        assert_eq!(v.cards.len(), 2, "the count is on the view: {:?}", v.cards);
+        assert!(v.state.can_act());
+        // Typed cards keep their kind, so a head marks the row from them without the count alone.
+        let typed = SeatFacts {
+            idle_since_ms: Some(now - 30_000),
+            pending: vec![Pending::new(PendingKind::Approval, "s-1", "adj-3")],
+            ..SeatFacts::default()
+        };
+        let v = derive(Some(&typed), &here(now), now);
+        assert!(matches!(v.state, SeatState::Idle { .. }), "{v:?}");
+        assert_eq!(v.says, "idle 30s · the operator's approval");
+        assert_eq!(v.cards[0].kind, PendingKind::Approval);
+        // A seat parked on a provider failure is that failure, with the card said after it.
+        let failed = SeatFacts {
+            cards: 1,
+            last_call: Some(Call {
+                ok: false,
+                at_ms: now - 10_000,
+                error: "429".into(),
+            }),
+            ..SeatFacts::default()
+        };
+        let v = derive(Some(&failed), &here(now), now);
+        assert!(matches!(v.state, SeatState::ProviderError { .. }), "{v:?}");
+        assert_eq!(v.says, "provider error 10s ago: 429 · the operator's card");
+    }
+
+    #[test]
+    fn a_card_holds_the_seat_while_its_turn_is_parked_on_it() {
+        let now = 100_000;
+        let f = SeatFacts {
+            turn_since_ms: Some(now - 5_000),
+            cards: 1,
+            ..SeatFacts::default()
+        };
+        let v = derive(Some(&f), &here(now), now);
+        assert!(matches!(v.state, SeatState::Waiting { .. }), "{v:?}");
+        assert_eq!(v.says, "waiting on the operator's card");
+        assert_eq!(v.cards.len(), 1);
+        // Room waits stay waits between turns, and an open card rides with them: the seat waits
+        // on the ask and not on the card, and the card is still there to be seen.
+        let room = RoomSide {
+            connected: true,
+            heard_ms: Some(now),
+            waits: vec!["ask #4 of serenedb".into()],
+            ..RoomSide::default()
+        };
+        let idle = SeatFacts {
+            cards: 1,
+            idle_since_ms: Some(now - 1_000),
+            ..SeatFacts::default()
+        };
+        let v = derive(Some(&idle), &room, now);
+        assert_eq!(v.says, "waiting on ask #4 of serenedb");
+        assert_eq!(v.cards.len(), 1, "the card is not lost by the wait");
+    }
+
+    #[test]
+    fn a_bridge_that_reports_slowly_is_unknown_only_past_its_own_window() {
+        // A Claude Code bridge folds its facts into a 30 s poll. Facts 29 s old are a live bridge,
+        // not a sensor that went dark; the bare 15 s floor is what read them as one before.
+        let f = SeatFacts {
+            stale_after_ms: Some(90_000),
+            ..SeatFacts::default()
+        };
+        let v = derive(Some(&f), &here(0), 29_000);
+        assert!(matches!(v.state, SeatState::Idle { .. }), "{v:?}");
+        let v = derive(Some(&f), &here(0), 91_000);
+        assert!(v.says.starts_with("unknown: facts"), "{}", v.says);
+        // A declared window shorter than the floor is not a licence to read a dark sensor as idle.
+        let quick = SeatFacts {
+            stale_after_ms: Some(1_000),
+            ..SeatFacts::default()
+        };
+        let v = derive(Some(&quick), &here(0), SEAT_STALE_MS + 1_001);
+        assert!(matches!(v.state, SeatState::Unknown { .. }), "{v:?}");
+    }
+
+    #[test]
     fn a_seat_with_no_connection_is_stopped_whatever_its_last_facts_said() {
         let f = SeatFacts {
             turn_since_ms: Some(10),
@@ -441,7 +574,13 @@ mod tests {
             ..here(now)
         };
         let v = derive(Some(&f), &room, now);
-        assert_eq!(v.says, "rate-limited, paused until 21:02:27 UTC (1m left)");
+        // The limit is still the state, and it is still said first; the card the turn is parked
+        // on is named alongside it rather than swallowed by it.
+        assert_eq!(
+            v.says,
+            "rate-limited, paused until 21:02:27 UTC (1m left) · the operator's card"
+        );
+        assert!(matches!(v.state, SeatState::RateLimited { .. }), "{v:?}");
         assert!(!v.state.can_act());
         f.limited_until_ms = Some(now - 1);
         let v = derive(Some(&f), &room, now);
@@ -502,11 +641,13 @@ mod tests {
 
     #[test]
     fn a_count_from_an_older_daemon_waits_on_cards_of_no_known_kind() {
+        let now = 100_000;
         let f = SeatFacts {
+            turn_since_ms: Some(now - 5_000),
             cards: 1,
             ..SeatFacts::default()
         };
-        let v = derive(Some(&f), &here(0), 0);
+        let v = derive(Some(&f), &here(now), now);
         assert_eq!(v.says, "waiting on the operator's card");
         assert_eq!(v.state.pending()[0].kind, PendingKind::Other);
     }

@@ -891,6 +891,14 @@ pub fn checkout_of(folder: &std::path::Path) -> (String, String) {
     (repo, branch)
 }
 
+/// How often a bridge says what its seat is on. The seat has no daemon ticking every second, so
+/// this poll is the only thing keeping its facts inside the coordinator's window.
+pub const SEAT_REPORT_MS: u64 = 30_000;
+
+/// How long one report's facts stand, as the room is told to read them: the interval with room
+/// for two missed passes, so a slow round trip is not a seat that went dark.
+pub const SEAT_FACTS_STALE_MS: u64 = 3 * SEAT_REPORT_MS;
+
 /// The frame that tells the room what this seat is on: its folder (which the room keeps as its
 /// project's root), the repository, the branch, and the row its board has in progress. A Claude
 /// Code bridge is a seat with no daemon, so nothing else says any of this - and without it a
@@ -907,6 +915,9 @@ pub fn seat_frame(folder: &std::path::Path, task: &str) -> Value {
             "working": {
                 "row": task, "repo": repo, "branch": branch, "build": build, "stale": stale,
             },
+            // The reporter's own cadence: a coordinator that knows a bridge reports every 30 s
+            // does not draw a connected seat whose facts are 17 s old as one that went dark.
+            "stale_after_ms": SEAT_FACTS_STALE_MS,
         },
     })
 }
@@ -4504,6 +4515,15 @@ mod tests {
         // The bridge's build rides every frame, so a coordinator can see a stale one.
         assert_eq!(plain["facts"]["working"]["build"], crate::exe_stamp::mine());
         assert_eq!(plain["facts"]["working"]["stale"], false);
+        // And so does the window its facts stand for. A coordinator working to the bare 15 s
+        // floor drew every connected bridge as `unknown: facts 17s old` for half of each poll.
+        // The window is three polls, so the pinned number here is also the check that it outlasts
+        // the report loop in `main.rs`, which sleeps `SEAT_REPORT_MS`.
+        assert_eq!(
+            plain["facts"]["stale_after_ms"].as_u64(),
+            Some(SEAT_FACTS_STALE_MS),
+            "{plain}"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

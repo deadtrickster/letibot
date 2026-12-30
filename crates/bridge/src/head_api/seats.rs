@@ -41,6 +41,12 @@ pub const BOARD_POLL: Duration = Duration::from_secs(1);
 /// listings mark it and the attention list leaves it out.
 pub const STALE_AFTER: Duration = Duration::from_secs(3 * 24 * 3600);
 
+/// How long since a seat was last heard from before the default listing leaves it out. Nothing is
+/// forgotten: `?all=1` still shows the row and a DM still reaches it. A seat that has said nothing
+/// for a day is not one anybody is working with, whatever it last claimed to be doing - a seat
+/// rate-limited five days ago kept its `provider error` line and was read as a stuck worker.
+pub const GONE_AFTER: Duration = Duration::from_secs(24 * 3600);
+
 /// One seat's board as the store holds it.
 pub(super) struct Boards {
     /// Claude Code seats' boards, keyed by the id the bridge wrote under.
@@ -49,6 +55,8 @@ pub(super) struct Boards {
     pub(super) sessions: HashMap<String, Vec<TodoItem>>,
     /// Every session row this store holds, for subagents and last activity.
     pub(super) rows: HashMap<String, StoredSession>,
+    /// How many sessions each session started, by parent id: what a listing folds packages under.
+    pub(super) children: HashMap<String, usize>,
     /// When each seat's board was last written, by handle.
     seat_updated: HashMap<String, u64>,
     /// When each row last changed, by seat handle and by session id.
@@ -61,6 +69,7 @@ pub(super) fn boards(server: &Server) -> Boards {
         seats: BTreeMap::new(),
         sessions: HashMap::new(),
         rows: HashMap::new(),
+        children: HashMap::new(),
         seat_updated: HashMap::new(),
         seat_changed: HashMap::new(),
         session_changed: HashMap::new(),
@@ -92,6 +101,9 @@ pub(super) fn boards(server: &Server) -> Boards {
             }
             if let Ok(changed) = store.todos_changed(&s.id) {
                 out.session_changed.insert(s.id.clone(), changed);
+            }
+            if let Some(parent) = s.parent_session_id.as_deref() {
+                *out.children.entry(parent.to_string()).or_insert(0) += 1;
             }
             out.rows.insert(s.id.clone(), s);
         }
@@ -156,13 +168,17 @@ fn printed(row: &Value, box_: &str) -> String {
     if name.contains('@') {
         return name.to_string();
     }
-    let short = letibot_room::chat::short_id(
-        &SeatId::parse(&canonical_id(row))
-            .map(|s| s.local().to_string())
-            .unwrap_or_default(),
-    );
+    let session = SeatId::parse(&canonical_id(row))
+        .map(|s| s.local().to_string())
+        .unwrap_or_default();
     let name = if name.is_empty() {
-        short
+        // A seat that never said its own name is called by the tree it works in, which is the
+        // package's name. The tail of a session id is the last resort, not the first: packages
+        // that were each dialed in as `cc` printed as a hex tail nobody could read or address.
+        row["daemon"]["worktree_root"]
+            .as_str()
+            .and_then(tree_name)
+            .unwrap_or_else(|| letibot_room::chat::short_id(&session))
     } else {
         name.to_string()
     };
@@ -226,6 +242,48 @@ fn seat_board_key(row: &Value, boards: &Boards) -> String {
 pub(super) fn is_stale(connected: bool, board_updated: Option<u64>, now: u64) -> bool {
     !connected
         && board_updated.is_some_and(|at| now.saturating_sub(at) > STALE_AFTER.as_millis() as u64)
+}
+
+/// The last segment of a workspace path: what the tree is named for. Under both conventions that
+/// is the package's own name (`worktrees/<slug>`, `.claude/worktrees/<slug>`, the coordinator's
+/// `wt/<slug>`), and for a top-level session it is its project. The directory that only holds the
+/// trees, a hidden path, and a session id are not names.
+fn tree_name(root: &str) -> Option<String> {
+    let tail = root
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|t| t.len() >= 3)?;
+    if tail.starts_with('.') || tail.starts_with("s-") || matches!(tail, "worktrees" | "target") {
+        return None;
+    }
+    Some(tail.to_string())
+}
+
+/// What a listing calls a session: the tree it works in (the package's own name) before its
+/// title, because a title is the first five words of the brief and a dozen packages given the
+/// same brief share one. The id's tail is what is left when neither is known.
+fn session_label(id: &str, title: Option<&str>, root: Option<&str>) -> String {
+    root.and_then(tree_name)
+        .or_else(|| {
+            title
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| letibot_room::chat::short_id(id))
+}
+
+/// Whether a seat has not been heard from for a day. An unknown age is not an age: a seat with no
+/// measurement stays listed, because `gone` is a claim about time and not the absence of one.
+fn seat_is_gone(seen_ms: u64, in_turn: bool, now: u64) -> bool {
+    !in_turn && seen_ms > 0 && now.saturating_sub(seen_ms) > GONE_AFTER.as_millis() as u64
+}
+
+/// Whether the default listing shows a row: the room's own infrastructure and a seat nobody has
+/// heard from for a day are the two it does not.
+fn listed_by_default(seat: &Value) -> bool {
+    seat["infra"] != json!(true) && seat["gone"] != json!(true)
 }
 
 /// Every key a connected seat answers to - its id and its principal - or `None` when the roster
@@ -437,6 +495,7 @@ fn seat_activity(row: &Value) -> Option<u64> {
 fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option<Value> {
     let kind = seat_kind(row)?;
     let id = canonical_id(row);
+    let session = session_of(row);
     let box_ = seat_box(row, host);
     let raw = row["id"].as_str().unwrap_or("");
     let held = if kind == "cc-seat" {
@@ -485,6 +544,31 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
     if kind == "session" && local {
         super::capability::add_wall(&mut out, boards.rows.get(&session_of(row)));
     }
+    // The room's own infrastructure - the coordinator's session and the agents it dials in for a
+    // tag - is not a seat a person started, so the default listing leaves it out. `?all=1` shows it.
+    out["infra"] = json!(letibot_room::lease::is_coordinator_session(&session));
+    // What a listing folds packages by: how many seats this one started, and - when it is itself
+    // somebody's package - whose. `parent` is spelled the way an `id` is, so the two rows join.
+    out["children_count"] = json!(boards.children.get(&session).copied().unwrap_or(0));
+    if let Some(parent) = boards
+        .rows
+        .get(&session)
+        .and_then(|s| s.parent_session_id.as_deref())
+    {
+        out["parent"] = json!(SeatId::of_session(&box_, parent).to_string());
+    }
+    // A seat nobody has heard from for a day is not one anybody is working with, whatever state it
+    // last reported. Its own facts are the age; this box's store only speaks for a seat here.
+    let seen = row["seat"]["last_activity_ms"]
+        .as_u64()
+        .filter(|at| *at > 0)
+        .or(last)
+        .unwrap_or(0);
+    out["gone"] = json!(seat_is_gone(
+        seen,
+        out["state"].as_str() == Some("in_turn"),
+        super::now_ms(),
+    ));
     Some(out)
 }
 
@@ -497,19 +581,20 @@ fn subagent_row(
     live: &HashSet<String>,
 ) -> Value {
     let id = SeatId::of_session(host, &session.id).to_string();
-    let label = session
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| letibot_room::chat::short_id(&session.id));
+    // The tree it works in is the package's own name; its title is the first five words of the
+    // brief it was given, which a dozen packages given the same brief all share.
+    let label = session_label(
+        &session.id,
+        session.title.as_deref(),
+        Some(session.workspace_root.as_str()),
+    );
     let name = handle_of(&label, host);
-    let parent = session
-        .parent_session_id
-        .as_deref()
-        .map(|p| handle_of(&letibot_room::chat::short_id(p), host))
-        .unwrap_or_default();
+    let parent_id = session.parent_session_id.as_deref().unwrap_or("");
+    let parent = if parent_id.is_empty() {
+        String::new()
+    } else {
+        handle_of(&letibot_room::chat::short_id(parent_id), host)
+    };
     let who_line = if parent.is_empty() {
         name.clone()
     } else {
@@ -530,6 +615,10 @@ fn subagent_row(
         "open_rows": open_rows_json(open, boards.session_changed.get(&session.id)),
         "last_activity_ms": (session.last_activity_ms > 0).then_some(session.last_activity_ms as u64),
         "subagent": true,
+        // The fold key: the parent's seat id, the same string the parent's own row carries as `id`.
+        "parent": (!parent_id.is_empty())
+            .then(|| SeatId::of_session(host, parent_id).to_string()),
+        "children_count": boards.children.get(&session.id).copied().unwrap_or(0),
     })
 }
 
@@ -578,7 +667,9 @@ pub(super) fn seat_rows(
 }
 
 /// `GET /v1/seats?all=1` (owner-only): every seat the coordinator knows, with what it is doing,
-/// its open board rows and when it was last active. Subagents are added only with `?all=1`.
+/// its open board rows and when it was last active. Packages and the room's own infrastructure are
+/// added only with `?all=1`; the default list is the seats a person is working with, and each row
+/// carries `parent`, `children_count`, `infra` and `gone` so a listing can fold without guessing.
 pub fn list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     let all = query_flag(path_and_query, "all");
     let boards = boards(server);
@@ -586,6 +677,12 @@ pub fn list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
         Ok(rows) => rows.into_iter().map(|(_, seat)| seat).collect(),
         Err(why) => return room_error(stream, &why),
     };
+    // The default list is the seats a person is working with: not the room's own infrastructure,
+    // and not a seat nobody has heard from in a day. `?all=1` shows both - nothing here is
+    // deleted, and a seat that comes back is listed again on the report that proves it.
+    if !all {
+        out.retain(listed_by_default);
+    }
     let host = seat_host();
     if all {
         let live = live_sessions(server, &boards);
@@ -1773,6 +1870,92 @@ mod tests {
         assert!(!is_stale(true, Some(now - 40 * DAY), now), "connected");
         assert!(!is_stale(false, Some(now - 2 * DAY), now), "fresh");
         assert!(!is_stale(false, None, now), "an unknown is not an age");
+    }
+
+    /// A package's tree is its own name. Packages given one brief share the title the daemon
+    /// derived from that brief, and the tail of a session id names nobody a person could address.
+    #[test]
+    fn a_package_is_named_for_its_tree_before_the_brief_it_was_given() {
+        assert_eq!(
+            session_label(
+                "s-1798570000000000001",
+                Some("cc letibot d5d one fix"),
+                Some("/home/dead/.cache/letibot/wt/decode-tolerant-rows"),
+            ),
+            "decode-tolerant-rows"
+        );
+        assert_eq!(
+            session_label(
+                "s-1798570000000000001",
+                Some("the brief's five words"),
+                None
+            ),
+            "the brief's five words",
+            "a title is what is left when the tree says nothing"
+        );
+        assert_eq!(
+            session_label("s-1798570000000000001", Some("   "), Some("/build/wt")),
+            letibot_room::chat::short_id("s-1798570000000000001"),
+            "the directory that holds the trees and a blank title are not names"
+        );
+    }
+
+    #[test]
+    fn a_tree_path_that_is_not_a_name_says_nothing() {
+        assert_eq!(tree_name("/a/b/worktrees"), None);
+        assert_eq!(tree_name("/a/b/s-1798570000000000001"), None);
+        assert_eq!(tree_name("/a/b/.hidden"), None);
+        assert_eq!(tree_name(""), None);
+        assert_eq!(tree_name("/x/wt/pkg/"), Some("pkg".into()));
+    }
+
+    /// A seat that never said its own name is called by the tree it works in; only a seat with no
+    /// tree to read falls to the tail of its id.
+    #[test]
+    fn a_seat_that_never_said_its_name_is_called_by_its_tree() {
+        let row = json!({
+            "seat_id": "lab2x1/s-1798570000000000001",
+            "daemon": {"worktree_root": "/home/dead/.cache/letibot/wt/xmg1-timing-tests"},
+        });
+        assert_eq!(printed(&row, "lab2x1"), "xmg1-timing-tests@lab2x1");
+        let plain = json!({"seat_id": "lab2x1/s-1798570000000000001"});
+        assert_eq!(
+            printed(&plain, "lab2x1"),
+            format!(
+                "{}@lab2x1",
+                letibot_room::chat::short_id("s-1798570000000000001")
+            ),
+        );
+    }
+
+    /// A day of silence is gone; an unknown age is not an age, and a turn in flight is a seat at
+    /// work however old its last measurement is.
+    #[test]
+    fn a_seat_silent_for_a_day_is_gone() {
+        let now = 100 * DAY;
+        assert!(seat_is_gone(now - DAY - 1, false, now));
+        assert!(!seat_is_gone(now - DAY + 60_000, false, now), "under a day");
+        assert!(
+            !seat_is_gone(now - 10 * DAY, true, now),
+            "a turn in flight is at work"
+        );
+        assert!(!seat_is_gone(0, false, now), "an unknown age is not an age");
+    }
+
+    /// The default list is the seats a person is working with: the room's own agent and a seat
+    /// nobody has heard from for a day are left out, everything else stays.
+    #[test]
+    fn the_default_listing_leaves_out_the_rooms_own_infrastructure_and_the_gone() {
+        assert!(listed_by_default(&json!({})));
+        assert!(listed_by_default(&json!({"infra": false, "gone": false})));
+        assert!(
+            !listed_by_default(&json!({"infra": true})),
+            "s-room-lab2x1-cc"
+        );
+        assert!(
+            !listed_by_default(&json!({"gone": true})),
+            "silent for a day"
+        );
     }
 
     #[test]

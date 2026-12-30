@@ -237,3 +237,54 @@ fn an_ask_to_a_rate_limited_seat_escalates_at_once_and_clears_when_it_lifts() {
         "{by_me:?}"
     );
 }
+
+#[test]
+fn an_open_ask_whose_target_is_gone_past_the_grace_stops_holding_presence() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    server.with_ask_grace(0);
+    let a = seat(&server, "s-a", Seat::Session);
+    let b = seat(&server, "s-b", Seat::Session);
+    let op = seat(&server, OPERATOR, Seat::Operator);
+    a.request(&Request::Members {
+        rows: vec![top("s-a"), top("s-b")],
+        root: String::new(),
+        subtree: false,
+    })
+    .unwrap();
+    a.request(&Request::Seat {
+        facts: SeatFacts::default(),
+        root: String::new(),
+    })
+    .unwrap();
+    let Response::Asked { ask, .. } = a
+        .request(&Request::Ask {
+            id: "q1".into(),
+            room: String::new(),
+            to: "s-b".into(),
+            path: String::new(),
+            topic: String::new(),
+            question: "which port?".into(),
+        })
+        .unwrap()
+    else {
+        panic!("asked")
+    };
+    // While the target is here, the asker waits on the ask: this is the wait, and it is right.
+    let s = row(&op, "s-a").seat.unwrap();
+    assert!(
+        s.says.contains(&format!("ask #{} of s-b", ask.seq)),
+        "{}",
+        s.says
+    );
+    // The target's connection closes and the clock notes it. The room escalates the ask to a
+    // person owed a restart; the asker is no longer blocked on a line nobody holds. Until this
+    // rule one seat on lab2x1 read "waiting on ask #7878" days after its target was gone.
+    drop(b);
+    wait_until("the gone target's ask stops holding the asker", || {
+        server.tick(letibot_metrics::now_ms());
+        !row(&op, "s-a").seat.unwrap().says.contains("ask #")
+    });
+    let s = row(&op, "s-a").seat.unwrap();
+    assert!(matches!(s.state, SeatState::Idle { .. }), "{s:?}");
+}
