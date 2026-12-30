@@ -228,8 +228,8 @@ fn a_restart_that_fails_waits_out_its_backoff_before_the_next() {
     );
     assert!(!marker.exists(), "no start was tried");
 
-    // The restart's backoff is 500 ms and doubles, so ask until it has passed rather than sleep
-    // through it: a call inside the window spawns nothing and answers with the time left.
+    // The restart's backoff doubles, so ask until it has passed rather than sleep through it: a
+    // call inside the window spawns nothing and answers with the time left.
     let r = {
         let deadline = std::time::Instant::now() + PATIENCE;
         loop {
