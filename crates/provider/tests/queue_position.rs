@@ -209,6 +209,17 @@ impl Door {
         self.eta_asks.lock().unwrap().clone()
     }
 
+    /// The request line of every round the door took: what a `never sent again` failure has to
+    /// name, since a retried round and a stray request look the same as a count.
+    fn sent_heads(&self) -> Vec<String> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(head, _)| head.lines().next().unwrap_or("").to_string())
+            .collect()
+    }
+
     /// The door's own estimate moves to `ms` between its second and third ask: the number a head
     /// must be told twice, because it changed.
     fn eta_moves_after_the_second_ask(&self, ms: u64) {
@@ -398,7 +409,12 @@ fn the_door_is_asked_how_long_the_wait_runs_while_the_request_stands_in_its_line
         "hello"
     );
     assert!(took >= Duration::from_secs(6), "{took:?}");
-    assert_eq!(d.requests.load(Ordering::SeqCst), 1, "never sent again");
+    assert_eq!(
+        d.requests.load(Ordering::SeqCst),
+        1,
+        "never sent again: {:?}",
+        d.sent_heads()
+    );
     let asks = d.eta_asks();
     assert!(!asks.is_empty(), "a door we host is asked for its estimate");
     // The ask names the prompt the wait should be estimated for, in tokens.
