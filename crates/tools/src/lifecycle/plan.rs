@@ -794,7 +794,13 @@ fn merged_holds(
                     class: row.class,
                     host: row.host.clone(),
                     handle: row.handle.clone(),
-                    state: HoldingState::Held,
+                    // A stuck holding is carried as stuck: the plan keeps naming it and finding
+                    // the resource again does not start the step over in the dark.
+                    state: if row.state == HoldingState::Stuck {
+                        HoldingState::Stuck
+                    } else {
+                        HoldingState::Held
+                    },
                     stamp: f.stamp.clone(),
                     bytes,
                     size_age_ms,
