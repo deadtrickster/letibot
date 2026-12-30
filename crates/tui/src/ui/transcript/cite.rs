@@ -1,12 +1,6 @@
 //! A reply's citations, put into the fences that name them - the head's half of
-//! `letibot_harnessd::citations`.
-//!
-//! The model wrote an empty fence labelled `path:start-end` and the daemon sent the lines as [`Citation`]s. They go into the fence
-//! before lexing, so rano draws a citation numbered as the file is, with a note when the lines could not be read or the file has
-//! changed.
-//!
-//! Which fences is [`letibot_transcript::citation`]'s rule, the same function the daemon scans with, including the one-liner (`
-//! ```a/b.go:2-3``` `).
+//! `letibot_harnessd::citations`. The daemon sent the lines as [`Citation`]s; they go into the
+//! fence before lexing, which fences being [`letibot_transcript::citation`]'s rule.
 
 use std::borrow::Cow;
 use std::path::Path;

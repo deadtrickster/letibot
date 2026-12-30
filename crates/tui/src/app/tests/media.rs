@@ -619,11 +619,8 @@ fn the_viewer_uploads(a: &mut App, key: &crate::app::media::MediaKey) -> Vec<Str
 }
 
 /// The distinct pictures the viewer has sent, waiting for the one that is not the canvas it laid
-/// out when it opened: a frame the decoder delivered. The player is paced by `App`'s clock, which
-/// a test drives by hand, while the decoder is a real ffmpeg process on the box's own clock — so
-/// the clock steps one frame interval of the clip at a time and the deadline is on the real
-/// condition, the picture moving, rather than on a fixed pair of ticks the decoder may or may not
-/// have won.
+/// out when it opened: a frame the decoder delivered. The player is paced by `App`'s clock and the
+/// decoder runs on the box's own, so the deadline is on the picture moving, not a fixed tick count.
 fn until_the_viewer_shows_a_frame(
     a: &mut App,
     key: &crate::app::media::MediaKey,

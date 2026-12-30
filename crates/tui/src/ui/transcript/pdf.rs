@@ -1,10 +1,6 @@
-//! A document in the conversation, as a card of pages: the header that names it and says which page
-//! the reader is on, the page itself as a picture the terminal fills in, and the text a page falls
-//! back to when there is no picture to draw.
-//!
-//! The card draws what the app holds (`app::pdf`) and records where it put its rows, because the
-//! page turn needs to know which lines are the card's. It renders nothing: a page comes from the
-//! renderer on another thread, and until it lands the card says `rendering p N…`.
+//! A document in the conversation, as a card of pages: the header naming it and saying which page
+//! the reader is on, the page as a picture the terminal fills in, and the text it falls back to.
+//! The card draws what `app::pdf` holds and records where it put its rows; it renders nothing.
 
 use crate::ui::render::{RenderConfig, bytes_human, row, trim_to, wrap};
 use crate::ui::*;
@@ -82,10 +78,8 @@ pub(crate) fn tool_card(
 }
 
 /// One card: the header, then the page - as a picture where the terminal draws one, as its text
-/// where it does not or where the rasterizer refused, and as one row saying so while it comes.
-///
-/// `at` is how many rows of this row are already drawn, which is what places the card inside its own
-/// row: the page turn reads it back, and nothing else knows where the card starts.
+/// where it does not, and as one row saying so while it comes. `at` is how many rows of this row
+/// are already drawn, which places the card inside its own row for the page turn.
 fn card(
     item_id: &str,
     part: usize,

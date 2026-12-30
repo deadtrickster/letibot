@@ -223,9 +223,9 @@ fn the_wheel_over_the_card_scrolls_the_card() {
     assert!(a.dec_scroll > 0, "the notch over the card did not move it");
 }
 
-/// A click in the same read as a wheel step is measured against the frame the operator saw.
-/// The todos and queue panes combined the UPDATED scroll with the last frame's stop rows, so
-/// trackpad momentum followed by a click selected a row three off.
+/// A click in the same read as a wheel step is measured against the frame the operator saw, not
+/// the updated scroll: the todos and queue panes combined the two, so trackpad momentum followed by
+/// a click picked the wrong row.
 #[test]
 fn a_click_after_a_wheel_step_in_the_same_read_picks_the_row_that_was_drawn() {
     use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoStatus};

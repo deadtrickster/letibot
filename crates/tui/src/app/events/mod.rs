@@ -25,10 +25,8 @@ mod turn;
 mod warnings;
 
 /// The daemon's last word on a round that has sent its prompt and had nothing back
-/// (`SessionEvent::FirstByte`). Every field but `since_ms` is the daemon's reading at the send:
-/// the model, the prompt's size, whether the door has ever been sent this session's prompt, which
-/// send of the ladder this is, and the silence it is given. `since_ms` is the head's own clock, which
-/// is what makes the row's `45s of 2m` move while nothing else does.
+/// (`SessionEvent::FirstByte`): the model, the prompt's size, whether the door has seen this
+/// session's prompt, and the silence it is given. `since_ms` is the head's clock, so it moves.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FirstByteWait {
     pub(crate) model: String,
@@ -180,14 +178,13 @@ impl App {
         // `ActivityChanged`, and the round-level turn would draw it as idle while a call runs.
         self.activity = s.activity.clone();
         self.activity_since_ms = None;
-        // A wait for a first byte is not in a snapshot either: what a snapshot can say is that a
-        // turn runs, and the daemon publishes the wait per SEND - and the door's queue clause with
-        // it, per round. The row this head was drawing described a send that may have answered
-        // since, so it goes the way `held` does.
+        // A wait for a first byte is not in a snapshot either: the daemon publishes it per SEND,
+        // and the row this head was drawing described a send that may have answered since, so it
+        // goes the way `held` does.
         self.end_the_wait_row();
-        // A snapshot renumbers nothing, so the ids a collapse was made on come back, and the pairings are
-        // pruned below where the new rows are known. Clearing them here was the event that un-collapsed every
-        // notice. The same session or a different one is read once at the top, since three things ask.
+        // A snapshot renumbers nothing, so the ids a collapse was made on come back; the pairings
+        // are pruned below where the new rows are known, since clearing them here would un-collapse
+        // every notice. The same-session test is read once at the top, since three things ask.
         let same_session = self.session_id == s.session_id;
         // This head's own todo cards are put away before the open list is replaced
         // - under the session they were asked in, which is still `self.session_id` here.
@@ -227,8 +224,8 @@ impl App {
             self.model.clear();
             self.turn = None;
             self.heads = 0;
-            // The pane goes with the session it was opened in: the daemon's pane is not closed here, since a
-            // `TermClose` now would arrive after the `Switch` on the new session's hub and kill the wrong thing.
+            // The pane goes with the session it was opened in: a `TermClose` would arrive after
+            // the `Switch` on the new session's hub and kill the wrong thing.
             self.term = None;
             // The plugin panes go with the session too: a view is the daemon's answer about this
             // session's layers, so a carried one draws another session's dashboard in this one's
@@ -281,8 +278,8 @@ impl App {
             // And its monitors: a carried row would retire a watch in a session not on screen.
             self.monitors.clear();
             self.monitors_sel = 0;
-            // The queue is the old session's: the hub drains it into that session's transcript, and an echo of
-            // words from a conversation no longer on the screen is the same lie a carried model name is.
+            // The queue is the old session's: the hub drains it into that session's transcript, and
+            // an echo from a conversation not on screen is the same lie a carried model is.
             self.pending_prompts.clear();
             self.turn_prompt_echo = None;
             self.after_turn.clear();
@@ -298,10 +295,8 @@ impl App {
             // transcript is not a place to look for here. See [`App::carry`].
             self.carry = None;
             // The fold too, and here rather than from memory: a warning is the only thing that says
-            // a session is compacting, and this snapshot is that session's OWN - its last word of
-            // the `compacting`/`compacted` family decides. A same-session snapshot leaves what this
-            // head watched standing, because a head that was there knows better than a bounded ring
-            // of warnings does.
+            // a session is compacting, and this snapshot is that session's OWN. A same-session
+            // snapshot leaves what this head watched standing, which knows better than a ring.
             self.fold_from_snapshot(&s.warnings);
         }
         self.session_id = s.session_id;
@@ -337,8 +332,8 @@ impl App {
         // relabelled a settled one.
         if let Some(TurnState::Finished { usage, timings, .. }) = s.turn.as_ref().map(|t| &t.state)
         {
-            // A turn that finished measured its own cache, so the percentage is
-            // real even though the row's copy may not have been.
+            // A turn that finished counted its own cache, so the percentage is real even though
+            // the row's copy may not have been.
             self.usage = Some(*usage);
             self.usage_cache_measured = true;
             self.context_estimated = false;
@@ -421,9 +416,9 @@ impl App {
         // snapshot, so a re-attached head's gutter and hunks come from what the daemon replays.
         self.marks_from_rows();
         self.invalidate_history();
-        // The cards the person put away stay away across a snapshot: a model's question still open is refreshed
-        // and kept off the screen, one the snapshot no longer holds was settled meanwhile and goes, and a todo
-        // row's card is this head's own. A switch takes away nothing.
+        // The cards the person put away stay away across a snapshot: a question still open is
+        // refreshed and kept off the screen, one the snapshot does not hold was settled meanwhile
+        // and goes, and a todo row's card is this head's own. A switch takes away nothing.
         let mut open = s.open_decisions;
         // The snapshot is the truth about what is still open - a card whose answer was
         // in flight comes back if the daemon still holds its question, and goes if it does not.
@@ -459,10 +454,8 @@ impl App {
             self.sel = self.sel.min(decision_rows(d).saturating_sub(1));
         }
         // A permission settles on the call it gated, so it rides the call's card rather than the
-        // note list; a question has no call to ride and stays a note. The live arm makes the same
-        // split, and the two have to agree. Another session's call - a subagent's card, settled on
-        // the hub that has the head - is a note too: its id repeats here and says nothing about
-        // this session's rows.
+        // note list; a question has no call to ride. The live arm makes the same split, and another
+        // session's call is a note too: its id says nothing about this session's rows.
         let own = self.session_id.clone();
         let (call_bound, notes_bound): (Vec<SettledDecision>, Vec<SettledDecision>) =
             s.settled_decisions.into_iter().partition(|d| {
@@ -483,15 +476,14 @@ impl App {
                 })
                 .collect()
         } else {
-            // A different conversation: these are that session's notes about rows this
-            // head no longer holds, and the same rule that clears `call_targets` clears
-            // them.
+            // A different conversation: these are that session's notes about rows this head
+            // does not hold, and the same rule that clears `call_targets` clears them.
             Vec::new()
         };
         let mut before: Vec<(Placed, Note)> = Vec::new();
         self.trouble_from_snapshot(&s.warnings);
-        // The daemon's own list of what still stands: a durable fault this snapshot no longer
-        // carries has ended, and the edge stops pointing at it.
+        // The daemon's own list of what still stands: a durable fault this snapshot does not
+        // carry has ended, and the edge stops pointing at it.
         self.end_faults_not_in(&s.warnings);
         for w in s.warnings {
             // Same rule as the live arm: `turn_failed` is the log's record of what the turn's own terminal state
@@ -575,8 +567,8 @@ impl App {
                         name: c.name,
                         target: c.target,
                         state: c.state,
-                        // The log's clock. 0 from an older daemon, so the call is measured
-                        // from when this head first saw it: a lower bound, never an epoch.
+                        // The log's clock. 0 from an older daemon, so the call is timed from
+                        // when this head first saw it: a lower bound, never an epoch.
                         started_ms: c.started_ts,
                         started_at: if c.started_ts == 0 { now } else { 0 },
                         ended_ms: 0,
@@ -801,19 +793,15 @@ impl App {
         self.context_estimated = after.estimated;
     }
 
-    /// The rows this head holds that are numbered in a transcript the session has left: the head's half of
-    /// `TranscriptForked`, whose carried rows are all published under new ids, so not one held id is in the
-    /// carry. What it keeps above the new base is history; `items_base` is where the base starts.
-    ///
-    /// Only the rows the fork actually CARRIED are dropped, each replaced by its copy under the new id. A fold
-    /// that carried none - the sliced fold, which keeps a summary and no tail - would otherwise empty the screen,
-    /// so the rows it left stay on as history above the seam. See `Note::Compacted`.
+    /// The rows this head holds that are numbered in a transcript the session has left: the head's
+    /// half of `TranscriptForked`, whose carried rows are published under new ids. Only rows a fork
+    /// CARRIED are dropped; a fold that carried none stays as history above the seam.
     pub(crate) fn rows_replaced(&mut self, transcript_id: &str, parent_id: &str) {
         let gone = format!("{parent_id}.");
         let here = format!("{transcript_id}.");
-        // The carry is a SUFFIX of the record, published in order under the new ids, and the new transcript's
-        // first row is the note the fork writes about itself - so its rows less that one are the old rows that
-        // already have a replacement on the screen.
+        // The carry is a SUFFIX of the record, published in order under the new ids, and the new
+        // transcript's first row is the note the fork writes about itself - so its rows less that
+        // one are the old rows that have a replacement on the screen.
         let carried = self
             .items
             .iter()
@@ -855,9 +843,9 @@ impl App {
         if removed > 0 {
             self.items.drain(from..to);
         }
-        // Every index into `items` past the rows that went moves down by them, and the seams this head
-        // files its notes at are row indices: a seam into a row that went joins the history, which is the
-        // rule `load` applies to a seam the new transcript no longer has.
+        // Every index into `items` past the rows that went moves down by them, and the seams this
+        // head files its notes at are row indices: a seam into a row that went joins the history,
+        // which is the rule `load` applies to a seam the new transcript does not have.
         for (place, _) in &mut self.notes {
             if let Placed::Seam(at) = place {
                 if *at >= to {
@@ -908,10 +896,9 @@ impl App {
         // A fork's rows are not the ones this head counted below the window, and they arrive as
         // appends: the gap goes with the transcript it was a gap in.
         self.items_below = 0;
-        // And the offset goes with the rows it was measured against: `scroll` is lines hidden below the
-        // window, and every row the reader was parked on is still here and still in the same place. A
-        // reader whose row the carry replaced keeps nothing by this number, and `repair_anchor` looks for
-        // the row by its words from a place that means nothing here.
+        // And the offset goes with the rows it was taken against: `scroll` is lines hidden below
+        // the window, and every row the reader was parked on is still here. A reader whose row the
+        // carry replaced keeps nothing by this number; `repair_anchor` looks for it by its words.
         let held_row_survives = self
             .anchor
             .as_ref()
@@ -930,9 +917,9 @@ impl App {
         self.prune_to_the_rows();
     }
 
-    /// The fork happened: retire the echoes that were waiting on a transcript that no longer exists. The
-    /// prompt's words are in the ledger, as prose in the summary, so what is retired is the mark. Only the
-    /// marked ones, since an echo queued after the fork began has its row still coming.
+    /// The fork happened: retire the echoes that were waiting on a transcript that is gone. The
+    /// prompt's words are in the ledger, so the mark is what retires. Only marked ones, since
+    /// an echo queued after the fork began has its row still coming.
     pub(crate) fn resolve_fork(&mut self) {
         for text in std::mem::take(&mut self.fork_pending) {
             self.retire_pending(&text);
@@ -1071,10 +1058,9 @@ impl App {
             .collect()
     }
 
-    /// Move the running command to the background: `ctrl-o` and `/promote`. The guard is a command running
-    /// and not the turn, since a terminal turn state can leave a call unsettled, which is how the head came to
-    /// say *nothing is running to move* over a running card. So it asks the calls - and the operator's
-    /// own `!` run, which is a command too and no call of any turn.
+    /// Move the running command to the background: `ctrl-o` and `/promote`. The guard is a command
+    /// running and not the turn, since a terminal turn state can leave a call unsettled; so it asks
+    /// the calls, and the operator's own `!` run, which is a command too.
     pub(crate) fn promote(&mut self) -> Option<Action> {
         // ctrl-o keeps backgrounding. Asked once: a second press while the move is pending sends
         // nothing, since the daemon's flag would then outlive the run that took the first. And a
@@ -1108,9 +1094,8 @@ impl App {
         }
         if let Some(call) = self.running_call().map(|c| c.name.clone()) {
             // Only a call whose tool CONSUMES the promote flag can be moved: a `bash` command's
-            // wait loop, and a `digest` fold, which moves its remaining parts to a job.
-            // Any other call would leave the flag sitting for the next `bash` to take by mistake,
-            // so the move is refused here, in one line, rather than promised and not delivered.
+            // wait loop, or a `digest` fold. Any other call would leave the flag for the next
+            // `bash` to take by mistake, so the move is refused here rather than promised.
             const MOVES: [&str; 2] = ["bash", "digest"];
             if MOVES.contains(&call.as_str()) {
                 self.say("moving the running command to the background");
@@ -1153,9 +1138,8 @@ impl App {
     }
 
     /// Whether the next Esc belongs to a running bash command rather than to the turn's pair: the
-    /// door [`App::esc_on_model_call`] takes, asked without taking it - a popup that swallows the
-    /// Esc asks this before it arms the pair, so the press that closes a view does not skip the
-    /// command's own stop.
+    /// door [`App::esc_on_model_call`] takes, asked without taking it, so a press closing a view
+    /// does not skip the command's own stop.
     pub(crate) fn an_esc_would_stop_a_running_call(&self) -> bool {
         self.operator_run_stoppable()
             && self.editor.text().is_empty()
@@ -1163,10 +1147,8 @@ impl App {
     }
 
     /// Whether the composer's next Esc is the second press of a pair that STOPS something: a turn
-    /// is in flight or parked, and nothing closer to the key would take the press first (the
-    /// operator's own `!` run, the model's running command). A detail view that closed on the first
-    /// Esc arms the pair on this, so a reader over a running turn is two presses from the stop and
-    /// not three.
+    /// is in flight or parked, and nothing closer to the key would take the press first. A detail
+    /// view that closed on the first Esc arms the pair on this, so the stop stays two presses.
     pub(crate) fn an_esc_would_stop_a_turn(&self) -> bool {
         (self.turn_busy() || self.turn_parked())
             && self.operator_run.is_none()
@@ -1193,11 +1175,9 @@ impl App {
         })
     }
 
-    /// Esc on the operator's own `!` run: stop it. The row says `interrupting…` from this frame and
-    /// the clock keeps counting; the run's rows end it. Asked once - while it is pending a second Esc
-    /// says so and sends nothing, so it cannot land as the next turn's interrupt. The key is the
-    /// operator's own act on their own command, so one press is the deliberate act a turn's two are.
-    /// `None` when no run of theirs is in flight, and the key goes on up the ladder.
+    /// Esc on the operator's own `!` run: stop it. Asked once - while it is pending a second Esc
+    /// says so and sends nothing, so it cannot land as the next turn's interrupt. `None` when no
+    /// run of theirs is in flight, and the key goes on up the ladder.
     pub(crate) fn esc_on_operator_run(&mut self) -> Option<Action> {
         // The borrow ends before the first `say`: the sentence is built off the run, then said.
         let stoppable = self.operator_run_stoppable();
@@ -1298,9 +1278,9 @@ impl App {
             if self.items_base > 0 || self.items_below > 0 {
                 return;
             }
-            // A body with no row to land on is counted and never silent: the announcement was replaced by a
-            // snapshot that no longer carries this id, so the words arrive with nowhere to go. Counted rather
-            // than made to work, because there is nothing to recover.
+            // A body with no row to land on is counted and never silent: a snapshot replaced the
+            // announcement and does not carry this id, so the words arrive with nowhere to go.
+            // Counted rather than made to work, because there is nothing to recover.
             self.orphan_bodies += 1;
             self.note_beside(Note::Warned(Warned {
                 code: "orphan_body".into(),

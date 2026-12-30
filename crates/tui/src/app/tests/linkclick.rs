@@ -146,11 +146,9 @@ fn a_rows_copied_text_carries_no_escape_bytes() {
     );
 }
 
-/// A wrapped link is one well-formed pair per row - rano reopens at a break what it closed at the
-/// end of the last row, so no row ends with an opener whose closer is on the next row, and each
-/// row's pair covers exactly the cells that row shows - and every row's opener carries the SAME
-/// `id=`, which is what makes the rows one link to the terminal rather than three links that happen
-/// to point at the same place.
+/// A wrapped link is one well-formed pair per row: rano reopens at a break what it closed at the end
+/// of the last row, and each row's pair covers exactly the cells that row shows. Every row's opener
+/// carries the SAME `id=`, which makes the rows one link to the terminal rather than three.
 #[test]
 fn a_wrapped_link_is_one_well_formed_pair_per_row() {
     const URL: &str = "https://example.com/g";
@@ -229,9 +227,8 @@ fn a_url_in_the_composer_is_text_and_not_a_link() {
 }
 
 /// `path:line` in a reply is a link, and it opens the file at the line - through the editor pane
-/// this head already opens files with, which is the door an edit row and a note use. The URL the
-/// frame carries is the `rano://` one (`app::ranolinks`), and a click inside this head reads it
-/// back to the file rather than asking a handler for it.
+/// this head already opens files with. The URL the frame carries is the `rano://` one
+/// (`app::ranolinks`), and a click inside this head reads it back to the file.
 #[test]
 fn a_path_and_line_in_a_reply_opens_the_file_there() {
     let ws = workspace("pathline");
@@ -293,10 +290,9 @@ fn a_url_with_a_port_is_not_read_as_a_path_and_line() {
     );
 }
 
-/// The change popup's path is a link AT the line the change is at. The label stays the bare
-/// path, since the edge already says which line in prose, and the URL carries `PATH:LINE`,
-/// which is what the reader's handler runs and what a click in this head reads back into the
-/// editor pane.
+/// The change popup's path is a link AT the line the change is at. The label stays the bare path,
+/// since the edge already says which line in prose, and the URL carries `PATH:LINE`, which is what
+/// the reader's handler runs.
 #[test]
 fn a_changes_path_links_the_line_the_change_is_at() {
     let mut a = replied("nothing to see");

@@ -1,12 +1,6 @@
-//! The themes this build ships, and the one rule that picks between them and the reader's own.
-//!
-//! Three palettes are compiled into the binary - `terminal` (the terminal's own sixteen slots),
-//! `dark` and `light` - plus `auto`, which is not a palette but a choice between two of them. A
-//! file in `themes/NAME.toml` beside `head.toml` wins over a built-in of the same name, so a
-//! reader can adjust `dark` without giving up the shipped one's other thirty-three roles.
-//!
-//! The parsing, the role names and the look grammar are rano's (`rano::theme`); what is here is
-//! which files exist, and what a name means when it is `auto`.
+//! The themes this build ships, and the one rule that picks between them and the reader's own:
+//! `terminal`, `dark`, `light` and `auto` are compiled in, and a file in `themes/NAME.toml`
+//! beside `head.toml` wins over a built-in. Parsing and the look grammar are rano's.
 
 use std::path::Path;
 
@@ -48,10 +42,9 @@ impl Source {
     }
 }
 
-/// The theme a name means once the terminal has said how light its background is. `auto` needs
-/// that answer - and it is the answer the head already has (one OSC 11 query at start-up, read as
-/// `Key::Background`), never a second query: `None` is a terminal that has not said, or cannot,
-/// and the safe reading of a palette chosen from a fact nobody has is the terminal's own.
+/// The theme a name means once the terminal has said how light its background is. `auto` uses
+/// the answer the head already has, never a second query; `None` means the terminal has not said
+/// or cannot, and the safe reading is the terminal's own palette.
 pub fn effective(name: Option<&str>, light_background: Option<bool>) -> String {
     match name.unwrap_or("").trim() {
         "" | "terminal" => "terminal".to_string(),

@@ -92,14 +92,11 @@ pub(crate) struct ItemCtx<'a> {
     pub(crate) offer_mark: Option<&'static str>,
     /// The rows this row's call asked for, when the call did not succeed and its arguments carried
     /// a list of them. Read off the round's assistant row by `tool_result::rows_asked`, because a
-    /// result row says how a call ended and never what was written into it. Empty for every
-    /// row that has nothing to show.
+    /// result row says how a call ended and never what was written into it.
     pub(crate) asked: &'a [String],
     /// The whole of this row's call, when the call carried prose its header could not show - a
     /// child's brief, a message sent to a child. Read off the round's assistant row by
-    /// `tool_result::call_brief`; the row draws the clause that says the words exist, and
-    /// `App::brief_rows_in` claims that clause's row for the click and `alt-t`. `None` for every call
-    /// whose argument the row shows whole.
+    /// `tool_result::call_brief`; `App::brief_rows_in` claims its row for the click and `alt-t`.
     pub(crate) call_brief: Option<&'a crate::ui::transcript::tool_result::CallBrief>,
     /// Call ids in this round that already have a settled result row below.
     /// Their card is that row; the assistant row does not draw them again.
@@ -335,7 +332,7 @@ fn pending_lines(it: &SnapshotItem, ctx: &ItemCtx<'_>, ind: usize) -> Option<Vec
 }
 
 /// The files a completion says changed while its job ran, drawn under the notice: the daemon took a
-/// snapshot of the tree at the spawn and read it back at the settlement, so these are measured
+/// snapshot of the tree at the spawn and read it back at the settlement, so these are observed
 /// rather than attributed - the notice says WHEN, and never who.
 pub(crate) fn job_change_rows(item: &TranscriptItem, ctx: &ItemCtx<'_>, ind: usize) -> Vec<String> {
     let TranscriptItem::User { parts, .. } = item else {

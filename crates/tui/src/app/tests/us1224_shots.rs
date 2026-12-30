@@ -1,7 +1,6 @@
-//! The frames of the 12-24 user-story fixes (US-47, 54, 56, 116, 119), for a person to look at:
-//! `TUI_US1224_SHOTS=<dir>` writes each as `.html` sized to the terminal it was drawn for, which
-//! `scripts/tui-reflow-png.sh` turns into a PNG - the capture-pane pipeline a pane screenshot uses,
-//! with no daemon behind it. Nothing is asserted here beyond the frames being the ones meant.
+//! The frames of the 12-24 user-story fixes, for a person to look at: `TUI_US1224_SHOTS=<dir>`
+//! writes each as `.html` sized to the terminal it was drawn for, which `scripts/tui-reflow-png.sh`
+//! turns into a PNG. Nothing is asserted here beyond the frames being the ones meant.
 
 use super::queue_rows::head as queue_head;
 use super::rooms::{PROJECT, history, host_roster, msg, opened, reply, rooms_reply, signals_reply};

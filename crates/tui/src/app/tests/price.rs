@@ -1,8 +1,5 @@
 //! The header's model segment says which side of a door's price window the session is on: `PEAK
-//! until 18:30` in the warning register while the expensive hours run, `off-peak -50% until 02:30`
-//! outside them, and `flat` for a door whose price does not move. The words are the daemon's
-//! reading of the provider's published data - the head draws them and nothing else decides them.
-//! Which DOOR they are about is the other half, and a bare alias is the easy one to get wrong:
+//! until 18:30`, `off-peak -50% until 02:30`, or `flat`. Which DOOR it is the other half;
 //! see [`App::header_door`].
 
 use super::*;
@@ -32,10 +29,9 @@ fn doors_row(doors: &[&str]) -> letibot_sessionlog::protocol::SettingRow {
     }
 }
 
-/// The round's live model fact, exactly as the engine emits it: `TurnStarted.model` is `cfg.model`
-/// (`crates/turn/src/engine.rs`), the LOCAL BINDING alias the prompt is rendered with - never the
-/// `provider/model` the settings row carries. `seq` is past the row's, which is how a live turn
-/// outranks it.
+/// The round's live model fact, exactly as the engine emits it: `TurnStarted.model` is `cfg.model`,
+/// the LOCAL BINDING alias the prompt is rendered with - never the `provider/model` the settings
+/// row carries. `seq` is past the row's, which is how a live turn outranks it.
 fn a_round_on(a: &mut App, model: &str) {
     a.apply(ServerFrame::Event(env(
         9,
@@ -126,11 +122,9 @@ fn only_the_expensive_window_is_drawn_as_a_warning() {
     }
 }
 
-/// The finding: a metered session's LIVE model is the alias its vocabulary renders the prompt with,
-/// not the door, and every round of every turn says so. Read as `local` - the read this pins
-/// against - the segment drew `<alias> · flat` beside the `local 3 flat` the daemon always
-/// publishes, and inside DeepSeek's peak window that is a false statement about the hour, rather
-/// than a missing one.
+/// A metered session's LIVE model is the alias its vocabulary renders the prompt with, not the
+/// door: read as `local`, the segment would draw `<alias> · flat` beside the `local 3 flat` the
+/// daemon publishes, a false statement about the hour inside DeepSeek's peak window.
 #[test]
 fn a_bare_alias_on_a_metered_session_names_the_door_it_is_metered_by() {
     for (row, want) in [
@@ -146,11 +140,9 @@ fn a_bare_alias_on_a_metered_session_names_the_door_it_is_metered_by() {
     }
 }
 
-/// A one-word spelling names a door when it is a name the daemon PUBLISHED as one. A preset whose
-/// default model does not resolve reports the provider's own name (`prompt_model_name`'s
-/// empty-model arm), so the row reads `deepseek` and the session is on DeepSeek: matched against
-/// `models.doors`, that is the door, and the segment says PEAK. Saying nothing here would leave the
-/// operator watching the expensive hour in silence on the one row that spells the door out.
+/// A one-word spelling names a door when it is a name the daemon PUBLISHED as one: a preset whose
+/// default model does not resolve reports `deepseek`, which matched against `models.doors` is the
+/// door, and the segment says PEAK instead of leaving the expensive hour unstated.
 #[test]
 fn a_row_that_names_only_a_published_door_is_that_door() {
     let mut a = app();
@@ -169,10 +161,9 @@ fn a_row_that_names_only_a_published_door_is_that_door() {
     assert_eq!(a.header_view().model, "deepseek-flash · PEAK until 18:30");
 }
 
-/// A door the head cannot name draws NO price segment. Two shapes with no door in them, both real:
-/// a one-word spelling that is no door's published name, and a head holding nothing but the alias.
-/// `flat` for either would be a claim about a door nobody named - the claim above, one frame
-/// earlier.
+/// A door the head cannot name draws NO price segment: a one-word spelling that is no door's
+/// published name, or a head holding nothing but the alias. `flat` for either would be a claim
+/// about a door nobody named.
 #[test]
 fn a_door_the_head_cannot_name_draws_no_price_segment() {
     for named in [Some("deepseek-flash"), Some("nobody-at-all"), None] {

@@ -1,10 +1,6 @@
-//! A markdown file a call read, as a card: the header naming it, and the first lines of it rendered
-//! by the same markdown engine an assistant reply is drawn with.
-//!
-//! The payload under the card is untouched and stays the whole text; this is the READING of it, and
-//! the way into the whole of it - a click opens rano's renderer over the conversation
-//! (`app::diff_popup`'s `Preview`). Nothing here reads the file: the row's own payload is the
-//! document, so the preview says what the tool returned and nothing it did not.
+//! A markdown file a call read, as a card: the header naming it, and the first lines rendered
+//! by the same markdown engine an assistant reply uses. A click opens rano's renderer over the
+//! whole text (`app::diff_popup`'s `Preview`); nothing reads the file, so it says what came back.
 
 use crate::ui::render::{RenderConfig, row, row_strings, trim_to};
 use crate::ui::*;

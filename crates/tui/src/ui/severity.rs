@@ -1,8 +1,6 @@
-//! The one mapping from a meaning to the colour a state is drawn in.
-//!
-//! The words are the pane wire's (`letibot_plugin::pane::Role`) and the looks are rano's; this
-//! table is the only place the two meet, so `working` is one colour in every pane. A caller that
-//! wants a colour for "is happening" asks for [`Meaning::Pending`]:
+//! The one mapping from a meaning to the colour a state is drawn in: the words are the pane
+//! wire's (`letibot_plugin::pane::Role`) and the looks are rano's, so `working` is one colour in
+//! every pane.
 //!
 //! ```text
 //! Info       something happened and nothing is asked of the reader

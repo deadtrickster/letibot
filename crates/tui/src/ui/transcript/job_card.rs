@@ -1,16 +1,12 @@
 //! A background job's completion notice, drawn as two lines a job - and its whole card one
-//! click away.
-//!
-//! The row is the daemon's `completion_notice`, a `[job] …` user row, and the model's text is untouched.
+//! click away. The row is the daemon's `completion_notice`, a `[job] …` user row.
 //!
 //! ```text
 //! j1042 · build-and-test-null · exited 0 2m54s · bash -c 'cd /home/dead/Projects/dbtest/pg-n…
 //!   ⎿ test result: ok. 12 passed; 0 failed
 //! ```
 //!
-//! The job line, then the last line the job wrote, since a build says how it went at its end; the tail is read once per job and only for a
-//! notice on screen. Every line of the notice must be accounted for, or it is `None` and drawn as before; the parser is pinned against
-//! `app/tests/fixtures/job_notice_*.txt`.
+//! The job line, then the last line the job wrote; an unaccounted line is `None`.
 
 use std::collections::HashMap;
 
@@ -400,7 +396,7 @@ pub(crate) fn job_lines(j: &EndedJob, mine: bool, tail: Option<&JobTail>) -> [St
         }
     };
     // What changed in the job's tree while it ran, on the line that carries the other facts: the
-    // daemon measured it, and the row is where its diff is drawn.
+    // daemon saw it, and the row is where its diff is drawn.
     let second = match &j.changed {
         Some(c) => format!("{second} · changed while it ran: {c}"),
         None => second,

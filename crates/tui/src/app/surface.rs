@@ -194,7 +194,7 @@ impl App {
     }
 
     /// The card holding the keyboard, if any. `prompt_away` is the prompt card put aside by Esc:
-    /// still drawn in the slot, and no longer owning a key.
+    /// still drawn in the slot, without owning a key.
     pub(crate) fn card_up(&self) -> Option<Card> {
         if self.mode_confirm.is_some() {
             Some(Card::ModeConfirm)

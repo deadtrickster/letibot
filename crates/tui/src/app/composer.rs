@@ -8,10 +8,9 @@ impl App {
     /// What a submitted line means: a command, an answer to an open decision, or
     /// a prompt.
     pub(crate) fn submit(&mut self, text: String) -> Option<Action> {
-        // A child's page holds every line, before anything parses it, for a reason that is not about
-        // the line: this head is seated in the parent, so a prompt, a `!` command or a slash verb sent
-        // from a screen that names a child would act on the wrong session. The line is held, and the
-        // page's own way out is named.
+        // A child's page holds every line before anything parses it: this head is seated in the
+        // parent, so a prompt, a `!` command or a slash verb sent from a screen naming a child
+        // would act on the wrong session. The page's own way out is named.
         if let Some(why) = self.page_refusal() {
             self.set_composer(&text);
             self.say(&why);
@@ -138,12 +137,9 @@ impl App {
         if self.pick_card_up() && self.pick == Some(Pick::Mode) {
             return self.pick_mode(text.trim());
         }
-        // The composer's line is a prompt, a verb or a command whatever card is up. A card is
-        // answered only from its own rows and reply box (`App::answer_marked`,
-        // `App::answer_from_field`), never from a line typed under it.
-        // Only an import holds a line typed during a fill: the daemon has no conversation to put
-        // it in yet. Any other fill carries a conversation it holds, so the line goes out at once
-        // and rides the carry's one prefill.
+        // The composer's line is a prompt, verb or command whatever card is up; a card is answered
+        // only from its own rows and reply box. Only an import holds a typed line, since the daemon
+        // has no conversation for it yet; any other fill sends at once and rides its prefill.
         if let Some((what, ..)) = &self.filling
             && what.contains("import")
         {
@@ -640,10 +636,9 @@ impl App {
                 on_screen.push(text.to_string());
             }
         }
-        // The list already held is in the order things were said, so it is kept as it stands: a
-        // compaction that folds rows away must not move what they said, and a line that never became
-        // a row (a slash command, a queued prompt) keeps its place. A row's prompt the list lacks
-        // goes in after the row before it.
+        // The list already held keeps its order: a compaction must not move what rows said, and a
+        // line that never became a row keeps its place. A row's prompt the list lacks goes in after
+        // the row before it.
         let mut merged = self.editor.history().to_vec();
         let mut at = 0usize;
         for text in on_screen {

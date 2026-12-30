@@ -308,9 +308,8 @@ impl App {
         let name = if s.title.is_empty() {
             id.to_string()
         } else {
-            // A title is somebody's, and this sentence is drawn on the status row, which does
-            // not strip anything: an escape in a title would be measured one way and drawn
-            // another - the rule the layer's `clean` and `row_name` keep for the same text.
+            // A title is somebody's and this row strips nothing: an escape in it would be read
+            // one way and drawn another - the rule `clean` and `row_name` keep for the same text.
             s.title
                 .chars()
                 .map(|c| if c.is_control() { ' ' } else { c })

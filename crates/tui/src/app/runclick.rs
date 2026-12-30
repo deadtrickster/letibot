@@ -436,9 +436,7 @@ impl App {
                 continue;
             };
             // The note is the door when the row at its seam is one the rung HIDES, which the fold's
-            // summary is at every rung that hides the working. Requiring it to be the run's FIRST
-            // hidden row made the note a door that opened nothing whenever the kept history ended on a
-            // thought or a tool result, so the run began above it. `unseen_run_at` above already says
+            // summary is at every rung that hides the working. `unseen_run_at` above already says
             // the seam is in a run; this says the run is the fold's and not the live tail's.
             if !crate::ui::transcript::markers::row_hidden(&self.items, self.visibility, *at) {
                 continue;
@@ -519,10 +517,9 @@ impl App {
         Some((top + m.y, m.from + gutter, m.to + gutter))
     }
 
-    /// The frame's own marker clauses, as targets: the rows below the history (`hist_lines`) - the
-    /// live pane, and the air the foot marker takes (`App::marker_row`). The target is the RUN for
-    /// a marker from rows (`App::foot_run`), and [`LIVE_RUN`] only for work with no row yet:
-    /// `run_open_at` answers about a ROW, and the live sentinel names none.
+    /// The frame's own marker clauses, as targets: the rows below the history (`hist_lines`), the
+    /// live pane. The target is the RUN for a marker from rows (`App::foot_run`), and [`LIVE_RUN`]
+    /// only for work with no row yet, since `run_open_at` answers about a ROW.
     pub(crate) fn live_marker_rows(&self, start: usize, out: &[String]) -> Vec<MarkerHit> {
         let mut hits = Vec::new();
         // Nothing to read while no turn is up and no run is at the foot, and a row with no `]` holds

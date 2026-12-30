@@ -373,9 +373,8 @@ fn the_todos_pane_shows_both_sources_and_says_which_is_which() {
     );
 }
 
-/// The new-todo card: title, Tab for the detail, Enter adds it as yours, Esc cancels. The composer is the field, so
-/// Tab stores what was typed into the field being left and puts the other one in the composer, and the field under
-/// the cursor is never a keystroke behind.
+/// The new-todo card: title, Tab for the detail, Enter adds it as yours, Esc cancels. Tab stores what
+/// was typed into the field being left, so the field under the cursor is never a keystroke behind.
 #[test]
 fn the_todo_card_takes_a_title_and_a_detail_and_adds_them_as_yours() {
     use letibot_sessionlog::event::TodoBy;
@@ -965,8 +964,7 @@ fn a_cancelled_row_stays_on_the_board_and_is_not_open_work() {
 
 /// A row is drawn ONCE, under the author that wrote it: the wire's list is the union of both halves
 /// (`TodoBoard::snapshot`). `by: Operator` does NOT mean "came from the file" - `SetOperatorTodos`
-/// writes the head's half with no line in the file behind it, so origin is never inferred from
-/// `by`.
+/// writes the head's half with no file line behind it, so origin is never inferred from `by`.
 #[test]
 fn the_operators_own_rows_are_not_in_the_file_so_by_operator_is_not_file_sourced() {
     let dir = std::env::temp_dir().join(format!(
@@ -1916,8 +1914,8 @@ fn a_long_title_is_added_verbatim_at_the_operators_own_doors() {
         other => panic!("expected the add, got {other:?}"),
     }
 
-    // The card, which composes title and detail into ONE row: same rule, measured on the
-    // composed string.
+    // The card composes title and detail into ONE row, so the same rule is checked on the composed
+    // string.
     a.command("todo");
     typed(&mut a, &long);
     assert!(a.key(Key::Enter).is_some(), "the row was added");
@@ -2399,9 +2397,9 @@ fn a_row_longer_than_the_screen_pages_rather_than_truncating() {
     );
 }
 
-/// The overlay draws the board as it stands now, and a row that is gone says so: the row is looked up by identity
-/// at draw time and never carried, and the board's identity is its words. A `TodosUpdated` can move a state, which
-/// draws the new one, or take the row away.
+/// The overlay draws the board as it stands now: the row is looked up by identity at draw time and
+/// never carried, and the board's identity is its words. A `TodosUpdated` moves a state or takes
+/// the row away.
 #[test]
 fn a_row_that_moves_under_the_overlay_is_drawn_as_it_stands_now() {
     use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoStatus};
@@ -2453,9 +2451,8 @@ fn a_row_that_moves_under_the_overlay_is_drawn_as_it_stands_now() {
         screen.contains("is not on the board any more"),
         "a renamed row is a different row: {screen}"
     );
-    // And the row that took its place is not drawn as though it were it. The words appear once,
-    // quoted in the sentence that says they are gone; what must NOT appear is the new row's text or
-    // a facts line, which is what a lookup that had fallen back to the index would have drawn.
+    // The row that took its place is not drawn as though it were it: the old words appear once, in
+    // the sentence that says they are gone, and the new row's text and facts line must not appear.
     assert!(
         !screen.contains("the row, rewritten") && !screen.contains("the model ·"),
         "the overlay does not draw whatever took the row's place: {screen}"
@@ -2799,8 +2796,8 @@ fn the_picker_marks_a_session_waiting_on_the_operator() {
     assert!(!row("the quiet one").contains('?'), "{lines}");
 }
 
-/// The model taking its wait on the person back takes the card down: a `detach` removes the question from the row,
-/// and the board that comes back no longer asks it, so the card and the resident line go with it.
+/// The model taking its wait on the person back takes the card down: a `detach` removes the question
+/// from the row, and the board that comes back does not ask it, so the card and its line go.
 #[test]
 fn a_question_the_model_takes_back_takes_its_card_and_its_line_down() {
     use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoStatus};
@@ -3474,9 +3471,8 @@ fn the_files_done_items_are_gathered_under_a_line_in_their_own_section() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Folding the group under the cursor scrolls the window to where the cursor landed: the draw that folded them is
-/// the first that knew the new numbers, so `todos_follow` makes THAT draw scroll rather than the keypress scroll
-/// against the record of the draw before it.
+/// Folding the group under the cursor scrolls the window to where the cursor landed: the draw that
+/// folded them is the first that knew the new numbers, so `todos_follow` makes that draw scroll.
 #[test]
 fn folding_the_group_under_the_cursor_keeps_the_cursor_on_the_screen() {
     use letibot_sessionlog::event::{TodoBy, TodoStatus};

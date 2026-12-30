@@ -6,8 +6,7 @@
 //! prompt stale · seated 09-20 17:51 · instructions changed · new: task_resume, pkill · gone: job_wait · changed: todo_write · click for details
 //! ```
 //!
-//! A pointer, not the decision: the reseat card (`app::reseat`) is where the operator chooses. The parser keys on
-//! `harness::stale_prefix_sentence`'s opening and the three tool lists' lead-ins; anything else is `None`.
+//! A pointer, not the decision: the reseat card (`app::reseat`) is where the operator chooses.
 
 use rano::style::Role;
 

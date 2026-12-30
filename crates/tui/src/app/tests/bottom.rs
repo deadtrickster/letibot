@@ -1,14 +1,6 @@
 //! The conversation's foot: between two frames a row moves only when content is appended
-//! ([`App::body_window`]'s invariant).
-//!
-//! A recorded streaming turn is applied one event at a time and four positions are read off every
-//! frame: the body's height, the history's, every landed row's first line and height, and the glass
-//! row of the conversation's last line.
-//!
-//! - a frame whose event carries no content must leave all four exactly as they were;
-//! - a frame that does carry content may only move the foot DOWN, and a landed row may only APPEND;
-//! - a call's whole life may cost the frame exactly the lines of the row it appends
-//!   ([`Replay::settle`]).
+//! ([`App::body_window`]'s invariant). A frame with no content leaves the four positions
+//! unchanged; content may only move the foot DOWN and append a row ([`Replay::settle`]).
 
 use super::*;
 
@@ -26,11 +18,8 @@ struct Mark {
     /// Each landed row's first line and how many lines it drew, in row order.
     spans: Vec<(usize, usize, usize)>,
     /// `body` less the history, less the MARGIN and less the marker's own row: the live pane's own
-    /// lines. This is where a transient lives, and the number a card or a count may not add to.
-    ///
-    /// The margin is a line of the body and not of either side: the window gives one row up for it
-    /// (`window = room - 1`), so `body_len` carries it and neither the history nor the pane does.
-    /// Counting it as the pane's is how a correct frame reads as a call that left a line behind.
+    /// lines, where a transient lives. The margin is a line of the body and not of either side, so
+    /// `body_len` carries it and neither the history nor the pane does.
     pane: usize,
     /// 1 while the frame keeps the row `App::marker_row` reserves for the run's marker, and 0
     /// otherwise. That row is the FRAME's: it is neither the history's nor the pane's, and it is
@@ -166,9 +155,8 @@ impl Replay {
     }
 
     /// A call's whole life, in two facts. Once the call's row lands, the body is exactly the
-    /// history's lines plus the frame's own (`Mark::air` and `Mark::marker`): the pane holds
-    /// nothing of the call. And from `hist_from` to the end, the history grew by exactly the lines
-    /// of the row that landed.
+    /// history's lines plus the frame's own (`Mark::air` and `Mark::marker`), and from `hist_from`
+    /// to the end the history grew by exactly the lines of the row that landed.
     fn settle(&self, hist_from: usize, what: &str) {
         let end = self.frames.len() - 1;
         let a = self.at(end);
@@ -234,10 +222,8 @@ impl Replay {
                 );
             }
             // And the bottom never goes up on a frame that landed nothing. The one frame it may
-            // shrink on is a row LANDING: the pane's copy of that content leaves as the row takes
-            // it over, and the pane's copy carries air - the blank under a running reply and the
-            // frame's own separator - that the row does not. Over the whole replay the net is the
-            // history's own growth, so the last check in this file is a call's whole life.
+            // shrink on is a row LANDING: the pane's copy carries air that the row does not. Over
+            // the whole replay the net is the history's own growth.
             if after.mark.hist == before.mark.hist {
                 assert!(
                     after.mark.body >= before.mark.body,
@@ -693,10 +679,9 @@ fn a_streaming_tail_remeasured_only_appends() {
     r.check();
 }
 
-/// The call being written is a SEGMENT OF THE STATUS ROW - the choice for that source, because a
-/// row of its own cannot reserve a height for something that goes away again. It was a transcript
-/// row, one indented `⠹ writing a tool call · ctrl-x for the raw form` under the reply, which is
-/// why the operator saw two status rows stacked and the conversation jump as it came and went.
+/// The call being written is a SEGMENT OF THE STATUS ROW: a row of its own cannot reserve a height
+/// for something that goes away again, and two status rows stacked made the conversation jump as
+/// it came and went.
 #[test]
 fn a_tool_call_being_written_is_a_status_segment_and_not_a_row() {
     let mut a = conversation();
@@ -760,9 +745,7 @@ fn a_tool_call_being_written_is_a_status_segment_and_not_a_row() {
 
 /// The tool row's own fold: the live card is ONE line in every state it passes through - proposed,
 /// running, with a note, finished - and its body arrives with the row that replaces it, so the card
-/// never opens and never folds while it is on the screen. That was the fold's whole defect: a
-/// running call drew one line and a finished one three (the payload's size, the diff), so the card
-/// grew under the reader and shrank again when its row landed.
+/// never grows under the reader and shrinks again when its row lands.
 #[test]
 fn the_live_cards_fold_is_the_same_one_line_in_every_state() {
     let mut a = conversation();
@@ -810,11 +793,9 @@ fn the_live_cards_fold_is_the_same_one_line_in_every_state() {
     );
 }
 
-/// The run's count over a reply is drawn in a row of its OWN, above the answer it belongs to - and
-/// costs the frame exactly one row more than the glued shape, which is what this asserts and what it
-/// is named for. The frame's air under the history is the row above the counts and is kept whether or
-/// not a marker is drawn; the MARGIN is the blank under the pane, so a count changing inside its row
-/// moves nothing.
+/// The run's count over a reply is drawn in a row of its OWN, above the answer it belongs to, and
+/// costs the frame exactly one row more than the glued shape. The frame's air under the history is
+/// kept whether or not a marker is drawn, so a count changing inside its row moves nothing.
 #[test]
 fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
     let mut a = conversation();
@@ -941,8 +922,7 @@ fn a_warning_raised_while_following_moves_nothing() {
 
 /// An edit's diff preview appears ONCE, at its settle point: the call finishes and the excerpt
 /// arrives with it, so the block belongs to the ROW - the pane draws a call's head only - and the
-/// row that replaces the card draws the change once. The call's whole life costs the frame exactly
-/// the row it appended, which is the trade the ask wanted RESERVED to zero.
+/// call's whole life costs the frame exactly the row it appended.
 #[test]
 fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_cost() {
     let mut a = conversation();
@@ -1118,10 +1098,8 @@ fn at_the_foot(f: &Frame, marker: usize, what: &str) {
 }
 
 /// The operator's own sequence, on the rung that hides the working: a reply with thinking, then the
-/// first tool call. The count is drawn in its OWN row above the answer text - where the thinking
-/// happened - under the frame's blank under the history, so the pane's count and the walk's marker
-/// are one row, and a hidden row landing costs nothing - including the frame `its thought is
-/// announced`.
+/// first tool call. The count is drawn in its OWN row above the answer text, so the pane's count
+/// and the walk's marker are one row, and a hidden row landing costs nothing.
 #[test]
 fn a_run_marker_is_drawn_in_the_row_the_reply_ends_with() {
     let mut a = conversation();
@@ -1635,10 +1613,9 @@ fn a_run_marker_under_a_reply_whose_last_line_wraps_still_opens_its_own_row() {
     );
 }
 
-/// A reply that ENDS in a picture, and then a tool call - the operator's second report of the same
-/// day, where the counts came off the picture's row and landed on a new line under it the moment a
-/// call was proposed. The picture's rows are the conversation's, so they must not move, and the
-/// counts take the frame's own air BELOW them, at the left edge - never the picture's own row.
+/// A reply that ENDS in a picture, and then a tool call: the counts must come off the picture's row
+/// and land under it. The picture's rows are the conversation's, so they must not move, and the
+/// counts take the frame's own air BELOW them - never the picture's own row.
 #[test]
 fn a_run_marker_under_a_reply_that_ends_in_a_picture_is_on_one_row_and_moves_nothing() {
     let (w, h) = (160, 30);
@@ -1805,9 +1782,9 @@ fn a_landed_runs_count_stays_above_the_reply_that_streams_after_it() {
     assert!(marker < prose, "{}", screen.join("\n"));
 }
 
-/// The operator's next prompt, sent from this head: the last turn ended on hidden work, and until the
-/// reply started the new turn's thinking advanced the OLD turn's count above the prompt, then moved
-/// into a count under it.
+/// The operator's next prompt, sent from this head, after a turn that ended on hidden work: the new
+/// turn's thinking must not advance the OLD turn's count above the prompt before moving into a
+/// count under it.
 #[test]
 fn a_new_turns_thinking_is_not_counted_above_its_prompt() {
     let mut a = conversation();

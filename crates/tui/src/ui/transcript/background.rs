@@ -1,15 +1,6 @@
 //! Background runs: a stretch of harness notices between two turns, drawn as ONE line with its
-//! counts, the rows a click or `alt-u` opens in place.
-//!
-//! letichat folds the same rows the same way (`background.ts` and `BackgroundGroup.tsx` under
-//! `client/src/components/Chat/Messages/Content/` on the fork): a run opens on a notice and takes
-//! the notices and the rows that draw nothing after it; a reply, a prompt, a call or a card ends
-//! it; a lone notice is left as it is, since one line needs no fold. The words are its words:
-//! `N background updates · n room · n monitor · n <daemon tag> · n note`, each kind counted once,
-//! in the order first seen, and the total is the notes in the run.
-//!
-//! One rule differs, and it is the operator's: a model's reply is never folded - not even the
-//! no-op answer letichat takes into the run (`Nothing pending.`) - so here a reply ENDS it.
+//! counts, the rows a click or `alt-u` opens in place. A run opens on a notice and takes the
+//! notices and the rows that draw nothing after it; a reply ends it, per the operator.
 
 use crate::ui::render::{RenderConfig, row_strings, trim_to, visible_width};
 use letibot_sessionlog::view::SnapshotItem;

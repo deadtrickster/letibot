@@ -191,9 +191,8 @@ fn a_digit_on_a_permission_marks_its_numbered_row_and_enter_answers() {
 }
 
 /// A line typed before a permission card is the operator's: the card leaves it where it is and
-/// answers nothing until `tab` gives it the keys, and then it answers with no note - the line is
-/// not the card's to spend. The reason a deny carries is typed in the card's own box, and a line
-/// typed at a card that HAS the keys is a prompt on its way.
+/// answers nothing until `tab` gives it the keys. The reason a deny carries is typed in the card's
+/// own box, and a line typed at a card that HAS the keys is a prompt on its way.
 #[test]
 fn a_permission_leaves_an_earlier_line_alone_and_takes_its_reason_from_the_box() {
     let mut b = app();
@@ -644,9 +643,8 @@ fn a_card_that_owns_the_keyboard_has_its_own_bar() {
 }
 
 /// Esc puts a card away and sends nothing, on the cards whose program keeps waiting: the refusal
-/// is an explicit key's (n on the allow-all card), and the card says which. A card put away is
-/// not gone - the daemon's request keeps waiting, and alt-a brings it back. The password field is
-/// the exception: there is nothing to come back to once the ask is refused, so esc answers it.
+/// is an explicit key's, and a card put away is not gone. The password field is the exception:
+/// there is nothing to come back to once the ask is refused, so esc answers it.
 #[test]
 fn esc_puts_a_card_away_and_the_explicit_key_refuses() {
     let mut a = app();
@@ -885,8 +883,8 @@ fn a_peek_over_no_pane_names_the_conversation_as_where_esc_goes() {
 
 // ──────────── todo cards follow the board ────────────
 
-/// Another head answered the row: the board no longer has it waiting, so this head's card closes
-/// and what was typed in its box does not become a prompt.
+/// Another head answered the row: the board drops it, so this head's card closes and what was
+/// typed in its box does not become a prompt.
 #[test]
 fn a_todo_card_closes_when_its_row_stops_waiting() {
     use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoStatus};
@@ -1509,8 +1507,7 @@ fn a_notification_names_what_needs_the_person_including_a_stale_prompt() {
 
 /// A question the daemon settles while the operator types a reply in its box - a deadline lapsed,
 /// or another head answered it - takes the words in the box, which were an answer to a question
-/// that is gone. The same defect the snapshot door had, at the live door. A line typed in the
-/// composer under a permission is the operator's own and stays.
+/// that is gone. A line typed in the composer under a permission is the operator's own and stays.
 #[test]
 fn a_question_settled_live_takes_the_reply_in_its_box_with_it() {
     let mut a = app();
@@ -1767,9 +1764,8 @@ fn a_stale_live_tail_selection_does_not_take_the_arrows_from_a_permission_card()
 // ──────────────── every question card carries its own reply box ────────────────
 
 /// The model's options are never the whole card: under them the head draws its own reply box, where
-/// the person answers in their own words instead of choosing an option. It is the head's and not the
-/// model's, so it is there even when the model offered two fixed options - and `↓` off the last row
-/// lands in it.
+/// the person answers in their own words. It is the head's and not the model's, so it is there even
+/// when the model offered two fixed options - and `↓` off the last row lands in it.
 #[test]
 fn a_question_card_with_two_options_ends_with_its_reply_box() {
     let mut a = app();
@@ -1879,10 +1875,9 @@ fn a_todo_rows_question_card_carries_the_same_reply_box() {
     );
 }
 
-/// With no decision card up, Ctrl-C twice opens the head's OWN card — the one that offers
-/// leaving this head or leaving and stopping the daemon — in every state the operator can be in:
-/// idle, a turn running, after a compaction started, and detached from the daemon. The card's
-/// stop/restart choice answers `Action::StopDaemon`.
+/// With no decision card up, Ctrl-C twice opens the head's OWN card - the one that offers leaving
+/// this head or leaving and stopping the daemon - in every state: idle, a turn running, after a
+/// compaction started, and detached. The card's stop/restart choice answers `Action::StopDaemon`.
 #[test]
 fn ctrl_c_twice_opens_the_heads_card_when_no_card_is_up() {
     let mut a = app();

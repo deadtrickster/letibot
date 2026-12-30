@@ -60,10 +60,9 @@ pub(crate) fn outcome_role(o: &letibot_transcript::ToolOutcome) -> Role {
     display_outcome(o).row_role()
 }
 
-/// The name of the call the model is writing, read off the markup as it streams: a JSON function
-/// call opens with it, so the status row can say WHICH call is being written rather than only that
-/// one is. Bounded by the first quoted string after `"name"`, and `None` until that much has
-/// arrived - a half-received name is not a name.
+/// The name of the call the model is writing, read off the markup as it streams, so the status row
+/// can say which call is being written. Bounded by the first quoted string after `"name"`, and
+/// `None` until that much has arrived - a half-received name is not a name.
 pub(crate) fn written_name(raw: &str) -> Option<&str> {
     let rest = raw.split_once("\"name\"")?.1.trim_start();
     let rest = rest.strip_prefix(':')?.trim_start().strip_prefix('"')?;
@@ -231,9 +230,8 @@ pub(crate) fn drawn_as<'a>(
 }
 
 /// The word a row wears when nothing else words the id. `rano` maps its seven verbs and leaves
-/// every other name as it is, which is right for `notes` and wrong for `mcp__github__create_issue`:
-/// a mounted MCP name is not a phrase, so the shared table words it from the tool's own half.
-/// A single-word id keeps the raw word a person greps for unless a table names it.
+/// every other name as it is, right for `notes` and wrong for `mcp__github__create_issue`: a
+/// mounted MCP name is not a phrase, so the shared table words it from the tool's own half.
 pub(crate) fn labelled(name: &str) -> String {
     if !matches!(Verb::of(name), Verb::Other(_)) {
         return name.to_string();
@@ -273,10 +271,7 @@ pub(crate) fn unchanged_write(
 
 /// The size of an edit's CHANGE, as its row's header counts it: a file the call created is its
 /// whole length, and an edit is `+added −removed`, the two sides the excerpt holds minus the
-/// context it carries on both. rano counts the row's PAYLOAD lines, and a write's payload is one
-/// line of prose however long the file - `Wrote test_calc.py · 1 line` for a 28-line file, the
-/// 12-24 sweep's tui-05 - so the clause is rewritten on the drawn row, where `/t unfolds it`
-/// already is.
+/// context on both. rano counts payload lines, so the clause is rewritten on the drawn row.
 pub(crate) fn change_words(e: &letibot_transcript::ToolEditExcerpt) -> String {
     use letibot_ui::text::without_control_lines;
     if e.created || e.before.is_empty() {
@@ -332,9 +327,8 @@ pub(crate) struct DiffRows<'a> {
 }
 
 /// The rows a change detected after a command draws; rano draws an [`EditDiff`] only for an edit
-/// verb, the `under_a_panel` case, so each file is drawn here by the row an `edit` is drawn by:
-/// the same diff, the same fold - its first rows and `… +N diff rows · /t unfolds it`, or all of
-/// them when open. A person who wrote the change with a command reads what an edit card says.
+/// verb, so each file is drawn here by the row an `edit` is drawn by: the same diff and fold, so
+/// a change made by a command reads as an edit card does.
 pub(crate) fn detected_diff_rows(
     edits: &[letibot_transcript::ToolEditExcerpt],
     d: DiffRows<'_>,
@@ -453,8 +447,8 @@ pub(crate) fn call_card(
             edits = e;
             Live::Finished {
                 outcome: display_outcome(outcome),
-                // A snapshot has no timestamps, and `0.0s` is a measurement that was never
-                // taken rendered as one that was.
+                // A snapshot has no timestamps, and `0.0s` would be a duration that was never
+                // taken, rendered as one that was.
                 elapsed_ms: (c.started_ms != 0 && c.ended_ms != 0)
                     .then(|| c.ended_ms.saturating_sub(c.started_ms)),
                 inline_bytes: *inline_bytes,
@@ -463,9 +457,8 @@ pub(crate) fn call_card(
             }
         }
     };
-    // `ToolCallProposed` carries a bounded display target beside the digest - the
-    // path, the pattern, the command line - so a call that is still running says `Running
-    // "cargo test --workspace"` rather than `Running bash`. Empty is rendered as nothing.
+    // `ToolCallProposed` carries a bounded display target beside the digest - the path, the
+    // pattern, the command line - so a running call says what it runs, not just `Running bash`.
     // A finished write with no excerpt touched no file, and the card says so rather than `Wrote`.
     let nothing_written = matches!(
         &c.state,

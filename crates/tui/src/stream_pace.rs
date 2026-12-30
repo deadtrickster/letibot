@@ -1,9 +1,6 @@
-//! A display-only jitter buffer for streamed model text.
-//!
-//! A self-hosted server stalls a writer for a moment whenever another request's prompt is
-//! prefilled in pieces. Text released straight from the wire freezes for each of those moments.
-//! [`Pacer`] releases a little slower than text arrives, so a short backlog builds up and the
-//! stall is drawn from it. It changes when text reaches the pane, never what reaches it.
+//! A display-only jitter buffer for streamed model text: a self-hosted server stalls a writer
+//! while another request's prompt prefills, and [`Pacer`] releases text a little slower than it
+//! arrives so a short backlog absorbs the stall. It changes when text reaches the pane, not what.
 
 use std::collections::VecDeque;
 

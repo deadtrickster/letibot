@@ -121,11 +121,9 @@ impl App {
             // verdict lands on the queue's row: the reader is already asking whether this
             // note is still true. Its shape arrives with the keeper, not invented here.
         }
-        // The legend only when it has something to say: the form column exists because the
-        // budget's effect was invisible, and one line on what `indexed` means turns the word
-        // into a fact a reader can act on with Enter. There are two ways to be indexed
-        // - the prompt's index listed this note, or its budget was spent and the note is counted
-        // - and the prompt carries neither one's text.
+        // The legend only when it has something to say: one line on what `indexed` means turns the word
+        // into a fact a reader can act on with Enter. A note is indexed either because the prompt's index
+        // listed it or because the budget was spent and it is counted; the prompt carries neither's text.
         if indexed > 0 {
             out.blank();
             out.push(pane::faint(format!(

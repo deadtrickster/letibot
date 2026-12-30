@@ -1,7 +1,6 @@
 //! The selection vocabulary letichat speaks (`packages/data-provider/src/selection.ts`): the
 //! element address, the stored entry, and the ```selection block a prompt carries. The block is
-//! built here byte for byte as `buildSelectionBlock` builds it, so the model reads one format
-//! whichever head the person used.
+//! built here byte for byte as `buildSelectionBlock` builds it, so every head reads one format.
 
 use serde::{Deserialize, Serialize};
 

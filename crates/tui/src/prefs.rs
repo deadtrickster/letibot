@@ -301,8 +301,7 @@ pub fn load(path: &Path) -> (HeadPrefs, Vec<String>) {
                 ),
             },
             // The once-per-project record. Same comma-list shape as `retired`, same cap, and the
-            // same trade: a key that falls off after `RETIRED_CAP` projects would re-seed that
-            // project - 512 projects in, on a box that runs a handful at a time, is a corner.
+            // same trade: a key that falls off after `RETIRED_CAP` projects would re-seed it.
             "todo_seed" => {
                 p.todo_seed = v
                     .split(',')
@@ -548,9 +547,8 @@ mod tests {
         d.join("head.toml")
     }
 
-    /// A save leaves no half-written file behind, and no debris beside it: the write goes through a
-    /// temporary file and one rename, so a reader sees the old file or the new one. This asserts
-    /// the rename happened and the temporary is gone.
+    /// A save leaves no half-written file behind and no debris beside it: the write goes through a
+    /// temporary file and one rename, so a reader sees the old file or the new one.
     #[test]
     fn a_save_replaces_the_file_whole_and_leaves_nothing_beside_it() {
         let p = tmp("atomic");

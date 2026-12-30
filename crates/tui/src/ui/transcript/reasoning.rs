@@ -62,12 +62,9 @@ pub(crate) fn reasoning_display_lines(text: &str, w: usize) -> usize {
         .max(1)
 }
 
-/// How many lines of thinking a block HOLDS - by newline, whatever the width. The run marker's
-/// `[N tool calls, M thinking lines]` counts these, not display lines: the 12-24 sweep watched one
-/// run read `84` at 80 columns and `47` at 200, and `13` become `5` when the round's rows
-/// regrouped, because the live buffer and the settled row were each re-wrapped to the frame. A
-/// count that moves with the terminal is a count nobody can trust; this one moves only when the
-/// model writes another line.
+/// How many lines of thinking a block HOLDS - by newline, whatever the width. The run marker counts
+/// these, not display lines, because a count that moves with the terminal is a count nobody can
+/// trust; this one moves only when the model writes another line.
 pub(crate) fn reasoning_content_lines(text: &str) -> usize {
     without_control_lines(text).lines().count().max(1)
 }
@@ -114,9 +111,9 @@ pub(crate) fn reasoning_row_lines(
     let TranscriptItem::Reasoning { text, .. } = item else {
         unreachable!("reasoning_row_lines is handed only Reasoning rows");
     };
-    // The model's reasoning is text this head did not author, and it reaches the terminal through the
-    // markdown renderer with the head's own escapes around it - so a control byte in it is a control
-    // byte on the glass. Sanitised BEFORE the lexer, so what is lexed and what is measured agree.
+    // The model's reasoning is text this head did not author, and it reaches the terminal through
+    // the markdown renderer with the head's own escapes around it - so a control byte in it is a
+    // control byte on the glass. Sanitised BEFORE the lexer, so what is lexed and counted agree.
     let text = without_control_lines(text);
     // A `Cow`: the borrow avoids an allocation when the sanitiser had nothing to do.
     let text: &str = &text;

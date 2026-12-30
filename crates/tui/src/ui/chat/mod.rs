@@ -27,8 +27,8 @@ pub(crate) const GUTTER: usize = 7;
 pub(crate) struct Blob {
     pub name: String,
     pub picture: bool,
-    /// The pixels the store measured from the image's own header, when it could. `None` is *nobody
-    /// measured it*, which is not 0x0.
+    /// The pixels the store measured from the image's own header, when it could. `None` is nobody
+    /// having measured it, which is not 0x0.
     pub size: Option<(u32, u32)>,
 }
 

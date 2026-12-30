@@ -164,9 +164,9 @@ impl App {
                     // The run in flight was the old daemon's thread, and went with it: no rows
                     // are coming for the line it was drawn on.
                     self.operator_run = None;
-                    // So was the model's turn and any fold it was in. A snapshot from the new
-                    // daemon says what runs now; a resume without one says nothing, and the old
-                    // turn left standing drew `Responding` over a daemon doing nothing.
+                    // So is the model's turn and any fold it was in: a snapshot from the new daemon
+                    // says what runs now, and a resume without one says nothing - an old turn left
+                    // standing would draw `Responding` over a daemon doing nothing.
                     if !had_snapshot {
                         self.turn = None;
                         self.compacting = None;
@@ -198,8 +198,7 @@ impl App {
                     && let Some(tokens) = b.context_tokens
                 {
                     // The row knows the prompt size, and the cache fraction only if a turn finished
-                    // after that column existed: a backfilled row has the size and not the fraction,
-                    // and the header shows the percentage only when it was measured.
+                    // after that column existed; the header shows a percentage only with one.
                     self.usage_cache_measured = b.context_cached.is_some();
                     self.usage = Some(Usage {
                         prompt_tokens: tokens,
@@ -211,10 +210,9 @@ impl App {
                         ..Default::default()
                     });
                 }
-                // And what the store says this session holds, while the head holds nothing - the
-                // disagreeing sources as a state the screen can draw instead of the empty-transcript
-                // banner. `load` asks it for the snapshot arm, where it may also have found the restore
-                // refused; this asks it for the arm without one.
+                // And what the store says this session holds, while the head holds nothing: the
+                // disagreeing sources as a drawable state rather than the empty-transcript banner.
+                // `load` asks it for the snapshot arm; this asks it for the arm without one.
                 if !had_snapshot {
                     self.restoring = self.rows_the_store_holds();
                 }
@@ -250,12 +248,9 @@ impl App {
                 if let Some(said) = self.open_refused.take() {
                     self.say(&said);
                 }
-                // A model card asked for while this head sat in ANOTHER session — the subagents pane's
-                // `m` — is opened here or not at all. The card lists, prices and addresses the
-                // session the head is seated in, so it can only be built once the switch has landed;
-                // opened over the parent it would have offered to move the parent's model while saying
-                // it was the child's. A `Hello` for any other session spends the ask and opens nothing:
-                // the operator ended up somewhere else, and the ask was for one child.
+                // A model card asked for while this head sat in ANOTHER session (the subagents
+                // pane's `m`) is opened here or not at all: the card addresses the session the head
+                // is seated in, so a `Hello` for another session spends the ask and opens nothing.
                 if let Some(asked) = self.model_card_for.take() {
                     if asked == self.session_id {
                         if self.open_model_pick() {

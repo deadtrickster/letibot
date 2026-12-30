@@ -16,10 +16,9 @@ pub(crate) struct OperatorAsk {
     pub(crate) options: Vec<String>,
 }
 
-/// A question card the person put away with Esc: still pending, nothing sent. Esc is not an answer of any kind,
-/// and it keeps the decision, the words typed in its box and the highlight, so alt-a puts it back. `session_id` is
-/// where it was asked, so a switch never brings it back over the wrong conversation. `in_field`: whether its
-/// reply box held words when it went, so alt-a puts it back in the box, to them.
+/// A question card the person put away with Esc: still pending, nothing sent. The card keeps its
+/// decision, typed words, highlight and session, so a switch never restores it over the wrong
+/// conversation and alt-a puts it back whole.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AwayCard {
     pub(crate) session_id: String,
@@ -253,10 +252,9 @@ impl App {
         }
     }
 
-    /// Esc on a card: put it away and answer nothing, since it is neither an abstention nor a denial, and
-    /// the resident line keeps saying so. The words in its reply box go with it: they were an answer
-    /// on its way, and alt-a brings both back. Only reached while the composer has the keys - with
-    /// the card's own, Esc is the way back down to the prompt.
+    /// Esc on a card: put it away and answer nothing, since it is neither an abstention nor a denial;
+    /// the resident line keeps saying so. Its reply box's words go with it, and alt-a brings both
+    /// back. Only reached while the composer has the keys.
     pub(crate) fn put_question_away(&mut self) {
         let Some(d) = self.open.first() else {
             return;
@@ -327,9 +325,9 @@ impl App {
         }
     }
 
-    /// The board moved, so a todo card whose row no longer asks is closed and one put away is forgotten: another head
-    /// answered the row or the model completed it, and answering a card nobody was waiting on sent an answer for a
-    /// question that was gone.
+    /// The board moved, so a todo card whose row no longer asks is closed and one put away is forgotten:
+    /// a head answered the row or the model completed it, and answering a card nobody waited on
+    /// would send an answer for a question that is gone.
     pub(crate) fn prune_todo_asks(&mut self) {
         let asks = self.operator_asks();
         let live = |req_id: &str, question: &str| {
@@ -410,10 +408,9 @@ impl App {
         }
     }
 
-    /// The daemon refused an answer this head sent - its card goes back in front, the
-    /// marked row as it was. `false` when `request` was not an answer of ours. A refusal that
-    /// says the decision is no longer open puts nothing back: it was settled elsewhere, or its
-    /// deadline passed (the daemon's expired sentence begins with the same words).
+    /// The daemon refused an answer this head sent - its card goes back in front, the marked row
+    /// as it was. `false` when `request` was not an answer of ours. A refusal that says the decision
+    /// is not open puts nothing back: it was settled elsewhere, or its deadline passed.
     pub(crate) fn answer_refused(&mut self, request: &str, reason: &str) -> bool {
         let Some(i) = self
             .answering
@@ -427,10 +424,9 @@ impl App {
             self.open.insert(0, a.decision.clone());
             self.sel_for = a.decision.req_id.clone();
             self.sel = a.sel;
-            // The card comes back as it left, its words already spent and its box empty: it has the
-            // keys again only if nothing new is in the composer - a line typed while the answer was
-            // away is the operator's (`App::card_focus`). `sync_front` does not ask, since the id is
-            // preset.
+            // The card comes back as it left, its words spent and its box empty: it has the keys
+            // again only if nothing new is in the composer - a line typed while the answer was away
+            // is the operator's (`App::card_focus`).
             self.card_field = Editor::new();
             self.card_focus = self.editor.text().is_empty() && decision_rows(&a.decision) > 0;
             self.card_in_field = false;
@@ -511,9 +507,8 @@ impl App {
                 self.say("a decision is waiting behind this card — enter or esc it, then answer");
             }
             // The line in the composer is the operator's, always: a card answers from its own rows
-            // and its own box, never from it. A card with rows that comes up over an empty
-            // composer has the keys from the start - Enter answers its marked row - and one that
-            // comes up over a line, or has no rows, waits for ↑, `tab` or a click.
+            // and box. A card with rows over an empty composer has the keys from the start (Enter
+            // answers its marked row); one over a line, or with no rows, waits for ↑ or `tab`.
             if !front.is_empty() {
                 let rows = decision_rows(&self.open[0]);
                 self.card_focus = self.editor.text().is_empty() && rows > 0;
@@ -528,8 +523,7 @@ impl App {
         }
         // An unfocused card takes the keys when the composer's line GOES - sent, queued, cleared,
         // backspaced away - not whenever the composer is empty: a `tab` away over an empty line
-        // leaves the composer the operator's, to type into. Only a card with rows takes them this
-        // way; one with only a reply box is entered deliberately.
+        // leaves the composer the operator's. Only a card with rows takes them this way.
         let empty = self.editor.text().is_empty();
         if !front.is_empty()
             && !self.card_focus
@@ -676,8 +670,8 @@ impl App {
         self.open_operator_ask(kept.as_deref());
     }
 
-    /// Open the new-todo card, and put the composer where it expects it: the composer is the field, so it is emptied
-    /// and handed over, since a half-typed prompt left under a card whose Enter adds an item costs somebody a message.
+    /// Open the new-todo card and empty the composer: the composer is the field, and a half-typed
+    /// prompt left under a card whose Enter adds an item would cost somebody a message.
     pub(crate) fn open_todo_card(&mut self) {
         if self.session_id.is_empty() {
             self.say("not attached to a session yet");
@@ -691,7 +685,8 @@ impl App {
         );
     }
 
-    /// `/todo ...`, the person's own rows. Every form sends the whole list.
+    /// `/todo ...`, the person's own rows; every form sends the whole list and the rows are drawn
+    /// at once, since the command waits behind the running turn (`TodosUpdated` replaces them).
     ///
     /// ```text
     /// /todo finish the parity row        add it, at the end
@@ -702,9 +697,7 @@ impl App {
     /// /todo postpone paste the token     the same, naming a row the MODEL wrote
     /// ```
     ///
-    /// A number counts the person's rows only; words name any row. A parent's row is refused. The
-    /// rows are drawn at once, since the command waits behind the running turn; `TodosUpdated`
-    /// replaces them.
+    /// A number counts the person's rows only; words name any row. A parent's row is refused.
     pub(crate) fn echo_operator_todos(&mut self, mine: Vec<letibot_sessionlog::event::TodoEntry>) {
         self.todos
             .retain(|t| t.by != letibot_sessionlog::event::TodoBy::Operator);
@@ -752,8 +745,7 @@ impl App {
             Err(e) => {
                 // Not marked - see the docstring: the file may still be written. The sentence says
                 // what the failure MEANS and what to do about it; the io error's own words are the
-                // detail behind it rather than the message ("No such file or directory (os error 2)"
-                // is not a thing a person acts on).
+                // detail behind it rather than the message.
                 let (what, what_to_do) = match e.kind() {
                     std::io::ErrorKind::NotFound => (
                         "there is no such file",
@@ -1179,9 +1171,8 @@ impl App {
     }
 }
 
-/// The row byte cap at the person's own door: the refusal `/todo TEXT`, the new-todo card and the template seed all
-/// ask, so one rule is spelled once for the person the way `todo_write` spells it for the model. The number is the
-/// wire's copy of the store's.
+/// The row byte cap at the person's own door: `/todo TEXT`, the new-todo card and the template seed
+/// all ask, so one rule is spelled once here as `todo_write` spells it for the model.
 pub(crate) fn row_refusal(text: &str) -> Option<String> {
     use letibot_sessionlog::event::TODO_ROW_MAX_BYTES;
     let n = text.len();

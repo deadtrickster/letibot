@@ -1,7 +1,6 @@
 //! Background runs, drawn: a stretch of harness notices between two turns is one line with its
-//! counts, letichat's words; a click or `alt-u` opens it in place; a model's reply ends it; a
-//! lone notice is left as it is. Golden tests over whole frames (`app::background`,
-//! `ui::transcript::background`).
+//! counts; a click or `alt-u` opens it in place, a model's reply ends it, and a lone notice stays
+//! as it is. Golden tests over whole frames (`app::background`, `ui::transcript::background`).
 
 use super::*;
 use letibot_transcript::NoticeKind;

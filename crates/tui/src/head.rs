@@ -218,8 +218,8 @@ const FLAGS: &[Flag] = &[
     },
 ];
 
-/// Flags `--help` no longer offers, and what replaced them. A removed flag is refused by NAME: a
-/// flag read as a prompt is a turn answering something nobody asked.
+/// Flags `--help` does not offer, and what replaced them. A removed flag is refused by name:
+/// a flag read as a prompt is a turn answering something nobody asked.
 const REMOVED: &[(&str, &str)] = &[
     ("--identity", "the head draws as $USER"),
     ("--body-lines", "nothing to set - a body is 40 lines"),
@@ -499,9 +499,8 @@ fn replay(args: &Args, cfg: RenderConfig) {
                 }
             }
             loop {
-                // The composer's double-tap windows are measured against a clock
-                // the head is told about, so a replay that never tells it one has
-                // an Esc from ten minutes ago still armed.
+                // The composer's double-tap windows read the clock the head is told about, so
+                // a replay that never tells it one still has an old Esc armed.
                 app.tick(now_ms());
                 let (w, h) = term.size();
                 if app.take_repaint() {
@@ -990,9 +989,9 @@ fn live(
         outside_the_frame(t, &mut app);
     }
 
-    // Wait for the `Hello`: with a screen, draw the cat as the clock moves, and without one block properly rather
-    // than sleeping in 120 ms steps for a frame nobody sees. The wait has to be escapable, which is why the keys are
-    // read while it runs.
+    // Wait for the `Hello`: with a screen draw the cat as the clock moves, without one block
+    // properly instead of polling for a frame nobody sees. The wait must stay escapable, so
+    // the keys are read while it runs.
     let hello: Option<Inbound> = match &term {
         None => link.frames().recv().ok(),
         Some(t) => {
@@ -1111,9 +1110,9 @@ fn live(
                 // The `!term` shell's context (OSC 3008), after the draw: it is a fact about what the
                 // person is looking at, and this is the one point a tick knows it.
                 pane_ctx.sync(|b| t.write_raw(b), app.session_id(), app.pane_context());
-                // A CLOSED CHILD view aims the link at the parent: the seated child's session is gone,
-                // so a reconnect that named it would ask for a conversation that no longer exists. Said
-                // every tick and cheap - the aim holds the parent's id until a seating clears the view.
+                // A closed child view aims the link at the parent: the seated child's session is
+                // gone, so a reconnect naming it would ask for a conversation that does not exist.
+                // The aim holds the parent's id until a seating clears the view.
                 if let Some(parent) = app.closed_view_of() {
                     let parent = parent.to_string();
                     link.aim_at(&parent);
@@ -1135,15 +1134,13 @@ fn live(
                         Err(e) => app.reconnect_failed(&e.to_string()),
                     }
                 }
-                // A `/restart` ends in a NEW PROCESS and not in a reconnect: the daemon that answered
-                // above is the build on disk, so the head has to be that build too. Taken after the
-                // reconnect, because the `Hello` saying the daemon is back is what says there is a new
-                // binary to become.
+                // A `/restart` ends in a new process, not a reconnect: the daemon that answered is
+                // the build on disk, so the head must become it too. Taken after the reconnect,
+                // because the `Hello` saying the daemon is back is what says there is a new binary.
                 if let Some(session) = app.take_restart_handover() {
-                    // Raw mode and the alternate screen belong to the terminal, and the process that
-                    // set them is the one about to be replaced: it hands the terminal back first. The
-                    // pane's context too - an `exec` runs no destructors, and a tint with no `end=`
-                    // outlives this head into the one it becomes.
+                    // Raw mode and the alternate screen belong to the terminal, and the process
+                    // about to be replaced hands them back first. The pane's context too: `exec`
+                    // runs no destructors, and a tint with no `end=` outlives this head.
                     pane_ctx.close();
                     drop(focus.take());
                     drop(term.take());
@@ -1222,10 +1219,9 @@ mod exit_tests {
         assert!(out.is_empty(), "{:?}", String::from_utf8_lossy(&out));
     }
 
-    /// The words `/restart` runs this head with are words THIS parser reads. They are built in
-    /// `driver::RestartExec` and handed to an `exec`, so nothing on this side would otherwise notice
-    /// a `--resume` that stopped parsing: the new head would either refuse the attach or land on the
-    /// daemon's current session instead of the one the person was in.
+    /// The words `/restart` runs this head with are words this parser reads. They are built in
+    /// `driver::RestartExec` and handed to an `exec`, so nothing here would notice a `--resume`
+    /// that failed to parse and the new head would land on the wrong session.
     #[test]
     fn the_words_a_restart_runs_the_head_with_are_words_this_parser_reads() {
         let plan = crate::driver::RestartExec::of(
@@ -1259,10 +1255,9 @@ mod exit_tests {
 mod cell_tests {
     use super::*;
 
-    /// The answer to `CSI 16 t` is read out of the bytes the input decoder swallowed as the unknown
-    /// CSI it is: `CSI 16 ; height ; width t`, and the `CSI 6 ; …` spelling some terminals answer
-    /// with. The pair is `(width, height)` - the report spells them the other way round, which is
-    /// the whole reason this is a function with a test rather than an inline parse.
+    /// The answer to `CSI 16 t` arrives as the unknown CSI the decoder swallows, in the
+    /// `CSI 16 ; height ; width t` and `CSI 6 ; ...` spellings. The pair is `(width, height)`,
+    /// the reverse of the report, which is why this is a function with a test.
     #[test]
     fn the_cell_report_is_read_in_both_spellings_and_in_width_height_order() {
         assert_eq!(cell_report(b"\x1b[16;34;17t"), Some((17, 34)));
@@ -1277,10 +1272,9 @@ mod cell_tests {
         assert_eq!(cell_report(b""), None);
     }
 
-    /// A terminal that fills `ws_xpixel`/`ws_ypixel` gives the cell as the window's pixels over its
-    /// columns and rows; one that leaves them at zero - most pty emulators - gives nothing, which is
-    /// why the report above is asked as well. Under a test runner there is no terminal at all, so
-    /// the only honest assertion is that it answers rather than panics.
+    /// A terminal that fills `ws_xpixel`/`ws_ypixel` gives the cell as pixels over columns and
+    /// rows; one that leaves them zero gives nothing, which is why the report above is asked too.
+    /// Under a test runner there is no terminal, so the only honest assertion is no panic.
     #[test]
     fn the_window_size_answers_or_says_nothing() {
         let _ = winsize_cell();
@@ -1517,10 +1511,9 @@ fn any_motion() -> rano::term::Options {
 fn outside_the_frame(term: &Terminal, app: &mut App) {
     term.set_title(&app.window_title());
     term.set_progress(app.progress());
-    // Under tmux neither focus report reaches a pane that is not the one a client shows, so the
-    // pane is asked where it stands - while something waits on the person, and no more than once a
-    // `PANE_ASK_MS`, since the answer costs a process. Asked BEFORE the notice is taken: the answer
-    // is one of the two things that notice's own gate reads.
+    // Under tmux neither focus report reaches a pane no client shows, so the pane is asked where
+    // it stands while something waits on the person, at most once per `PANE_ASK_MS` since the
+    // answer costs a process. Asked before the notice is taken: its gate reads the answer.
     if app.pane_state_due() {
         app.set_pane_hidden(pane_in_front().map(|front| !front));
     }
@@ -1547,19 +1540,16 @@ fn outside_the_frame(term: &Terminal, app: &mut App) {
     for upload in app.take_image_uploads() {
         term.write_raw(&upload);
     }
-    // A picture the frame has no placeholders for is placed AT THE CURSOR, which draws it into the
-    // screen buffer: the frame's own rows are painted over that region, so the bytes go out AFTER
-    // the draw (every loop here writes them in that order, as the live one always did). The
-    // placement leaves the caret inside the picture, and the cell the frame parked it in is
-    // `app.cursor()`, which is what the draw was given.
+    // A picture the frame has no placeholders for is placed at the cursor, drawing into the screen
+    // buffer: the frame's own rows paint over that region, so the bytes go out after the draw. The
+    // placement leaves the caret inside the picture, at `app.cursor()`, which the draw was given.
     if app.take_picture_caret()
         && let Some((r, c)) = app.cursor()
     {
         term.write_raw(format!("\x1b[{};{}H", r + 1, c + 1).as_bytes());
     }
-    // How big one of this terminal's cells is, asked once. The picture's fit and its 1:1 are
-    // measured in those, and a head that assumes a cell is twice as tall as it is wide draws a
-    // Retina picture at a fraction of the pane it was fitted to.
+    // How big one of this terminal's cells is, asked once: the picture's fit and its 1:1 are
+    // measured in those, and a wrong aspect draws it at a fraction of the pane it was fitted to.
     if app.pictures_speak() && !app.cell_asked() {
         term.write_raw(CELL_REPORT_QUERY);
         app.mark_cell_asked();
@@ -1571,17 +1561,14 @@ fn outside_the_frame(term: &Terminal, app: &mut App) {
     }
 }
 
-/// `CSI 16 t`: the terminal's report of one cell's size, in device pixels. Its answer comes back
-/// on stdin as `CSI 16 ; height ; width t` (some terminals spell the answer `CSI 6 ; …`), and the
-/// input decoder consumes an unknown CSI without making a key of it — so the answer reaches this
-/// head as bytes its own read already took, read out of them by [`cell_report`]. A terminal that
-/// does not implement the report sends nothing, and the head is left with the window size.
+/// `CSI 16 t`: the terminal's report of one cell's size in device pixels. The decoder consumes
+/// the answer as an unknown CSI, so it reaches this head as bytes its read already took, read by
+/// [`cell_report`]. A terminal that does not implement it sends nothing.
 pub(crate) const CELL_REPORT_QUERY: &[u8] = b"\x1b[16t";
 
 /// The cell as the window size reports it: a terminal that fills `ws_xpixel`/`ws_ypixel` gives the
-/// frame's pixels, and one cell is that over the columns and the rows. `None` for one that leaves
-/// them zero, which is most pty emulators and a fair number of terminals — and which is why the
-/// report above is asked as well.
+/// frame's pixels over the columns and rows. `None` when it leaves them zero, which is most pty
+/// emulators, and why the report above is asked as well.
 pub(crate) fn winsize_cell() -> Option<(u32, u32)> {
     let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
     for fd in [1, 0] {
@@ -1606,10 +1593,8 @@ pub(crate) fn winsize_cell() -> Option<(u32, u32)> {
 }
 
 /// The answer to [`CELL_REPORT_QUERY`] in the bytes a read consumed, as `(width, height)` in device
-/// pixels: `CSI 16 ; height ; width t`, or the `CSI 6 ; …` spelling some terminals answer with.
-/// Nothing else in the stream is — this is the only question of that shape the head ever asks, and
-/// a stray report of the screen's own size would be the same numbers over a cell either way, so it
-/// is read for the ratio it gives rather than the fact it was asked for.
+/// pixels: `CSI 16 ; height ; width t`, or the `CSI 6 ; ...` spelling. It is read for the ratio it
+/// gives, since a stray screen-size report gives the same numbers over a cell either way.
 pub(crate) fn cell_report(bytes: &[u8]) -> Option<(u32, u32)> {
     let at = [b"\x1b[16;".as_slice(), b"\x1b[6;".as_slice()]
         .iter()
@@ -1625,12 +1610,9 @@ pub(crate) fn cell_report(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-/// The tmux command that lets this head's own pane pass things through while its window is hidden.
-/// `allow-passthrough on` drops a DCS from a pane no client shows, and what is dropped there is
-/// never sent again: a picture's card and viewer stay empty, and a notification - which is sent
-/// precisely because nobody is looking at this window - never arrives. `all` is set on this pane
-/// only, never globally. Under a tmux that said its passthrough is off, rano turns `notify` off
-/// with it, so this is not asked for and the option is left as its owner set it.
+/// The tmux command letting this head's own pane pass things through while its window is hidden:
+/// `allow-passthrough` drops a DCS from a pane no client shows, losing a picture and a notice.
+/// `all` on this pane only; a tmux that says passthrough is off is left as its owner set it.
 fn pane_passthrough_args(f: rano::term::Features, pane: Option<&str>) -> Option<Vec<String>> {
     let pane = pane.filter(|p| !p.is_empty())?;
     let wants = f.proto == rano::term::Proto::KittyPassthrough || (f.tmux && f.notify);
@@ -1668,10 +1650,9 @@ fn tmux_said(args: &[&str], budget: Duration) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Whether tmux says THIS pane is the one a client is looking at: the active pane of the active
-/// window of an attached session. It is the only word about being looked at that crosses a tmux,
-/// since the multiplexer keeps `?1004` and mode 2033 for itself, and `None` says tmux is not there
-/// to be asked - which leaves the two reports alone rather than guessing.
+/// Whether tmux says this pane is the one a client looks at: the active pane of the active window
+/// of an attached session. tmux keeps `?1004` and mode 2033 for itself, so this is the only word
+/// that crosses it; `None` says tmux is not there to ask.
 fn pane_in_front() -> Option<bool> {
     let said = tmux_said(
         &[
@@ -1721,18 +1702,14 @@ impl Drop for FocusReporting {
     }
 }
 
-/// The OSC 3008 context (UAPI.15) of the `!term` shell this head is drawing, so a terminal that
-/// follows contexts - Ghostty, kitty, wezterm - tints the tab while a remote shell, a container
-/// or a VM has the screen. One per head, synced once a tick: it opens when a pane the person is
-/// actually looking at arrives, closes when that pane ends or the operator leaves it with
-/// `ctrl-\`, and closes on the way out too, because Ghostty keeps the context stack across a reset
-/// and a tint with no `end=` outlives the head that opened it.
+/// The OSC 3008 context (UAPI.15) of the `!term` shell this head draws, so a terminal following
+/// contexts tints the tab while a remote shell, container or VM has the screen. One per head,
+/// synced each tick; it closes on the way out because Ghostty keeps the stack across a reset.
 #[derive(Default)]
 struct PaneContext {
-    /// The pane whose context is open: the daemon's number, the type it opened as, and the session
-    /// it is in - the number with the session is the whole id. Rebuilt rather than stored, so the
-    /// same bytes close what opened. The type is part of it because a number can come back holding
-    /// another program, and a `remote` colour over a container lies about where the shell is.
+    /// The pane whose context is open: the daemon's number, the type it opened as, and the session,
+    /// which together are the whole id, rebuilt so the same bytes close what opened. The type is
+    /// part of it because a number can come back holding another program.
     open: Option<(u32, &'static str, String)>,
 }
 
@@ -1743,10 +1720,9 @@ fn pane_context_id(session: &str, pane: u32) -> String {
 }
 
 impl PaneContext {
-    /// Open, close or leave alone, as the pane says. Cheap when nothing changed, which is every
-    /// tick but the one where the pane arrived or went. `emit` is the tty in the head and a `Vec`
-    /// in the tests below: the contract is the order of the bytes, and only a sink can say what
-    /// one tick said.
+    /// Open, close or leave alone, as the pane says. `emit` is the tty in the head and a `Vec` in
+    /// the tests below: the contract is the order of the bytes, and only a sink can say what one
+    /// tick said.
     fn sync(
         &mut self,
         mut emit: impl FnMut(&[u8]),
@@ -1948,8 +1924,7 @@ fn poll_media(
     r > 0 && fds[0].revents & libc::POLLIN != 0
 }
 
-/// One read of the terminal, as this head's keys: whatever `Terminal::events` returns  -
-/// at most ~100 ms of quiet, the `VMIN=0 VTIME=1` read the loops above are paced by - mapped
+/// One read of the terminal as this head's keys: whatever `Terminal::events` returns, mapped
 /// through [`crate::app::key_of`]. The bytes that read consumed are `Terminal::raw_input`.
 fn read_keys(term: &Terminal) -> Vec<crate::app::Key> {
     term.events()
@@ -1994,10 +1969,9 @@ fn read_routed(term: &Terminal, app: &mut App) -> (Vec<crate::app::Key>, Vec<u8>
             (events, term.raw_input())
         }
     };
-    // The cell-size report, if this read is where it landed: the terminal answered a question the
-    // head asked, and the decoder swallowed the answer as the unknown CSI it is, so these bytes are
-    // the only place it exists. It overrides the window size's number, which a HiDPI terminal may
-    // be reporting in logical pixels.
+    // The cell-size report, if this read is where it landed: the decoder swallowed the answer as
+    // the unknown CSI it is, so these bytes are the only place it exists. It overrides the window
+    // size's number, which a HiDPI terminal may report in logical pixels.
     if let Some(px) = cell_report(&raw) {
         app.report_cell_px(px);
     }
@@ -2108,13 +2082,9 @@ mod passthrough_tests {
     use super::*;
     use rano::term::Proto;
 
-    /// tmux's `allow-passthrough on` forwards only from a pane in the window a client shows, so
-    /// an upload made while the head's window is in the background never reaches the terminal and
-    /// its card stays a grid of placeholders. The head widens its own pane to `all`.
-    ///
-    /// The same option is what carries a desktop notice, and that one matters more: a notification
-    /// is written precisely when nobody is looking at this window, so a pane that may not pass
-    /// anything through is a seat that asks and is never heard.
+    /// tmux's `allow-passthrough on` forwards only from a pane in the window a client shows, so an
+    /// upload from a background window never reaches the terminal. The same option carries a desktop
+    /// notice, written precisely when nobody looks, so the head widens its own pane to `all`.
     #[test]
     fn behind_tmux_the_head_lets_its_own_pane_pass_pictures_while_hidden() {
         let kitty_behind_tmux = rano::term::Features {

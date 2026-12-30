@@ -191,9 +191,8 @@ fn a_seats_rows_are_not_stops_and_add_no_cursor() {
     assert_eq!(a.todos_sel, 0, "the walk wrapped past the seat's rows");
 }
 
-/// A head told about no seats draws the pane it always drew. Two heads, one board, and the one
-/// that was never told the field exists: a daemon from before this frame, or a folder with no seat
-/// in it, is not a pane with a section on it.
+/// A head told about no seats draws the pane it draws without them: a daemon from before this
+/// frame, or a folder with no seat in it, is not a pane with a section on it.
 #[test]
 fn a_pane_with_no_seat_boards_is_drawn_exactly_as_before() {
     // The older daemon's frame, spelled out: it has no `seats` at all, and this head reads it.
@@ -267,9 +266,7 @@ fn every_seat_in_the_store_is_drawn() {
 }
 
 /// A board is filed under the seat's ID, and the pane draws the handle the room prints that seat
-/// by: the operator reads `db-fuzz-fable@lab2x1`, not `lab2x1/cc-897b5a90`. A seat no roster row
-/// names is printed the same way the room prints one with no nick - its short id at its box, which
-/// is the one name it has here.
+/// by, not `lab2x1/cc-897b5a90`. A seat no roster row names is printed its short id at its box.
 #[test]
 fn a_seats_board_is_drawn_by_the_label_the_roster_holds_for_its_id() {
     let mut a = app();

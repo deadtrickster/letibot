@@ -1,4 +1,6 @@
-//! The loop: frames in, screen out, ack after the screen is out.
+//! The loop: frames in, screen out, ack after the screen is out, and step 3 always follows step 2,
+//! so a crash costs a duplicate, never a silence. [`Link`] owns the socket and marks the link down
+//! rather than ending the program; the `since_seq` is the whole recovery.
 //!
 //! ```text
 //!   1. drain every frame that has arrived, classifying each
@@ -6,20 +8,11 @@
 //!   3. ack `batch.last_seq()` with (rendered, filtered)
 //! ```
 //!
-//! Step 3 always follows step 2, so a crash costs a duplicate, never a silence. The seq acked is the last read, not the last
-//! drawn: a head at `Terse` renders almost nothing and must still advance.
-//!
-//! A daemon goes away for ordinary reasons (restart, `--stop`), so [`Link`] owns the socket, the channel and the reader thread,
-//! and marks the link down rather than ending the program:
-//!
 //! ```text
 //!   a write fails        -> Link::tick tells the head; the head draws the line
 //!   the pump goes away   -> same, from Disconnected
 //!   Link::reconnect      -> a new socket, ATTACH with the seq we had
 //! ```
-//!
-//! The `since_seq` is the whole recovery: the daemon answers a resume with the gap as events, or a `Resync` when the gap is larger
-//! than it holds.
 
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -70,10 +63,8 @@ pub struct Link {
     stop_started: Option<u64>,
     /// How the force path sends a signal. `kill(2)`, unless a test stood something else in.
     signaller: Signaller,
-    /// The frame last handed to the terminal, and the size it was composed at: a pass where nothing
-    /// arrived, no key was pressed and the head's own timer moved nothing re-sends this instead of
-    /// composing the session again. The screen has not changed, and the terminal writes nothing for
-    /// an unchanged frame, so an idle head costs no lexing at all.
+    /// The frame last handed to the terminal, and the size it was composed at: an unchanged frame
+    /// is re-sent rather than composed again, so an idle head costs no lexing at all.
     frame: Vec<String>,
     frame_size: (usize, usize),
 }
@@ -391,15 +382,9 @@ impl Link {
         self.note_seating(hello);
     }
 
-    /// Everything a `Hello` states about THIS connection, from the frame that says so: which session the
-    /// head is in (the mark a reconnect sends), which head id the daemon seated it with (what every later
-    /// `Ack` is under) and which protocol the daemon at the other end speaks (the gate on every frame that
-    /// names a version). Called with every frame; only a `Hello` says anything.
-    ///
-    /// All three belong to the CONNECTION and none of them survives [`Link::reconnect`], which is why the
-    /// drain takes them and not only the id: a head that went on believing its daemon spoke protocol 0
-    /// sent nothing the gate holds for the life of the process - the visibility report and the shared
-    /// selection among them - whatever its terminal did afterwards.
+    /// Everything a `Hello` states about THIS connection: the session, the head id every later `Ack`
+    /// is under, and the daemon's protocol. All three belong to the CONNECTION and none survives
+    /// [`Link::reconnect`], so the drain takes them and not only the id.
     fn note_seating(&mut self, frame: &ServerFrame) {
         if let ServerFrame::Hello { session_id, .. } = frame {
             self.session = session_id.clone();
@@ -494,13 +479,12 @@ impl Link {
         raw: &[u8],
         draw: &mut Draw<'_>,
     ) {
-        // The head's own timer, and the answer this pass needs: no frame arrived for what follows,
-        // so time is the only thing that can have moved the screen. A turn in flight or a fold says
-        // yes every pass, which is what makes the spinner and the clock tick while the daemon is
-        // silent; an idle head says no and costs no lexing below.
+        // No frame arrived for what follows, so the head's own timer is the only thing that can
+        // have moved the screen. A turn in flight or a fold says yes every pass, which ticks the
+        // spinner and the clock while the daemon is silent; an idle head says no and lexes nothing.
         let animated = app.tick(now_ms());
         // The workspace's branch, read from the loop and never from a paint: it spawns a process, and a
-        // measurement never runs where the frame is drawn. Two seconds between readings keeps the rate low.
+        // measurement never runs where the frame is drawn.
         app.refresh_git();
         // The composer's `@` file list is a walk's, and a walk of a large tree is not a keypress's:
         // the loop asks for it here, so the first `@` of a session already has files to offer.
@@ -559,16 +543,9 @@ impl Link {
             }
         }
 
-        // A `Hello` in the drain above may have seated this connection as a different
-        // head - that is what a session switch is - and a client still acking under the
-        // old id would ack into a session it has left, which the hub ignores in silence.
-        // The id and the daemon's version came with the frame (`note_seating`); what the seating
-        // still owes is the head's word about whether a person can see it, said again. A `Hello`
-        // is a new attach as far as the hub is concerned - a switch, a reconnect, a daemon that came
-        // back without the fact - and the daemon decides with it which server queue this session's
-        // requests join. The two reports the head holds are the terminal's own memory, so what is
-        // re-said is the CURRENT state and not a fresh `None`: `None` until either has reported is
-        // the reading the daemon holds for a silent head.
+        // A `Hello` may have seated this connection as a different head, so the head re-says its
+        // visibility: the daemon decides which server queue this session's requests join, and the
+        // reports are the terminal's memory, so the CURRENT state is sent, not a fresh `None`.
         if app.take_seated().is_some() {
             let _ = self.client.head_visible(app.head_visible());
         }
@@ -577,18 +554,13 @@ impl Link {
         // being created. Ahead of the key actions, because they are the answer to
         // something the operator already asked for.
         let mut actions = app.take_actions();
-        // The pane owns the keyboard while it is open, and this is where that is decided: `raw` is what the
-        // program gets and the `Key`s are this head's reading, so the two paths are exclusive rather than
-        // layered - with one exception, the terminal's reports about its OWN window, which are the head's
-        // whichever way the keystrokes went. `App::pane_keys` finds the way out in the bytes before
-        // anything is forwarded.
+        // The pane owns the keyboard while it is open: `raw` is what the program gets and the
+        // `Key`s are this head's reading, so the two paths are exclusive - except the terminal's
+        // reports about its OWN window, which are the head's whichever way the keystrokes went.
         if app.pane_open() {
             // `?1004` focus and the mode 2033 surface report say where the person is, and the daemon
-            // decides with that which of its queues this session's next request joins. A head parked
-            // on a pane is exactly the head a person walks away from, and dropping the reading of
-            // this read left it saying nothing at all. Whether the same bytes go DOWN to the
-            // program is a separate decision, made by that program's own `?1004` in
-            // `TermPane::route`.
+            // decides with that which queue this session's requests join. Whether the same bytes go
+            // down to the program is a separate decision, made by that program's own `?1004`.
             actions.extend(app.terminal_reports(keys));
             actions.extend(app.pane_keys(raw));
         } else {
@@ -611,10 +583,9 @@ impl Link {
         // knows how many rows it got, and the frame it queues is sent on the next tick. Asking here would send
         // the terminal's size as the pane's.
 
-        // 2. Draw. A frame the head read, a key the person pressed, a terminal that changed size and
-        //    a tick that moved something on its own all mean the screen has to be built again;
-        //    anything else re-sends the frame already on the glass, for which the terminal writes
-        //    nothing. Whether a frame reaches the terminal is still `Terminal::draw`'s business.
+        // 2. Draw. A frame read, a key pressed, a resized terminal and a tick that moved something all
+        //    mean the screen has to be built again; anything else re-sends the frame already on the
+        //    glass, for which the terminal writes nothing.
         let arrived = touched
             || !keys.is_empty()
             || !raw.is_empty()
@@ -797,10 +768,9 @@ impl Link {
                     Action::Resync => {
                         self.client.request_resync()?;
                     }
-                    // The head's word about whether a person can see it, for the queue this
-                    // session's model requests join: focus and, where the terminal speaks it, mode
-                    // 2033. The daemon answers nothing, and a daemon below protocol 95 is not sent
-                    // it at all.
+                    // The head's word on whether a person can see it, for the queue this session's
+                    // model requests join: focus and, where the terminal speaks it, mode 2033. A
+                    // daemon below protocol 95 is not sent it; it answers nothing.
                     Action::HeadVisibility { visible } => {
                         self.client.head_visible(visible)?;
                     }
@@ -813,9 +783,8 @@ impl Link {
                     Action::RoomChat { op, id } => {
                         self.client.room_chat(id, op)?;
                     }
-                    // The standing-notes pane's bootstrap read. The jobs pane's shape: a read
-                    // whose answer arrives as a `StandingNotes` frame on the pump, and the
-                    // head draws what comes back rather than deciding what is in it.
+                    // The standing-notes pane's bootstrap read: its answer arrives as a
+                    // `StandingNotes` frame on the pump, and the head draws what comes back.
                     Action::ListNotes => {
                         self.client.list_notes()?;
                     }
@@ -1196,9 +1165,8 @@ fn open_url(url: &str) -> Result<(), String> {
 }
 
 /// `letibot --restart` from the session's folder, detached: the launcher stops the daemon so that
-/// its host jobs survive and starts the new one. No head is started by the launcher
-/// (`LETIBOT_NO_HEAD`), and what it prints goes to a file beside the daemon's logs, since this
-/// head's screen is not its terminal. `Err` is this head owning that the restart never began.
+/// its host jobs survive and starts the new one. No head is started (`LETIBOT_NO_HEAD`), and what
+/// the launcher prints goes to a file beside the daemon's logs, not to this head's screen.
 fn restart_launcher(
     launcher: std::path::PathBuf,
     workspace: &str,
@@ -1236,10 +1204,9 @@ fn find_launcher() -> Result<std::path::PathBuf, String> {
     )
 }
 
-/// Does this candidate answer as the shell launcher: `--help` succeeds and names `--restart`?
-/// The multi-role binary's help has verbs called `restart`, never the flag, so this tells the two
-/// apart without reading the file's bytes, which a script installed through a wrapper need not
-/// look like.
+/// Does this candidate answer as the shell launcher: `--help` succeeds and names `--restart`? The
+/// multi-role binary's help has verbs called `restart`, never the flag, so this tells the two apart
+/// without reading the file's bytes.
 fn launcher_speaks_restart(path: &std::path::Path) -> bool {
     use std::process::Stdio;
     let Ok(out) = std::process::Command::new(path)
@@ -1337,13 +1304,9 @@ fn restart_daemon(workspace: &str, session: &str) -> Result<(), String> {
     }
 }
 
-/// What `/restart` hands this head's process to: the SAME program on disk - this head's own path,
-/// or the launcher's `letibot-tui` beside it - attaching to the socket this head is on and resuming
-/// the session it is in. A restart puts a new daemon in front of this head, so the binary talking to
-/// it has to be the new one too, and the only way to be it is to `exec` it.
-///
-/// Nothing else is carried: no scroll, no seq. The conversation is the daemon's, and the new
-/// process reads it from the `Hello` like any other attach.
+/// What `/restart` hands this head's process to: the SAME program on disk - this head's own path, or
+/// the launcher's `letibot-tui` beside it - attaching to the socket this head is on and resuming its
+/// session, since the new daemon needs the new head. Nothing else is carried: no scroll, no seq.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestartExec {
     /// The program to become: this head's own path, else `letibot-tui` beside it.
@@ -1560,10 +1523,8 @@ mod tests {
     }
 
     /// `/restart` hands this process to the head ON DISK, and what it becomes is decided here: the
-    /// program is this head's own path (a `/restart` exists to pick up a new build of it), and the
-    /// argv names the socket this head is on and the session it is in, in the folder the daemon
-    /// wired it to. Pinned as words, because the process on the other side of a successful `exec`
-    /// never comes back to be asked.
+    /// program is this head's own path, and the argv names the socket, the session and the folder.
+    /// Pinned as words, because a successful `exec` never comes back to be asked.
     #[test]
     fn the_restart_exec_names_the_socket_the_session_and_the_folder() {
         let plan = RestartExec::of(
@@ -1644,9 +1605,7 @@ mod tests {
 
     /// The fake tree: `bin/letibot` is the launcher script, `bin/letibot-tui` a symlink into a
     /// build directory whose own `letibot` is the Rust multi-role binary (it answers `--help`
-    /// without `--restart`). Returns `(root, bin_launcher, rust_binary, invoked)`, and the test
-    /// removes `root`. This is the install the operator had: `/proc/self/exe` is the build's
-    /// `letibot-tui`, so the old resolution ran the Rust binary beside it.
+    /// without `--restart`). Returns `(root, bin_launcher, rust_binary, invoked)`.
     #[cfg(unix)]
     fn launcher_tree(
         tag: &str,

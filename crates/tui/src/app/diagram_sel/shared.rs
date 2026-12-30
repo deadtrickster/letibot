@@ -1,9 +1,6 @@
-//! The selection a daemon keeps for every head of the session (S13): read once when the session
-//! is loaded, written whole at the rev this head last read, and replaced whenever another head
-//! writes. A daemon too old for it leaves the file store in charge.
-//!
-//! The file a head kept before is read once: when the daemon has nothing yet, its entries become
-//! the daemon's first write, and either way the file is removed once the daemon has answered.
+//! The selection a daemon keeps for every head of the session: read once when the session is
+//! loaded, written whole at the rev this head last read, replaced when another head writes. A
+//! file a head kept before becomes its first write; a daemon too old leaves the file in charge.
 
 use super::*;
 use letibot_sessionlog::protocol::SELECTION_SINCE;

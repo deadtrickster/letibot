@@ -1246,9 +1246,8 @@ fn a_click_on_the_mode_card_picks_the_row_under_the_pointer() {
     assert!(a.pick.is_none());
 }
 
-/// A click on the setting card is measured from where the card was drawn.
-/// The card's first row was taken from the top of the whole chrome, so every line pushed above
-/// it - the daemon link line here - shifted every click by that many rows.
+/// A click on the setting card is measured from where the card was drawn: the card's first row is
+/// its own, so lines pushed above it - the daemon link line here - do not shift the click.
 #[test]
 fn a_click_on_the_mode_card_lands_under_a_link_line() {
     let mut a = app();
@@ -1399,9 +1398,7 @@ fn the_mode_picker_takes_a_row_number_a_name_and_refuses_an_ambiguous_prefix() {
     assert!(notice.contains("no mode matches"), "{notice}");
 }
 
-/// The model card takes the line typed on it. Before this the whole card was a display: a name
-/// typed on it left as a chat message to the model, which is what its own `or type a name`
-/// promised it would not do.
+/// The model card takes the line typed on it rather than sending it as a chat message to the model.
 #[test]
 fn a_name_typed_on_the_model_card_switches_the_model_and_leaves_no_message() {
     let mut a = app();
@@ -2188,10 +2185,8 @@ fn the_status_names_the_mode_the_permission_card_reads() {
     );
 }
 
-/// The sweep's US-49: the composer's edge carried the bare verbosity profile - `read-edits` - in
-/// the slot a reader takes for the permission mode, on a session that was in `automode`, and the
-/// model ran a shell with no card: the border read as a permission bug. The chip is labelled now,
-/// with the `/status` row's own key, so the two share one word and neither reads as the mode.
+/// The composer's edge carries the verbosity profile labelled with the `/status` row's own key, so
+/// the chip cannot read as the permission mode.
 #[test]
 fn the_edges_rung_is_labelled_as_verbosity_and_cannot_read_as_the_mode() {
     let mut a = app();
@@ -2211,10 +2206,8 @@ fn the_edges_rung_is_labelled_as_verbosity_and_cannot_read_as_the_mode() {
     );
 }
 
-/// The sweep's US-55: `/status` explained every counter in two to five lines and leaked the
-/// internals it was written from - raw `**markdown**`, a review's finding number, a socket option,
-/// the engine's invariant id. The glosses are one sentence each now, and a person reading the
-/// screen meets none of those.
+/// `/status` explains each counter in one sentence and leaks none of the internals it was written
+/// from: no raw `**markdown**`, finding number, socket option or invariant id.
 #[test]
 fn the_status_says_each_row_once_and_leaks_no_internals() {
     let mut a = app();

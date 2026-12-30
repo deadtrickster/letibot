@@ -18,9 +18,8 @@ pub(crate) const HOOK: &str = "pane_chat";
 const COMMAND: &str = "command_chat";
 const COMPLETE: &str = "complete_chat";
 
-/// The feed's window: at most this many messages, and this many bytes of JSON. The byte cap is what
-/// keeps a window of long messages under the guest's own 1 MiB input arena, and well under
-/// `MAX_HOOK_BYTES`.
+/// The feed's window: at most this many messages, and this many bytes of JSON. The byte cap keeps
+/// a window of long messages under the guest's own input arena and under `MAX_HOOK_BYTES`.
 pub(crate) const WINDOW_MESSAGES: usize = 200;
 pub(crate) const WINDOW_BYTES: usize = 256 * 1024;
 

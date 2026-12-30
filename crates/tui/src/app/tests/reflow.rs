@@ -1,8 +1,6 @@
 //! The reflow gate: every surface the head draws, at every window the operator can hand it, and
 //! the checks a frame must pass at each: no line past the edge, no wide character cut by a wrap, no
-//! answer field below the fold, no status line pushing the composer off.
-//!
-//! A new surface adds a row to [`cases`]; a surface not in the table is checked by nobody.
+//! answer field below the fold. A new surface adds a row to [`cases`].
 
 use super::*;
 use letibot_transcript::ToolEditExcerpt;
@@ -20,10 +18,8 @@ pub(super) const SIZES: [(usize, usize); 7] = [
     (120, 12),
 ];
 
-/// Words that must be on the glass, and the smallest window they must be on it in. A transient
-/// the fit ladder gives up below a certain width, or a row the vertical scroll carries away below
-/// a certain height, is not a defect - so a needle says where it is owed rather than being dropped
-/// for the sizes where it is not owed.
+/// Words that must be on the glass, and the smallest window they must be on it in. A needle says
+/// where it is owed rather than being dropped for the sizes where the fit ladder gives it up.
 #[derive(Debug, Clone)]
 pub(super) struct Needle {
     pub text: String,
@@ -563,10 +559,8 @@ fn card_secret() -> (App, Expect) {
             // Not `card()`: a secret ask has no reply box of its own, because the password is typed
             // into the composer - and the composer's box is the answer field.
             .composer_answer()
-            // The card's own keys row. Not owed at twelve rows: the card's window there is five rows
-            // with a seam, and the row is below it - the frame keeps the answer field's box instead,
-            // which is the row that matters more. The hint bar's "type the password" is not owed at
-            // all: the ladder gives the hint up first.
+            // The card's own keys row. Not owed at twelve rows: the window there is five rows
+            // with a seam, and the frame keeps the answer field's box instead, which matters more.
             .vis_from("enter sends it", 0, 13)
             .vis("password")
             .cut("sudo systemctl restart letibot-daemon"),
@@ -887,9 +881,7 @@ fn clip(s: &str) -> String {
 }
 
 /// A grapheme cut in half by a wrap leaves an orphan behind: a combining mark, a variation
-/// selector or a ZWJ at the start of a row (the tail of the grapheme the row above should have
-/// kept) or at the end of one (the head of the grapheme the next row got). Both are the same
-/// defect seen from either side, and both are drawn as a box or as a stray diacritic.
+/// selector or a ZWJ at the start or end of a row, drawn as a box or as a stray diacritic.
 fn split_grapheme(row: &str) -> Option<&'static str> {
     let orphan = |c: char| {
         matches!(c as u32,
@@ -945,11 +937,9 @@ fn starts_of(plain: &[String], needle: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// Where a wrap leaves the needle on the next row, as `(column, chars of the rest skipped)` - so
-/// the walk resumes with the needle and the row pointing at the same character. A wrap breaks at a
-/// space and eats it, and the continuation carries whatever prefix the row has - a composer's `│ `
-/// border, a payload's six-space indent - so the rest is looked for anywhere in the row rather
-/// than only at its first non-space.
+/// Where a wrap leaves the needle on the next row, as `(column, chars of the rest skipped)`, so the
+/// walk resumes with the needle and the row pointing at the same character. The continuation
+/// carries whatever prefix the row has, so the rest is looked for anywhere in the row.
 fn continues(next: &[char], rest: &[char]) -> Option<(usize, usize)> {
     let mut k = 0usize;
     while k < rest.len() && rest[k] == ' ' {
@@ -988,12 +978,9 @@ enum Trace {
     Cut(String),
 }
 
-/// Follow the needle across the frame, whole or wrapped.
-///
-/// A candidate that stops matching *inside* a row is a different string that happens to start the
-/// same way - the child titled "…the 0th wrap" and the one titled "…the 1th wrap" - so the next
-/// candidate is tried. Only a stop at a row's end is a cut, and only a cut with no ellipsis is a
-/// defect.
+/// Follow the needle across the frame, whole or wrapped. A candidate that stops matching inside a
+/// row is a different string that happens to start the same way, so the next candidate is tried;
+/// only a stop at a row's end is a cut, and only a cut with no ellipsis is a defect.
 fn trace(plain: &[String], needle: &str) -> Trace {
     let nc: Vec<char> = needle.chars().collect();
     let mut cut: Option<String> = None;
@@ -1224,9 +1211,7 @@ fn contains(a: &crate::app::hits::Rect, b: &crate::app::hits::Rect) -> bool {
 
 /// The frame's tail belongs to the composer: the hint bar's row while the fit ladder keeps it, and
 /// the composer's own box bottom or bare prompt once it has given that up. A card row under the
-/// composer is a row the terminal does not have - and the row that fell off the bottom of the frame
-/// is the one the operator types in. This is the check that found the backstop draining the chrome
-/// to `h` when the frame also carries a header row and a body row.
+/// composer is a row the terminal does not have.
 pub(super) fn tail_defects(plain: &[String], a: &App, w: usize) -> Vec<String> {
     let mut out = Vec::new();
     let last = plain.last().map(|l| l.trim()).unwrap_or("");
@@ -1263,9 +1248,7 @@ pub(super) fn tail_defects(plain: &[String], a: &App, w: usize) -> Vec<String> {
 }
 
 /// The frame's tail is the composer's, at the height where a card and the header together are more
-/// rows than the terminal has. The first run of this gate found the backstop draining the chrome to
-/// `h` while the frame also carried a header row and a body row, so `truncate(h)` cut the frame's
-/// tail: the composer's bottom edge and the hint bar at one height, the whole composer at another.
+/// rows than the terminal has: `truncate(h)` must not cut the composer's bottom edge or hint bar.
 #[test]
 fn a_card_that_fills_the_terminal_still_leaves_the_composer_on_the_frame() {
     for (name, build) in [
@@ -1319,13 +1302,9 @@ fn every_surface_reflows_at_every_size() {
     );
 }
 
-/// The frames on disk, for the sheets and for a person to read: `TUI_REFLOW_SHOTS=<dir>` writes
-/// one `.ansi` (what the terminal is sent), one `.txt` (what the reader sees) and one `.html` per
-/// frame, and a `contact.html` per surface that stacks the seven sizes under their labels. The
-/// PNGs are made from the HTML by `scripts/tui-reflow-png.sh` - the pane-screenshot pipeline,
-/// headless Chrome rather than a rasteriser in the test - so the test itself needs no browser.
-///
-/// Without the variable the test only draws the frames, which is what a plain run does anyway.
+/// The frames on disk, for the sheets and for a person to read: `TUI_REFLOW_SHOTS=<dir>` writes one
+/// `.ansi`, one `.txt` and one `.html` per frame, and a `contact.html` per surface stacking the
+/// seven sizes. `scripts/tui-reflow-png.sh` makes the PNGs from the HTML.
 #[test]
 fn write_the_frames() {
     let Some(dir) = std::env::var_os("TUI_REFLOW_SHOTS").map(std::path::PathBuf::from) else {

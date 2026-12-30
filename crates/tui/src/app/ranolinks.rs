@@ -1,21 +1,6 @@
-//! The `rano://` link: what a file named on the screen opens at.
-//!
-//! A head runs on a box and is read on another machine, so the `file://HOST/PATH` rano's
-//! `term::links` draws is a half-truth: it names a file the box holds and is opened on the laptop,
-//! where the host does not resolve and the path is not there. Every file link the frame carries is
-//! therefore rewritten to `rano://HOST/PATH[:LINE]`, which the reader's machine answers by running
-//! rano where the file is - the grammar, and what a handler must do with one, are
-//! `docs/rano-links.md`. An `https://` URL is left exactly as it is: an artifact at
-//! `https://chat.h.khaprov.com/artifacts/a/<id>` is a page, and a browser is the right answer for
-//! a page.
-//!
-//! Two things happen to a finished row: the scheme swap, and an `id=` on every opener, so the rows
-//! one link was wrapped over carry the same id and the terminal joins them instead of offering
-//! fragments of one link.
-//!
-//! A click inside this head never leaves the process: [`crate::app::App::open_link`] asks
-//! [`RanoLinks::local_file`], which reads the URL back to the path it came from, and opens the
-//! editor pane - the same rano the URL would have started.
+//! The `rano://` link: what a file named on the screen opens at. A head runs on a box and is read
+//! on another machine, so a file link is rewritten to `rano://HOST/PATH[:LINE]`, which the
+//! reader's machine answers by running rano where the file is; the grammar is `docs/rano-links.md`.
 
 use std::fmt::Write as _;
 
@@ -145,9 +130,8 @@ fn osc8_body(body: &str) -> Option<(&str, &str, &str)> {
 }
 
 /// The `id=` a link carries: the URL's own hash, so the rows one link was wrapped over agree and a
-/// frame redraw does not move the id out from under a terminal that is tracking the link. A
-/// collision joins two links that are not one link, which a reader sees as a highlight that covers
-/// one link too many; 32 bits is far past the few dozen links a frame holds.
+/// frame redraw does not move the id out from under a terminal tracking the link. A collision joins
+/// two links, which a reader sees as a highlight covering one link too many.
 fn link_id(url: &str) -> String {
     // FNV-1a, 64 bits, folded to 32 so the id stays a short word.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

@@ -12,10 +12,8 @@ fn known_warning(code: &str) -> bool {
 }
 
 impl App {
-    /// The theme `head.toml` names, and its `color.` lines, made the look of every role. The file
-    /// is `themes/NAME.toml` beside it, over one of the themes this binary ships (`crate::theme`),
-    /// and `terminal` or no key is the terminal's own palette. What cannot be used is said and not
-    /// obeyed: a typo must not draw as a deliberate default.
+    /// The theme `head.toml` names, and its `color.` lines, made the look of every role. What
+    /// cannot be used is said and not obeyed: a typo must not draw as a deliberate default.
     pub(crate) fn apply_theme(&mut self, head_toml: &std::path::Path, p: &crate::prefs::HeadPrefs) {
         let dir = crate::theme::dir_of(head_toml);
         let (theme, problems) =
@@ -31,9 +29,8 @@ impl App {
     }
 
     /// The terminal has just said how light its background is, and `theme = "auto"` is a function
-    /// of that answer: re-read the file - it is the only thing that knows which `color.` lines are
-    /// in force - and install the theme again. Nothing else in `head.toml` is re-applied, because
-    /// nothing else depends on this report.
+    /// of that answer: re-read the file and install the theme again. Nothing else in `head.toml` is
+    /// re-applied, because nothing else depends on this report.
     pub(crate) fn retheme(&mut self) {
         if self.theme_pref.as_deref().map(str::trim) != Some(crate::theme::AUTO) {
             return;

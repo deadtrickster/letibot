@@ -1,6 +1,5 @@
-//! A plugin's pane as a screen: the document a `pane_<name>` hook answered, drawn as serenedash drew
-//! it. Every line goes through one grid measured once per screen, and every stop through one walk
-//! ([`each`]), so the drawing and the keys cannot disagree about which row is which.
+//! A plugin's pane as a screen: the document a `pane_<name>` hook answered. Every line goes
+//! through one grid measured once per screen, and every stop through one walk ([`each`]).
 
 use letibot_sessionlog::pane as pv;
 use rano::agent::pane::{self, PaneLines};
@@ -474,7 +473,7 @@ pub(crate) fn stops(view: &pv::View, screen: Screen) -> Vec<Stop> {
     out
 }
 
-/// The stop at `index`, found again by position. `None` for an index the view no longer has - the
+/// The stop at `index`, found again by position. `None` for an index the view does not have: the
 /// view is replaced wholesale on every look, and the cursor can outlive a row.
 pub(crate) fn target_of(view: &pv::View, screen: Screen, index: usize) -> Option<Target<'_>> {
     let stop = *stops(view, screen).get(index)?;
@@ -688,8 +687,8 @@ fn pad_left(s: &str, w: usize) -> String {
     format!("{}{s}", " ".repeat(pad))
 }
 
-/// The grid, measured over every `Line` the screen draws. A second walk of a frame, and a cheap one:
-/// a view is tens of rows, and the alternative is a per-panel ruler.
+/// The grid, measured over every `Line` the screen draws: a second walk of a frame, cheaper than
+/// a per-panel ruler.
 pub(crate) fn grid(view: &pv::View, screen: Screen, w: usize) -> Grid {
     let (mut label, mut value, mut glyph_w, mut tail) = (0, 0, 0, 0);
     each(view, screen, &mut |walk| {

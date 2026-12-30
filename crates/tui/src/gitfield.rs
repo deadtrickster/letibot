@@ -59,7 +59,8 @@ pub enum GitRole {
     Untracked,
 }
 
-/// `git status --porcelain=v2 --branch --show-stash` as the facts - leticl's `%git-parts`. The v2 shape this reads:
+/// `git status --porcelain=v2 --branch --show-stash` as the facts - leticl's `%git-parts`. The v2
+/// shape this reads:
 ///
 /// ```text
 /// # branch.oid 31f30adfa3266f3ee47186ae4a33f22a43af50ce
@@ -72,10 +73,7 @@ pub enum GitRole {
 /// ? src/untracked.rs
 /// ```
 ///
-/// `1 XY`/`2 XY` lines are changed paths: X is index-vs-HEAD, Y workdir-vs-index (`%+` staged, `%!` unstaged); `u` is unmerged, `?`
-/// untracked. `branch.ab` and `branch.upstream` are absent with no upstream, which is not an error.
-///
-/// `None` when the text names no branch at all: an empty reading or git's own complaint means *not a repository I can read*.
+/// `1 XY`/`2 XY` are changed paths, `u` unmerged, `?` untracked; `None` when no branch is named.
 pub fn git_parts(porcelain: &str, action: Option<&'static str>) -> Option<GitState> {
     let mut head: Option<String> = None;
     let mut oid: Option<String> = None;

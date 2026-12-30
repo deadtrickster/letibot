@@ -1,7 +1,6 @@
 //! A list pane's `/` filter: the line narrows the rows as it is typed, the filter's own row says how
 //! many it keeps - or why a `re:` is not a pattern - and Esc gives the whole list back without
-//! closing the pane. The words are `app::query`'s, so a `"phrase"` and a `re:` mean here what they
-//! mean in the session list.
+//! closing the pane. The words are `app::query`'s, so a `"phrase"` and a `re:` mean the same here.
 
 use super::*;
 use letibot_sessionlog::protocol::{JobEntry, NoteEntry, NoteForm};

@@ -79,10 +79,9 @@ impl App {
         out
     }
 
-    /// The links on a finished frame, drawn and recorded (OSC 8): URLs, then `path:line`, then the words
-    /// rano recognises. Unknown words go to the `link_` layers in ONE call per frame, cached by word, and
-    /// the frame is read back after, since a link is a target only where drawn. The last pass is
-    /// `RanoLinks`: the file links become `rano://` and every opener carries its `id=`.
+    /// The links on a finished frame, drawn and recorded (OSC 8): URLs, then `path:line`, then the
+    /// words rano recognises. Unknown words go to the `link_` layers once per frame; a link is a
+    /// target only where drawn, so the frame is read back after.
     fn draw_links(&mut self, out: &mut [String]) {
         if !self.features.links {
             self.link_targets.clear();
@@ -145,10 +144,9 @@ impl App {
                 }
             }
         }
-        // Then the frame's links get the URL the READER's machine can answer: a `file://` path
-        // becomes `rano://HOST/PATH[:LINE]`, and every opener carries the `id=` that makes the rows
-        // one link was wrapped over a single link. Last of the passes that write a URL, and before
-        // the hit map, so a click answers with the URL the glass carries. `app::ranolinks`.
+        // The frame's links get the URL the READER's machine can answer: a `file://` path becomes
+        // `rano://HOST/PATH[:LINE]`, and every opener carries the `id=` that makes the rows one
+        // link was wrapped over. Last URL pass, before the hit map, so a click answers the URL.
         for l in out.iter_mut() {
             if let Some(linked) = self.rano_links.rewrite_row(l) {
                 *l = linked;
@@ -367,18 +365,14 @@ impl App {
         // row that came and went would take a line from the transcript and move the reader's page. An editor
         // chip shares this edge for the same reason.
         let completions = self.completions_legend(w).or_else(|| self.context_legend());
-        // The thumbnails of the composer's image chips: placeholder blocks that hang above the
-        // box's top edge, filled by the terminal from the bytes the chips went in with. Counted
-        // with the chrome that is never given up, since a chip whose thumbnail vanished while
-        // the operator looks at it reads as a lost picture.
+        // The thumbnails of the composer's image chips: placeholder blocks above the box's top
+        // edge, filled by the terminal from the chips' bytes. Counted with chrome never given up,
+        // since a chip whose thumbnail vanished while looked at reads as a lost picture.
         let chip_strip = self.chip_strip(w);
 
-        // The session header, pinned above everything: one row, and both surveyed heads spend their first on
-        // it. It costs a row of transcript and answers which session this is and how big it has grown, which is
-        // the question a reader has after a switch. Decided here, before the ladder and before the backstop,
-        // because both of them budget the frame and the header is one of its rows: told the terminal is `h`
-        // rows when one of them is the header's, the ladder kept one row too many and the frame's tail - the
-        // composer - was what the final truncate took.
+        // The session header, pinned above everything: one row that answers which session this is
+        // and how big it has grown. Decided before the ladder and backstop, since both budget the
+        // frame and the header is one of its rows.
         let (header, header_path) = if h >= HEADER_MIN_ROWS && !self.session_id.is_empty() {
             let (row, path) = self.header_row(w);
             (Some(row), path)
@@ -386,9 +380,8 @@ impl App {
             (None, None)
         };
         // The rows the chrome may have: the terminal's, less the header's, less the one row the
-        // body always keeps. The ladder is told one row more than the backstop allows because its
-        // stop is strict: it breaks when its layout is SHORTER than the height given, leaving
-        // exactly that row to the body.
+        // body always keeps. The ladder gets one row more than the backstop allows, since its stop
+        // is strict and breaks when the layout is shorter than the height given, leaving that row.
         let rows_below_header = h - usize::from(header.is_some());
         let chrome_rows = rows_below_header.saturating_sub(1).max(1);
 
@@ -427,10 +420,9 @@ impl App {
             alarmed: self.alarmed(),
         });
 
-        // The ladder gives up the box before it gives up the card's content, and for the three asks
-        // whose answer is typed into the composer that is backwards: the box is the only thing on the
-        // frame that says where the keys go, because the field's own text is dots or nothing until it
-        // is typed. Buy the box back with rows of the card, which has a seam to say what it lost.
+        // The ladder gives up the box before the card's content, backwards for the asks whose
+        // answer is typed into the composer: the box is the only thing saying where the keys go.
+        // Buy the box back with rows of the card, which has a seam to say what it lost.
         let (boxed, content_rows) = if boxed || !self.is_answer_field() {
             (boxed, content_rows)
         } else {
@@ -473,9 +465,8 @@ impl App {
         // view and names the keys that move, and it is drawn only when there is something out of view.
         // `card_window` clamps the scroll to what this frame has.
         let (card_rows, _) = self.card_window(w, &dec, content_rows);
-        // Where the card starts in the chrome: BELOW the stopping, link, lock, compact-off and
-        // confirmation lines pushed above. The click is measured from the top of the
-        // chrome plus those rows.
+        // Where the card starts in the chrome: below the stopping, link, lock, compact-off and
+        // confirmation lines pushed above, so the click's rows count from there.
         let card_chrome_at = chrome.len();
         let (card_rows_len, pinned_len) = (card_rows.len(), dec_pinned.len());
         chrome.extend(card_rows);
@@ -532,12 +523,9 @@ impl App {
         // The setting card's click facts are recorded below, once the frame's final shape is
         // known (`mode_hits`).
         let pre_chrome = chrome.len();
-        // Backstop. The ladder above cannot always win - `h` can be 2 - and a head
-        // that returns more lines than the terminal has scrolls its own composer
-        // off the bottom. The budget is `chrome_rows`, the same one the ladder was given; draining
-        // to the terminal's `h` left the frame `h + 2` long, and the `truncate(h)` at the end then
-        // cut the frame's tail - the composer's bottom edge, its input row, the hint bar - which is
-        // the one thing the composer must never be.
+        // Backstop: the ladder cannot always win (`h` can be 2) and a frame taller than the
+        // terminal scrolls the composer off the bottom. Drain to `chrome_rows`, the budget the
+        // ladder got, so the final truncate never takes the composer's bottom edge or hint bar.
         if chrome.len() > chrome_rows {
             chrome.drain(..chrome.len() - chrome_rows);
         }
@@ -591,9 +579,9 @@ impl App {
             }
             _ => Vec::new(),
         };
-        // The card in the slot, as a click target, and only on a frame whose chrome the backstop did
-        // not drain: rows measured from a front that was cut are rows nobody can see. Cleared first, so
-        // a frame that drew no card does not leave the last one armed as the click's provenance.
+        // The card in the slot, as a click target, and only on a frame the backstop did not drain:
+        // rows counted from a cut front are rows nobody can see. Cleared first, so a frame that
+        // drew no card does not leave the last one armed.
         self.drawn_card = None;
         // The head's own cards (quit, setting, reseat) keep their keys line as buttons.
         let own_card = matches!(
@@ -731,11 +719,9 @@ impl App {
                 }
             }
         }
-        // The compaction's `N chars written`, on that same row: the door onto the summary turn's own
-        // text. Its cells are read off the drawn row for the shortcuts' reason, and from the very
-        // string the progress's `counts` handed the fit ladder, so the rectangle cannot drift from
-        // what was drawn. A row the frame cut has no target: a click on words nobody can see land
-        // opens nothing.
+        // The compaction's `N chars written`, on that same row: the door onto the summary turn's
+        // own text. Its cells are read off the drawn row, so the rectangle cannot drift from what
+        // was drawn; a row the frame cut has no target.
         if let Some(row) = notice_at
             .and_then(|at| at.checked_sub(drained))
             .map(|at| body_rows + at)
@@ -754,11 +740,9 @@ impl App {
                 stops: Vec::new(),
             });
         }
-        // The `waiting on: …` words as a door onto the monitors view, on that same
-        // row and for the same reason the shortcuts above are: the cells are read off the drawn
-        // row, so a row the frame cut has no target and a click on words nobody can see lands
-        // nowhere. Searched for as the whole drawn text, so it survives a locale - the word
-        // `monitor` is English, and the row is not always.
+        // The `waiting on: …` words as a door onto the monitors view, on that same row: the cells
+        // are read off the drawn row, so a row the frame cut has no target. Searched as the whole
+        // drawn text, so it survives a locale - `monitor` is English, and the row is not always.
         if let Some(row) = notice_at
             .and_then(|at| at.checked_sub(drained))
             .map(|at| body_rows + at)
@@ -889,7 +873,7 @@ impl App {
             caret_col.min(w.saturating_sub(1)) + gutter,
         ));
         // While the card's reply box has the keys the caret is the box's own: where the next
-        // character typed lands, measured from the frame the box was drawn on.
+        // character typed lands, counted from the frame the box was drawn on.
         if self.card_focus
             && self.card_in_field
             && drained == 0
@@ -976,10 +960,9 @@ fn box_top_label(line: &rano::render::Line, needle: &str) -> Option<(usize, usiz
     label
 }
 
-/// rano's top edge with a word inlaid at the left, where `BoxTop::line` leaves none. The edge is
-/// [`open`][fill][right legend…][`close`] already laid out, so the word takes its cells from the
-/// fill exactly as `box_edge` would have given them: the right legend keeps its column, and the
-/// click target read off the line after this is read in its final place.
+/// rano's top edge with a word inlaid at the left, where `BoxTop::line` leaves none. The word
+/// takes its cells from the fill, so the right legend keeps its column and the click target read
+/// off the line after this is read in its final place.
 fn left_legend(mut line: rano::render::Line, legend: &str, role: Role) -> rano::render::Line {
     if line.spans.len() < 3 {
         return line;
@@ -1005,9 +988,8 @@ fn left_legend(mut line: rano::render::Line, legend: &str, role: Role) -> rano::
 
 impl App {
     /// Where the waiting words sit in a drawn status line, in the line's own columns. The answer is
-    /// cached against the line's text ([`App::waiting_hit`]): an unchanged frame takes the cached
-    /// span and allocates nothing, where recomputing `waiting_words` and rescanning the row every
-    /// frame is exactly what `frame_allocations` measures and refuses.
+    /// cached against the line's text ([`App::waiting_hit`]), so an unchanged frame allocates
+    /// nothing: recomputing and rescanning the row every frame is what `frame_allocations` refuses.
     pub(crate) fn waiting_hit_span(&mut self, line: &str) -> Option<(usize, usize)> {
         if self.waiting_hit.0 == line {
             return self.waiting_hit.1;
@@ -1076,9 +1058,8 @@ impl App {
     }
 
     /// What the composer's top edge names, and in which register. While the rooms view has the
-    /// keyboard, WHERE A LINE GOES - loud once the line has words, since that Enter posts to a
-    /// room. While a decision card is up, that the box under the card is the prompt, not the card's
-    /// reply box. Otherwise nothing.
+    /// keyboard, where a line goes - loud once the line has words, since Enter posts to a room.
+    /// While a decision card is up, that the box under it is the prompt, not the card's reply box.
     pub(crate) fn composer_edge_legend(&self) -> Option<(String, Role)> {
         if self.focused_surface() == Some(Surface::Rooms)
             && let Some(to) = self.rooms.posting_to()
@@ -1205,34 +1186,31 @@ impl App {
     /// What fills the screen above the cards: the terminal pane, an open output or pane,
     /// the help, the picker - or, when none of them is open, the conversation.
     pub(crate) fn main_area(&mut self, w: usize, room: usize, has_header: bool) -> Vec<String> {
-        // The rectangle in the terminal's cells, whatever is drawn in it, and the click map emptied: only the
-        // conversation's branch below fills it, so a click is never measured against rows a pane is covering.
+        // The rectangle in the terminal's cells, whatever is drawn in it, the click map emptied:
+        // only the conversation branch below fills it, so a click never counts rows a pane covers.
         let (x, y) = (Self::gutter(self.term_cols), usize::from(has_header));
         self.edit_area = crate::ui::editor::editor_inner(x, y, w, room).into();
         self.file_rows.clear();
         self.notice_rows.clear();
         self.background_rows.clear();
-        // And a finished child's lines with them - a frame with no conversation on it draws no
-        // settlement, and a click measured against the last frame's rows would switch to a child
-        // from under whatever is covering it now.
+        // And a finished child's lines with them: with no conversation drawn, a click counted
+        // against the last frame's rows would switch to a child under whatever covers it now.
         self.task_rows.clear();
         self.task_switches.clear();
         self.card_rows.clear();
-        // And the turn's call cards go with them - a frame with no conversation on it draws
-        // no live pane, and a click measured against the last frame's rows would open a call
-        // under whatever is covering it now.
+        // And the turn's call cards go with them: with no conversation drawn, a click counted
+        // against the last frame's rows would open a call under whatever covers it now.
         self.call_rows.clear();
-        // And a picture's rows go with them - a frame with no conversation on it draws no
-        // thumbnail, and a click measured against the last frame's rows would open a picture under
-        // whatever is covering it now.
+        // And a picture's rows go with them: with no conversation drawn, a click counted against
+        // the last frame's rows would open a picture under whatever covers it now.
         self.picture_rows.clear();
         self.picture_refs.clear();
-        // And a markdown card's rows, for the same reason - a frame with no conversation draws no
-        // card, and a click measured against the last frame's rows would open one under a pane.
+        // And a markdown card's rows, for the same reason: no conversation, no card, and a click
+        // counted against the last frame's rows would open one under a pane.
         self.document_rows.clear();
         self.document_refs.clear();
-        // And a call's whole-text clause, for the same reason: no conversation, no clause, and a click
-        // measured against the last frame's rows would open a brief under whatever covers it now.
+        // And a call's whole-text clause, for the same reason: no conversation, no clause, and a
+        // click counted against the last frame's rows would open a brief under whatever covers it.
         self.brief_rows.clear();
         // And a mermaid card's rows, for the same reason: no conversation, no card.
         self.mermaid_rows.clear();
@@ -1242,9 +1220,8 @@ impl App {
         // And a model or video card's rows: no conversation, no card.
         self.media_rows.clear();
         self.media_refs.clear();
-        // And the open payload window's lines go with them - a frame with no conversation on
-        // it draws no window, and a click measured against the last frame's lines would scroll a
-        // window under whatever is covering it now.
+        // And the open payload window's lines go with them: with no conversation drawn, a click
+        // counted against the last frame's lines would scroll a window under whatever covers it.
         self.payload_rows.clear();
         // What is drawn here is `drawn()`'s answer - the same value `App::key` routes
         // on and the hint bar describes, so the three cannot disagree about which of several
@@ -1509,10 +1486,9 @@ impl App {
     }
 }
 
-/// The bottom edge's right-hand markers as a line: the alarm, `holding`, the rung, and the queue's standings.
-/// The standings are last and are the one piece here that is not about this head: they are drawn from the
-/// daemon's own states and never from a count this head keeps.
 /// The edge's chips that are this head's state: the alarm with what moved, and remote control.
+/// The bottom edge's other markers are the queue's standings, drawn from the daemon's own states
+/// and never from a count this head keeps.
 struct Chips {
     alarm: Option<String>,
     remote: bool,

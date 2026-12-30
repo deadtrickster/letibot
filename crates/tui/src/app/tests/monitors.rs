@@ -49,8 +49,7 @@ fn ended(name: &str, how: &str) -> MonitorEntry {
 }
 
 /// A monitor that is still waiting is on the screen - counted on the composer's edge, and a
-/// click on the count opens its pane and asks for the table. Before this a monitor showed only
-/// once it fired; an ended one is not counted.
+/// click on the count opens its pane and asks for the table. An ended one is not counted.
 #[test]
 fn a_watching_monitor_is_counted_and_the_count_opens_its_pane() {
     let mut a = attached();

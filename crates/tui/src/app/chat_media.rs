@@ -213,8 +213,8 @@ impl App {
                     half.px = px;
                 }
                 if !last {
-                    // The next part, from where this one ended: a blob is up to 8 MiB and a part is
-                    // half a megabyte, so the ask is repeated rather than asked for whole.
+                    // The next part, from where this one ended: the ask is repeated per part rather
+                    // than asked for whole.
                     let offset = half.bytes.len();
                     self.queued.push(Action::RoomChat {
                         op: serde_json::json!({

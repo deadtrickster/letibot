@@ -1,9 +1,6 @@
 //! STL/OBJ/3MF models and video in the conversation and in a viewer popup, on rano's canvas.
-//!
-//! rano renders a model or a video frame into a pixel canvas and hands back the kitty bytes; this
-//! module is letibot's half: which rows carry a piece of media, loading and probing the source off
-//! the frame, the canvas the card and the popup each own, and the raw terminal events the viewer
-//! takes while it is open. See `docs/media-viewer.md` for the route and why rano owns the pixels.
+//! rano renders the pixels and hands back the kitty bytes; this module is letibot's half: which
+//! rows carry media, loading and probing it off the frame, and the viewer's own events.
 
 use super::*;
 use letibot_transcript::{TranscriptItem, UserPart};

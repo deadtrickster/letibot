@@ -1583,8 +1583,7 @@ fn the_deadline_line_is_only_on_a_card_that_is_actually_open() {
 }
 
 /// A note about the decision does not outlive the decision: the gate's "asking the guard" arrives
-/// while the call is `Proposed`, and cleared only by `ToolFinished` it sat under a 300 s run for
-/// all five minutes, reported as an oracle hang.
+/// while the call is `Proposed`, and clearing it only at `ToolFinished` leaves it over a long run.
 #[test]
 fn the_guards_note_does_not_survive_the_tool_starting() {
     let mut a = app();
@@ -1759,8 +1758,7 @@ fn a_stored_fact_fills_only_what_the_head_did_not_watch() {
 
 /// A permission card in Russian, at 80 columns: the rungs, the sentence about what a grant lasts,
 /// the keys row and the words a typed line becomes are the head's own and are all translated; the
-/// diacritics and the longer words do not push a row past the frame; and nothing of the migrated
-/// English is left on the card.
+/// diacritics and the longer words do not push a row past the frame.
 #[test]
 fn a_permission_card_reads_in_russian_at_eighty_columns() {
     use letibot_sessionlog::event::{DecisionOption, OptionKind};

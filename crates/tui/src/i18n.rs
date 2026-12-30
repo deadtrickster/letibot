@@ -1,17 +1,6 @@
-//! The head's own words, in the reader's language.
-//!
-//! English is the source and is compiled in; a second language is compiled in too, as TOML keyed by
-//! a stable id. A lookup that a language does not carry falls back to English and never to the id,
-//! so a half-translated release reads as English in the gaps rather than as `card.deny`.
-//!
-//! What is here is only the head's own interface: a status word, a card's fixed sentence, a pane
-//! header. Nothing the model is sent, nothing a store row holds, no log line, no error code, no
-//! command name and no config key is translated - those are a machine's or a transcript's, and a
-//! translated copy of one is a different string, not a translation.
-//!
-//! A message is `id = "text"`, with `{name}` for a value the caller supplies. Russian needs three
-//! plural forms where English needs two, so a count is one id per form - `rows.one`,
-//! `rows.few`, `rows.many` - and [`count`] picks one.
+//! The head's own words, in the reader's language: English is the source and a second language
+//! is TOML keyed by a stable id, falling back to English rather than the id. Only the head's
+//! interface is translated, never model text, store rows, logs, error codes, commands or keys.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;

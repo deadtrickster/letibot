@@ -476,9 +476,9 @@ impl App {
              is wrong with the turn; a fact about the provider.",
         );
 
-        // What the last turn's ending measured. The trap is that zero reuse is one number for
-        // a slot that did not hold the history and for a prompt of ours that diverged; the check is
-        // the daemon's verdict on which, and the dialect names the template it was judged under.
+        // What the last turn's ending reported. Zero reuse is one number for a slot that did not
+        // hold the history and for a prompt of ours that diverged; the check is the daemon's
+        // verdict on which, and the dialect names the template it was judged under.
         row(
             "prefix",
             self.prefix_check_line(),
@@ -621,8 +621,7 @@ impl App {
 }
 
 /// Time left on a question's clock, in whole seconds - `45s`, `4m12s`, `1h05m`. Whole seconds
-/// rather than [`dur_human`]'s tenths, because this is a countdown a person reads at a glance and
-/// a figure that changes ten times a second is one nobody can read.
+/// rather than [`dur_human`]'s tenths, because a countdown read at a glance must not flicker.
 pub(crate) fn time_left(ms: u64) -> String {
     let s = ms / 1000;
     match s {

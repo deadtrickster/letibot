@@ -1,7 +1,6 @@
 //! The reseat card: a select that stays on the screen until the prompt is current. A stale prompt
-//! raises a card with three rows - reseat now, not now, reseat at the next compaction - whose first
-//! row is the bare `/reseat`; `not now`, Esc or typing pins it as a strip above the composer, and
-//! only a current prompt ends it.
+//! raises a card whose first row is the bare `/reseat`; `not now`, Esc or typing pins it as a strip
+//! above the composer, and only a current prompt ends it.
 
 use super::*;
 

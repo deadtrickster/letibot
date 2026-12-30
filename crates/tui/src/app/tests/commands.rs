@@ -694,9 +694,8 @@ fn remote_control_travels_to_the_daemon_and_is_offered() {
     assert_eq!(a.input(), "/remote-control");
 }
 
-/// And the whole-word rule holds: `/models` is no longer swallowed by the
-/// `mode` arm, which took it as `/mode` with the argument `ls`. Bare it opens
-/// the picker; with a name it goes to the daemon.
+/// The whole-word rule holds: `/models` is not swallowed by the `mode` arm. Bare it opens the
+/// picker; with a name it goes to the daemon.
 #[test]
 fn slash_models_reaches_the_daemon() {
     let mut a = app();

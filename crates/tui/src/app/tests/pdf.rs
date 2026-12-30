@@ -1,8 +1,6 @@
 //! A document in the conversation: the card's header, the page it draws once a render lands, the
-//! text it falls back to, and the wheel or page key that turns it.
-//!
-//! The renderer is a fixture here - `App::pdf_reader` is the seam - so these tests measure the card
-//! and the paging, not a rasterizer, and need no pdf tools on the box.
+//! text it falls back to, and the wheel or page key that turns it. The renderer is a fixture here
+//! (`App::pdf_reader`), so these tests measure the card and the paging, not a rasterizer.
 
 use super::*;
 
@@ -83,9 +81,8 @@ fn page_png() -> Vec<u8> {
 }
 
 /// Collect the page the head asked for, the way the loop does: a frame, then ticks until the answer
-/// lands. The frame is what records where the card's rows are, and a turn throws that away - so a
-/// render is only ever asked for by the tick after a frame. The fixture is instant, so this is a
-/// handful of ticks and not a wait.
+/// lands. A turn throws away the rows a frame recorded, so a render is only asked for by the tick
+/// after a frame; the fixture is instant, so this is a handful of ticks.
 fn settle(a: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let _ = a.screen(100, 30);

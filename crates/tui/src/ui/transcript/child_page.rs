@@ -11,8 +11,8 @@ use rano::style::Role;
 const PAGE_HEAD: &str = "has no session yet - nothing typed here reaches it, and nothing here acts";
 
 /// The same head for a child that will never open: the present tense above promises a later, and a
-/// child whose spawn failed has none. Said in the past, so the page does not go on saying `not yet`
-/// about a fact that has become `never` - the reason under it is the daemon's own.
+/// child whose spawn failed has none. Said in the past, so the page does not say `not yet` about a
+/// fact that is `never` - the reason under it is the daemon's own.
 const PAGE_HEAD_ENDED: &str = "never opened - nothing typed here reaches it, and nothing here acts";
 
 /// The head for a child whose session RAN and is closed. Different from the two above in what it
@@ -28,10 +28,9 @@ const PAGE_FOOT_CLOSED: &str =
     "esc gives the parent back · O opens the conversation from the store";
 
 impl App {
-    /// The body for a child that has no conversation: the daemon's sentence about why it waits, then
-    /// the brief it was sent with, through the renderer the child's own first row uses so the page and
-    /// the conversation it gives way to read as one thing. The head of the brief is kept and its tail
-    /// cut: whoever pressed Enter on the row came for the instruction, and the first lines are it.
+    /// The body for a child that has no conversation: the daemon's sentence about why it waits,
+    /// then the brief through the renderer the child's own first row uses. The brief's head is
+    /// kept and its tail cut: whoever pressed Enter came for the instruction, its first lines.
     pub(crate) fn child_page_window(&mut self, room: usize, cfg: &RenderConfig) -> Vec<String> {
         // Nothing of the session this head is seated in is on this screen, so its click doors go with
         // it: a table left pointing at a row that is not drawn is a door into the parent, from under a

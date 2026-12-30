@@ -169,17 +169,13 @@ fn start_with(
 }
 
 /// The operator's pick on lab2x1: a session of ANOTHER folder, which that folder's own daemon holds
-/// live. The daemon asked cannot open it, and refuses at the door naming the holder - so the head is
-/// seated nowhere new, promises no restore, and within the answer says what was picked, who holds it
-/// and the way in. Before this the daemon made a hub, announced a restore, and the head sat on the
-/// empty pane for minutes: the worker's refusal was published before the head arrived and filed as
-/// history.
+/// live. The daemon asked cannot open it, and refuses at the door naming the holder, so the head is
+/// seated nowhere new, promises no restore, and says what was picked, who holds it and the way in.
 #[test]
 fn a_session_another_daemon_holds_is_refused_at_the_door_and_the_head_does_not_restore() {
     // The seated session's store count says nothing the head lacks: its hub has never published a
-    // row, so the store holds none for it either. A count above zero there is a store claiming rows
-    // of its own hub, and the head spends the status row on that restore count first - the notice
-    // is the transient given up first - so the refusal is cut to its title at 100 columns.
+    // row. A count above zero is a store claiming rows of its own hub, and the status row spends
+    // its room on that restore count first, so the refusal is cut to its title at 100 columns.
     let (registry, _seated, server) = start_with(
         "held",
         Arc::new(Held(Disk(Mutex::new(vec![
@@ -252,10 +248,9 @@ fn a_session_another_daemon_holds_is_refused_at_the_door_and_the_head_does_not_r
     link.detach();
 }
 
-/// A session of ANOTHER folder that nobody holds is opened by the daemon asked - that is the
-/// tree's rule, and the row's own tools run in that folder. The head says so on arrival, naming the
-/// folder and that nobody held it, in the same breath as the switch: the restore row below it is
-/// real (the rows are on their way) and says nothing about who is restoring or where.
+/// A session of ANOTHER folder that nobody holds is opened by the daemon asked - that is the tree's
+/// rule, and the row's own tools run in that folder. The head says so on arrival, naming the folder
+/// and the fact that nobody held it, in the same breath as the switch.
 #[test]
 fn a_session_of_another_folder_that_nobody_holds_is_said_to_be_opened_by_this_daemon() {
     let mut other = brief(STORED, "the rano conversation", 166);
@@ -376,8 +371,8 @@ fn a_session_whose_rows_are_still_being_restored_says_so_rather_than_looking_emp
     link.detach();
 }
 
-/// A session the store says has nothing keeps the ordinary banner: the new line is a fact
-/// about a disagreement between two sources, not a second way to greet an empty session.
+/// A session the store says has nothing keeps the ordinary banner: that line is a fact about a
+/// disagreement between two sources, not a second way to greet an empty session.
 #[test]
 fn a_session_with_no_stored_rows_still_draws_the_ordinary_banner() {
     let (registry, _seated, server) = start("empty");
@@ -454,13 +449,9 @@ fn publish_a_parked_child(hub: &Arc<Hub>, child: &str) {
     });
 }
 
-/// The store as the RESUME door reads it: `lookup` answers the child, which is the read the door
-/// makes (`Registry::resumable`, `crates/sessionlog/src/registry.rs:1935`), and `list` names only the
-/// top-level rows, which is what a head's `sessions` is built from. That split is what makes the
-/// base's answer fixed rather than a race: with the child in the list, a `Sessions` answer whose
-/// round trip crossed the close would hand the base the store arm by accident, and the test would
-/// pass while proving nothing. The row the key is pressed against is the parent's `Subagent` event,
-/// and the head's copy of the list is a pull - which is the fact the key is about.
+/// The store as the RESUME door reads it: `lookup` answers the child and `list` names only the
+/// top-level rows. That split keeps the base's answer fixed rather than a race, since with the child
+/// in the list a `Sessions` answer crossing the close would hand the base the store arm by accident.
 struct DoorStore(Mutex<Vec<StoredBrief>>);
 
 impl SessionSource for DoorStore {
@@ -585,11 +576,9 @@ fn enter_on_a_child_the_daemon_closed_lands_on_its_page_and_the_pane_reopens_it(
     link.detach();
 }
 
-/// The same key on a child the daemon never closed. The view door attaches to the hub the daemon
-/// holds - the same hub, unchanged (`Arc::ptr_eq` below) - and opens nothing, so the arrival may not
-/// say THIS daemon opened the session: the folder clause is a promise about a resume, and a child
-/// that was never gone is one this daemon is holding. Its wiring is another folder's, so the clause
-/// would print if the arrival were believed to have opened it.
+/// The same key on a child the daemon never closed: the view door attaches to the hub the daemon
+/// holds, unchanged, and opens nothing, so the arrival may not say THIS daemon opened the session.
+/// Its wiring is another folder's, so the clause would print if the arrival were believed to have.
 #[test]
 fn enter_on_a_child_still_open_lands_without_saying_this_daemon_opened_it() {
     const CHILD: &str = "s-child";
@@ -664,11 +653,9 @@ fn enter_on_a_child_the_list_says_is_not_live_lands_on_its_page_and_the_reopen_o
     // not this head's, so a wiring of this one would leave the absence below true for the wrong
     // reason. The same device `enter_on_a_child_still_open_lands...` reaches for.
     child.wiring.workspace = "/home/dead/Projects/rano".into();
-    // `Disk` and not `DoorStore`: its `list()` names the child, which is what puts a `live: false`
-    // row in the head's own copy, and `SessionSource::lookup` is the trait's default scan of `list()`
-    // (`crates/sessionlog/src/registry.rs:671`), which is the read the resume door makes. `DoorStore`
-    // hides the child from `list()` for the closed child's test, where a row in the list would have
-    // handed the base the store arm by accident. Here the list is the subject, not a hazard.
+    // `Disk` and not `DoorStore`: its `list()` names the child, which puts a `live: false` row in the
+    // head's own copy, and `SessionSource::lookup` scans `list()` by default. `DoorStore` hides the
+    // child from `list()` for the closed child's test; here the list is the subject, not a hazard.
     let (registry, seated, server) = start_with(
         "child-unheld",
         Arc::new(Disk(Mutex::new(vec![
@@ -701,10 +688,9 @@ fn enter_on_a_child_the_list_says_is_not_live_lands_on_its_page_and_the_reopen_o
 
     press(&mut link, &mut a, Key::CtrlG);
     press(&mut link, &mut a, Key::Enter);
-    // The wait, on the frame the key drew. `Link::tick` sends what a key produced AFTER the draw
-    // (the actions loop under its step 2, `crates/tui/src/driver.rs`), so nothing can have answered
-    // this pass. The row says `held`, so the key asked the view door - and the view door promises
-    // no resume: the word never appears on the way or on arrival.
+    // The wait, on the frame the key drew: `Link::tick` sends what a key produced AFTER the draw, so
+    // nothing can have answered this pass. The view door promises no resume, so the word never
+    // appears on the way or on arrival.
     let waiting = a.screen(260, 30).join("\n");
     assert_eq!(
         a.session_id(),

@@ -1,5 +1,6 @@
-//! A daemon restart drawn as ONE line, with what the daemon said one click away in the popup the
-//! job card opens. The shapes it folds:
+//! A daemon restart drawn as ONE line, with what the daemon said one click away. Counts come from
+//! the hub warning or session notice that opened the row; a recorded stop time draws as news, and
+//! an estimate or no record needs a person. An unrecognised line is `None`.
 //!
 //! ```text
 //! restarted, stopped by operator · down 4m12s · restored: 2 subagents, 1 monitor · reminded: 1 job · click for details
@@ -9,9 +10,6 @@
 //! session · restarted, stopped by operator · down 4m12s · restored: 2 subagents, 1 monitor · reminded: 1 job · click for details
 //! session · restarted · down 4s · carrying on: your promise, 2 open todo rows · click for details
 //! ```
-//!
-//! Counts come from the hub warning or session notice that opened the row; an unrecognised line is `None`. A recorded stop time is the
-//! operator's own `letibot --stop` and draws as news; an estimate or no record is a daemon that went down unwatched, which needs a person.
 
 use letibot_sessionlog::pane::Role as Meaning;
 

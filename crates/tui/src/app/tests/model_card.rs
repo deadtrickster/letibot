@@ -660,7 +660,7 @@ fn without_the_doors_row_every_prefix_is_its_own_provider() {
 }
 
 /// At most five models are named as recent, the model in force is not one of them (it has a row of
-/// its own above), and a model the daemon no longer offers is not named at all.
+/// its own above), and a model the daemon does not offer is not named at all.
 #[test]
 fn the_recent_group_holds_five_and_never_the_model_in_force() {
     let mut wire = Wire {
@@ -989,10 +989,9 @@ fn the_picker_says_the_price_of_the_hour_per_model_and_flat_once_per_door() {
     );
 }
 
-/// The picker's reading of a name is not the header's and does not change with it: every row the
-/// card lists is the daemon's switch name, `door/model` unless the door IS `local`, so a bare name
-/// here really is the daemon's own server - which is why `App::door_of` stays the picker's reader
-/// and the header has one of its own ([`App::header_door`]).
+/// The picker's reading of a name is not the header's: every row the card lists is the daemon's
+/// switch name, `door/model` unless the door IS `local`, so a bare name here really is the daemon's
+/// own server. `App::door_of` is the picker's reader; the header has [`App::header_door`].
 #[test]
 fn the_picker_reads_a_qualified_name_by_its_door_and_a_bare_one_as_local() {
     assert_eq!(App::door_of("deepseek/deepseek-flash"), "deepseek");

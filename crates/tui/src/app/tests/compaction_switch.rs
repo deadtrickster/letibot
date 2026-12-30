@@ -1,11 +1,6 @@
 //! A fold is the SESSION's and not the head's: `compacting`, its clock and its why, and a
-//! compaction announced but not yet running. A `Hello` that moves the head to another session
-//! must not carry a child's fold into a view that is not folding.
-//!
-//! A session this head has not been watching answers from its OWN record, because a head hears
-//! only the session it is seated in: a fold announced in the snapshot is drawn, and a fold
-//! reported there is not - the last word of the family wins, which is what a bounded ring of
-//! warnings can be trusted for.
+//! compaction announced but not yet running. A session this head has not been watching answers
+//! from its OWN record, since a head hears only the session it is seated in.
 
 use super::*;
 

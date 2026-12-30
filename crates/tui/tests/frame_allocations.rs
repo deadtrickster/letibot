@@ -179,8 +179,7 @@ fn a_frame_costs_no_allocation_per_unchanged_line() {
         event,
     };
     // Tall enough for the window to MOVE, or the test proves nothing: a screen whose rows do not
-    // change takes the diff path and the full path identically, both writing nothing. Added after the
-    // allocations above are measured, so the fixture's cost is where it was.
+    // change takes the diff path and the full path identically, both writing nothing.
     for i in 0..40u64 {
         let id = format!("q.{i}");
         app.apply(ServerFrame::Event(env(

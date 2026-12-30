@@ -14,9 +14,8 @@ impl App {
             self.features = f;
             self.invalidate_history();
         }
-        // rano measured the pane once at startup, and that is the pane's first answer here; the
-        // head's own poll is what keeps it from being a stale one. Outside a tmux there is no pane
-        // to ask, and `None` leaves the two reports alone.
+        // rano's startup read is the pane's first answer; the head's own poll keeps it fresh.
+        // Outside tmux there is no pane to ask, and `None` leaves the two reports alone.
         if f.tmux {
             self.pane_hidden = Some(f.pane_hidden);
         }
@@ -86,15 +85,9 @@ impl App {
         }
     }
 
-    /// The desktop notice for what just started needing the person while they are not looking.
-    /// An edge apiece: a card, a key or password, a subagent answering, a stale prompt, a row
-    /// that started waiting, the turn ending. The snapshot moves every call, so nothing replays -
-    /// with one exception: the ask the visibility gate stops is held, so the next tick can tell it
-    /// after all. That is also why this and [`App::take_notification`] are never both called on one
-    /// tick.
-    ///
-    /// A notice that names a card carries that card's id and one button, and the button only
-    /// brings the card forward - see [`App::notice_arrived`].
+    /// The desktop notice for what just started needing the person while they are not looking:
+    /// one edge apiece, the snapshot moving every call. An ask the visibility gate held is told
+    /// next tick; never call this and [`App::take_notification`] on one tick.
     pub fn take_notice(&mut self) -> Option<rano::term::Notice> {
         let now = self.attention_now();
         // Every tick, whether or not anything is sent this tick and whether or not the person is
@@ -103,18 +96,12 @@ impl App {
         self.retire_gone_notices(&now);
         let before = self.attention.replace(now.clone())?;
         let (what, target) = self.attention_edge(&before, &now)?;
-        // Away, by whichever report this terminal can give: the focus report, the surface report
-        // (mode 2033), or - under tmux, where neither reaches a pane behind another - the pane's
-        // own answer about whether a client is showing it. A terminal that has said nothing about
-        // itself is read as looked at, the rule that was here before any of the three.
+        // Away by whichever report this terminal gives: focus, surface (mode 2033), or under tmux
+        // the pane's own answer. A terminal that has said nothing is read as looked at.
         if !self.features.notify || (self.head_visible() && self.pane_hidden != Some(true)) {
-            // A question is not spent on a verdict this head is about to correct. The pane's answer
-            // costs a process, so the one in hand can be seconds old, and an ask that landed while
-            // it still said "shown" would go unheard: the snapshot goes back for the asks, and the
-            // next tick - which may hold the answer that says otherwise - tells it after all. A
-            // fact that only TELLS is kept out of this: it is old news by the next tick, and a
-            // toast about the turn that ended while the person was watching is a worse thing than
-            // one unsent.
+            // A question is not spent on a verdict about to be corrected: the pane's answer costs
+            // a process and can be seconds old, so the snapshot goes back for the asks and the
+            // next tick tells them. A fact that only TELLS is not put back: it is old news by then.
             if matches!(target, NoticeTarget::Card(_) | NoticeTarget::BoardRow(_)) {
                 self.attention = Some(before);
             }
@@ -124,10 +111,9 @@ impl App {
             return None;
         }
         let mut n = rano::term::Notice::new(self.window_title(), what);
-        // The terminal's own half of the rule the gate above applies with its focus reports, and a
-        // better witness for its own window than this head is. Not under tmux: there the window
-        // can be focused while THIS pane sits behind another one, which is exactly the case the
-        // head's pane check looks for, and a suppression here would swallow it.
+        // The terminal is a better witness for its own window than this head. Not under tmux:
+        // there the window can be focused while THIS pane sits behind another, the case the
+        // head's pane check looks for.
         n.when_unfocused = !self.features.tmux;
         if let Some(key) = target.notice_id() {
             n.id = Some(key);
@@ -159,11 +145,9 @@ impl App {
         })
     }
 
-    /// The first thing that started needing the person since the last look, as the words to say
-    /// (without the seat's name, which is the notice's title) and the card its answer may bring
-    /// up. In the order a person wants them: an ask before a fact, and the board's row before the
-    /// turn's ending - a `done` over a waiting row is a screen that says the work finished and
-    /// nothing else.
+    /// The first thing that started needing the person since the last look, as words (without the
+    /// seat's name) and the card its answer may bring up. An ask before a fact, and the board's
+    /// row before the turn's ending, so a waiting row is not buried under a `done`.
     fn attention_edge(
         &self,
         before: &Attention,
@@ -236,10 +220,9 @@ impl App {
         None
     }
 
-    /// Take off the desktop the notices with nothing left to ask: the card was answered, the row's
-    /// question was taken back, the daemon took the ask down. A toast that outlives its question
-    /// is a button that opens a card with nothing to answer, and the person presses it once to
-    /// find that out.
+    /// Take off the desktop the notices with nothing left to ask: the card was answered, the
+    /// row's question taken back, or the daemon took the ask down. A toast that outlives its
+    /// question is a button opening a card with nothing to answer.
     fn retire_gone_notices(&mut self, now: &Attention) {
         if self.notices.is_empty() {
             return;
@@ -291,13 +274,9 @@ impl App {
                 || !self.attention_now().board.is_empty())
     }
 
-    /// The notices that only TELL spend a token, and the bucket holds [`NOTICE_TOKENS`] with one
-    /// back every [`NOTICE_REFILL_MS`]: a seat that finishes eight things in a row should leave
-    /// one toast to read rather than eight to dismiss.
-    ///
-    /// A thing that ASKS spends nothing and is never spaced. It is the case the whole feature is
-    /// for, and a head may be asked twice in the same millisecond - the board's row, then its card
-    /// - which a gap would eat. The edge already gives one notice per tick.
+    /// The notices that only TELL spend a token from a bucket of [`NOTICE_TOKENS`], one back
+    /// every [`NOTICE_REFILL_MS`]. A thing that ASKS spends nothing and is never spaced: it is
+    /// what the feature is for, and the edge already gives one notice per tick.
     fn notice_budget_allows(&mut self, asks: bool) -> bool {
         let back = self.now_ms.saturating_sub(self.notice_refill_ms) / NOTICE_REFILL_MS;
         if back > 0 {
@@ -314,15 +293,9 @@ impl App {
         true
     }
 
-    /// The terminal's answer to one of this head's notices: which one it was, and what the person
-    /// did to it.
-    ///
-    /// It brings the card forward and ANSWERS nothing. The rule here is that a card is answered by
-    /// an act ON the card, and a toast cannot carry an ask: its body is a truncated summary, a
-    /// newer call can replace the one it was sent for while it still shows, and kitty reports a
-    /// button number and our own id and nothing else. A button labelled `Allow` that allowed the
-    /// wrong call would be worse than no button, so the one button says `Open` and does only that:
-    /// it puts the card under their eyes, where the ask can be read and answered on the card.
+    /// The terminal's answer to one of this head's notices: which one, and what the person did.
+    /// It brings the card forward and ANSWERS nothing - a toast body is a truncated summary, and
+    /// a button that allowed the wrong call would be worse than none. The button only opens.
     pub(crate) fn notice_arrived(&mut self, id: &str, kind: rano::term::NoticeKind) {
         if matches!(kind, rano::term::NoticeKind::Closed { .. }) {
             // The toast went away; the ask did not. Forgetting the id is all this is - a later
@@ -477,14 +450,9 @@ pub(crate) enum NoticeTarget {
 }
 
 impl NoticeTarget {
-    /// The `i=` this notice goes out with, and `None` for one with nothing to bring up. The prefix
-    /// says which door the answer comes back through, and keeps a notice of ours from being taken
-    /// for one another program sent under the same id.
-    ///
-    /// A fingerprint, not the id's own words: a todo card's request id is `todo-ask:` plus a row's
-    /// prose, and the wire's identifier is capped, so two rows that begin alike would go out under
-    /// one id and a press would open the wrong card. Nothing is read off this id - the toast shows
-    /// the body, not the id - so all it has to be is unique while the toast is up.
+    /// The `i=` this notice goes out with, and `None` for one with nothing to bring up. A
+    /// fingerprint, not the id's own words: the wire caps the identifier, so two rows that begin
+    /// alike would share an id and a press would open the wrong card.
     fn notice_id(&self) -> Option<String> {
         match self {
             NoticeTarget::Card(req) => Some(format!("lbc-{:016x}", fnv(req))),

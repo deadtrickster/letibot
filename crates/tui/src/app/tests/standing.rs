@@ -440,9 +440,8 @@ fn a_note_edited_while_the_pane_is_open_makes_the_pane_ask_again() {
 }
 
 /// The path on a note's row is a link the terminal opens (OSC 8): the row names the path the
-/// prompt's section carries, and the frame carries it as a `rano://` URL (`app::ranolinks`) so a
-/// click on the reader's machine opens the file in rano on the box that holds it. A terminal that
-/// does not speak links gets the row it always got, byte for byte, which is asserted too.
+/// prompt's section carries, and the frame carries it as a `rano://` URL (`app::ranolinks`). A
+/// terminal that does not speak links gets the row it always got, byte for byte.
 #[test]
 fn a_notes_path_on_the_row_is_a_link_the_terminal_can_open() {
     let d = corpus("link");

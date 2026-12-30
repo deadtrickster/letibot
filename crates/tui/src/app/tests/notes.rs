@@ -307,8 +307,7 @@ fn a_refusal_nobody_made_is_quiet_and_one_line() {
     feed(&mut a, &hub, &att.head_id);
     let note = a.notes.last().expect("a repeat is worth saying");
     let lines = note_lines(&a.cfg, &note.1);
-    // ONE line, and the head's one sentence a click away. The thing being measured
-    // is that it is not a paragraph per unresolved construct.
+    // ONE line, not a paragraph per unresolved construct; the head's sentence is a click away.
     assert_eq!(
         lines.len(),
         1,
@@ -1290,10 +1289,8 @@ fn a_fresh_attach_shows_the_conversation_and_not_what_came_before_it() {
     // Every warning is filed beside the conversation, so all four are "not drawn" in `/status`'s
     // sense - there is no seam for one to sit at any more.
     assert_eq!(a.notes_before(), 4, "all four are beside the conversation");
-    // But only the three the snapshot brought are PRIOR. The sweep's US-118: a warning that
-    // arrived while this head watched - here the `context_wall`, in the sweep a question answered
-    // in the same head a minute earlier - was listed as `[before this window]`, because the two
-    // reasons for an absence shared one placement. It is news this head saw, listed without the tag.
+    // Only the three the snapshot brought are PRIOR; a warning this head saw arrive is news,
+    // listed without the `[before this window]` tag.
     let rows = a.notes_lines();
     let at = |needle: &str| {
         rows.iter()
@@ -1602,9 +1599,8 @@ fn a_replaced_daemon_is_noticed_said_and_re_asked() {
         a.notes
     );
 
-    // The socket died and the driver came back to a different process. `head.rs` re-reads
-    // `SO_PEERCRED` on the new connection before the `Hello` is folded - that is the caller's
-    // order and this test's, because the arm reads `self.daemon_pid`.
+    // A reconnect to a different process: `head.rs` re-reads `SO_PEERCRED` on the new connection
+    // before the `Hello` is folded, because the arm reads `self.daemon_pid`.
     a.link_down("the daemon closed the connection");
     a.reconnect_sent();
     a.set_daemon_pid(Some(5151));
@@ -1810,9 +1806,7 @@ fn a_notice_does_not_outlive_its_welcome_or_hide_the_input() {
         note: "stale expected_seq: queued anyway as a follow-up user item".into(),
     });
     assert!(a.screen(80, 12).join("\n").contains("queued anyway"));
-    // Frames do not age it: two hundred repaints at the same millisecond leave the sentence where it was, which is
-    // the point of moving the clock onto the wall. As a count of loop passes it was 6 s on a busy head and forever
-    // on one that went quiet.
+    // Frames do not age it: repaints at the same millisecond leave the sentence where it is.
     for _ in 0..200 {
         a.screen(80, 12);
     }
@@ -2217,10 +2211,8 @@ fn an_edge_bound_warning_raises_the_alarm_and_never_becomes_a_row() {
     );
 }
 
-/// The sweep's US-48: `⚠ failed · /status` named a register and nothing else, and `/status`
-/// answered the question with a bare count, so an operator whose daemon was failing had no way to
-/// find out what failed. The edge now spells the code, and the `/status` row names the codes
-/// behind its number.
+/// The edge spells the failing code, and the `/status` row names the codes behind its number,
+/// so an operator whose daemon is failing can see what failed.
 #[test]
 fn the_fault_on_the_edge_names_the_fault() {
     let mut a = App::new(plain_cfg(120));
@@ -2844,8 +2836,7 @@ fn a_notice_whose_row_is_above_the_window_is_not_drawn() {
         "and its sentence is in the listing: {:?}",
         a.notes_lines()
     );
-    // The one in the window is not counted as out of it either: every warning is beside the
-    // conversation, so the seam a note is placed at no longer exists.
+    // Every warning is beside the conversation, so none is counted as out of it.
     assert_eq!(
         a.notes_before(),
         2,

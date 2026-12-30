@@ -2400,7 +2400,7 @@ fn a_replys_cited_lines_are_marks_in_the_pane() {
     assert!(!a.edit_pane.as_ref().unwrap().ed.mark_stale(&cite.id));
 
     // The anchor is what says whether a mark still fits: text typed where the cited lines were is
-    // a citation about lines that no longer say that, and rano drops it - while a hunk, which is
+    // a citation about lines that do not say that, and rano drops it - while a hunk, which is
     // work, is kept and goes stale rather than silently about other lines.
     {
         let p = a.edit_pane.as_mut().unwrap();
@@ -2423,10 +2423,8 @@ fn a_replys_cited_lines_are_marks_in_the_pane() {
 }
 
 /// The operator's shape from the live session: an edit card, a folded `▸ N tool calls, … thinking
-/// lines` group, then a write card packed straight under it (no blank between two activity rows).
-/// The group's rows are nobody's, and the lower card's rows are ITS rows: a click on the write card
-/// opens the write card, not the diff of the card above - which is what a block reaching back
-/// across the group did.
+/// lines` group, then a write card packed straight under it. The lower card's rows are ITS rows: a
+/// click on the write card opens it, not the diff of the card above.
 #[test]
 fn a_click_on_a_card_below_a_folded_group_opens_that_card() {
     const WRITE: &str = "/build/orafuzz/fix/workspace.conf";

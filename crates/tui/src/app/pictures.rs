@@ -86,18 +86,15 @@ impl App {
     }
 
     /// One kitty sequence as this terminal must receive it: each sequence in a DCS wrapper of its
-    /// own, never a whole upload in one. tmux drops a passthrough DCS past its 1 MiB input buffer,
-    /// so a picture wrapped whole arrives as nothing at all — silently, with its placeholder rows
-    /// drawn over an image the terminal never got.
+    /// own, never a whole upload in one, since tmux drops a passthrough DCS past its input buffer
+    /// and a picture wrapped whole arrives as nothing at all.
     pub(crate) fn wrap_picture(&self, seq: &[u8]) -> Vec<u8> {
         self.proto.wrap_stream(seq)
     }
 
-    /// The pictures among the conversation rows on this window, as `(screen row, picture)`; the
-    /// sibling of `file_rows_in`. A thumbnail is the LAST `rows` lines of its row's span, and the
-    /// arithmetic is the renderer's own, because a box measured otherwise is not what was drawn.
-    /// Two rows carry one: the operator's own prompt, as an `Image` part, and a tool result whose
-    /// call read a picture, as its `media`.
+    /// The pictures among the conversation rows on this window, as `(screen row, picture)`. A
+    /// thumbnail is the LAST `rows` lines of its row's span, the renderer's own arithmetic: two
+    /// rows carry one, the operator's own prompt and a tool result whose call read a picture.
     pub(crate) fn picture_rows_in(&self, start: usize, end: usize) -> Vec<(usize, PictureRef)> {
         let end = end.min(self.hist_lines.len());
         let mut out = Vec::new();
@@ -151,10 +148,8 @@ impl App {
                     }
                 }
                 // A tool that read a picture draws it under its own card, at the box the upload
-                // pass placed it in and only where the terminal can fill the placeholders - the
-                // same three facts `tool_result_row_lines` draws from, read the same way. Where it
-                // does not, the row is ONE summary line at the end of the card and that line is
-                // the door.
+                // pass placed it in and only where the terminal can fill the placeholders, read the
+                // same way `tool_result_row_lines` reads it. Otherwise the row is one summary line.
                 TranscriptItem::ToolResult { media: Some(m), .. } if m.mime == "image/png" => {
                     let (cols, rows) = if self.cfg.images {
                         rano::term::graphics::image_cells(
@@ -230,9 +225,8 @@ impl App {
             whole: false,
         });
         // After the popup is open, because opening one closes the last and closing gives back what
-        // that view held - this picture's bytes are not the previous view's to free. The box is the
-        // one the conversation drew it in, so the terminal is already holding it at that size. A
-        // picture that is not placed there may not be held at all: the viewer uploads it.
+        // that view held. The box is the one the conversation drew it in, so the terminal already
+        // holds it at that size; a picture not placed there may not be held at all.
         if self.glass.is_placed(r.id) {
             self.pictures.adopt(r.id, r.cells);
         }
@@ -268,11 +262,9 @@ impl App {
             .cloned()
     }
 
-    /// The box a picture is drawn at on the conversation: rano's INLINE rule (half the frame, 20
-    /// to 80 columns) at the picture's shape - the same arithmetic `user_picture_box` and a tool
-    /// row's thumbnail use. The viewer's `n` falls back to it when the terminal has never said how
-    /// big its cell is, which is the only other size there is to offer; where it has, `n` is a true
-    /// 1:1 ([`App::native_cells`]).
+    /// The box a picture is drawn at on the conversation: rano's INLINE rule at the picture's
+    /// shape, the same arithmetic `user_picture_box` and a tool row's thumbnail use. The viewer's
+    /// `n` falls back to it when the terminal has never said how big its cell is.
     pub(crate) fn inline_cells(px: (Option<u32>, Option<u32>), width: usize) -> (u32, u32) {
         rano::term::graphics::image_cells(px.0, px.1, rano::term::graphics::image_box(width))
     }
@@ -311,9 +303,8 @@ impl App {
     }
 
     /// Tell the head what a cell of this terminal measures, in device pixels (`CSI 16 t`, or the
-    /// window size): the viewer's fit and its 1:1 are measured in it, and a HiDPI cell is not twice
-    /// as tall as wide. An answer after a picture is open drops the popup's layout, so the next
-    /// frame re-places it.
+    /// window size): the viewer's fit and its 1:1 are measured in it. An answer after a picture is
+    /// open drops the popup's layout, so the next frame re-places it.
     pub fn set_cell_px(&mut self, px: Option<(u32, u32)>) {
         self.apply_cell_px(px.filter(|(w, h)| *w > 0 && *h > 0));
     }
@@ -330,10 +321,8 @@ impl App {
     }
 
     /// The box a picture fills in a pane `cols` by `rows` cells: the PANE's box at the picture's
-    /// shape. Not `image_box`, the thumbnail's rule, and not capped at `IMAGE_MAX_ROWS` (rano's
-    /// row-mark table): a box taller than the table is placed at the cursor instead
-    /// ([`App::sync_picture_fixed`]). `cell` is the terminal's cell in device pixels where it has
-    /// said; `None` is twice as tall as wide.
+    /// shape, not `image_box`'s thumbnail rule. A box taller than rano's row-mark table is placed
+    /// at the cursor instead ([`App::sync_picture_fixed`]). `cell` is the cell in device pixels.
     pub(crate) fn picture_cells(
         px: (Option<u32>, Option<u32>),
         cols: usize,
@@ -412,11 +401,9 @@ impl App {
         Some((0, y, w, hh))
     }
 
-    /// The picture at one pixel of the screen per pixel of the image - what `n` asks for, since a
-    /// picture is drawn at the size its own pixels are when each of them lands in a pixel of the
-    /// glass. `None` when the terminal has not said how big its cell is, or when a 1:1 box the pane
-    /// cannot hold: a picture cut off is not a picture at its native size, and the fit is what the
-    /// pane has.
+    /// The picture at one pixel of the screen per pixel of the image, what `n` asks for. `None`
+    /// when the terminal has not said how big its cell is, or when the pane cannot hold a 1:1 box:
+    /// a picture cut off is not a picture at its native size.
     pub(crate) fn native_cells(
         px: (Option<u32>, Option<u32>),
         cols: usize,

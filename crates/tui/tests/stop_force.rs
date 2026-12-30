@@ -90,11 +90,8 @@ fn wait_closed(registry: &Registry) {
 }
 
 /// The fixture's own way out, for the case no guard reaches: a harness that kills the test process
-/// outright - which is what nextest does on a timeout, `.config/nextest.toml` asking for no process
-/// group - runs no `Drop`, and `wedged` ignores the polite kill. So the daemon bounds itself: parent
-/// gone, or life up. The parent here, where `tests/support/lbt_stub.py` polls the run's pid instead:
-/// this fixture is a direct child of its test and is never handed off, so its parent leaving IS its
-/// own leaving.
+/// runs no `Drop`, and `wedged` ignores the polite kill, so the daemon bounds itself - parent gone,
+/// or life up. This fixture is a direct child of its test, so its parent leaving is its own.
 fn watch_owner() {
     // SAFETY: getppid reads the kernel's fact and touches no Rust state.
     let owner = unsafe { libc::getppid() };
@@ -274,9 +271,7 @@ fn a_fixture_daemon_that_the_test_did_not_wait_for_is_killed() {
 }
 
 /// The same guard seen from the failure that needs it: a test that panics mid-way. Unwinding runs
-/// `Drop`, and that is what keeps a `wedged` fixture - deaf to `SIGTERM` on purpose - out of the
-/// pile of daemons no one owns. The panic is caught so this test passes; what it asserts is that
-/// the daemon did not outlive the unwind.
+/// `Drop`, which keeps a `wedged` fixture - deaf to `SIGTERM` on purpose - from outliving it.
 #[test]
 fn a_panicking_test_leaks_no_fixture_daemon() {
     let dir = scratch("panic");
@@ -298,10 +293,9 @@ fn a_panicking_test_leaks_no_fixture_daemon() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The case `Drop` cannot reach: the owner process is killed outright - a harness timeout does
-/// exactly that - so nothing is left to signal the fixture, and the daemon's own bound is what ends
-/// it. The intermediate `bash` is that owner here so this test can end it the rude way, and the
-/// fixture is `wedged`, so nothing polite would have done the job either.
+/// The case `Drop` cannot reach: the owner process is killed outright, so nothing is left to signal
+/// the fixture and the daemon's own bound ends it. The intermediate `bash` is that owner here, and
+/// the fixture is `wedged`, so nothing polite would have done the job either.
 #[test]
 fn a_fixture_whose_owner_is_killed_leaves_on_its_own() {
     let dir = scratch("owner");

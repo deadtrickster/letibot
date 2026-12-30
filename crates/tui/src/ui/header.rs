@@ -29,11 +29,8 @@ impl App {
     ///   ▌ the cache question  ~/Projects/letibot   2/4 · glm-5.3-flash · 41.2k ctx · 92% cached · 45 tok/s · 12.3s · 1.2k out
     /// ```
     ///
-    /// `cached` is cached over THIS prompt (`f_sim`, never `f_keep`); the last three fields are the last turn's rate, wall time and
-    /// output. It degrades by deletion: the tail goes in priority order and the path is shortened from its left, since a path is
-    /// recognised by its end.
-    // A test's door: `cfg(test)` says so, its only readers are two assertions in `app/tests/session.rs`. Drawing goes through
-    // `header_row`, which reads the click target off what was drawn.
+    /// `cached` is cached over this prompt (`f_sim`, never `f_keep`); the tail degrades by deletion.
+    /// A test's door: drawing goes through `header_row`, which reads the click target off what it drew.
     #[cfg(test)]
     pub(crate) fn header_line(&self, w: usize) -> String {
         self.header_row(w).0
@@ -45,10 +42,8 @@ impl App {
     pub(crate) fn header_row(&self, w: usize) -> (String, Option<(usize, usize)>) {
         let mut h = self.header_view();
         // The context size is drawn against the window (`36.4k/262.1k ctx`), wider than the bare
-        // `36.4k ctx` rano laid the row out for. rano is told the difference BEFORE it fits the
-        // row: its own drop loop then leaves the room, and the gap between the git field and the
-        // tail survives. The old pass took the difference out of the row's padding, and when the
-        // padding was the gap itself the two ran together - `(master!1?1)1/156`, the sweep's tui-02.
+        // `36.4k ctx` rano laid the row out for. rano is told the difference before it fits the row,
+        // so its drop loop leaves the room and the gap between the git field and the tail survives.
         let ctx = self.ctx_said();
         let fit = w.saturating_sub(ctx.as_ref().map_or(0, |c| c.extra));
         // rano drops the model before the rate, the clock and the spend, and never shortens the
@@ -116,10 +111,9 @@ impl App {
         {
             line = l;
         }
-        // The door's price window, cut out of the tail and given its own register: the expensive
-        // hours are the warning, and every other state keeps the tail's faint. The door is
-        // `header_door`'s answer - the same one the segment was built with - and a segment it
-        // cannot name carries no words to cut out.
+        // The door's price window, cut out of the tail and given its own register: the expensive hours
+        // are the warning, and every other state keeps the tail's faint. The door is `header_door`'s
+        // answer, the same one the segment was built with; a door it cannot name has no words to cut.
         let priced = h.model.split_once(" · ").filter(|_| !on_claude);
         let price = priced.and_then(|(model, words)| {
             self.header_door(model)
@@ -226,13 +220,9 @@ impl App {
                 }
             }
         };
-        // The door's published price window, on the model segment it is a fact about: `PEAK until
-        // 18:30` while the expensive hours run, `off-peak -50% until 02:30` outside them, `flat`
-        // for a door whose price does not move. The words and the instant are the daemon's own
-        // reading of the provider's data, in this box's time. A door the head cannot name gets NO
-        // segment: the price of an hour nobody identified is a missing fact, and `flat` would be a
-        // claim - the one a bare alias made about DeepSeek's peak window.
-        // Claude Code is no metered door: it is drawn by its label and has no price.
+        // The door's published price window, on the model segment it is a fact about: the words and
+        // the instant are the daemon's own reading of the provider's data, in this box's time. A
+        // door the head cannot name gets no segment; Claude Code is drawn by its label and has no price.
         let unconfirmed = model.ends_with('?');
         let shown = letibot_sessionlog::protocol::model_shown(model.trim_end_matches('?'));
         let on_claude = shown.starts_with(letibot_sessionlog::protocol::CLAUDE_CODE);
@@ -272,11 +262,9 @@ impl App {
             if tm.predicted_ms >= RATE_MIN_MS && u.predicted_tokens >= RATE_MIN_TOKENS {
                 tok_per_s = Some(u.predicted_tokens as f64 * 1000.0 / tm.predicted_ms);
             }
-            // While a turn runs the header shows NO duration and NO rate: `last_timings` is measured
-            // when a ROUND ends, and a round ends at every tool call, so its wall-ms restarts inside
-            // one turn - and its rate is the round's, not the live one the composer row is drawing.
-            // Two `tok/s` in one frame that disagree (the sweep's `3` against the row's `39`) read as
-            // a defect in whichever is wrong; the composer row is the one clock and the one rate then.
+            // While a turn runs the header shows no duration and no rate: `last_timings` is measured when
+            // a round ends, so its wall-ms restarts inside one turn and its rate is the round's, not the
+            // live one the composer row draws. Two disagreeing `tok/s` read as a defect; the row is the one.
             let busy = self.turn_busy();
             tok_per_s = tok_per_s.filter(|_| !busy);
             // The whole turn's clock where the head saw it start and end; a round's own wall time
@@ -370,9 +358,7 @@ struct CtxSaid {
 impl App {
     /// The header line with the door's price window drawn in its own register: the expensive hours
     /// are the warning, a record the daemon could not read is the failure, and every other state
-    /// (`off-peak`, `flat`) keeps the tail's faint. rano draws the whole right-hand tail as ONE
-    /// span, so the words are cut out of it - the same pass [`App::ctx_in_its_register`] makes
-    /// for the context size.
+    /// keeps the tail's faint. rano draws the tail as one span, so the words are cut out of it.
     pub(crate) fn price_in_its_register(
         &self,
         price: Option<&(String, String)>,
@@ -426,10 +412,8 @@ impl App {
     }
 
     /// How big this conversation is, as the header and its colour both read it: `(tokens, cached,
-    /// whether the cache fraction was measured)`. The live prefill bar wins while a round is being
-    /// prefilled - then "how big is this prompt" is a question about the prompt on the wire - and
-    /// otherwise it is the last ROUND's own count, which `TurnFinished` carries after every round
-    /// and not only at a turn's end.
+    /// whether the cache fraction was measured)`. A live prefill wins while a round is prefilled;
+    /// otherwise it is the last round's own count, which `TurnFinished` carries after every round.
     pub(crate) fn context_usage(&self) -> Option<(u64, u64, bool)> {
         match self.turn.as_ref().and_then(|t| t.progress.as_ref()) {
             Some(pp) if pp.total > 0 => Some((pp.total, pp.cache, true)),
@@ -452,9 +436,8 @@ impl App {
     }
 
     /// The window this session's wall is judged against and the count it turns at, from the daemon's
-    /// own rows (`context.window`, `context.mark`). `None` when the daemon published neither - a
-    /// daemon older than the keys, or a session whose window is unknown - and then the header draws
-    /// the bare count it always did.
+    /// own rows (`context.window`, `context.mark`). `None` when the daemon published neither, and
+    /// then the header draws the bare count.
     pub(crate) fn context_mark(&self) -> Option<(u64, u64)> {
         let row = |key: &str| {
             self.settings
@@ -485,11 +468,9 @@ impl App {
         }
     }
 
-    /// The context size as the head draws it - against the window, and in the colour of how close
-    /// the conversation is to the wall - with how many columns that is WIDER than the bare `N ctx`
-    /// rano laid out. `None` when the head has neither a window nor an estimate: then rano's own
-    /// field is the truth and nothing is replaced. Collapses into `header_view` the day rano's
-    /// `Context` carries the window.
+    /// The context size as the head draws it - against the window, in the colour of how close the
+    /// conversation is to the wall - with how many columns wider than the bare `N ctx` rano laid out.
+    /// `None` when the head has neither a window nor an estimate, leaving rano's own field.
     fn ctx_said(&self) -> Option<CtxSaid> {
         let (tokens, _, _) = self.context_usage()?;
         let window = self.context_mark().map(|(window, _)| window);
@@ -522,10 +503,8 @@ impl App {
     }
 
     /// The header line with its context size swapped for the head's own, in its own register. rano
-    /// draws the whole right-hand tail as ONE span - every fact joined by ` · ` - so the fact is cut
-    /// out of it and the span split in three, which is also what leaves the colour on the context
-    /// size alone rather than on the model and the rate beside it. The room was reserved before the
-    /// row was laid out ([`App::header_row`]), so nothing is taken from the padding here.
+    /// draws the tail as one span, so the fact is cut out and the span split in three, leaving the
+    /// colour on the context size alone. The room was reserved in [`App::header_row`] before layout.
     fn ctx_in_its_register(
         &self,
         line: rano::render::text::Line,

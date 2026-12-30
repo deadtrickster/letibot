@@ -10,9 +10,8 @@ use rano::style::Role;
 
 impl App {
     /// The popup in the conversation's rectangle, `room` rows of `w` columns exactly, its top-left
-    /// cell at `(x, y)` — which the picture viewer needs: a box the row-mark table cannot reach is
-    /// placed at the cursor, so the cell its first picture row is drawn in is where the picture
-    /// goes. See [`App::sync_picture_fixed`].
+    /// cell at `(x, y)`, which the picture viewer needs: a box the row-mark table cannot reach is
+    /// placed at the cursor, so that cell is where its first picture row goes.
     pub(crate) fn diff_popup_rows(
         &mut self,
         x: usize,
@@ -100,10 +99,8 @@ impl App {
             (body, rows, cols)
         };
         // The picture's bytes, for the box this frame draws it in and the rows the scroll put on
-        // the screen. A box the row-mark table reaches is a placement on the frame's placeholder
-        // cells; a taller one - the whole view of a diagram - is placed at the cursor over the
-        // blank rows, cropped to the slice that is visible. Both calls are no-ops when the box,
-        // the cell and the crop are what the terminal already holds.
+        // screen. A box the row-mark table reaches is placed on its placeholder cells; a taller one is
+        // placed at the cursor, cropped to the visible slice. Both are no-ops when nothing changed.
         if let PopupBody::Picture { id, png, px, .. } = &what
             && body_rows_len > 0
             && body_cols > 0
@@ -145,11 +142,9 @@ impl App {
                 rows: body as u32,
             });
         }
-        // The file's path, as a link the terminal opens (OSC 8) where it speaks it: this edge names
-        // the file the change is in, and a printed path that cannot be clicked is the report this
-        // answers. The link carries the line the change is at, so what opens is the change and not
-        // the top of the file. With no links the span is the same span, in the register it was
-        // drawn in.
+        // The file's path as a link the terminal opens (OSC 8) where it speaks it: a printed path that
+        // cannot be clicked is the report this answers. The link carries the change's line, so what
+        // opens is the change, not the top of the file. With no links the span is unchanged.
         let (title, keys) = match &what {
             PopupBody::Change(file) => (
                 Line::new(vec![
@@ -219,10 +214,9 @@ impl App {
                     "esc closes · ↑↓ pgup/pgdn home/end".to_string()
                 },
             ),
-            // A picture names itself: what it is, how big it is in pixels and in KiB, the keys that
-            // scroll a diagram taller than the pane, and the one key that scales it - the fit the
-            // pane gives, or the size the transcript draws it at. An `s` door is there only on a
-            // picture a mermaid fence was drawn into.
+            // A picture names itself: what it is, its size in pixels and KiB, the keys that scroll a
+            // tall diagram, and the one key that scales it. An `s` door is there only on a picture a
+            // mermaid fence was drawn into.
             PopupBody::Picture {
                 media_type,
                 px,

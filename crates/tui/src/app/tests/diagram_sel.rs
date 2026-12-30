@@ -1,7 +1,6 @@
-//! Selection as context on diagram cards (S14): the ids read from mermaid source against the ids
+//! Selection as context on diagram cards: the ids read from mermaid source against the ids
 //! letichat reads off mermaid 11's SVG, the ```selection block against `buildSelectionBlock`'s
-//! spec strings, the picker keys, re-anchoring onto a newer version, persistence, and the card
-//! at every width.
+//! spec strings, the picker keys, re-anchoring onto a newer version, and persistence.
 
 use super::*;
 use crate::app::diagram_sel::block::{

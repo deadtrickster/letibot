@@ -163,9 +163,8 @@ fn the_length_caps_new_closing_is_one_row_at_eighty_columns() {
 }
 
 /// A parent's brief in its CHILD's conversation is the prompt it was written as: the speaker named
-/// once on the head of it, the whole text wrapped under that, no notice head and no `click for
-/// details` - the child reads its instructions, it does not click for them. The named form, as the
-/// older rows in the store carry it.
+/// once at the head, the whole text wrapped under it, no notice head and no `click for details` -
+/// the child reads its instructions, it does not click for them.
 #[test]
 fn a_parents_message_is_drawn_as_a_prompt_at_eighty_columns() {
     let text = "message from your parent session `s-gatekeeper`: Two new constraints from the \

@@ -1,16 +1,11 @@
-//! A review's outcome, drawn as ONE line - and the whole of what the daemon said one click
-//! away, in the popup the job card opens.
+//! A review's outcome, drawn as ONE line - and the whole of what the daemon said one click away.
 //!
 //! ```text
 //! review · agent/panic-groupingsets-join · could not decide · BUT the ask's acceptance cannot be met on this base… · click for details
 //! ```
 //!
-//! The branch, the verdict's word, and the first clause of the decisive reason ([`decisive`]), cut to the width, in the role the queue pane
-//! gives the state (`panes::queue::mark_of`).
-//!
-//! Reads every outcome text `mergequeue::notices` writes, older daemons' shapes included, pinned by `harnessd`'s
-//! `the_tuis_review_card_fixtures_are_what_the_queue_writes`. Approved, superseded or withdrawn is a `QueueMoved` event, not drawn; a
-//! broken target is `red_card`'s. Anything else is `None`.
+//! The branch, the verdict's word and the first clause of the decisive reason, in the queue pane's
+//! role; a broken target is `red_card`'s and anything else is `None`.
 
 use rano::style::Role;
 

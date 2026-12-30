@@ -56,15 +56,9 @@ impl App {
         rows
     }
 
-    /// The visible `room` lines of the body, and nothing else built.
-    ///
-    /// # The invariant this frame keeps
-    ///
-    /// Between two frames a row of the conversation moves only when content is APPENDED, and only
-    /// by the rows appended; the reader's own fold or a resize are the exceptions. A row that will
-    /// grow later RESERVES its final height when first drawn, or is drawn only at a SETTLE POINT.
-    /// Counts, spinners, a call being written and the prefill bar are segments of the status row.
-    /// `app::tests::bottom` replays a streaming turn frame by frame against it.
+    /// The visible `room` lines of the body, and nothing else built. Between two frames a row
+    /// moves only when content is appended, by the rows appended; a row that will grow later
+    /// RESERVES its final height, or is drawn only at a settle point.
     pub(crate) fn body_window(&mut self, room: usize) -> Vec<String> {
         let cfg = self.cfg.clone();
         let (think, tool) = (self.reasoning, self.tools);
@@ -180,15 +174,9 @@ impl App {
         // The replay instrument's term, not the bill's: `body_len` is `reserve` and the trailing blanks
         // alone, so this only tells `bottom::Mark` which frame it is looking at.
         self.marker_drawn = false;
-        // Is a run of hidden ROWS the transcript's foot - a marker owed with no reply to stand under
-        // it? The newest stretch of undrawn rows reaching the end of `items` is the only run that is:
-        // `newest_unseen_run` answers a stretch that either hides a row or carries the live tail, and
-        // `facts.run`'s `items.len()` spelling means the live work has no row yet (the pane's count,
-        // not a run). Not a run a compaction note stands for: it draws no marker, so it owes no row.
-        // A reply streaming, or a prompt this head sent that has no row yet: either is drawn after
-        // the landed rows, so a run at their end is work BEFORE it and the live work is not its.
-        // The prompt only for a run of an EARLIER turn: a steer queued mid-turn waits for the step
-        // boundary, and the work still in flight is the run's own.
+        // Is a run of hidden ROWS the transcript's foot - a marker owed with no reply under it? The
+        // newest stretch of undrawn rows reaching the end of `items` is the only run that is; a
+        // compaction note's run draws no marker, and live work is not its when drawn after.
         let pane_text = !superseded && self.turn.as_ref().is_some_and(|t| !t.text.is_empty());
         let run_is_this_turns = facts.run.is_some_and(|start| {
             self.items[start.min(self.items.len())..]
@@ -206,18 +194,15 @@ impl App {
             });
         // Does this frame keep a ROW for the run marker? The rung hides the working, the reader is
         // on the tail, and there is something to count: a reply streaming, work in flight with no
-        // row yet, or a run of hidden rows at the foot. ONE answer for the walk, the repaint and
-        // the trim, so the counts stay at the LEFT EDGE of their own row. Armed only by content, so
-        // a quiet frame never grows.
+        // row yet, or hidden rows at the foot. Armed only by content, so a quiet frame never grows.
         let work_is_drawn = (live.work() > 0 && !superseded) || pane_text;
         self.marker_row = self.visibility.hides_the_working()
             && self.hist_ceiling.is_none()
             && self.items_below == 0
             && (run_at_the_foot || work_is_drawn);
-        // A run that was the foot's last frame and is not this frame's - its rows opened, a rung that
-        // hides nothing, a row drawn under it - has to be drawn again as ROWS, and the walk below is
-        // what draws. So this is decided BEFORE the walk: afterwards, the invalidation throws away
-        // the lines the walk just drew and the frame is blank until the next event.
+        // A run that was the foot's last frame and is not this frame's - its rows opened, a rung
+        // that hides nothing, a row drawn under it - is drawn again as ROWS by the walk below. So
+        // this is decided BEFORE the walk, or the invalidation throws away the lines just drawn.
         if let Some(start) = self.foot_run {
             let runs = self.runs_index();
             let open_run = run_open_at(&runs, live, self.payload_sel.as_deref(), start);
@@ -294,10 +279,9 @@ impl App {
         // `count_at_the_foot` gives it a row of its own under the frame's air, at that row's LEFT
         // EDGE. ONE door for one marker, at the price of that row.
 
-        // The walk's foot marker, repainted from the run it stands for: the walk is incremental, so
-        // a frame that appends a row BELOW the run never walks it again, and a remembered painted
-        // string would blink out. An OPEN run is the exception: its marker is the header of its
-        // rows, drawn in place.
+        // The walk's foot marker, repainted from the run it stands for: the walk is incremental,
+        // so a frame appending a row BELOW the run never walks it again, and a painted string
+        // would blink out. An OPEN run is the exception: its marker is the header of its rows.
         if let Some(start) = self.foot_run {
             let open_run = run_open_at(&runs, live, self.payload_sel.as_deref(), start);
             let at_the_foot = self.marker_row && !open_run && !self.drawn_after_rows;
@@ -325,18 +309,16 @@ impl App {
                     );
                 }
                 None => {
-                    // Not the foot's this frame either, which the walk decided for itself (its own
-                    // `at_the_foot` arm cleared the field before this frame's lines were drawn). Nothing
-                    // is thrown away here: an invalidation at this point would land on the lines the walk
-                    // has already drawn.
+                    // Not the foot's this frame either, which the walk decided for itself (its
+                    // own `at_the_foot` arm cleared the field before the lines were drawn). Nothing
+                    // is thrown away here: an invalidation here would land on the lines just drawn.
                     self.foot_run = None;
                 }
             }
         }
 
         // The frame owes a run marker at its foot when no run of rows has carried the work in
-        // flight: the pane's own count. One row, one door - the walk's marker (`foot_marker`, set
-        // above) or this one - and `window::body_window` draws whichever the frame has, in a row of
+        // flight: the pane's own count. One door - the walk's marker or this one, drawn in a row of
         // its own under the frame's air (`count_at_the_foot`).
         let pane_foot = !superseded
             && self.visibility.hides_the_working()
@@ -359,11 +341,9 @@ impl App {
                 .painted(&self.cfg),
             );
         }
-        // The reply's air is the row ABOVE the counts, and the MARGIN is the blank under them: three rows
-        // where the glued shape had two. So the counts' FIRST appearance costs that one row, a count
-        // changing costs nothing (a number is not a line), and their going gives the row back. The
-        // transcript still ends on `room - 2` with its blank on `room - 1` in every state. See the trim
-        // below and [`App::marker_row`].
+        // The reply's air is the row ABOVE the counts, the MARGIN the blank under them. Counts'
+        // first appearance costs one row, a count changing costs nothing, and their going gives the
+        // row back; the transcript still ends on `room - 2` with its blank on `room - 1`.
         let reserve = self.marker_row;
 
         // Scrolling up back-fills: a belt to `scroll_up`'s braces, catching anything that moved the scroll
@@ -373,7 +353,7 @@ impl App {
             self.fill_backward(self.scroll + room + TAIL_SLACK);
         }
         // The window has a budget, and everything this frame drew is in it. Run after the walks
-        // and the fill above, so what is measured is what the head would go on holding.
+        // and the fill above, so what is counted is what the head would go on holding.
         self.trim_held(room);
         // And the lines those rows were drawn as are a window too: the second bound, run last so it
         // measures everything the frame put in the buffer.
@@ -484,11 +464,9 @@ impl App {
         // takes them they move into their row's own place.
         let mut tail_echo: Vec<String> = Vec::new();
         let open = tool.is_open();
-        // The operator's own `!` command, in flight: the line as it was typed, `running` and a clock
-        // where its echo said `queued`, or the head's own word from the key that asked something of
-        // it - `interrupting…` from Esc, `moving to the background…` from ctrl-o - until the rows
-        // answer. Above the echoes still waiting, being the older line; the run's own row is what
-        // replaces it.
+        // The operator's own `!` command, in flight: the line as it was typed, `running` and a
+        // clock where its echo said `queued`, or `interrupting…` or `moving to the background…`
+        // until the rows answer. Above the echoes still waiting; the run's row replaces it.
         if !parked && let Some(run) = &self.operator_run {
             let word = if run.interrupting.is_some() {
                 INTERRUPTING
@@ -589,13 +567,8 @@ impl App {
         }
 
         // The counts, in a row of their own ABOVE the pane's text: where the thinking happened, not
-        // under the answer it preceded. The air they stand under is the frame's blank under the
-        // history (`count_at_the_foot`), so the counts start at that row's LEFT EDGE, the left edge
-        // of the prose. Drawing them here rather than in either source is what makes ONE row of them:
-        // the walk's marker for a run of hidden rows and the pane's count are the same thing to the
-        // frame. `reserve` is the row they stand in, and it is what forbids gluing them to a line above.
-        // Recorded for `bottom::Mark` (the bill does not read it): this frame painted the counts in the
-        // row it reserved, which is one row more than a frame that only kept the row.
+        // under the answer it preceded. Drawing them here, not in either source, is what makes
+        // ONE row of them; `reserve` is the row they stand in, forbidding a glue to a line above.
         self.marker_drawn = self.foot_marker.is_some();
         if let Some(painted) = self.foot_marker.take() {
             if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
@@ -692,13 +665,9 @@ impl App {
             }
         }
 
-        // A trailing separator is the MARGIN between the conversation and the status row. The
-        // history and the frame each keep a blank; keep ONE, drop the rest - in every state, so
-        // the transcript's last row is always `room - 2`.
-        //
-        // The one exception is the run marker's row: the air a reply ends with is the blank ABOVE it and
-        // the counts stand in a row of their own under that (`App::foot_marker`), with the margin under
-        // them - so the counts' first appearance costs that one row and the air above never moves.
+        // A trailing separator is the MARGIN between conversation and status row. History and frame
+        // each keep a blank; keep ONE, drop the rest, so the last row is always `room - 2`. The run
+        // marker's row is the exception, with the air above it never moving.
         let mut total: usize = segs.iter().map(Seg::len).sum();
         let drawn = total;
         let mut blanks = 0usize;
@@ -732,9 +701,9 @@ impl App {
                 // borrowed the history - see `App::repair_anchor` - because saying so is a
                 // note and a note is `&mut self`.
                 None => {
-                    // A carry in flight, and the count must not be asked: the reader's row is named but has no body
-                    // yet, and `scroll` was measured against the transcript this one replaced, so every body that
-                    // lands moves `total` under it.
+                    // A carry in flight, and the count must not be asked: the reader's row is named
+                    // but has no body yet, and `scroll` counted against the transcript this one
+                    // replaced, so every body that lands moves `total` under it.
                     if let Some(line) = carrying {
                         *scroll = total.saturating_sub((line + room.max(1)).min(total));
                     }
@@ -839,10 +808,9 @@ impl App {
             .enumerate()
             .map(|(k, (y, _))| (*y, k))
             .collect();
-        // And the clause that says a call's whole text is somewhere other than its header - a child's
-        // brief, a message sent to a child. The predicate is the drawing's own (`call_brief`), asked of
-        // the same row, so a clause cannot be drawn with no door and a door cannot stand on a row that
-        // carries no clause.
+        // And the clause saying a call's whole text is elsewhere than its header: a child's brief,
+        // a message sent to a child. The predicate is the drawing's own (`call_brief`), on the
+        // row, so a clause cannot be drawn with no door and a door cannot stand on no clause.
         self.brief_rows = self.brief_rows_in(start, end);
         // And the live pane's own marker - the turn in flight is drawn below the history, so
         // its clauses are read off this frame's rows (`live_marker_rows`).
@@ -871,13 +839,9 @@ impl App {
             self.brief_rows.retain(|(r, _)| *r != 0);
             self.payload_rows.retain(|(r, _)| *r != 0);
         }
-        // A HELD view is drawn down to the status row: a hold whose rows end above the foot pads ABOVE
-        // here, not below in the caller. A FOLLOWING conversation keeps the tree's own shape and is not
-        // padded: it grows downward, so a short one sits at the top
-        // (`a_conversation_shorter_than_the_pane_sits_at_its_top`). Neither mode gives a row up: the
-        // margin is the content's own last line, so a held view and a following one end the
-        // conversation on the same row, and the banner is a segment of the status row
-        // (`App::with_hold_banner`).
+        // A HELD view is drawn down to the status row: a hold whose rows end above the foot pads
+        // ABOVE here, not below. A FOLLOWING conversation grows downward, not padded, so a short
+        // one sits at the top; neither gives a row up, and the banner is part of the status row.
         let pad = if self.following() {
             0
         } else {
@@ -885,8 +849,8 @@ impl App {
         };
         self.view_pad = pad;
         if pad > 0 {
-            // The rows, and every map keyed by them, move down together - a click on a picture or a card
-            // is measured against the row the frame DREW it on, not against the content's own offset.
+            // The rows, and every map keyed by them, move down together - a click on a picture or
+            // a card counts against the row the frame DREW it on, not the content's own offset.
             for (r, _) in self.file_rows.iter_mut() {
                 *r += pad;
             }
@@ -1188,9 +1152,9 @@ impl App {
             {
                 break;
             } else if *hist_upto < stop && *hist_upto >= *hist_floor {
-                // Where the walk stands before this row, so a later "from row k on" comes back to exactly here.
-                // Recorded for every row including one that renders to nothing, since the marks are indexed by row
-                // and a gap would misalign every mark after it.
+                // Where the walk stands before this row, so a later "from row k on" comes
+                // back to exactly here. Recorded for every row including one that renders to
+                // nothing, since the marks are indexed by row and a gap would misalign them.
                 if hist_marks.len() == *hist_upto {
                     hist_marks.push(HistMark {
                         lines: hist_lines.len(),
@@ -1391,12 +1355,9 @@ impl App {
                             // precedes or follows it. NEVER at the foot, where the frame keeps a row of its
                             // own for the counts.
                             let painted = marker.painted(cfg);
-                            // Is this run the conversation's FOOT - nothing drawn under it, at the rung that
-                            // hides the working? Then its marker's row is the air the reply ends with, which
-                            // the frame keeps whether or not the marker is drawn (`App::marker_row`), and no
-                            // line is written here: a line is a line the frame did not have, and it moved every
-                            // row above it - the operator's `[ ]` block lifted by a tool call. The row is the
-                            // frame's for a run of hidden ROWS too, with no reply streaming.
+                            // Is this run the conversation's FOOT - nothing drawn under it, at
+                            // the rung that hides the working? Then its marker's row is the air
+                            // the reply ends with (`App::marker_row`); no line is written here.
                             let at_the_foot = self.marker_row
                             // A reply or prompt drawn after the rows came AFTER this run, so it is drawn above it.
                             && !self.drawn_after_rows

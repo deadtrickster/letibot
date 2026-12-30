@@ -183,10 +183,9 @@ impl App {
             } else {
                 format!("Compacting half {} of {}", c.half, c.halves)
             };
-            // The bar, its counts and its rate are the SERVER's: `processed` is a fraction of the
-            // frame's own `total`. The prompt's SIZE is the model's count (the server's total, else
-            // the provider's usage or the measured ledger pair). The ledger's own count rides only
-            // with its unit NAMED: on a door with another tokenizer it is a different number.
+            // The bar, its counts and its rate are the server's: `processed` is a fraction of the frame's own
+            // `total`. The prompt's size is the model's count, else the provider's usage or the measured
+            // ledger pair, which rides only with its unit named: another tokenizer is a different number.
             let frame = c.prefill.frame();
             let reading = frame.filter(|f| f.processed > 0 && f.processed < f.total);
             // `(tokens, estimated?)`, in the order the sources are believed.
@@ -245,8 +244,8 @@ impl App {
                 _ => (None, None, None),
             };
             out.push(Progress {
-                // The click says why the fold is running: the daemon's announcement is where a
-                // reader asks that, and it is no longer a row of its own.
+                // The click says why the fold is running: the daemon's announcement is where a reader asks
+                // that, and it has no row of its own.
                 detail: format!(
                     "compacting half {} of {} — {}\n\n{}",
                     c.half,

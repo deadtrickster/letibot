@@ -1,20 +1,15 @@
-//! A red merge target, drawn as ONE line - and the whole of what the daemon said one click
-//! away, in the popup the job card opens.
+//! A red merge target, drawn as ONE line - and the whole of what the daemon said one click away.
+//! TIMED OUT and CANNOT JUDGE take the same line with their own word; a step KILLED before it
+//! judged is unjudged, not red. There is no recovery line: nothing is raised when it turns green.
 //!
 //! ```text
 //! ‼ main RED at 60bf819c · firecode · bin/firecode test failed · click for details
 //! ‼ main RED at 60bf819c · firecode · bin/firecode test failed (step 1/1) · review red-main-60bf819c3342 · click for details
 //! ```
 //!
-//! The hub warning (`target_red`) and the root session's notice (`mergequeue::notices::health`), cut to the width in the failure register.
-//! TIMED OUT and CANNOT JUDGE take the same line with their own word; a step KILLED before it judged is unjudged, not red:
-//!
 //! ```text
 //! ‼ main UNJUDGED at 9562d70c · letibot · gate killed at its memory cap · click for details
 //! ```
-//!
-//! There is no recovery line: the daemon raises nothing when the target turns green. The parser keys on the stable opening, target, sha and
-//! repository and tolerates sentences after them; anything else is `None`.
 
 use rano::style::Role;
 

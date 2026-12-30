@@ -126,11 +126,8 @@ pub(crate) fn report_at(raw: &[u8], at: usize) -> Scan {
 }
 
 /// Is there a focus report at `at` - `ESC [ I` (gained) or `ESC [ O` (lost), xterm's `?1004` pair?
-/// Returns where it ends, three bytes on, in the absolute index `report_at` uses: a report in the
-/// middle of a read must not cost the read its `ESC [` and keep the letter. A report has no
-/// parameters, so `ESC [ 2 I` is a tab and `ESC O A` an application cursor key, and neither is
-/// one. A read that ended inside `ESC [` is not held here: [`report_at`] already holds that
-/// introducer for the mouse, and the held bytes are scanned again with the next read.
+/// Returns where it ends, three bytes on, in the absolute index `report_at` uses. A report has no
+/// parameters, so `ESC [ 2 I` is a tab and `ESC O A` an application cursor key, not one.
 pub(crate) fn focus_at(raw: &[u8], at: usize) -> Option<usize> {
     let rest = &raw[at..];
     (rest.starts_with(b"\x1b[I") || rest.starts_with(b"\x1b[O")).then_some(at + 3)
@@ -149,14 +146,8 @@ pub(crate) enum SurfaceReport {
 }
 
 /// Is there a mode 2033 surface report at `at` - `ESC [ ? 999 ; 1 n` (potentially visible) or
-/// `ESC [ ? 999 ; 2 n` (not), the two `rano::term::visibility::report` reads? The head asks the
-/// outer terminal for these, so they land in a read the pane owns exactly as the `?1004` pair does,
-/// and only a program that set `?2033` itself may be handed them. Unlike a focus report this one
-/// carries parameters, so a read that stopped inside it is [`SurfaceReport::Partial`] and held:
-/// typed at a prompt in halves it is `^[[?999;` followed by the report's own bytes.
-///
-/// Every other private status report - the `ESC [ ? 998 n` a program asks with, the mode-2031
-/// theme report, a DECRPM - is not one and goes down as the bytes it was.
+/// `ESC [ ? 999 ; 2 n` (not)? The head asks the outer terminal for these, so only a program that
+/// set `?2033` itself is handed them. A read that stopped inside one is [`SurfaceReport::Partial`].
 pub(crate) fn visibility_at(raw: &[u8], at: usize) -> SurfaceReport {
     let Some(body) = raw[at..].strip_prefix(b"\x1b[?") else {
         return SurfaceReport::No;
@@ -269,9 +260,8 @@ impl TermPane {
     }
 
     /// The pane's share of one read: the bytes the program is sent, with the operator's mouse
-    /// decided one report at a time - sent where the program asked for one, cursor keys on the
-    /// alternate screen where it did not, and the scrollback on the main screen - and with the
-    /// outer terminal's focus and surface reports kept unless the program asked for those too.
+    /// decided one report at a time, and the outer terminal's focus and surface reports kept
+    /// unless the program asked for those too.
     pub(crate) fn route(&mut self, raw: &[u8]) -> Vec<u8> {
         let mut read = std::mem::take(&mut self.held);
         read.extend_from_slice(raw);
@@ -279,11 +269,9 @@ impl TermPane {
         let mut keyed = false;
         let mut at = 0;
         while at < read.len() {
-            // The head asked the outer terminal for focus reports (`?1004`, armed by
-            // `FocusReporting` in `head.rs`), so they land in every read and would reach a program
-            // that never asked as `^[[I` typed at its prompt. Only a program that set the mode
-            // itself is sent them. Neither way is a keystroke: a window gaining focus must not
-            // snap the operator's scrollback view back to the live screen.
+            // The head asked the outer terminal for focus reports (`?1004`), so they land in every
+            // read; only a program that set the mode itself is sent them. Neither way is a
+            // keystroke, so a gaining focus must not snap the scrollback view back to live.
             if let Some(end) = focus_at(&read, at) {
                 if self.screen.focus_reporting() {
                     out.extend_from_slice(&read[at..end]);
@@ -291,11 +279,9 @@ impl TermPane {
                 at = end;
                 continue;
             }
-            // The head asks the outer terminal for its surface reports too (mode 2033: Ghostty's
-            // occlusion, kitty's), so `ESC [ ? 999 ; Ps n` lands in this read whether or not the
-            // program asked, and one that never set `?2033` would read it as typed text. The head
-            // has already taken the same read's report as its own news about its window
-            // (`App::terminal_reports`); whose the BYTES are is this program's decision.
+            // The head asks the outer terminal for surface reports too (mode 2033), so they land
+            // in this read whether or not the program asked; one that never set `?2033` would read
+            // it as typed text. The head has already taken its own news from the same read.
             match visibility_at(&read, at) {
                 SurfaceReport::At(end) => {
                     if self.screen.visibility_reporting() {
@@ -421,9 +407,8 @@ impl TermPane {
     }
 
     /// This pane as an OSC 3008 context, when it is one: the type its command opens, and the
-    /// daemon's number. `None` while the number has not arrived, once the operator has left with
-    /// `ctrl-\` (the program runs, the screen does not have it), and for a command that is not
-    /// somewhere else - see [`context_kind`].
+    /// daemon's number. `None` while the number has not arrived, after `ctrl-\`, and for a
+    /// command that is not somewhere else - see [`context_kind`].
     pub(crate) fn context(&self) -> Option<(&'static str, u32)> {
         if self.detached {
             return None;
@@ -441,12 +426,8 @@ impl App {
 }
 
 /// What kind of place a `!term` line opens, in the UAPI.15 words a terminal tints on: `remote`,
-/// `vm` or `container`. `None` is no context, and that is the common answer - an editor or a
-/// local shell is not somewhere else, and a tint for it would teach the person to ignore the tint.
-///
-/// The first word decides, and only the first: parsing an `ssh` command line for its host would
-/// mean understanding quoting, `-o ProxyCommand`, aliases and `~/.ssh/config`, and `type=` is all a
-/// terminal needs to colour a tab.
+/// `vm` or `container`. `None` is no context: an editor or a local shell is not somewhere else.
+/// Only the first word decides, because `type=` is all a terminal needs to colour a tab.
 pub(crate) fn context_kind(line: &str) -> Option<&'static str> {
     let command = match letibot_sessionlog::term_line(line) {
         Some(letibot_sessionlog::TermLine::Run(command)) => command,

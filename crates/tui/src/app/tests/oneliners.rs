@@ -271,9 +271,7 @@ fn alt_n_with_no_notice_says_so() {
     );
 }
 
-/// A plan check is ONE notice, whatever it carries - a row per item was the worst wall the
-/// review measured, and a stored check from before the daemon named one item at a time still has
-/// its whole list in it.
+/// A plan check is ONE notice, whatever it carries: a stored check may still list every item.
 #[test]
 fn a_plan_check_with_many_open_items_is_one_line() {
     let mut text = String::from(

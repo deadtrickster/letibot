@@ -1,10 +1,6 @@
 //! A markdown document in the conversation, as a card with a way in: where the last frame drew it,
-//! and the preview a click opens.
-//!
-//! The document is the row's own payload - this head reads no file - so what opens is what the tool
-//! returned, rendered by rano's markdown engine in the popup the change and the picture open in.
-//! The card only ever shows the first lines; the popup is the whole of it, and neither touches the
-//! payload under the card.
+//! and the preview a click opens. The document is the row's own payload - this head reads no file -
+//! rendered by rano's markdown engine in the popup; the card shows only the first lines.
 
 use super::*;
 use letibot_transcript::TranscriptItem;

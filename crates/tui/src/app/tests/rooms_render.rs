@@ -687,7 +687,7 @@ fn a_control_byte_in_a_message_never_reaches_the_terminal() {
 }
 
 /// A body is markdown through rano: its headings keep their level, its lists keep their bullets,
-/// and none of it is the wrapped plain text the panes drew before this package.
+/// and none of it is wrapped plain text.
 #[test]
 fn a_stream_entry_body_draws_through_rano_markdown() {
     let mut s = Stream::default();

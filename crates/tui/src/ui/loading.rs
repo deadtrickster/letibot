@@ -1,6 +1,5 @@
-//! Waiting, measured: how long an unfilled announcement may wait and how big a fill must be
-//! to be drawn. The fill, fold and announced-rows progress itself is one line of the status row
-//! now (`ui::progress_row`); the cat survives on the attach screen (`rano::agent::screens`).
+//! How long an unfilled announcement may wait and how big a fill must be to be drawn. Progress
+//! itself is one line of the status row (`ui::progress_row`); the cat survives on attach.
 
 #[cfg(doc)]
 use crate::app::*;

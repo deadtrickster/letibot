@@ -25,13 +25,9 @@ impl App {
                 answer,
                 slug,
             } => {
-                // The merge queue's reviewer is not one of this session's subagents: the daemon
-                // starts it here so its approvals have a head to reach, but nobody here asked
-                // for it, so it stays out of the pane and the count. The same test refuses the
-                // tree's shadow and the notes keeper - see `letibot_sessionlog::is_daemon_helper`,
-                // whose marks are what this builds out of the event: its id, its seat, and the
-                // brief its title was cut from. What the event does not carry is *not said*
-                // (its origin, its parent), and no arm of that test reads either.
+                // The merge queue's reviewer, the tree's shadow and the notes keeper are not this
+                // session's subagents: nobody here asked for them, so they stay out of the pane and
+                // the count. `is_daemon_helper` reads these marks; absent fields are not said.
                 let marks = letibot_sessionlog::GroupRow {
                     id: &subagent_id,
                     parent: None,
@@ -52,11 +48,9 @@ impl App {
                     .iter_mut()
                     .find(|s| s.session_id == subagent_id)
                 {
-                    // A field the event does not carry is *not said* and never erases what this
-                    // head already knows. The daemon publishes a child's own model moves as an
-                    // event that names the model and nothing else (the child cannot speak for its
-                    // prompt, its state or its answer - those are the parent's), so an empty string
-                    // here is silence about that field, which is the rule `slug` already kept.
+                    // A field the event does not carry is not said and never erases what this head
+                    // knows: the daemon publishes a child's model moves naming the model only, so
+                    // an empty string is silence about that field.
                     if !state.is_empty() {
                         row.state = state;
                         row.generating = generating;
@@ -109,7 +103,7 @@ impl App {
                 // by one here, because a job settled in an unwatched turn has no pane row to count
                 // from.
                 self.queued.push(Action::ListJobs);
-                // What it changed while it ran, measured by the daemon between spawn and
+                // What it changed while it ran, as the daemon recorded it between spawn and
                 // settlement; the completion's row draws the diff.
                 if !edits.is_empty() {
                     self.job_edits.insert(job, edits);

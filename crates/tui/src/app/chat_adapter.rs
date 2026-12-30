@@ -230,8 +230,7 @@ fn speaker(m: &Msg, names: &BTreeMap<String, String>) -> String {
 }
 
 /// The name each blob of the window was sent under, whether it is a picture, and the size the
-/// store measured out of it. The renderer draws a picture where the terminal holds one; a text file
-/// it only names.
+/// store gave it. The renderer draws a picture where the terminal holds one; text is named.
 pub(crate) fn blobs(v: &RoomsView, c: &Chan) -> BTreeMap<String, Blob> {
     let mut out = BTreeMap::new();
     for m in v.messages(c) {

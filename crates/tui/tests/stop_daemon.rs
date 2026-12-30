@@ -1,9 +1,6 @@
-//! A head that asks the daemon to stop does not exit until it knows: the frame is flushed and acknowledged, or the socket closes, within a
-//! deadline; past it, the farewell names the pid and the verb.
-//!
-//! The daemon's pid is a real child process, since the head's strongest observation is `/proc/<pid>`. The socket peer is scripted so the
-//! test can withhold the answer, and [`the_peer_sends_the_frames_a_real_daemon_sends_on_a_stop`] checks the script against a real
-//! `ServerHandle`.
+//! A head that asks the daemon to stop does not exit until it knows: the frame is flushed and
+//! acknowledged, or the socket closes, within a deadline; past it, the farewell names the pid and the
+//! verb. The socket peer is scripted, and the script is checked against a real `ServerHandle`.
 
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -437,9 +434,8 @@ fn a_successful_stop_says_nothing_on_the_way_out() {
 fn the_daemons_goodbye_is_not_the_daemon_being_gone() {
     let path = socket_path("goodbye");
     let peer = Peer::start_with(path.clone(), OnStop::AcceptedThenBye);
-    // The peer runs in this test's own process, so the pid the head reads from
-    // `SO_PEERCRED` is this process's - which never exits. That is the shape being
-    // measured: a daemon that answered and did not go.
+    // The peer runs in this test's own process, so the pid the head reads from `SO_PEERCRED` is
+    // this process's, which never exits: a daemon that answered and did not go.
     let mut link = Link::open(&path, SESSION, 0, "tui", "test").expect("attach");
     let mut a = app();
     step(&mut link, &mut a);
@@ -478,9 +474,7 @@ fn the_daemons_goodbye_is_not_the_daemon_being_gone() {
     );
 
     // The deadline is the head's own way out, and the sentence it leaves says what it saw. The
-    // escalation runs here too and sends nothing: nothing seeded `App::daemon_pid`, and the force
-    // path signals only the pid the head holds.
-    // Wait the deadline and the force path out, ticking as the real loop would.
+    // escalation runs here too and sends nothing: nothing seeded `App::daemon_pid`.
     let deadline = Instant::now() + PATIENCE;
     while !a.should_quit() && Instant::now() < deadline {
         step(&mut link, &mut a);

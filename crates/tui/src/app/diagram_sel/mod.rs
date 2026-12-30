@@ -1,13 +1,6 @@
-//! Selection as context for diagram cards (S14): a focused mermaid or draw.io card opens a
-//! numbered list of its elements, ticked ones are outlined in a re-render, and Enter attaches them
-//! to the next prompt as the same ```selection block letichat sends.
-//!
-//! The selection is the session's (letichat's `TSelection` shape plus `attached`) and persists
-//! until it is cleared. A daemon that keeps it (S13) is its one copy, shared with every other head
-//! of the session; with an older daemon this head keeps it in
-//! `$XDG_STATE_HOME/letibot/selection/<session>.json`, which a newer daemon takes over once. A newer card of the same diagram - same title,
-//! same file, or an untitled one of the same type sharing most of its ids - re-anchors it by id;
-//! elements that are gone are struck out and never sent.
+//! Selection as context for diagram cards: a focused mermaid or draw.io card opens a numbered list
+//! of its elements, ticked ones are outlined in a re-render, and Enter attaches them to the next
+//! prompt as the same ```selection block letichat sends. The session's daemon keeps the one copy.
 
 pub(crate) mod block;
 pub(crate) mod mermaid_src;

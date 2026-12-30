@@ -79,10 +79,9 @@ pub(crate) enum PopupBody {
         /// longer carries), a System row's, the flash notice's. `None` reads it from the text.
         title: Option<(String, Role)>,
     },
-    /// A picture, larger: the operator's own attachment, opened from its thumbnail by a click
-    /// or Enter, or a mermaid card opened to read the whole of its diagram. It rides in this popup
-    /// because the reader does what they do with a change - read, scroll, Esc out - and a second
-    /// overlay would double the keys and the hit map.
+    /// A picture, larger: the operator's own attachment, or a mermaid card opened to read the whole
+    /// diagram. It rides in this popup because the reader does what they do with a change, and a
+    /// second overlay would double the keys and the hit map.
     Picture {
         /// The image id the thumbnail's bytes were uploaded under - the same id, so opening a
         /// picture is a *placement* at a bigger box and never a second upload.
@@ -117,9 +116,8 @@ pub(crate) enum PopupBody {
         lines: usize,
     },
     /// The summary turn's own text: the end of the record as the daemon streams it, and the record
-    /// itself once the fork has landed. It carries NO text, because its text is the live state
-    /// (`App::summary`): a copy taken when the popup opened would freeze the view on the tail it
-    /// was opened with, which is the one thing a tailing view must not do.
+    /// itself once the fork has landed. It carries NO text, because a copy taken at open would
+    /// freeze a tailing view on the tail it was opened with.
     Summary,
 }
 
@@ -272,10 +270,9 @@ impl App {
         for bytes in self.pictures.sync(&want) {
             self.image_uploads.push(bytes);
         }
-        // A placement on placeholders is a placement drawn by the frame, so it supersedes any
-        // drawn at the cursor - and the memory of one must go with it, or a later box the table
-        // cannot reach would compare against the cell it was placed at before this one and say
-        // nothing while the terminal holds this view's smaller picture.
+        // A placement on placeholders is drawn by the frame, so it supersedes any drawn at the
+        // cursor - and the memory of one must go with it, or a later box the table cannot reach
+        // would compare against that cell and say nothing while the terminal holds this picture.
         self.picture_fixed = None;
     }
 
@@ -487,8 +484,7 @@ impl App {
         p.laid = None;
     }
 
-    /// Open a text whole in the notice popup under `title` - the flash notice's, cut on its
-    /// line.
+    /// Open a text whole in the notice popup under `title` - the flash notice's, cut on its line.
     /// An open `progress` popup says the progress now, not as it was when it was clicked: its
     /// counts are the same counts the status row is drawing under it.
     pub(crate) fn refresh_progress_popup(&mut self) {
@@ -519,10 +515,9 @@ impl App {
         });
     }
 
-    /// A call's whole text, opened: the prose a `task`, `task_start` or `task_message` call carried, with
-    /// the rest of its arguments under it. Read back off the round's assistant row by the SAME door that
-    /// drew the clause promising it, so what opens cannot be other than what the row said was there - the
-    /// row's own copy is one line, cut, which is the whole reason for the door. `at` is the call's row.
+    /// A call's text, opened: the prose a `task`, `task_start` or `task_message` call carried,
+    /// read back off the round's assistant row by the SAME door that drew the clause promising it.
+    /// `at` is the call's row; the row's own copy is one line, cut.
     pub(crate) fn open_call_brief(&mut self, at: usize) {
         let Some(brief) = crate::ui::transcript::tool_result::call_brief(&self.items, at) else {
             return;
@@ -539,10 +534,9 @@ impl App {
         self.open_text_popup(brief.text, (title, Role::Faint));
     }
 
-    /// `alt-t`: the NEWEST call on the conversation whose arguments carry prose its row cut short. The
-    /// newest and not the marked, for `alt-n`'s reason: the thing the reader has just watched happen is
-    /// the one they want the whole of. A conversation with no such call says so rather than opening
-    /// nothing in silence.
+    /// `alt-t`: the NEWEST call on the conversation whose arguments carry prose its row cut short -
+    /// the thing the reader has just watched happen. With no such call it says so rather than
+    /// opening nothing in silence.
     pub(crate) fn open_latest_brief(&mut self) {
         let at = self
             .spans
@@ -874,9 +868,8 @@ impl App {
     }
 
     /// The rows a markdown preview draws: the document whole, through rano's markdown renderer at
-    /// the popup's width - the same engine, options and width rule an assistant reply's body goes
-    /// through. Bounded at [`PREVIEW_ROWS`] with a note rather than silently: a frame nobody can
-    /// scroll to the end of is still a frame that says what it left out.
+    /// the popup's width. Bounded at [`PREVIEW_ROWS`] with a note rather than silently: a frame
+    /// nobody can scroll to the end of still says what it left out.
     pub(crate) fn preview_popup_layout(&self, text: &str, width: usize) -> Layout {
         use letibot_ui::text::without_control_lines;
         let text = without_control_lines(text);
@@ -910,8 +903,8 @@ impl App {
     }
 
     /// The popup's rows at `width`: the whole file diffed against itself before the edit, so
-    /// every line has its context and the change sits where it is. A file no longer what the
-    /// edit left (edited since, or gone) shows the edit's own excerpt, and the note says so.
+    /// every line has its context and the change sits where it is. A file that differs from what
+    /// the edit left (edited since, or gone) shows the edit's own excerpt, and the note says so.
     pub(crate) fn diff_popup_layout(&self, f: &FileRef, width: usize) -> Layout {
         use letibot_ui::text::without_control_lines;
         let split = self.diff_split;
@@ -985,11 +978,9 @@ impl App {
         }
     }
 
-    /// The popup's rows for a picture in a pane `width` by `body` cells: fitted to the pane
-    /// ([`App::picture_cells`]) or, with `native`, one screen pixel per picture pixel
-    /// ([`App::native_cells`]). A `whole` view is the mermaid card's, taller than the pane and
-    /// scrolled. A box past the row-mark table is BLANK cells of the box's width: the popup reads
-    /// the box back off these rows, and an empty line would read as no picture.
+    /// The popup's rows for a picture in a pane `width` by `body` cells: fitted, `native` (one
+    /// screen pixel per picture pixel), or `whole` and scrolled. A box past the row-mark table is
+    /// BLANK cells of the box's width, since an empty line would read as no picture.
     pub(crate) fn picture_popup_layout(
         &self,
         id: u32,
@@ -1052,8 +1043,7 @@ impl App {
     }
 
     /// Whether a box `rows` rows tall has to be placed at the cursor instead of on placeholders:
-    /// past rano's row-mark table (thirty rows, where the protocol names two hundred and ninety-
-    /// seven), in a protocol that carries a placement at the cursor at all.
+    /// past rano's row-mark table, in a protocol that carries a cursor placement at all.
     pub(crate) fn picture_at_cursor(&self, rows: u32) -> bool {
         rows > rano::term::graphics::IMAGE_MAX_ROWS
             && matches!(
@@ -1062,16 +1052,9 @@ impl App {
             )
     }
 
-    /// The bytes for a picture the frame has no placeholders for: it is placed AT THE CURSOR, at
-    /// `at` - the screen cell the frame drew the blank box it fills - and scaled to `cells`. The
-    /// upload goes only where the terminal is not already holding the bytes (opening a picture
-    /// adopts the row's own upload), and the placement is rano's `image_place` without the `U=1`
-    /// that makes a placement virtual: a virtual one is only where its placeholders are, and past
-    /// the table there are none. [`App::sync_picture_popup`] is this for a box the table reaches.
-    ///
-    /// The cursor goes to the box and the head puts it back ([`App::take_picture_caret`]): every
-    /// row the frame writes is positioned absolutely, so the move cannot misplace a row, but a
-    /// frame that changes nothing writes nothing and would leave the caret inside the picture.
+    /// The bytes for a picture the frame has no placeholders for: placed AT THE CURSOR, at `at`,
+    /// scaled to `cells`, and uploaded only where the terminal does not already hold it. Without
+    /// `U=1`, since a virtual placement would have no placeholders; the caret is put back after.
     pub(crate) fn sync_picture_fixed(
         &mut self,
         id: u32,
@@ -1107,12 +1090,9 @@ impl App {
         std::mem::take(&mut self.picture_caret)
     }
 
-    /// The box the viewer draws a picture in, for the box `native` asks for: the pane's fit, or -
-    /// where the terminal has said how big its cell is and the pane holds it - one pixel of the
-    /// screen per pixel of the picture. A terminal that never answered has no native size to give,
-    /// and `n` offers the box the conversation draws the picture in; a 1:1 box the pane cannot hold
-    /// is the fit, because the toggle is about size and a picture cut off is not a picture at its
-    /// own size.
+    /// The box the viewer draws a picture in: the pane's fit, or with `native` one screen pixel per
+    /// picture pixel where the terminal gave its cell size and the pane holds the box. A terminal
+    /// that never answered, or a 1:1 box the pane cannot hold, gets the fit.
     pub(crate) fn picture_box(
         &self,
         px: (Option<u32>, Option<u32>),
@@ -1197,9 +1177,8 @@ impl App {
                     self.close_payload_window();
                 }
                 // The press that closed the view was spent closing, and it is the first half of the
-                // interrupt pair: what the reader reaches Esc for under a detail view is the turn
-                // running behind it, so the next press is the stop and not another arming.
-                // Ctrl+C belongs to the quit pair, and a card keeps its keys.
+                // interrupt pair: the next press is the stop, not another arming. Ctrl+C belongs to
+                // the quit pair, and a card keeps its keys.
                 if matches!(k, Key::Esc) && !deciding && self.an_esc_would_stop_a_turn() {
                     self.editor.arm_interrupt(self.now_ms);
                 }
@@ -1221,10 +1200,8 @@ impl App {
             Key::PageDown => p.scroll = (p.scroll + page).min(max),
             Key::Home => p.scroll = 0,
             Key::End => p.scroll = max,
-            // `n` asks for the picture at its own size instead of the pane's fit, and back: one
-            // pixel of the screen per pixel of the image where the terminal has said how big its
-            // cell is, and the box the conversation draws it in where it has not. The layout is
-            // re-taken, since the box the frame draws changed with the answer.
+            // `n` toggles the picture at its own size and the pane's fit. The layout is re-taken,
+            // since the box the frame draws changed with the answer.
             Key::Char('n') if matches!(p.body, PopupBody::Picture { .. }) => {
                 p.native = !p.native;
                 p.laid = None;
@@ -1263,11 +1240,9 @@ impl App {
             // land in the composer underneath, unseen.
             _ => {}
         }
-        // A view of text that is still arriving follows its own end until the reader moves away
-        // from it, and `End` puts them back on the tail - the same rule the conversation's own
-        // `following()` keeps. See `DiffPopup::follow`. Asked of a SECOND borrow, because the key
-        // handlers above close the popup and a borrow live across them is a borrow across
-        // `self`.
+        // A view of text still arriving follows its own end until the reader moves away, and `End`
+        // puts them back on the tail (see `DiffPopup::follow`). Asked of a SECOND borrow: the key
+        // handlers above close the popup, so a borrow across them would be across `self`.
         if let Some(p) = self.diff_popup.as_mut()
             && matches!(p.body, PopupBody::Summary)
         {
@@ -1281,12 +1256,8 @@ impl App {
 }
 
 /// A picture placed AT THE CURSOR, scaled to `cols` by `rows` cells: rano's `image_place` without
-/// the `U=1` that makes a placement virtual, since a virtual placement is drawn where its
-/// placeholders are and a box past the row-mark table has none. The delete that comes first is
-/// rano's own shape: it takes the placement the last frame made under the same id, so a box that
-/// moved is one picture and not two, and `p=1` is the placement id rano's placeholders carry in
-/// their underline colour. A `crop` names the source rectangle `(x, y, w, h)` in the picture's
-/// pixels that fills the box - what a tall picture scrolled to a part of its rows shows.
+/// the `U=1` that makes a placement virtual. The delete first takes the placement the last frame
+/// made under the same id, and `crop` names the source rectangle `(x, y, w, h)` it shows.
 pub(crate) fn picture_place_at(
     id: u32,
     cols: u32,
@@ -1302,8 +1273,7 @@ pub(crate) fn picture_place_at(
 }
 
 /// Where a picture placed AT THE CURSOR was put: its box, the screen cell it starts at, and the
-/// source rectangle it shows when the picture is taller than its box. A whole-view picture taller
-/// than the pane is cropped to the rows it has scrolled to, so a scroll that moved the crop is a
+/// source rectangle it shows when taller than its box. A scroll that moved the crop is a
 /// placement that says something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PictureFix {

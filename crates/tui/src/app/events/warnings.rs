@@ -46,10 +46,8 @@ impl App {
     }
 
     /// A fold has been announced and is running, in the daemon's words for why. One door for the
-    /// live warning and for a snapshot's copy of it, so a head that arrives mid-fold draws the
-    /// line a head that watched it does. The running phase starts on the announcement, so the
-    /// line and its clock are up before the summary turn's first progress, which a cloud model
-    /// may take minutes to send.
+    /// live warning and a snapshot's copy, so a head arriving mid-fold draws the same line. The
+    /// clock starts on the announcement, before the summary turn's first progress.
     pub(crate) fn fold_begins(&mut self, why: &str) {
         self.compacting_why = Some(why.to_string());
         self.compaction_pending = None;
@@ -82,10 +80,9 @@ impl App {
         self.compaction_pending = None;
     }
 
-    /// The fold a session this head has not been watching is in, read from that session's OWN
-    /// snapshot: `CompactionProgress` is live-only, so only the ORDER of the warning family can say
-    /// it, and its last word wins. The clock starts at the seating. The family is the live arm's
-    /// ([`App::on_warning`]).
+    /// The fold a session this head has not been watching is in, read from that session's own
+    /// snapshot: `CompactionProgress` is live-only, so only the order of the warning family says
+    /// it, and its last word wins. The clock starts at the seating.
     pub(crate) fn fold_from_snapshot(&mut self, warnings: &[Warned]) {
         self.fold_ends();
         for w in warnings {
@@ -178,10 +175,9 @@ impl App {
                 if code == "model_seat_overrun" {
                     self.seat_wait = None;
                 }
-                // The lift of the wait: the model has already taken the row down; the sentence
-                // falls through as the note it was.
-                // The daemon's boot, as a state and not as rows - the line on the
-                // tail and the label on a queued prompt; the steps are not the conversation.
+                // The lift of the wait: the model took the row down, and the sentence falls
+                // through as the note it was. The daemon's boot is a state, not rows: the line
+                // on the tail and the label on a queued prompt, not the conversation.
                 if self.boot_warning(&code, &detail) {
                     return Disposition::Filtered;
                 }
@@ -436,12 +432,9 @@ impl App {
         }
     }
 
-    /// The daemon refused the open behind a restore this head is promised rows by: the restore row's
-    /// claim ("N rows not loaded yet") is false from here, and its bar ends. The sentence is the answer
-    /// to a pick this head may have made, so it is said where the pick was answered - at once on the
-    /// live arm, and by the seating on the snapshot arm ([`App::open_refused`]), never filed away as
-    /// history while the rows are still the thing waited for. A session whose rows arrived, or one the
-    /// store never promised rows, keeps the warning's ordinary routing.
+    /// The daemon refused the open behind a restore this head is promised rows by: the restore
+    /// row's claim is false from here and its bar ends. The sentence goes where the pick was
+    /// answered, never into history while rows are still owed.
     pub(crate) fn restore_refused(&mut self, detail: &str, live: bool) {
         if self
             .filling

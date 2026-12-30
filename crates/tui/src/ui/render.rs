@@ -372,10 +372,9 @@ pub fn path_span(root: Option<&str>, text: &str, style: Style) -> Span {
     }
 }
 
-/// [`path_span`] linked AT a line: the text stays the path, the URL carries `path:LINE`, so the
-/// reader opens the change where it is rather than the top of the file. `line` 0 is no line.
-/// The `:LINE` is this head's own, added after the encoding, and both readers of it -
-/// `links::file_target` and `ranolinks::RanoLinks::local_file` - split it before decoding.
+/// [`path_span`] linked at a line: the text stays the path, the URL carries `path:LINE`, so the
+/// reader opens the change where it is. `line` 0 is no line. The `:LINE` is this head's own,
+/// added after the encoding; both readers split it before decoding.
 pub fn path_span_at(root: Option<&str>, text: &str, line: usize, style: Style) -> Span {
     match root.and_then(|r| rano::term::links::file_url(r, text)) {
         Some(url) if line > 0 => Span::styled(text, style.link(format!("{url}:{line}"))),
@@ -637,8 +636,8 @@ impl BlockCache {
     }
 
     /// The two halves as a frame draws them. The prefix ends with a blank row so the halves
-    /// concatenate, and when the tail is empty that blank is the document's LAST row: the view
-    /// stops before it, decorated or not - a decorated blank is no longer the empty string.
+    /// concatenate, and when the tail is empty that blank is the document's last row: the view stops
+    /// before it, since a decorated blank is not the empty string.
     fn in_view(&self) -> (&[String], &[String]) {
         let blank = self.decor.apply("");
         let mut kept = self.stable_rows.len();
@@ -910,9 +909,8 @@ mod tests {
             !joined.contains("fn one"),
             "a row of a document nobody wrote survived:\n{joined}"
         );
-        // And a document that only GREW keeps its rows - the restart is for another
-        // document, not for growth. One more paragraph, the same cache: the text above it is
-        // still on the frame and the new paragraph is drawn under it.
+        // A document that only grew keeps its rows: one more paragraph, the same cache, and the text
+        // above it stays on the frame with the new paragraph under it.
         let before = cache.lines(&other, &cfg, 40);
         other.push("and one more paragraph\n");
         let after = cache.lines(&other, &cfg, 40);

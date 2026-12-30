@@ -22,10 +22,9 @@ pub(crate) const GLYPH: &str = "◆";
 /// How far the card is set in from the row's own text.
 const INSET: &str = "  ";
 
-/// How many rows a picture card may take on the transcript: the row-mark table's own height, and
-/// about two thirds of an ordinary 45-row pane. A taller diagram shows its top part in this many
-/// rows at the card's full width (cropped by the placement, never shrunk), and the rest is a click
-/// away in the viewer.
+/// How many rows a picture card may take on the transcript: the row-mark table's own height. A
+/// taller diagram shows its top part in this many rows at the card's full width (cropped, never
+/// shrunk), and the rest is a click away in the viewer.
 pub(crate) const CARD_ROWS: u32 = rano::term::graphics::IMAGE_MAX_ROWS;
 
 /// What a card's header ends with: the card is a door onto the picture whole.
@@ -253,8 +252,7 @@ pub(crate) fn fences(text: &str) -> Vec<Fence> {
 
 /// The box a picture card takes for a render of `px` pixels on a transcript `width` columns wide:
 /// the card's width and the rows that width gives at the picture's own shape, up to [`CARD_ROWS`].
-/// Both the placeholder rows and the placement the terminal is given come from here, so the grid
-/// the frame draws and the box the image is scaled into cannot disagree.
+/// The placeholder rows and the terminal's placement both come from here, so the two agree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Card {
     pub(crate) cols: u32,
