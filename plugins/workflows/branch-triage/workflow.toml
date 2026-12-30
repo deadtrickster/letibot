@@ -1,0 +1,11 @@
+name = "branch-triage"
+purpose = "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back."
+
+# What the workflow may ask for. A step that names another program is refused, not run.
+# `session` lists the models a session step may name; a run that asks for another is refused by the
+# host, which is the grant doing its job — this file is where it is widened. An empty list would
+# allow only the box's own default model.
+[grant]
+exec = ["python3"]
+session = ["glm-coding", "deepseek"]
+progress = "progress.json"

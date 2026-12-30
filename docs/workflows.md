@@ -126,6 +126,9 @@ async fn triage(ctx: Ctx, args: Vec<String>) -> Result<String, Error> {
   the id of the session that gave it.
 - 64 KiB of the answer reaches the workflow. A longer one is a file the session writes and the step's
   folder keeps.
+- The one that ships is `plugins/workflows/branch-triage`: it reads a repository's unreviewed branch
+  ledger rows in one session each and writes every verdict back with the run's own name as the
+  reviewer, so a row can be traced to the session that decided it.
 
 ## Watching one
 
