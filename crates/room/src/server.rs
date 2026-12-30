@@ -5485,7 +5485,9 @@ impl Server {
     /// others" - the fleet's count across the boxes and how to reach one. Empty for a
     /// caller no fleet room holds: a package's `who` is a box listing, not a search.
     fn who_note(&self, name: &str, seat: Seat, rows: &[chat::Presence]) -> String {
-        if !(seat.is_wide() || self.fleet_member(name, seat)) {
+        // Only a member is told what its members can reach. The operator reads every room and
+        // their default stays `host`, so the sentence's last clause would be false for them.
+        if !self.fleet_member(name, seat) {
             return String::new();
         }
         let host = self.seat_host();
