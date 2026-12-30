@@ -22,9 +22,10 @@ pub const QUEUED_MS: &str = "queued_ms";
 /// `GET /sched/eta` on a door we host: its own estimate of how long a request that arrives now
 /// waits for its first token. Asked while a request sits in the line, and only while it does.
 pub const ETA_PATH: &str = "/sched/eta";
-/// The trailing word of a queued comment that carries the door's estimate: `: queued 3/7 eta 12000`.
-/// A door that says it this way is never asked: the line it already sends carries the number.
-pub const ETA_COMMENT: &str = "eta";
+/// The trailing word of a queued comment that carries the door's estimate: `: queued 3/7
+/// eta_ms=12000`, the spelling the server writes. A door that says it this way is never asked: the
+/// line it already sends carries the number.
+pub const ETA_COMMENT: &str = "eta_ms=";
 /// The shortest gap between two `GET /sched/eta` for one wait. The estimate moves on the door's
 /// turn clock, not on the beat its queue position arrives on, and every ask is a request to a box
 /// that is already busy.
@@ -49,7 +50,11 @@ pub enum Seen {
         /// from the `GET /sched/eta` asked while this request stood in the line.
         eta_ms: Option<u64>,
     },
-    Restoring { tier: String, done: u64, total: u64 },
+    Restoring {
+        tier: String,
+        done: u64,
+        total: u64,
+    },
     Seated,
 }
 
@@ -139,13 +144,15 @@ fn fraction(word: &str) -> Option<(u64, Option<u64>)> {
     }
 }
 
-/// The `eta <ms>` a queued comment may end with, from whatever words follow the place. Absent, or
-/// not a number, is the door saying nothing: the rest of the comment still stands.
+/// The `eta_ms=<ms>` a queued comment may end with, from whatever words follow the place. `-1` is
+/// the door's word for "no estimate", and so is anything that is not a number: the rest of the
+/// comment still stands.
 fn eta_word(words: &mut std::str::SplitWhitespace<'_>) -> Option<u64> {
-    if words.next() != Some(ETA_COMMENT) {
-        return None;
+    let rest = words.next()?.strip_prefix(ETA_COMMENT)?;
+    match rest.parse::<i64>() {
+        Ok(ms) if ms >= 0 => Some(ms as u64),
+        _ => None,
     }
-    words.next()?.parse().ok()
 }
 
 /// The body of `GET /sched/eta`: the estimate, when the door says it has one. `known` is the
@@ -178,7 +185,10 @@ enum Phase {
         depth: Option<u64>,
         eta_ms: Option<u64>,
     },
-    Restoring { tier: String, done: u64 },
+    Restoring {
+        tier: String,
+        done: u64,
+    },
     Seated,
 }
 
@@ -487,13 +497,21 @@ mod tests {
                 "turn_ms": 73761, "age_ms": 102
             });
             match eta {
-                Some(ms) => v["eta_ms"] = serde_json::json!(ms),
-                None => v.as_object_mut().unwrap().remove("eta_ms"),
-            };
+                Some(ms) => {
+                    v["eta_ms"] = serde_json::json!(ms);
+                }
+                None => {
+                    v.as_object_mut().unwrap().remove("eta_ms");
+                }
+            }
             v
         };
         assert_eq!(eta_of(&body(true, Some(160_124))), Some(160_124));
-        assert_eq!(eta_of(&body(false, Some(1_000))), None, "no estimate to tell");
+        assert_eq!(
+            eta_of(&body(false, Some(1_000))),
+            None,
+            "no estimate to tell"
+        );
         assert_eq!(eta_of(&body(true, None)), None, "no number to tell");
         // A door that answers the route without saying whether it knows is believed.
         assert_eq!(eta_of(&serde_json::json!({"eta_ms": 7})), Some(7));
