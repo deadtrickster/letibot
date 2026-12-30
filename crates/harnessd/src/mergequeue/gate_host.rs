@@ -1645,10 +1645,11 @@ pub fn launcher_script_for(
     // The step's runtime dir, as `scripts/gate-env.sh` gives a local step: its own short directory,
     // with the host's user manager socket linked in, so the manager is reachable and the
     // operator's own sockets in the real runtime dir are not. No session bus - it carries the keyring.
-    // TMPDIR is `/tmp` because tests derive AF_UNIX socket names from it and the login shell's can
-    // be long enough to push the daemon's `-peer.sock` past `sun_path` (the same reason rcheck
-    // gives bridge tests `/tmp`).
-    let runtime = "export TMPDIR=/tmp; \
+    // TMPDIR is kept short (else `/tmp`) because tests derive AF_UNIX socket names from it and
+    // the login shell's can be long enough to push the daemon's `-peer.sock` past `sun_path` (the
+    // same reason rcheck gives bridge tests `/tmp`).
+    let runtime = "export TMPDIR=\"${TMPDIR:-/tmp}\"; \
+         [ \"${#TMPDIR}\" -le 7 ] || export TMPDIR=/tmp; \
          rt=$(mktemp -d \"$TMPDIR/g.XXXXXX\") || exit 96; \
          chmod 700 \"$rt\" || exit 96; \
          trap 'rm -rf \"$rt\"' EXIT; \
