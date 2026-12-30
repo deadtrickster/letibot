@@ -133,6 +133,7 @@ fn touch_later(file: &Path) {
 
 #[test]
 fn a_head_asking_a_question_runs_its_job_and_rings_no_wake() {
+    let the_start = Instant::now();
     let dir = TempDir::new("poll-no-wake");
     let store = dir.path().join("sessions.db");
     let workspace = dir.path().join("ws");
@@ -154,15 +155,19 @@ fn a_head_asking_a_question_runs_its_job_and_rings_no_wake() {
     let mut sessions = Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("opens");
 
     // The wake door, counted where a wake is said: the session's own thread says every wake it
-    // took through this sink, whether or not a turn came of it.
+    // took through this sink. Only THIS session's are counted: the same daemon opens its
+    // review-queue session while the rounds run and puts it to work, and every wake is logged so
+    // a red names whose it was.
     let wakes = Arc::new(AtomicUsize::new(0));
     let count = wakes.clone();
+    let wake_log = Arc::new(std::sync::Mutex::new(Vec::<(String, u128)>::new()));
     let driver = {
         let socket = socket.clone();
         let registry = registry.clone();
         let session = session.to_string();
         let providers = providers.clone();
         let counted = wakes.clone();
+        let logged = wake_log.clone();
         std::thread::spawn(move || {
             let _ends = EndsTheDaemon(registry.clone());
             let (mut head, _hello, mut r) =
@@ -210,9 +215,11 @@ fn a_head_asking_a_question_runs_its_job_and_rings_no_wake() {
                 std::thread::sleep(BETWEEN);
             }
             let opened = counted.load(Ordering::SeqCst) - began_wakes;
+            let every_wake = logged.lock().unwrap().clone();
             assert_eq!(
                 opened, 0,
-                "six rounds of a head's question opened {opened} wake(s) on an idle session"
+                "six rounds of a head's question opened {opened} wake(s) on an idle session \
+                 (every wake this daemon said since it opened, at ms: {every_wake:?})"
             );
 
             // And the door that IS a wake still reaches the same thread, at once: the nudge did
@@ -229,9 +236,13 @@ fn a_head_asking_a_question_runs_its_job_and_rings_no_wake() {
             );
         })
     };
-    daemon.run(&mut sessions, move |_, said| {
-        if matches!(said, OutcomeSaid::Wake(_)) {
-            count.fetch_add(1, Ordering::SeqCst);
+    daemon.run(&mut sessions, move |sid, outcome| {
+        if matches!(outcome, OutcomeSaid::Wake(_)) {
+            let at = the_start.elapsed().as_millis();
+            wake_log.lock().unwrap().push((sid.to_string(), at));
+            if sid == session {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
         }
     });
     if let Err(payload) = driver.join() {
