@@ -240,10 +240,12 @@ pub(crate) fn edit_diff_folded(
 /// The preamble is measured, not assumed: the excerpt's own unchanged head comes off both sides and
 /// the same diff is drawn again. Both lists are the name line, a hunk header and the rows from there
 /// on, so the two differ by exactly the rows drawn before the first change — the leading context of
-/// the first hunk, wrapped as the card draws it — and from there on they are the same rows. A render
-/// that does not line up — a diff that gave up, a `max_rows` cap that cut one of the two, a syntax
-/// grid that moved with the lines — is left alone: a card that folds the change is a worse card than
-/// one that folds the change and its own guess.
+/// the first hunk, wrapped as the card draws it — and from there on they are the same rows. Only the
+/// words are compared, because only the measurement is taken from the second render: every row the
+/// card keeps is the row the first render drew, styles and all. A render that does not line up — a
+/// diff that gave up, a `max_rows` cap that cut one of the two, a hunk that opened where the other
+/// had none — is left alone: a card that folds the change is a worse card than one that folds the
+/// change and its own guess.
 #[allow(clippy::too_many_arguments)]
 fn without_preamble(
     path: &str,
@@ -302,7 +304,11 @@ fn without_preamble(
     if !is_hunk_header(full.get(1)?) || !is_hunk_header(crop.get(1)?) {
         return None;
     }
-    if full[change_at..] != crop[2..] {
+    if full[change_at..]
+        .iter()
+        .map(rano::render::Line::plain)
+        .ne(crop[2..].iter().map(rano::render::Line::plain))
+    {
         return None;
     }
     // How much of the change the window holds now, and how much it would hold with the context gone,
@@ -335,6 +341,7 @@ fn is_hunk_header(l: &rano::render::Line) -> bool {
 /// One excerpt's diff rows, from the strings the renderer is handed rather than from the excerpt:
 /// a folded card draws the same diff with its leading context off both sides, and the two renders
 /// have to be one renderer, one config and one cache.
+#[allow(clippy::too_many_arguments)]
 fn edit_rows(
     path: &str,
     before: &str,
