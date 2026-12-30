@@ -1,10 +1,6 @@
-//! Live dashboards that do not rot (component-language.md section 10).
-//!
-//! A dashboard is a spec on disk: a dashboard document whose tiles `bind` to named sources. The
-//! supervisor reads the sources, fills the tiles, publishes the page through artifactd under one id
-//! per work item, turns silent sources stale, freezes the page when its owner's work ends, and
-//! collects it after a TTL. Nothing here depends on the agent that asked: the spec and the state
-//! beside it are the whole memory, so a restart resumes where the last pass stopped.
+//! Live dashboards that do not rot (component-language.md section 10): a spec on disk whose tiles
+//! `bind` to named sources. The supervisor fills them, publishes the page through artifactd under
+//! one id per work item, freezes it at the owner's end, and collects it after a TTL.
 
 pub mod build;
 pub mod cli;
