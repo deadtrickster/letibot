@@ -1805,6 +1805,14 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
                     seq,
                 });
             }
+            PeerFrame::Nack { author, seq, why } => {
+                inner.announce_event(PeerEvent::Nacked {
+                    host: far.to_string(),
+                    author,
+                    seq,
+                    why,
+                });
+            }
             PeerFrame::Blob {
                 id,
                 name,

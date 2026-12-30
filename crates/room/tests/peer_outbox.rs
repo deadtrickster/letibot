@@ -108,14 +108,14 @@ impl Seated {
 
 /// Wait for the far peer (no server, so it never acks) to be handed the line: the frame crossed
 /// and is owed until the ack that will never come.
-fn wait_for_message(events: &Receiver<PeerEvent>, text: &str) {
+fn wait_for_message(events: &Receiver<PeerEvent>, text: &str) -> Message {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let left = deadline
             .checked_duration_since(Instant::now())
             .expect("the live line never crossed");
         match events.recv_timeout(left) {
-            Ok(PeerEvent::Message { message, .. }) if message.text == text => return,
+            Ok(PeerEvent::Message { message, .. }) if message.text == text => return *message,
             Ok(_) => {}
             Err(_) => panic!("the live line never crossed"),
         }
@@ -217,6 +217,58 @@ fn an_unacked_live_line_survives_a_killed_coordinator() {
     peer.stop();
     far.stop();
     far_peer.stop();
+}
+
+/// A box that would not file a line answered it with the same bare `ack` as a box that filed it:
+/// the outbox dropped the line, and the seat that spoke it kept believing it had arrived. A typo'd
+/// addressee, a seat that left the far box and a project the link is not in were each indistinguish-
+/// able from a delivered line. The refusal now crosses back with the far box's own reason, the line
+/// stops being owed, and the seat that spoke it is told.
+#[test]
+fn a_line_the_far_box_refuses_comes_back_to_the_seat_that_spoke_it() {
+    let dir = scratch("nack");
+    let (server, peer) = open(&dir, "lab1");
+    let (far, far_events) = Peer::open(config("lab2")).expect("a far peer");
+    publish_seat(&far, "lab2", "s-b1");
+    peer.connect_at(far.addr());
+    wait_until("the link and the far seat", || {
+        peer.alive("lab2") && peer.holds("lab2/s-b1")
+    });
+    let sender = seat(&server, "s-a1");
+    match sender.dm("nack-1", "lab2/s-b1", "the queue is red over there") {
+        Response::Said { .. } => {}
+        other => panic!("a dm to a known far seat was refused: {other:?}"),
+    }
+    // The far box reads the line, and answers it the way a box that will not file it must: with
+    // the author and seq it was given, and its own sentence for why.
+    let line = wait_for_message(&far_events, "the queue is red over there");
+    far.ship(
+        "lab1",
+        letibot_room::peer::PeerFrame::Nack {
+            author: line.author.clone(),
+            seq: line.seq,
+            why: "no seat on this box answers to it".to_string(),
+        },
+    );
+    let pushed = sender.pushed(3_000);
+    let told = pushed
+        .iter()
+        .find(|m| m.text.contains("not delivered"))
+        .unwrap_or_else(|| panic!("the seat that spoke a refused line was told nothing: {pushed:?}"));
+    assert!(
+        told.text
+            .contains("no seat on this box answers to it"),
+        "the far box's own reason is what the seat reads: {}",
+        told.text
+    );
+    // And the line stops being owed: a refusal is as final as a filing, so it is not resent on the
+    // next tick to be refused again.
+    wait_until("the refused line to leave the owed queue", || {
+        server.held_away().is_empty()
+    });
+    server.stop();
+    peer.stop();
+    far.stop();
 }
 
 /// The child half of the crash test: send a live line to a peer that never acks it, say the line

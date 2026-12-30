@@ -872,15 +872,37 @@ impl Server {
             }
             PeerEvent::Message { host, message } => {
                 let (author, seq) = (message.author.clone(), message.seq);
-                self.accept_remote(&host, *message);
+                let refused = self.accept_remote(&host, *message);
                 self.unpark_marks(&author, seq);
                 // Filed, refused or not deliverable here, the answer is final: a resend changes
-                // nothing, so the sender may stop holding it.
+                // nothing, so the sender may stop holding it. A refusal is answered with its reason
+                // too: a bare `Ack` let the seat that spoke a line believe it had arrived on the box
+                // that had just thrown it away.
                 if let Some(peer) = self.peer()
                     && peer.acks(&host)
                 {
-                    peer.ship(&host, crate::peer::PeerFrame::Ack { author, seq });
+                    let answer = match refused {
+                        Some(why) => PeerFrame::Nack { author, seq, why },
+                        None => PeerFrame::Ack { author, seq },
+                    };
+                    peer.ship(&host, answer);
                 }
+            }
+            PeerEvent::Nacked {
+                host,
+                author,
+                seq,
+                why,
+            } => {
+                // A refusal is as final as a filing: that box will not take this line, so it is no
+                // longer owed to it, and the held queue is cleared exactly as an `Ack` clears it -
+                // otherwise a refused line is resent, and refused, for as long as the link lasts.
+                self.inner
+                    .chat
+                    .lock()
+                    .expect("the chat lock")
+                    .acked(&host, &author, seq);
+                self.tell_not_delivered(&host, &author, seq, &why);
             }
             PeerEvent::Acked { host, author, seq } => {
                 self.inner
@@ -889,7 +911,15 @@ impl Server {
                     .expect("the chat lock")
                     .acked(&host, &author, seq);
             }
-            PeerEvent::Broadcast { host, message } => self.accept_broadcast(&host, *message),
+            PeerEvent::Broadcast { host, message } => {
+                let (author, seq) = (message.author.clone(), message.seq);
+                if let Some(why) = self.accept_broadcast(&host, *message)
+                    && let Some(peer) = self.peer()
+                    && peer.acks(&host)
+                {
+                    peer.ship(&host, PeerFrame::Nack { author, seq, why });
+                }
+            }
             PeerEvent::Consents(rows) => self.learn_consents(rows),
             PeerEvent::Mark { host, mark } => {
                 let shipped = mark.clone();
@@ -948,6 +978,39 @@ impl Server {
             text,
             now,
         )
+    }
+
+    /// A box this box shipped a line to said it would not file it. The seat that spoke the line is
+    /// the only reader who can do anything with that, so it is told - an fyi to the seat the id
+    /// names here, in the host room, once: a resend of the same refusal repeats the same sentence
+    /// and would be read as a second failure.
+    fn tell_not_delivered(&self, host: &str, author: &str, seq: u64, why: &str) {
+        let Some(name) = self.name_of_id(author) else {
+            eprintln!(
+                "room: {host} refused a line as `{author}` (#{seq}) and no seat here is that id: \
+                 {why}"
+            );
+            return;
+        };
+        // One line per refused line, whichever way the refusal arrives: the request id IS the fact,
+        // so a redelivered `nack` is answered with the line the first one made and is pushed to
+        // nobody a second time.
+        let key = format!("not-delivered:{host}:{author}:{seq}");
+        let now = now_ms();
+        eprintln!("room: {host} refused {author}'s line #{seq}: {why}");
+        // The far box's own sentence, because it is the one that knows what it rejected and why.
+        self.append_and_push(
+            &key,
+            chat::HOST_ROOM,
+            "room",
+            Seat::System,
+            Some(name),
+            None,
+            chat::with_say_ref(crate::SayKind::Fyi, &[]).unwrap_or_default(),
+            Vec::new(),
+            &format!("your line #{seq} to {host} was not delivered there: {why}"),
+            now,
+        );
     }
 
     /// A box service's line for one seat, in the host room: an fyi that wakes only that seat.
@@ -1220,22 +1283,26 @@ impl Server {
     /// A line that came over a link, said here: the far side numbered it and said it in its own
     /// room, so this box files it under the sender and its seq - a redelivery is the same message,
     /// never a second one - and addresses it to the seat here that holds the id.
-    fn accept_remote(&self, from: &str, message: chat::Message) {
+    ///
+    /// `Some(why)` when it was NOT filed, in the words the sender's seat is told: a line a box
+    /// refuses and says nothing about is indistinguishable, at the far end, from one that arrived.
+    fn accept_remote(&self, from: &str, message: chat::Message) -> Option<String> {
         if let Some(why) = self.remote_line_refusal(from, &message, false) {
             eprintln!("room: {why}");
-            return;
+            return Some(why);
         }
         let host = self.seat_host();
         let to_id = match message.to.as_deref() {
             Some(to) => match crate::SeatId::parse(to) {
                 Some(id) => Some(id),
                 None => {
-                    eprintln!(
-                        "room: `{}` sent a line addressed to `{to}`, which is not a seat id - a \
-                         peer carries only what is addressed to a seat",
+                    let why = format!(
+                        "`{}` sent a line addressed to `{to}`, which is not a seat id - a peer \
+                         carries only what is addressed to a seat",
                         message.author
                     );
-                    return;
+                    eprintln!("room: {why}");
+                    return Some(why);
                 }
             },
             None => None,
@@ -1243,12 +1310,13 @@ impl Server {
         if let Some(id) = &to_id
             && id.host() != host
         {
-            eprintln!(
-                "room: `{}` sent a line for {id}, which is another box's seat - this box cannot \
-                 deliver it and did not",
+            let why = format!(
+                "`{}` sent a line for {id}, which is another box's seat - this box cannot deliver \
+                 it and did not",
                 message.author
             );
-            return;
+            eprintln!("room: {why}");
+            return Some(why);
         }
         // An ask outlives the seat's connection, so one for a seat away now is held under its id,
         // which is the seat's principal once it is back.
@@ -1257,12 +1325,12 @@ impl Server {
                 Some(name) => name,
                 None if message.refs.iter().any(|r| r.kind == PEER_ASK) => id.to_string(),
                 None => {
-                    eprintln!(
-                        "room: a line from `{}` arrived for {id} and no seat on this box answers \
-                         to it",
+                    let why = format!(
+                        "a line from `{}` arrived for {id} and no seat on this box answers to it",
                         message.author
                     );
-                    return;
+                    eprintln!("room: {why}");
+                    return Some(why);
                 }
             },
             None => String::new(),
@@ -1270,15 +1338,16 @@ impl Server {
         if let Some(name) = (!name.is_empty()).then_some(name.as_str())
             && self.accept_remote_ask(&message, name)
         {
-            return;
+            return None;
         }
         let (text, local_names) = self.localize_named_mentions(&message.text, &message.room);
         if to_id.is_none() && local_names.is_empty() {
-            eprintln!(
-                "room: `{}` sent a line naming no seat of this host - it was not filed",
+            let why = format!(
+                "`{}` sent a line naming no seat of this host - it was not filed",
                 message.author
             );
-            return;
+            eprintln!("room: {why}");
+            return Some(why);
         }
         let request = crossed_request(from, &message.author, message.seq);
         // A line shipped again because its ack did not come back is filed already: nobody is told
@@ -1291,7 +1360,7 @@ impl Server {
             .said_seq(&message.author, &request)
             .is_some()
         {
-            return;
+            return None;
         }
         let now = now_ms();
         // The bytes came over the link ahead of the line; whatever this box holds of them goes on
@@ -1310,11 +1379,14 @@ impl Server {
             now,
         );
         if let Response::Refused { why, .. } = response {
-            eprintln!(
-                "room: a line from `{}` was refused here ({why})",
+            let why = format!(
+                "a line from `{}` was refused here ({why})",
                 message.author
             );
+            eprintln!("room: {why}");
+            return Some(why);
         }
+        None
     }
 
     /// Replace every mention of a seat id of this box with the local name the seat answers to,
@@ -1352,10 +1424,12 @@ impl Server {
     /// addressed it to the room and not to a seat here, so this box files it under the sender and
     /// its seq - a redelivery is the same message, never a second one - and pushes it to whoever may
     /// see that room. It is not held under an absent seat: there is no seat to hold it for.
-    fn accept_broadcast(&self, from: &str, message: chat::Message) {
+    ///
+    /// `Some(why)` when it was not filed, for the box that shipped it: see [`Self::accept_remote`].
+    fn accept_broadcast(&self, from: &str, message: chat::Message) -> Option<String> {
         if let Some(why) = self.remote_line_refusal(from, &message, true) {
             eprintln!("room: {why}");
-            return;
+            return Some(why);
         }
         let request = crossed_request(from, &message.author, message.seq);
         let (text, _) = self.localize_named_mentions(&message.text, &message.room);
@@ -1373,11 +1447,14 @@ impl Server {
             now_ms(),
         );
         if let Response::Refused { why, .. } = response {
-            eprintln!(
-                "room: an announcement from `{}` was refused here ({why})",
+            let why = format!(
+                "an announcement from `{}` was refused here ({why})",
                 message.author
             );
+            eprintln!("room: {why}");
+            return Some(why);
         }
+        None
     }
 
     /// Does this line address a seat on another box? The one question a record and a link both ask:

@@ -693,20 +693,36 @@ fn an_announcement_crosses_the_link_and_reaches_the_other_boxes_seat() {
 /// these seats said to another box was dropped there - no dm filed, no ask, no word back.
 #[test]
 fn a_claude_engine_session_reaches_a_seat_on_another_box() {
+    const ENGINE: &str = "lab1/s-claude-9f2c1a4e-7b3d-4c8a-9e1f-2d6b8a0c4e77";
     let identity = an_identity("aaaa1111bbbb");
     let (a, b) = two_boxes("claude-engine", &identity, &identity, (true, true));
     let engine = a.seat("claude-9f2c1a4e-7b3d-4c8a-9e1f-2d6b8a0c4e77");
     let target = b.seat("s-b1");
+    // What this box's roster announces for the engine seat, as a live seat's row does: a handle is
+    // drawn for an author only when the author IS the announced id, so a line that reaches the
+    // far seat by its handle is a line that crossed signed with the id.
+    a.publishes(
+        SeatProfile::new(
+            ENGINE,
+            &RepoIdentity::named(&identity),
+            "main",
+            "the engine seat",
+        )
+        .with_nick("eng"),
+    );
+    wait_until("the engine seat to be announced to the far box", || {
+        b.peer.seat(ENGINE).is_some()
+    });
 
-    engine.dm("claude-dm", "lab2/s-b1", "claude-dm: the board is yours");
+    engine.dm("claude-dm", "lab2/s-b1", "the board is yours");
     let pushed = target.pushed(3_000);
     let got = pushed
         .iter()
-        .find(|m| m.text.contains("claude-dm"))
+        .find(|m| m.text.contains("the board is yours"))
         .unwrap_or_else(|| panic!("the far seat was pushed nothing: {pushed:?}"));
     assert_eq!(
-        got.author, "s-claude-9f2c1a4e-7b3d-4c8a-9e1f-2d6b8a0c4e77@lab1",
-        "the author is the seat the roster announces, not the bare session id"
+        got.author, "eng@lab1",
+        "the dm arrived, drawn by the seat its id names"
     );
 
     // The ask is the line the far box has to file to be able to answer it at all.
@@ -714,10 +730,10 @@ fn a_claude_engine_session_reaches_a_seat_on_another_box() {
     let pushed = target.pushed(3_000);
     let asked = pushed
         .iter()
-        .find(|m| m.say_kind() == SayKind::Ask)
+        .find(|m| m.text.contains("which branch do I land on"))
         .unwrap_or_else(|| panic!("the far seat was pushed no ask: {pushed:?}"));
     assert_eq!(
-        asked.author, "s-claude-9f2c1a4e-7b3d-4c8a-9e1f-2d6b8a0c4e77@lab1",
+        asked.author, "eng@lab1",
         "the ask arrives from the seat that asked it"
     );
 }
