@@ -43,12 +43,32 @@ pub fn cookie_path() -> std::path::PathBuf {
     )
 }
 
+/// Whether this coordinator owns the box's place on its LAN.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lan {
+    /// The box's own coordinator, started by `cli::run`: bind, beacon, accept links.
+    Own,
+    /// A fixture. It holds a real room and measures it, and it is not on the LAN at all.
+    ///
+    /// This is not a courtesy: a fixture that peered beaconed the box's OWN name from a socket
+    /// that dies with the test. Every peer that believed the beacon cut its live link to the real
+    /// coordinator to reach a port that was already gone, and came back when the black-hole rule
+    /// fired — so one `cargo test -p letibot-harnessd` flapped the fleet's links to that box,
+    /// which is what `lab1x1 is on port 34927 now (it was 34235)` was.
+    Fixture,
+}
+
 /// Open this box's peering and give it to `server`, or say why this box does not peer and answer
 /// `None` - which is the ordinary case and not an error.
 ///
 /// The refusal is by name and goes to the log: a cookie at a mode anybody could read is the one
 /// thing here that must not be silent, because the operator believes the box is private.
-pub fn start(server: &Server, warn: Option<Warn>) -> Option<Peer> {
+pub fn start(server: &Server, warn: Option<Warn>, lan: Lan) -> Option<Peer> {
+    // First, and without reading anything: a fixture has no business on the LAN whatever the
+    // operator's config and cookie say, and reading them is itself a side effect on the box.
+    if matches!(lan, Lan::Fixture) {
+        return None;
+    }
     let loaded = crate::leticode_config::load_user_keeping_last_good();
     for w in &loaded.warnings {
         eprintln!("harnessd: {w}");

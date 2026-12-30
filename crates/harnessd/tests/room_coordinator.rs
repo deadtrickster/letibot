@@ -6,6 +6,7 @@ use std::sync::Arc;
 use letibot_harnessd::config::{Config, Seat};
 use letibot_harnessd::harness::Parts;
 use letibot_harnessd::room::coordinator::{Coordinator, configure};
+use letibot_harnessd::room::peering::Lan;
 use letibot_harnessd::{Harness, room as daemon_room};
 use letibot_room::client::Client;
 use letibot_room::{Request, Response, Speaker};
@@ -75,7 +76,17 @@ fn a_coordinators_own_session_can_rule_through_its_room_tool() {
     // The coordinator first, exactly as `cli::run` does it: the socket has to exist when
     // `Harness::open` builds the session's room link, and the session id has to be the arbiter's
     // before an event can be routed to it.
-    let coord = Coordinator::start(&arbiter, Arc::clone(&bell), None).expect("a coordinator");
+    let coord = Coordinator::start(&arbiter, Arc::clone(&bell), None, Lan::Fixture)
+        .expect("a coordinator");
+    // And nothing of this run reaches the LAN. This test does not isolate `XDG_CONFIG_HOME`, so
+    // the operator's cookie is readable here, and a coordinator that peered announced THIS box's
+    // name from a socket that dies with the test — every peer that believed it cut its live link
+    // to the box's real coordinator (`lab1x1 is on port 34927 now (it was 34235)`, four times on
+    // 2026-12-30, from a `cargo test -p letibot-harnessd` on each box).
+    assert!(
+        coord.server().peer().is_none(),
+        "a fixture's coordinator holds the room and is not on the LAN"
+    );
 
     let h = Harness::open(&parts, cfg, hub).expect("the coordinator's session opens");
 
