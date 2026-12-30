@@ -49,6 +49,11 @@ impl CloseSettler for Settles {
                 }
                 None => crate::start_record::say(format!("session {session} closed")),
             }
+            // And where its evidence is: a close keeps the scratch, it does not delete it. Said on
+            // the same record the operator reads when they ask what a stopped package left.
+            if let Some(said) = scratch_kept(at.as_ref(), &session) {
+                crate::start_record::say(format!("session {session} scratch: {said}"));
+            }
             if !letibot_tools::firecode::held_for(&session) {
                 return;
             }
@@ -98,4 +103,30 @@ fn owner_closed(at: Option<&StoreAt>, session: &str) -> Option<&'static str> {
         by: "the session's close".into(),
     });
     Some(why)
+}
+
+/// Where the close left the session's evidence, said for the record and journaled as a `keep`.
+/// The scratch is kept `[gc] scratch_keep` and then a pass removes it; before this a stop took it
+/// with the session, which is how a finished audit lost 194 screenshots on 2026-12-30. `None`
+/// when this box holds no scratch for that session — a session placed on another host wrote its
+/// scratch there, and that host's sweep keeps it by the same rule.
+fn scratch_kept(at: Option<&StoreAt>, session: &str) -> Option<String> {
+    let now = letibot_tools::lifecycle::now_ms();
+    let (dir, until) = letibot_tools::lifecycle::kept_scratch_here(session, now)?;
+    let said = letibot_tools::lifecycle::kept_scratch_said(&dir, until, now);
+    if let Some(at) = at
+        && let Ok(store) = at.open()
+    {
+        let _ = store.put_reap_event(&ReapEvent {
+            at_ms: now,
+            owner_id: session.to_string(),
+            kind: Some(letibot_tools::lifecycle::SCRATCH_KIND.to_string()),
+            host: None,
+            handle: Some(dir.display().to_string()),
+            act: ReapAct::Keep.word().to_string(),
+            said: said.clone(),
+            by: "the session's close".into(),
+        });
+    }
+    Some(said)
 }

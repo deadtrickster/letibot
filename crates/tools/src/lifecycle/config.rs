@@ -10,6 +10,7 @@
 //! quota = "200G"
 //! idle_days = 3                    # unused for this long and it goes too
 //! targets_cap = "600G"             # in [gc]: `letibot gc --targets` keeps /build/target-* under it
+//! scratch_keep = "7d"              # how long a closed owner's `tmp/` is kept before a pass removes it
 //!
 //! [gc.logs]
 //! max = "32M"                      # a daemon log past this is rotated
@@ -50,6 +51,9 @@ pub struct Settings {
     pub disk_every_ms: Option<i64>,
     /// `[gc] targets_cap`: the total `letibot gc --targets` keeps the per-package target dirs under.
     pub targets_cap: Option<u64>,
+    /// `[gc] scratch_keep`: how long a closed owner's scratch (`tmp/`) is kept before a pass
+    /// removes it. `None` is [`super::SCRATCH_KEEP_MS`], not "remove it at close".
+    pub scratch_keep_ms: Option<i64>,
     /// `FIRECODE_STATE`: where firecode keeps a project's layers.
     pub firecode_state: Option<PathBuf>,
     /// `FIRECODE_RUNS`: where firecode keeps a run's own directory.
@@ -132,6 +136,20 @@ impl Settings {
                 ),
                 None => None,
             };
+            out.scratch_keep_ms = match gc.scratch_keep.as_deref() {
+                Some(span) => Some(
+                    crate::docker::config::span_ms(span)
+                        .ok()
+                        .filter(|ms| *ms > 0)
+                        .ok_or_else(|| {
+                            format!(
+                                "{}: [gc] scratch_keep {span:?} is not a span like \"7d\"",
+                                path.display()
+                            )
+                        })?,
+                ),
+                None => None,
+            };
             for one in gc.shared {
                 let quota = match &one.quota {
                     Some(q) => Some(bytes(q).map_err(|e| {
@@ -199,6 +217,13 @@ impl Settings {
             pool_per_project: self.firecode_pool_per_project.unwrap_or(d.pool_per_project),
         }
     }
+
+    /// `[gc] scratch_keep` in ms, defaulting to [`super::SCRATCH_KEEP_MS`]. Every reader of the
+    /// scratch rule goes through this one call, so the plan, the pass and a stop's answer cannot
+    /// disagree about when a package's evidence goes.
+    pub fn scratch_keep(&self) -> i64 {
+        self.scratch_keep_ms.unwrap_or(super::SCRATCH_KEEP_MS)
+    }
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -220,6 +245,9 @@ struct GcTable {
     shared: Vec<SharedTable>,
     #[serde(default)]
     targets_cap: Option<String>,
+    /// `[gc] scratch_keep`: how long a closed owner's scratch is kept. Interpreted above.
+    #[serde(default)]
+    scratch_keep: Option<String>,
     /// `[gc.docker]`, read by [`crate::docker::config::Settings`] from this same file - the opt-in
     /// prune policy. Accepted here and not interpreted, so a box that writes it is not a box whose
     /// `[gc] root` this reader refuses.
@@ -375,6 +403,29 @@ runs = "/build/firecode/runs"
             s.firecode_runs.as_deref(),
             Some(Path::new("/build/firecode/runs"))
         );
+    }
+
+    /// `[gc] scratch_keep` is a span, and a person who writes one gets the window they wrote. The
+    /// default is the week that keeps a stopped package's evidence reachable; a span with no unit is
+    /// refused rather than read as some number of milliseconds nobody meant.
+    #[test]
+    fn a_scratch_keep_is_a_span_and_the_default_is_a_week() {
+        let s = Settings::parse(
+            Path::new("/b/leticode.toml"),
+            "[gc]\nscratch_keep = \"36h\"\n",
+        )
+        .expect("a file a person wrote");
+        assert_eq!(s.scratch_keep_ms, Some(36 * 60 * 60 * 1000));
+        assert_eq!(s.scratch_keep(), 36 * 60 * 60 * 1000);
+        let d = Settings::default();
+        assert_eq!(d.scratch_keep_ms, None);
+        assert_eq!(d.scratch_keep(), super::super::SCRATCH_KEEP_MS);
+        let e = Settings::parse(
+            Path::new("/b/leticode.toml"),
+            "[gc]\nscratch_keep = \"36\"\n",
+        )
+        .expect_err("a span without a unit is not a keep");
+        assert!(e.contains("scratch_keep"), "{e}");
     }
 
     /// A misspelt key is refused by name: a `qouta` read as "no quota" is a disk filling with

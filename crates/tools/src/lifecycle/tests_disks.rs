@@ -189,8 +189,10 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// **Done when** a package that builds leaves no directory under its owner root's `target/` and
-/// `tmp/` one pass after close, and its worktree (a `work` holding) is still there.
+/// **Done when** a package that builds leaves no directory under its owner root's `target/` one
+/// pass after close, and its worktree (a `work` holding) is still there. Its `tmp/` is NOT among
+/// what goes: a scratch holds what the package wrote and nothing rebuilds it, so it stays
+/// `[gc] scratch_keep` and the pass says where it is.
 #[test]
 fn a_closed_owner_loses_its_caches_and_keeps_its_worktree() {
     let f = Fixture::new("caches");
@@ -209,7 +211,18 @@ fn a_closed_owner_loses_its_caches_and_keeps_its_worktree() {
     let report = pass(&store, &places, &hands, now_ms(), Some("s-1")).expect("a pass");
 
     assert!(!root.join("target").exists(), "a build's target is a cache");
-    assert!(!root.join("tmp").exists(), "a session's /tmp is a cache");
+    assert!(
+        root.join("tmp/session/scratch.tmp").is_file(),
+        "a session's scratch is kept: a stop of a finished audit took 194 screenshots this way"
+    );
+    assert!(
+        report
+            .kept
+            .iter()
+            .any(|k| k.contains("tmp") && k.contains("is kept until")),
+        "the pass says where the kept scratch is: {:#?}",
+        report.kept
+    );
     assert!(root.join("wt").exists(), "a worktree is work, and it stays");
     assert!(
         report.kept.iter().any(|k| k.contains("wt")),
@@ -222,6 +235,11 @@ fn a_closed_owner_loses_its_caches_and_keeps_its_worktree() {
             .any(|e| e.act == "remove" && e.kind.as_deref() == Some("target")),
         "every removal is journaled: {log:#?}"
     );
+    assert!(
+        !log.iter()
+            .any(|e| e.act == "remove" && e.kind.as_deref() == Some("tmp")),
+        "a scratch inside its keep is never journaled as a removal: {log:#?}"
+    );
     let rows = store.holdings_of("s-1").expect("a read");
     let state = |kind: &str| {
         rows.iter()
@@ -230,10 +248,115 @@ fn a_closed_owner_loses_its_caches_and_keeps_its_worktree() {
             .expect(kind)
     };
     assert_eq!(state("target"), HoldingState::Gone);
+    assert_eq!(state("tmp"), HoldingState::Held);
     assert_eq!(state("worktree"), HoldingState::Held);
     // And a second pass has nothing to do: an act is done when the thing is ABSENT.
     let again = pass(&store, &places, &hands, now_ms(), Some("s-1")).expect("a second pass");
     assert!(again.acts.is_empty(), "{:#?}", again.acts);
+}
+
+/// **Done when** the scratch a stopped package left is there for `[gc] scratch_keep` and a pass
+/// past that removes it, journalled with the sentence that says what went: a week is the operator's
+/// working week, and the journal is how anyone later tells the difference between a scratch nobody
+/// claimed and one that was never there.
+#[test]
+fn a_kept_scratch_goes_once_its_keep_is_over() {
+    let f = Fixture::new("scratch-keep");
+    let places = f.places();
+    let store = f.store();
+    let owner = f.owner(&places, "s-11", OwnerState::Closed);
+    register(&store, &places, &owner).expect("the owner and its root");
+    let shot = f.file("gc/lab2x1/s-11/tmp/finding-07.png", 2048);
+    refresh(&store, &owner, &places).expect("discovered");
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode here".into())));
+
+    let at_close = pass(&store, &places, &hands, now_ms(), Some("s-11")).expect("at close");
+    assert!(shot.is_file(), "a stop keeps what the package wrote");
+    assert!(
+        at_close.acts.iter().all(|a| a.kind != "tmp"),
+        "the scratch is not an act inside its keep: {:#?}",
+        at_close.acts
+    );
+
+    // A day past the keep, with nothing having claimed it: this is the pass that ends it.
+    let past = places.settings.scratch_keep() + 86_400_000;
+    let later = pass(&store, &places, &hands, now_ms() + past, Some("s-11"))
+        .expect("a pass past the scratch keep");
+    assert!(!shot.exists(), "its keep is over: {:#?}", later.acts);
+    let log = store.reap_events_of("s-11").expect("the journal");
+    let gone = log
+        .iter()
+        .find(|e| e.act == "remove" && e.kind.as_deref() == Some("tmp"))
+        .unwrap_or_else(|| panic!("the scratch removal is journaled: {log:#?}"));
+    assert!(
+        gone.said.contains("kept") && gone.said.contains("nothing claimed it"),
+        "and it says what went: {}",
+        gone.said
+    );
+}
+
+/// **Done when** a package that is still running keeps its scratch: the keep window starts at the
+/// close, and an owner whose compute stands is not a scratch yet.
+#[test]
+fn a_running_packages_scratch_is_untouched() {
+    let f = Fixture::new("scratch-live");
+    let places = f.places();
+    let store = f.store();
+    let mut owner = f.owner(&places, "s-12", OwnerState::Live);
+    owner.closed_ms = None;
+    // No idle TTL and a lease written this instant: nothing about this owner is reclaimable.
+    owner.idle_ttl_ms = None;
+    owner.hard_ttl_ms = None;
+    owner.lease_ms = now_ms();
+    register(&store, &places, &owner).expect("the owner and its root");
+    let shot = f.file("gc/lab2x1/s-12/tmp/finding-07.png", 1024);
+    refresh(&store, &owner, &places).expect("discovered");
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode here".into())));
+
+    let report = pass(
+        &store,
+        &places,
+        &hands,
+        now_ms() + 30 * 86_400_000,
+        Some("s-12"),
+    )
+    .expect("a pass a month on");
+    assert!(
+        shot.is_file(),
+        "a live owner's scratch is in use, not kept: {:#?}",
+        report.acts
+    );
+}
+
+/// **Done when** the door that stopped a package says where its scratch is and until when, from the
+/// close the store carries: the answer a coordinator reads instead of asking for the work to be run
+/// again. An owner this box holds no scratch of gets no sentence at all.
+#[test]
+fn the_answer_for_a_stopped_session_names_its_kept_scratch() {
+    let f = Fixture::new("scratch-answer");
+    let places = f.places();
+    let store = f.store();
+    let mut owner = f.owner(&places, "s-13", OwnerState::Closed);
+    owner.closed_ms = Some(now_ms() - 3_600_000);
+    store.put_owner(&owner).expect("the closed owner");
+    let dir = scratch_dir(&places, "s-13");
+    f.file("gc/lab2x1/s-13/tmp/finding-07.png", 2048);
+
+    let (at, until) = kept_scratch(&store, &places, "s-13", now_ms()).expect("its kept scratch");
+    assert_eq!(at, dir, "the answer is the path, not a promise");
+    assert_eq!(
+        until,
+        owner.closed_ms.unwrap() + places.settings.scratch_keep()
+    );
+    let said = kept_scratch_said(&at, until, now_ms());
+    assert!(
+        said.contains(&dir.display().to_string()) && said.contains("is kept until"),
+        "and it is said with the path in it: {said}"
+    );
+    assert!(
+        kept_scratch(&store, &places, "s-absent", now_ms()).is_none(),
+        "nothing to name for a session whose scratch is not on this box"
+    );
 }
 
 /// One reaper: the pass that closes an idle owner also removes its caches, and an owner held by the
@@ -487,6 +610,9 @@ fn a_stale_remote_lease_is_swept_bundled_and_fetched_home() {
     f.file("host/.letibot-home/s-4/tmp/worker.tmp", 4096);
     f.file("host/.letibot-home/s-4/target/debug/blob", 8192);
     f.file("host/.letibot-home/s-4/build/rano-src/x.c", 2048);
+    // A scratch is kept `[gc] scratch_keep`, and this test is about the build output: this one has
+    // stood eight days with nobody claiming it, which is the answer the sweep is asked for.
+    age_scratch(&f, "host/.letibot-home/s-4/tmp/worker.tmp", 8 * 24 * 3600);
 
     let store = f.store();
     let mut row = OwnerRow::live(
@@ -525,7 +651,7 @@ fn a_stale_remote_lease_is_swept_bundled_and_fetched_home() {
 
     assert!(
         !home.join("tmp").exists(),
-        "the stale owner's caches are gone from that host"
+        "the stale owner's scratch, eight days past its keep, is gone from that host too"
     );
     assert!(
         !home.join("target").exists() && !home.join("build").exists(),
@@ -601,6 +727,23 @@ fn age(path: &Path, secs: u64) {
         .open(path)
         .expect("the file to age");
     f.set_modified(when).expect("its mtime");
+}
+
+/// Age a scratch the way a host's sweep reads it: `find -newermt` looks at the scratch directory's
+/// own mtime as well as what is inside it, so a fixture that wants one past `[gc] scratch_keep`
+/// ages the file and the directory holding it. `rel` is the file inside the scratch.
+fn age_scratch(f: &Fixture, rel: &str, secs: u64) {
+    let path = f.0.join(rel);
+    age(&path, secs);
+    let dir = path
+        .parent()
+        .expect("a scratch file sits inside its scratch directory");
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+    let d = std::fs::File::options()
+        .read(true)
+        .open(dir)
+        .expect("the scratch directory to age");
+    d.set_modified(when).expect("its mtime");
 }
 
 /// A stale owner on a host, with the checkout its bundle is made of, a placement home carrying its
@@ -1541,6 +1684,13 @@ fn remote_fixture(f: &Fixture, store: &Store, id: &str, state: OwnerState) -> Ve
     );
     f.file(&format!("host/.letibot-home/{id}/build/rano.tgz"), 2048);
     f.file(&format!("host/.letibot-home/{id}/tmp/worker.tmp"), 1024);
+    // The scratch is kept `[gc] scratch_keep` after the last write inside it. These fixtures are
+    // about the build output, so theirs has stood eight days; a fresh one is its own test.
+    age_scratch(
+        f,
+        &format!("host/.letibot-home/{id}/tmp/worker.tmp"),
+        8 * 24 * 3600,
+    );
     let ledger = f.at(&format!("host/.letibot-jobs/{id}"));
     let fanout = f.at(&format!("host/fanout-call_{id}"));
     f.file(&format!("host/fanout-call_{id}/out.log"), 4096);

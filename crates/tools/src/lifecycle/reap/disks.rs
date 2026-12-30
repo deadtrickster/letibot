@@ -17,7 +17,8 @@ use super::{Act, Ops, Pass};
 use crate::lifecycle::archive::{self, Kept};
 use crate::lifecycle::remote::{self, HostPass};
 use crate::lifecycle::{
-    COPY, COPY_OUT, Places, REMOTE_BUNDLE, STATE, VM, discover, human_bytes, stamp_of,
+    COPY, COPY_OUT, Places, REMOTE_BUNDLE, SCRATCH_KIND, STATE, VM, discover, human_bytes,
+    human_millis, kept_scratch_said, scratch_kept_until, stamp_of,
 };
 
 /// What a pass reaches through. One trait rather than direct calls so a test can point the pass at
@@ -115,7 +116,30 @@ pub(super) fn reap_owner(
         }
         let kept = match (found.class.word(), found.kind.as_str()) {
             ("cache", kind) if CACHE_KINDS.contains(&kind) => {
-                remove_cache(store, ops, owner, &row, now, report)?
+                // The scratch is the cache nothing rebuilds. It is kept `[gc] scratch_keep` past
+                // the close — the same rule the plan judges by — and the kept line names the path
+                // so a person can go and look at what the package wrote. Past the keep it goes like
+                // any cache, and the journal says it was a kept scratch that went.
+                if found.kind == SCRATCH_KIND && found.host.is_none() {
+                    let keep = places.settings.scratch_keep();
+                    match scratch_kept_until(owner, keep, now) {
+                        Some(until) if now < until => {
+                            Some(kept_scratch_said(Path::new(&found.handle), until, now))
+                        }
+                        Some(_) => {
+                            let said = format!(
+                                "its scratch is gone: {} was kept {} past the close and nothing \
+                                 claimed it",
+                                found.handle,
+                                human_millis(keep as u64)
+                            );
+                            remove_cache(store, ops, owner, &row, now, report, Some(&said))?
+                        }
+                        None => None,
+                    }
+                } else {
+                    remove_cache(store, ops, owner, &row, now, report, None)?
+                }
             }
             ("work", COPY_OUT) => remove_copy_out(store, ops, owner, &row, now, report)?,
             ("record", _) if found.kind == crate::lifecycle::VM => {
@@ -244,6 +268,8 @@ fn copy_out_of(
 
 /// Remove one cache and verify it is absent. A cache is rebuilt, so a failed removal costs bytes
 /// and never work; the second failure is `stuck` and said rather than retried in silence.
+/// `said` replaces the journal's sentence when the cache was more than a rebuild would cost — the
+/// scratch is the one such cache, and its line says what it was kept for.
 fn remove_cache(
     store: &Store,
     ops: &Ops,
@@ -251,6 +277,7 @@ fn remove_cache(
     row: &HoldingRow,
     now: i64,
     report: &mut Pass,
+    said: Option<&str>,
 ) -> StoreResult<Option<String>> {
     let path = Path::new(&row.handle);
     if !path.exists() {
@@ -290,7 +317,10 @@ fn remove_cache(
     }
     let bytes = row.bytes.unwrap_or(0);
     if std::fs::remove_dir_all(path).is_ok() && !path.exists() {
-        let said = format!("its {} is gone", row.kind);
+        let said = match said {
+            Some(said) => said.to_string(),
+            None => format!("its {} is gone", row.kind),
+        };
         journal(store, ops, &row.owner_id, row, ReapAct::Remove, &said, now)?;
         store.put_holding(&HoldingRow {
             state: HoldingState::Gone,

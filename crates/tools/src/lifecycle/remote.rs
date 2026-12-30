@@ -71,13 +71,23 @@ pub fn freed_kind(path: &str) -> &'static str {
     }
 }
 
-/// The shell that frees one owner home's regenerable output: a `FREED <kib> <path>` line per
+/// `[gc] scratch_keep` in seconds: the window a host's sweep keeps a scratch by. This box writes
+/// the script the host runs, so the number is this box's; the host reads the age on its OWN clock,
+/// which is why no two machines' timestamps are ever subtracted from each other.
+pub fn scratch_keep_s() -> i64 {
+    crate::lifecycle::Settings::load_or_default().scratch_keep() / 1000
+}
+
+/// The shell that frees one directory's regenerable output: a `FREED <kib> <path>` line per
 /// directory that is gone afterwards, a `KEPT <why>` for one that is not, and nothing for one that
 /// was never there. `home` is a shell EXPRESSION - `"$home"` in the host's own pass, a quoted path
 /// at a settle - because that is the one thing the two callers spell differently.
+///
+/// This is the sweep for a CHECKOUT, and it does not touch `tmp`: for an owner's HOME, where its
+/// `TMPDIR` is, use [`home_sweep_of`].
 fn sweep_of(home: &str) -> String {
     format!(
-        "for d in {home}/target {home}/target-* {home}/build {home}/tmp {home}/.cache; do\n\
+        "for d in {home}/target {home}/target-* {home}/build {home}/.cache; do\n\
          \x20 [ -e \"$d\" ] || [ -L \"$d\" ] || continue\n\
          \x20 n=$(du -sk \"$d\" 2>/dev/null | awk '{{print $1}}')\n\
          \x20 rm -rf \"$d\" 2>/dev/null\n\
@@ -86,6 +96,47 @@ fn sweep_of(home: &str) -> String {
          \x20 else printf 'FREED %s %s\\n' \"${{n:-0}}\" \"$d\"; fi\n\
          done\n",
         home = home
+    )
+}
+
+/// [`sweep_of`] for one owner's HOME on a host: the same sweep of what a build regenerates, and the
+/// scratch rule on top. `<home>/tmp` is the `TMPDIR` a placement hands that session, so it is where
+/// its screenshots, metrics and triage pages land and nothing rebuilds them: it goes `[gc]
+/// scratch_keep` after the last write inside it, which is the rule the local pass applies to an
+/// owner root's `tmp/`. A checkout's `tmp/` is a directory of the project's own and gets no such
+/// treatment.
+fn home_sweep_of(home: &str) -> String {
+    sweep_of(home) + &scratch_sweep_of(home, scratch_keep_s())
+}
+
+/// The shell that frees one home's scratch: `tmp`, the session's own `/tmp` on that machine. What a
+/// session wrote there is not what a build regenerates, so it goes `[gc] scratch_keep` after the
+/// last write inside it rather than at the sweep that frees a build's output — the same rule the
+/// local pass applies to an owner root's `tmp/`. The age is read on the host's own clock, and a
+/// scratch whose age cannot be read stays: not being able to tell is a reason to keep. `home` is a
+/// shell EXPRESSION, as in [`sweep_of`].
+fn scratch_sweep_of(home: &str, keep_s: i64) -> String {
+    format!(
+        r##"# {home}/tmp is scratch: what the session wrote, nothing a build rebuilds
+d={home}/tmp
+if [ -e "$d" ] || [ -L "$d" ]; then
+  n=$(du -sk "$d" 2>/dev/null | awk '{{print $1}}')
+  cut=$(( $(date +%s) - {keep} ))
+  fresh=$(find "$d" -newermt "@$cut" -print -quit 2>/dev/null); rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'KEPT %s is scratch and its age could not be read\n' "$d"
+  elif [ -n "$fresh" ]; then
+    printf 'KEPT %s is scratch, written inside {keep} s\n' "$d"
+  else
+    rm -rf "$d" 2>/dev/null
+    if [ -e "$d" ] || [ -L "$d" ]; then chmod -R u+w "$d" 2>/dev/null; rm -rf "$d" 2>/dev/null; fi
+    if [ -e "$d" ] || [ -L "$d" ]; then printf 'KEPT %s could not be removed\n' "$d"
+    else printf 'FREED %s %s\n' "${{n:-0}}" "$d"; fi
+  fi
+fi
+"##,
+        home = home,
+        keep = keep_s,
     )
 }
 
@@ -191,7 +242,7 @@ pub fn sweep_script(
          {tree}",
         live = live_check(owner, ledgers),
         home = crate::remote::expand_root(home),
-        sweep = sweep_of("\"$home\""),
+        sweep = home_sweep_of("\"$home\""),
         tree = tree,
     )
 }
@@ -757,7 +808,7 @@ pub fn reap_script(root: &Path, home: &str, owner: &RemoteOwner, now: i64) -> St
         who = crate::remote::quote(&owner.owner),
         sweep = sweep,
         work = crate::remote::quote(&work),
-        free = sweep_of("\"$home\""),
+        free = home_sweep_of("\"$home\""),
         checkout = checkout,
         workfree = sweep_of("\"$work\""),
         bundles = bundle_step(),
@@ -1772,7 +1823,8 @@ mod tests {
     }
 
     /// One sweep of a fixture's home: the build output goes, the stamp and everything else stay,
-    /// and the sizes it reports are what it freed.
+    /// and the sizes it reports are what it freed. `tmp` is the one exception: it is the session's
+    /// scratch, so a sweep keeps one written inside `[gc] scratch_keep` and says why.
     #[test]
     fn sweeping_a_home_frees_the_build_output_and_keeps_the_stamp() {
         let dir = std::env::temp_dir().join(format!("letibot-sweep-{}", std::process::id()));
@@ -1801,27 +1853,89 @@ mod tests {
         assert!(out.status.success(), "{out:?}");
         let sweep = parse_sweep(&String::from_utf8_lossy(&out.stdout)).expect("no live pid");
 
-        for at in ["target", "target-pkg", "build", "tmp", ".cache"] {
+        for at in ["target", "target-pkg", "build", ".cache"] {
             assert!(
                 !home.join(at).exists(),
                 "{at} is still there: {:?}",
                 sweep.freed
             );
         }
+        assert!(
+            home.join("tmp/worker.tmp").is_file(),
+            "a scratch written this minute is the session's, not the sweep's: {:?}",
+            sweep.kept
+        );
+        assert!(
+            !sweep.freed.iter().any(|(p, _)| p.ends_with("/tmp")),
+            "and its bytes are not reported as freed: {:?}",
+            sweep.freed
+        );
+        assert!(
+            sweep
+                .kept
+                .iter()
+                .any(|k| k.contains("tmp") && k.contains("scratch")),
+            "the sweep says which one it kept, and why: {sweep:?}"
+        );
         assert!(home.join("owner.json").exists(), "the stamp is not a cache");
         assert!(
             home.join("work-in-progress/notes.md").exists(),
             "nothing a sweep does not name is touched"
         );
-        assert!(sweep.kept.is_empty(), "{sweep:?}");
-        assert!(
-            sweep.bytes() >= 8192 + 4096 + 2048 + 1024 + 512,
-            "{sweep:?}"
-        );
+        assert!(sweep.bytes() >= 8192 + 4096 + 2048 + 512, "{sweep:?}");
         let _ = std::process::Command::new("chmod")
             .args(["-R", "u+w"])
             .arg(&dir)
             .status();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A scratch a sweep MAY free: `[gc] scratch_keep` with nothing written inside it, the file and
+    /// the directory both. This is the only way a host's `tmp` goes, and it is one rule with the
+    /// local pass's `tmp/` at an owner root — which is how a finished audit's screenshots were lost
+    /// on 2026-12-30.
+    #[test]
+    fn a_scratch_whose_keep_is_over_goes_with_the_build_output() {
+        let dir = std::env::temp_dir().join(format!("letibot-sweep-age-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("root/.letibot-home/s-1");
+        let shot = home.join("tmp/finding-07.png");
+        let scratch = shot.parent().expect("a scratch file sits in its dir");
+        std::fs::create_dir_all(scratch).unwrap();
+        std::fs::write(&shot, vec![b'x'; 1024]).unwrap();
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&shot)
+            .expect("the file to age")
+            .set_modified(when)
+            .expect("its mtime");
+        std::fs::File::options()
+            .read(true)
+            .open(scratch)
+            .expect("the directory to age")
+            .set_modified(when)
+            .expect("its mtime");
+        std::fs::write(home.join("owner.json"), "{}").unwrap();
+
+        let script = sweep_script("s-1", &home.display().to_string(), &[], None);
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .expect("a shell");
+        assert!(out.status.success(), "{out:?}");
+        let sweep = parse_sweep(&String::from_utf8_lossy(&out.stdout)).expect("no live pid");
+        assert!(
+            !scratch.exists(),
+            "a scratch nobody claimed for its whole keep is the sweep's: {sweep:?}"
+        );
+        assert!(
+            sweep.freed.iter().any(|(p, _)| p.ends_with("/tmp")),
+            "and it is reported as freed: {:?}",
+            sweep.freed
+        );
+        assert!(home.join("owner.json").exists(), "the stamp is not a cache");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

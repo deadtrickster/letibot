@@ -930,6 +930,12 @@ fn a_seat_is_told_only_what_is_true_for_it() {
     assert!(!default_system(&reader).contains("`edit`"));
     // The scratch path is the real one, and only for a seat that can put a file there.
     assert!(default_system(&seat()).contains("`/run/user/1000/letibot/scratch-4242`"));
+    // And that it does not last: a package that leaves its evidence here loses it after the close,
+    // so the preamble says so where the path is given.
+    assert!(
+        default_system(&seat()).contains("It is TEMPORARY"),
+        "a seat is told its scratch is not a place to keep results"
+    );
     assert!(
         !default_system(&SeatFacts {
             scratch: Some("/s/scratch-1".into()),
