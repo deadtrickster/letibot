@@ -46,6 +46,8 @@ const ANSWER: &[Step] = &[
 
 struct Door {
     url: String,
+    /// Every ROUND the door took: a chat request. A health probe, a property read and an estimate
+    /// ask are reads, not rounds, and are not counted.
     requests: Arc<AtomicU64>,
     /// Each request's head and body, lower-cased head.
     sent: Arc<Mutex<Vec<(String, String)>>>,
@@ -141,6 +143,19 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
                 let _ = write!(
                     conn,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                common::finish(conn);
+                continue;
+            }
+            // A door we host reads its properties before it is sent anything: `GET /props`. A read,
+            // like the health probe, and not a round. Nothing in it enables delta turns.
+            if req.path().starts_with("/props") {
+                let body = "{}";
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                      Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
