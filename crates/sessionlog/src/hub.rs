@@ -805,6 +805,10 @@ struct Inner {
     /// worker - see [`Hub::wake_its_own_reader`] for why the bell cannot be used for it.
     /// Taken once, by [`Hub::take_own_work`].
     own_wake: bool,
+    /// The daemon has work for that thread on ITS queue and nothing for the model: a bookkeeping
+    /// job (a settings refresh, a clock moved), not a delivery. [`Hub::nudge_its_own_reader`]'s
+    /// flag, kept apart from `own_wake` so a job cannot open a turn. Taken once, like the wake.
+    own_job: bool,
     /// Commands already handed to the own reader once. A second hand-on of the same command is
     /// a loop between a reader and itself, so it is refused.
     handed_on: std::collections::VecDeque<QueuedCommand>,
@@ -975,6 +979,10 @@ pub enum OwnWork {
     Command(QueuedCommand),
     /// Something this session owns has settled and nobody else will tell it.
     Wake,
+    /// The daemon posted work for this thread on its job queue: run the queue, and nothing else.
+    /// Not a wake - there is nothing here for the model, and standing at the wake door with
+    /// nothing owed is what makes an empty turn look like a delivery.
+    Job,
     /// The hub is closed and the queue is empty: this reader is done.
     Closed,
     /// The deadline the reader itself handed the wait arrived before any work did: a clock the
@@ -1065,6 +1073,7 @@ impl Hub {
                 next_head: 0,
                 commands: CommandQueue::default(),
                 own_wake: false,
+                own_job: false,
                 handed_on: std::collections::VecDeque::new(),
                 held_now: None,
                 activity_now: None,
@@ -3041,13 +3050,19 @@ impl Hub {
             if let Some(c) = g.commands.pop_next() {
                 return OwnWork::Command(c);
             }
-            // A wake carries no turn of its own (the daemon's posted jobs ring it too), so its end
-            // is said here: left published it read as `delivery` with nothing owed.
+            // A wake carries no turn of its own, so its end is said here: left published it read
+            // as `delivery` with nothing owed.
             if g.own_wake {
                 g.own_wake = false;
                 drop(g);
                 self.refresh_activity();
                 return OwnWork::Wake;
+            }
+            // A posted job sits above `closed` and below a wake: the job the daemon posted may be
+            // the one that ends this thread, and something is waiting on its answer either way.
+            if g.own_job {
+                g.own_job = false;
+                return OwnWork::Job;
             }
             if g.closed {
                 return OwnWork::Closed;
@@ -3072,6 +3087,24 @@ impl Hub {
     /// the two readers are different threads and must be woken apart.
     pub fn wake_its_own_reader(&self) -> bool {
         self.hand_to_its_own_reader_with(None)
+    }
+
+    /// Nudge the thread that owns this session's turn to look at the daemon's job queue: work for
+    /// the thread, nothing for the model. A bookkeeping job (a head asking what the idle exit
+    /// would say, a clock being moved) must not walk the wake door - a wake there means a turn
+    /// with nothing to deliver, and a turn with nothing to deliver is recorded as a delivery the
+    /// session failed to make. See [`OwnWork::Job`].
+    pub fn nudge_its_own_reader(&self) -> bool {
+        {
+            let mut g = self.lock();
+            if g.closed {
+                return false;
+            }
+            g.own_job = true;
+        }
+        // Outside the lock, for the reason `submit` rings outside it.
+        self.cv.notify_all();
+        true
     }
 
     /// A command the daemon took off this queue but must not run itself. The worker and a

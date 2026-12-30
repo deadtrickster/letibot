@@ -273,6 +273,10 @@ enum Follow {
 /// A job for a session's thread, not waited for: it runs the next time that thread is between
 /// turns. `false` when the thread is gone. The registry's door for a head about to read a
 /// session's rows is handed this shape too - see `Sessions::spawn_court`.
+///
+/// The nudge, not a wake: a job is the daemon asking this thread to run something on ITS queue,
+/// and a wake opens the turn door - which for an idle session with nothing owed was a turn with
+/// nothing in it, recorded as a delivery that delivered nothing.
 fn post_job(
     jobs: &std::sync::mpsc::Sender<Job>,
     hub: &letibot_sessionlog::hub::Hub,
@@ -283,7 +287,7 @@ fn post_job(
         Follow::Serve
     }));
     if sent.is_ok() {
-        hub.wake_its_own_reader();
+        hub.nudge_its_own_reader();
     }
     sent.is_ok()
 }
@@ -302,7 +306,7 @@ struct Court {
     /// exit's question ([`Sessions::idle_exit_refusal`]), answered without standing still for a
     /// turn that may be minutes long.
     status: Arc<Mutex<Option<String>>>,
-    /// The hub, because a job is delivered by waking the thread that is waiting on it.
+    /// The hub, because a job reaches the thread by nudging the reader parked on it.
     hub: Arc<letibot_sessionlog::hub::Hub>,
 }
 
@@ -321,7 +325,9 @@ impl Court {
             Follow::Serve
         }));
         sent.ok()?;
-        self.hub.wake_its_own_reader();
+        // A job, not a wake: the answer comes from the job itself, and a wake would open a turn
+        // this door never asked for.
+        self.hub.nudge_its_own_reader();
         rx.recv().ok()
     }
 
@@ -338,7 +344,7 @@ impl Court {
             Follow::Serve
         }));
         sent.ok()?;
-        self.hub.wake_its_own_reader();
+        self.hub.nudge_its_own_reader();
         rx.recv_timeout(within).ok()
     }
 
@@ -370,7 +376,7 @@ impl Court {
             Follow::Finish
         });
         if self.jobs.send(job).is_ok() {
-            self.hub.wake_its_own_reader();
+            self.hub.nudge_its_own_reader();
         }
     }
 }
@@ -677,6 +683,10 @@ fn court_main(
         *status.lock().unwrap_or_else(|e| e.into_inner()) = s.court_refusal(&id);
         match hub.take_own_work_until(s.next_idle_at()) {
             letibot_sessionlog::hub::OwnWork::Closed => break true,
+            // The daemon posted work for this thread. Round the loop, which drains the job queue;
+            // nothing here is owed to the model, so the wake door stays shut - a turn with nothing
+            // to deliver would be recorded as a delivery this session failed to make.
+            letibot_sessionlog::hub::OwnWork::Job => continue,
             letibot_sessionlog::hub::OwnWork::Command(cmd) => {
                 let at = crate::instruments::Clock::now();
                 let outcome = s.dispatch(&id, &cmd);
