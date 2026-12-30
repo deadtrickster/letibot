@@ -27,6 +27,18 @@ pub(crate) struct Drag {
     pub(crate) to: Option<(u16, u16)>,
 }
 
+/// How long after one click a second at the same cell is part of the same gesture, in ms.
+pub(crate) const MULTI_CLICK_MS: u64 = 400;
+
+/// Consecutive clicks at one cell: the second selects a word, the third a line, and neither is a
+/// click on the row under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ClickRun {
+    pub(crate) at: (u16, u16),
+    pub(crate) ms: u64,
+    pub(crate) count: u32,
+}
+
 /// One piece of a frame row: an escape sequence, or one visible character and its width.
 pub(crate) enum Piece<'a> {
     Escape(&'a str),
@@ -206,6 +218,28 @@ fn content_span(cs: &[char], gutter: usize) -> Option<(usize, usize)> {
     Some((start, end.max(start)))
 }
 
+/// The word under column `x` of a row, as `(first, one past last)` inside `s..e` - the run of
+/// non-blank cells around `x`. `None` when the cell is blank or outside the row's content.
+fn word_span(cs: &[char], x: usize, s: usize, e: usize) -> Option<(usize, usize)> {
+    if s >= e {
+        return None;
+    }
+    let x = x.clamp(s, e - 1);
+    let is_word = |c: char| !c.is_whitespace() && c != '\0';
+    if !cs.get(x).copied().is_some_and(is_word) {
+        return None;
+    }
+    let mut a = x;
+    while a > s && cs.get(a - 1).copied().is_some_and(is_word) {
+        a -= 1;
+    }
+    let mut b = x + 1;
+    while b < e && cs.get(b).copied().is_some_and(is_word) {
+        b += 1;
+    }
+    Some((a, b))
+}
+
 /// The id a picture's placeholder cells name: rano sets it as the row's own foreground colour
 /// (`38;2;r;g;b`), the one thing that tells two pictures stacked with no row between them apart.
 /// `None` when the row carries no colour, and then a run of placeholder rows counts as one picture.
@@ -224,8 +258,8 @@ fn picture_id(row: &str) -> Option<u32> {
 pub(crate) enum ConvAct {
     /// An edit or write card's stop: opens its change.
     File(usize),
-    /// A row of the open run: unfolds the run.
-    Run,
+    /// A tool card's header in the open run: flips that card's own fold.
+    Card(String),
     /// A settled row with a payload window to open or close.
     Row(String),
 }
@@ -364,10 +398,13 @@ impl App {
         if let Some(k) = hit.stop_at(usize::from(y)) {
             return Some(ConvAct::File(k));
         }
-        // The model's thinking is text to follow, not a door, whatever the run's click would fold:
-        // the operator asked that a pointer over it change nothing, so its rows are none of the run's.
-        if self.run_row_at(y) && !self.thought_row_at(y) {
-            return Some(ConvAct::Run);
+        // Inside the open run only a tool card's header is a door: its body rows are text to select
+        // and drag, and the thinking was already the reader's text (`ctrl-r` opens that fold).
+        if self.run_row_at(y) {
+            if self.thought_row_at(y) {
+                return None;
+            }
+            return self.run_card_header_at(y).map(ConvAct::Card);
         }
         self.row_window_at(y).map(ConvAct::Row)
     }
@@ -460,6 +497,7 @@ impl App {
         if self.sidebar_press(x, y) {
             return;
         }
+        self.press_had_selection = self.selection.is_some();
         self.drag = Drag {
             from: Some((x, y)),
             to: None,
@@ -484,6 +522,7 @@ impl App {
             }
             self.drag.to = Some((x, y));
             self.selection = self.drag.from.map(|f| (f, (x, y)));
+            self.click_run = None;
             self.hovered = None;
         }
     }
@@ -510,15 +549,83 @@ impl App {
         let drag = std::mem::take(&mut self.drag);
         match (drag.from, drag.to) {
             (Some(from), Some(to)) if from != to => {
+                self.press_had_selection = false;
+                self.click_run = None;
                 self.copy_selection();
                 None
             }
             (Some((x, y)), _) => {
+                let had_selection = std::mem::take(&mut self.press_had_selection);
                 self.selection = None;
+                let count = self.click_count(x, y);
+                // A double or triple click is a selection gesture: it selects a word or a line and
+                // never toggles the row under the pointer.
+                if count >= 2 {
+                    self.select_word_or_line(x, y, count);
+                    return None;
+                }
+                // A click while a selection was drawn only clears it; the next click is the act.
+                if had_selection {
+                    return None;
+                }
                 Some(Key::Click { x, y })
             }
             _ => None,
         }
+    }
+
+    /// Count this click against the last one at its cell, within [`MULTI_CLICK_MS`].
+    fn click_count(&mut self, x: u16, y: u16) -> u32 {
+        let now = self.now_ms;
+        let count = match self.click_run {
+            Some(run) if run.at == (x, y) && now.saturating_sub(run.ms) <= MULTI_CLICK_MS => {
+                match run.count {
+                    1 => 2,
+                    2 => 3,
+                    _ => 1,
+                }
+            }
+            _ => 1,
+        };
+        self.click_run = Some(ClickRun {
+            at: (x, y),
+            ms: now,
+            count,
+        });
+        count
+    }
+
+    /// Select the word under `(x, y)` on the second click, or the whole line on the third. The
+    /// selection holds the view like a drag does, and is copied the way a drag's is.
+    fn select_word_or_line(&mut self, x: u16, y: u16, count: u32) {
+        let Some(row) = self.hint_rows.get(usize::from(y)) else {
+            return;
+        };
+        let cs = keyhints::cells(row.text());
+        let gutter = Self::gutter(self.term_cols);
+        let Some((s, e)) = content_span(&cs, gutter) else {
+            return;
+        };
+        let (from, to) = if count >= 3 {
+            (s, e)
+        } else {
+            let Some(span) = word_span(&cs, usize::from(x), s, e) else {
+                return;
+            };
+            span
+        };
+        if to <= from {
+            return;
+        }
+        if self.selection.is_none() && !self.hold {
+            let _ = self.toggle_hold();
+            self.selection_held = true;
+        }
+        let a = (from as u16, y);
+        let b = ((to - 1) as u16, y);
+        self.selection = Some((a, b));
+        self.hovered = None;
+        self.copy_selection();
     }
 
     /// The selection's two ends, in reading order: `(start, end)`, each `(x, y)`, end inclusive.
