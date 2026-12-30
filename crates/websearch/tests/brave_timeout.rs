@@ -18,8 +18,8 @@ const BRAVE_HITS: &str = r#"{"web":{"results":[
 
 const NO_BALANCE: &str = r#"{"error":{"message":"Insufficient Balance","type":"billing_error"}}"#;
 
-/// A stand-in whose answer is the same every time and whose **silence** is chosen per request:
-/// ask `n` holds the connection for `stall[n]` before it writes. Silence is the point — the
+/// A stand-in whose answer is the same every time and whose silence is chosen per request:
+/// ask `n` holds the connection for `stall[n]` before it writes. Silence is the point - the
 /// failures under test are Brave not answering, which no canned status can produce.
 struct Stub {
     url: String,

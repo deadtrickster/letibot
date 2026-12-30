@@ -87,10 +87,8 @@ struct ActiveSources {
     dropped: Vec<Source>,
 }
 
-/// The blend deadline. Brave's own budget is longer than the general one and a timeout is asked
-/// twice, so a router holding Brave waits out both asks: cutting Brave off at the old 15s turned
-/// a source that answers on its second attempt into a source that "timed out", which is a
-/// failure this box caused and reported as Brave's.
+/// The blend deadline must cover both Brave asks: a source answering on its second attempt must
+/// not be cut off, or a timeout this box caused is reported as Brave's.
 fn budget_for(sources: &[(Source, Arc<dyn SearchProvider>)]) -> Duration {
     if sources.iter().any(|(s, _)| *s == Source::Brave) {
         BRAVE_TIMEOUT * BRAVE_ATTEMPTS as u32
