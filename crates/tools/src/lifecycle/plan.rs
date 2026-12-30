@@ -77,6 +77,10 @@ pub struct HoldingView {
     pub bytes: Option<u64>,
     /// How old a cached size is; `None` for a size measured on this call or read from the store.
     pub size_age_ms: Option<u64>,
+    /// The size is a lower bound: the walk that measured it hit its deadline or its entry bound.
+    /// Drawn `>= 4 MiB` and never as the size, because the reader of a `holds:` row settles on the
+    /// number it is given (`docs/lifecycle.md` d.9).
+    pub size_partial: bool,
     /// Where its content was preserved, once it was.
     pub archive: Option<String>,
     /// What the resource itself says: a live VM's pid and tap, a cgroup's process count and memory.
@@ -528,6 +532,7 @@ impl Plan {
                         "stamp": h.stamp,
                         "bytes": h.bytes,
                         "size": h.size(),
+                        "size_partial": h.size_partial,
                         "size_age_ms": h.size_age_ms,
                         "archive": h.archive,
                         "why": h.why,
@@ -777,6 +782,7 @@ fn merged_holds(
                     stamp: row.stamp.clone(),
                     bytes: None,
                     size_age_ms: None,
+                    size_partial: false,
                     archive: None,
                     why: row.why.clone(),
                     memory: None,
@@ -788,9 +794,11 @@ fn merged_holds(
         let key = (row.kind.clone(), row.host.clone(), row.handle.clone());
         let view = match found.get(&key) {
             Some(f) => {
-                let (bytes, size_age_ms) = match f.bytes {
-                    Some(bytes) => (Some(bytes), f.size_age_ms),
-                    None => (row.bytes, None),
+                let (bytes, size_age_ms, size_partial) = match f.bytes {
+                    Some(bytes) => (Some(bytes), f.size_age_ms, f.size_partial),
+                    // A number only the store's row carries is nobody's fresh measurement: the
+                    // lower bound travels with the size that was just walked.
+                    None => (row.bytes, None, false),
                 };
                 HoldingView {
                     kind: row.kind.clone(),
@@ -807,6 +815,7 @@ fn merged_holds(
                     stamp: f.stamp.clone(),
                     bytes,
                     size_age_ms,
+                    size_partial,
                     archive: row.archive.clone(),
                     why: f.why.clone().or_else(|| row.why.clone()),
                     memory: f.use_,
@@ -828,6 +837,7 @@ fn merged_holds(
                 stamp: row.stamp.clone(),
                 bytes: row.bytes,
                 size_age_ms: None,
+                size_partial: false,
                 archive: row.archive.clone(),
                 why: row.why.clone(),
                 memory: None,
@@ -855,6 +865,7 @@ fn merged_holds(
             stamp: f.stamp.clone(),
             bytes: f.bytes,
             size_age_ms: f.size_age_ms,
+            size_partial: f.size_partial,
             archive: None,
             why: f.why.clone(),
             memory: f.use_,
@@ -1121,11 +1132,58 @@ mod tests {
             stamp: "a stamp".into(),
             bytes: Some(1024),
             size_age_ms: None,
+            size_partial: false,
             archive: None,
             why: None,
             memory: None,
             verdict: Verdict::Keep(String::new()),
         }
+    }
+
+    /// A truncated measurement is a lower bound and is drawn as one. `1 MiB` for a 4 MiB tree is
+    /// what made a seat's `holds:` line lie (gap 12-30): the walk hit its bound and the partial
+    /// number read as a measurement, so a settle step judged on bytes that were not all there.
+    #[test]
+    fn a_truncated_size_is_drawn_as_a_lower_bound() {
+        let mut partial = holding(HoldingClass::Work, "worktree");
+        partial.bytes = Some(1024 * 1024);
+        partial.size_partial = true;
+        assert_eq!(partial.size(), ">= 1 MiB");
+        partial.size_age_ms = Some(10_000);
+        assert_eq!(partial.size_with_age(), ">= 1 MiB, 10s ago");
+
+        let whole = HoldingView {
+            size_partial: false,
+            ..partial.clone()
+        };
+        assert_eq!(whole.size(), "1 MiB", "a whole measurement says the size");
+        assert_eq!(whole.size_with_age(), "1 MiB, 10s ago");
+        let unmeasured = HoldingView {
+            bytes: None,
+            ..whole
+        };
+        assert_eq!(
+            unmeasured.size(),
+            "?",
+            "no measurement is said, not shown as nothing"
+        );
+
+        let o = OwnerView {
+            id: "s-1".into(),
+            kind: OwnerKind::Package,
+            state: OwnerState::Live,
+            repo: None,
+            closed_ms: None,
+            held_until_ms: None,
+            ttl_ms: None,
+            lease_ms: 0,
+            holds: vec![partial],
+        };
+        let line = o.holds_line(0);
+        assert!(
+            line.contains("wt worktree (>= 1 MiB, 10s ago)"),
+            "the status line showed a lower bound as the size: {line}"
+        );
     }
 
     /// An owner's memory is its session cgroup plus its VM's run cgroup, both read from the kernel:

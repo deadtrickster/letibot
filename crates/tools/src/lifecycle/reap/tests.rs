@@ -366,6 +366,7 @@ fn a_second_close_restarts_work_grace() {
         stamp: String::new(),
         bytes: None,
         size_age_ms: None,
+        size_partial: false,
         archive: None,
         why: None,
         memory: None,
