@@ -52,10 +52,8 @@ fn attach_at(
 }
 
 /// Read to the sentinel `END`, counting the skew warnings on the way, and publish the sentinel the
-/// moment the `Hello` lands. The count is exact because of the order the daemon keeps: the skew is
-/// appended to the hub INSIDE `seat_in`, before the `Hello` is written, so a head cannot have read
-/// its own "attached" and published `END` before the fact about the two builds is on the record.
-/// Said after the `Hello` instead, this test races its own sentinel and loses it on a loaded box.
+/// moment the `Hello` lands. The count is exact because the skew is appended INSIDE `seat_in`,
+/// before the `Hello` is written: a head cannot publish `END` before the fact is on the record.
 fn read_to_the_sentinel(hub: &Hub, r: &mut FrameReader<UnixStream>) -> usize {
     let mut skew = 0;
     loop {

@@ -55,22 +55,9 @@ pub fn suggestion_prompt(
     p
 }
 
-/// The reply, read as candidate lines - defensively.
-///
-/// The model is told to answer with lines and nothing else, and a small local model told
-/// that will mostly do so. But the parse must not TRUST the telling, because a reply that
-/// slips past it becomes a candidate the operator might run:
-///
-/// - Markdown fences are stripped. A model that wraps the lines in ` ```bash ` is
-///   answering the question and decorating the answer; the fences are the decoration.
-/// - Prose lines are dropped. A line that is not a `!` line is the model talking, not
-///   suggesting - *"Here are some commands:"* is not a command, and offering it as one is
-///   the same class of lie as an unattributed quote.
-/// - Duplicates are dropped, keeping the first, so a model that says a command twice
-///   does not offer it twice.
-/// - Empty lines are dropped, because an empty candidate is nothing to complete to.
-///
-/// The result is at most five lines, `!` first, in the order the model offered them.
+/// The reply, read as candidate lines defensively: the model is told to answer with lines and
+/// nothing else, but a reply that slips past that becomes a candidate the operator might run.
+/// Fences, prose, duplicates and empty lines are dropped; at most five lines, `!` first, in order.
 pub fn parse_suggestions(reply: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();

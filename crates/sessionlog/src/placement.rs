@@ -17,9 +17,8 @@ pub fn write(socket: &Path, spelling: &str) -> std::io::Result<()> {
 }
 
 /// The same record, with one more fact: the build the daemon is, as `exe_stamp` keeps it in the
-/// binary. A launcher compares it with the stamp of the binary it would start, and restarts a
-/// daemon running another one. `None` writes nothing, which `build` reads back as *unknown* -
-/// never as *the same*.
+/// binary. A launcher restarts a daemon running another build than the binary it would start.
+/// `None` writes nothing, which `build` reads back as *unknown*, never as *the same*.
 pub fn write_with_build(socket: &Path, spelling: &str, build: Option<&str>) -> std::io::Result<()> {
     let ((dev, ino), (secs, nsec)) = socket_identity(socket)?;
     let target = path(socket);

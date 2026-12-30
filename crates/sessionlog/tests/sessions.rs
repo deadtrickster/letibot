@@ -63,8 +63,7 @@ fn until(
                 }
             }
             // A quiet 500 ms is not a dead channel: only a sender that is gone ends the wait
-            // early, and a timeout goes round again until the deadline. Breaking on any error
-            // made the deadline above decorative and the real tolerance half a second.
+            // early, and a timeout goes round again until the deadline.
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }

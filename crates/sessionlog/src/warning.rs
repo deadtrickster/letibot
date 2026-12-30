@@ -1,6 +1,4 @@
 //! Which warnings are routine, and which are failures.
-//! Routine: something that worked or was asked for; deleting it leaves the reader no worse off.
-//!
 //! The five severity roles a head has are picked here and nowhere else: [`Class::role`] is the
 //! table's own answer, and a head that hard-codes a colour for a code is a second answer.
 
@@ -9,9 +7,6 @@
 use crate::pane;
 
 /// A warning's register, for how it is drawn. `Refused` sits between the two ends.
-///
-/// A mistyped `/qwe` must not draw the red of `ledger_chain_mismatch`. Seven codes are the reader
-/// asking for something that is not there, and they fire while the operator is typing:
 ///
 /// ```text
 /// slash_refused        the verb they typed is not one
@@ -23,11 +18,7 @@ use crate::pane;
 /// import_no_db         there is nothing to import from
 /// ```
 ///
-/// `Refused` is the answer to something the reader just did; the fix is theirs and nothing but
-/// the typed line is at stake. A `Failure` is a fact about the session that typing cannot fix.
-/// `mode_unpersisted` and `title_not_stored` are `Failure`: the line worked, the durable half
-/// did not. Nothing moved to `Routine`, because deleting a refusal leaves the reader believing
-/// a command took effect.
+/// `Refused` answers the reader's own line; a `Failure` is a fact typing cannot fix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     /// Housekeeping, a command's own answer, or a hiccup being handled. Drawn in the
@@ -60,9 +51,7 @@ impl Class {
     }
 
     /// The role this register is drawn in - the one place a warning's class picks a colour.
-    /// `Routine` asks nothing of the reader, so it is [`pane::Role::Info`]; `Refused` is the
-    /// reader's own line coming back, which is worth knowing and is not a fault; only a real
-    /// failure spends the red.
+    /// `Routine` asks nothing of the reader; only a real failure spends the red.
     pub fn role(self) -> pane::Role {
         match self {
             Class::Routine => pane::Role::Info,
@@ -73,10 +62,8 @@ impl Class {
 }
 
 /// What a code asks of the reader - the second half of every drawn line, which is
-/// "what happened - what to do".
-///
-/// A code with no move a person can make is not the operator's: it is a developer's diagnostic,
-/// and it belongs in the daemon's log and in `/notes` rather than in the conversation.
+/// "what happened - what to do". A code with no move a person can make is a developer's
+/// diagnostic, so it belongs in the daemon's log rather than in the conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// The move, in the reader's own words. Short, because it is drawn after the fact on one line.
@@ -102,10 +89,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // head keeps it as the state behind the progress line, so one compaction leaves one row;
     // a head that does not know the code draws the sentence, as it did before.
     ("compacting", Class::Routine, Action::Nothing),
-    // A fold whose own estimate said its base fitted and whose measurement said otherwise, with the
-    // items the base spends the room on named. Its own code because that comparison is news the
-    // `auto_compact` escalation does not carry, and because the next rung is chosen for it already -
-    // the operator's move is needed only if it repeats. Said once per fold.
+    // A fold whose estimate said its base fitted and whose measurement said otherwise. Said once
+    // per fold; the next rung is chosen already, and the operator's move is needed only if it
+    // repeats.
     (
         "compaction_estimate_missed",
         Class::Failure,
@@ -129,10 +115,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ("plugin_refused", Class::Routine, Action::Nothing),
     ("plugin_view_refused", Class::Routine, Action::Nothing),
     ("model_refused_images", Class::Routine, Action::Nothing),
-    // A door whose own chat template refuses a system message after the conversation's start: the
-    // summary turn's instruction is the usual one, and the door is flipped to send later system
-    // items as user turns for the rest of the daemon's life. Handled - the refusal is the door
-    // teaching the daemon its shape - and the operator can say it in `providers.toml` instead.
+    // A door whose chat template refuses a system message after the conversation's start is flipped
+    // to send later system items as user turns for the daemon's life: handled, and the operator can
+    // say it in `providers.toml` instead.
     ("model_refused_mid_system", Class::Routine, Action::Nothing),
     // A door that requires `reasoning_content` on the history it is sent, refusing a conversation
     // built on another door. Handled - the round went again once in this door's shape, and every
@@ -432,9 +417,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A park kept across a daemon restart: the parked turn is owed again at the same reset.
     ("limit_park_restored", Class::Routine, Action::Nothing),
     // Three of the provider's four troubles, as a type (`SessionEvent::ProviderTrouble`): the wait
-    // IS the handling and nothing is at risk. While one is being handled it is one LIVE line and no
-    // row at all, so these rows are only what a head reads when one arrives outside a ladder. The
-    // fourth, `provider_quota`, is a failure - no wait lifts a spent account.
+    // IS the handling and nothing is at risk, and while one is handled it is one LIVE line and no
+    // row. The fourth, `provider_quota`, is a failure - no wait lifts a spent account.
     ("provider_rate_limit", Class::Routine, Action::Nothing),
     // The claude engine's own: its usage limit is the provider's in other words, and the next
     // prompt resumes a process the reaper closed.
@@ -460,8 +444,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // so this is why it is not going *there* rather than a fault of its own.
     ("model_fallback_skip", Class::Routine, Action::Nothing),
     // The account a `[fallback]` move moved off ANSWERED again, so the move is over and the session
-    // went back to the model its person chose. Said because a move nobody says ends reads as a
-    // permanent change of model - which is how a topped-up key left a session on its fallback door.
+    // went back to the model its person chose: a move nobody says ends reads as a permanent change.
     ("fallback_home", Class::Routine, Action::Nothing),
     // `max_concurrent` on this door and the server says every seat is working: the round
     // waits for one, said once per wait with the numbers. The wait IS the handling.
@@ -526,10 +509,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("fix the file; the list follows at the next /models"),
     ),
-    // A `[provider.<name>]` key this build has never heard of: the file a NEWER build wrote, read by
-    // an older daemon. Nothing was refused - the door loads and every key this build reads is
-    // used, only this one is not - so it is routine beside the red one above, said by the same
-    // follow, once per edit.
+    // A `[provider.<name>]` key this build has never heard of: a newer build's file read by an older
+    // daemon. Nothing was refused - the door loads without it - so it is routine beside the red one
+    // above, said by the same follow, once per edit.
     (
         "provider_keys_ignored",
         Class::Routine,
@@ -537,8 +519,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ),
     // `providers.toml` moved the door this session is on - its address, its protocol or its key -
     // and the client was built again from the file, so the NEXT request goes to the new door.
-    // News, not a fault: the file is followed instead of frozen at daemon start. The re-prefill is
-    // named because the operator reads it exactly when the next answer is slow.
+    // News, not a fault: the file is followed rather than frozen at daemon start.
     ("provider_door_moved", Class::Routine, Action::Nothing),
     // `leticode.toml` moved this session's deadlines or picture caps, and the client was built
     // again with them: the next request is given the file's numbers. News, not a fault.
@@ -988,19 +969,17 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("read it, then send the turn again"),
     ),
-    // The model endpoint did not answer and the ladder is spent: the ONE row an outage ends in,
-    // with the count and the provider's own sentence behind the click. While the ladder is still
-    // trying this is a live line and not a row, and an endpoint that came back leaves nothing -
-    // a retry that worked is not a finding.
+    // The model endpoint did not answer and the ladder is spent: the ONE row an outage ends in.
+    // While the ladder is still trying this is a live line and not a row; a retry that worked
+    // leaves nothing.
     (
         "model_endpoint_retry",
         Class::Failure,
         Action::Do("check the provider, or `/models` to another"),
     ),
     // The door was not there at all - a refused connection, a name that does not resolve, an
-    // address no route reaches. Said on the attempt that found it, because this is the one failure
-    // a reader can fix in a second and every wait in the tree is a wait for somebody else to start
-    // a server. A failure and not a routine wait: the round cannot answer whatever the deadline.
+    // address no route reaches. A failure and not a routine wait: the round cannot answer
+    // whatever the deadline.
     (
         "endpoint_refused",
         Class::Failure,
@@ -1014,9 +993,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("top the account up, or `/models` to another"),
     ),
     // The `[provider.<name>]` entry this session is on left the file. The session keeps answering
-    // from the endpoint it resolved - a section deleted by hand must not stop a conversation - but
-    // it is now pinned to a door nothing on this box describes, which is what the operator has to
-    // see and either put back or move off. Said once per edit by `Harness::follow_door`.
+    // from the endpoint it resolved, but is pinned to a door nothing describes: said once per edit
+    // by `Harness::follow_door`.
     (
         "provider_gone_from_file",
         Class::Failure,
@@ -1104,15 +1082,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("send the turn again"),
     ),
-    // A reply the door cut at its cap, and the turn is asking it for the rest of ITSELF now. Handled,
-    // and said so the person watching knows the answer is still coming rather than stopped: the bug
-    // this line exists against is a continuation nobody could tell from a hang, and a turn that ended
-    // mid-sentence with no word that anything was missing.
+    // A reply the door cut at its cap, and the turn is asking it for the rest of ITSELF now.
+    // Handled, and said so the reader knows the answer is still coming, not stopped: a continuation
+    // nobody could tell from a hang is the bug this line exists against.
     ("length_cut_continued", Class::Routine, Action::Nothing),
     // A reply the door cut at its cap, asked for the rest of, and the rest never came. What was
-    // written is kept, so the answer is INCOMPLETE rather than absent - and this line is the part
-    // that must never be silent: the turn that stopped mid-sentence at the door's 2000-token
-    // default ended with no word that anything was missing.
+    // written is kept, so the answer is INCOMPLETE rather than absent, and this line is the part
+    // that must never be silent.
     (
         "length_cut_unfinished",
         Class::Failure,
@@ -1127,8 +1103,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ),
     // A door answered with nothing in it once, and the harness asked the round again after saying
     // so in its own voice. Handled - the recovery is the ask - and Routine for the same reason as
-    // `model_refused_images`: a door that misbehaved and was worked around. Named because the door
-    // is the fact worth counting: three sessions on one door did this and ended idle.
+    // `model_refused_images`; named because the door is the fact worth counting.
     ("empty_reply_reasked", Class::Routine, Action::Nothing),
     (
         "length_batch_refused",
@@ -1152,11 +1127,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("stop it and say what it missed"),
     ),
-    // The prompt this box rebuilt diverged from what the server was sent - the code's own comment
-    // calls it *our defect*. A check that did not run found nothing and is no defect: see
-    // `prefix_check_skipped` in the routine half.
-    // A Claude Code subagent's row that did not reach its child session: the rows are still in
-    // Claude Code's own subagent file.
+    // The prompt this box rebuilt diverged from what the server was sent: *our defect*, unlike a
+    // check that did not run (`prefix_check_skipped`).
+    // A Claude Code subagent's row that did not reach its child: the rows stay in Claude's file.
     ("claude_child_unstored", Class::Failure, Action::Developer),
     ("prefix_divergence", Class::Failure, Action::Developer),
     // The process died under its turn, with its last stderr lines in the sentence.
@@ -1552,16 +1525,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
 ];
 
 /// The warning codes that restate an event the model was ALSO sent, each with the model-facing row
-/// that carries it.
-///
-/// The conversation is one record: one event, one row, that row the model's. `Hub::warn`
-/// publishes to heads and to no engine, so a warning whose event the model already has is a second
-/// row for one event - and one the model never got. A code in this table is therefore filed BESIDE
-/// the conversation: `/notes` lists the sentence, `/status` counts it, a refusal or a failure is
-/// also said on the status line as it lands, and the MODEL's row is the one drawn. Every other code
-/// is a daemon fact with no model twin, and draws normally.
-///
-/// A code belongs here only with the row the model got, named:
+/// that carries it. One event is one row, the model's, so a code here is filed BESIDE the
+/// conversation: `/notes` lists it, `/status` counts it, and the MODEL's row is the one drawn.
 ///
 /// ```text
 /// reseated          the `[reseat]` notice (`harness::reseated_for_the_model`)
@@ -2176,10 +2141,9 @@ mod tests {
         assert_eq!(twin("denied:r1"), twin("denied"));
     }
 
-    /// Every warning the daemon can raise has exactly ONE destination, and the head asks for it
-    /// rather than deciding for itself: `/notes` by default, the status line for live state, and the
-    /// model's own row where the model was sent the event too. A code that is in none or in two
-    /// fails here, which is what keeps a new code from quietly landing in the conversation.
+    /// Every warning the daemon can raise has exactly ONE destination: `/notes` by default, the
+    /// status line for live state, the model's own row where the model got the event too. A code in
+    /// none or in two fails here.
     #[test]
     fn every_code_has_exactly_one_destination() {
         let mut counts = [0usize; 3];

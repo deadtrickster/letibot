@@ -1,15 +1,6 @@
-//! Secrets the person gives, and the daemon's memory of them.
-//!
-//! The value never enters the log: it travels from the head's card to the helper that asked, and
-//! what this module keeps is the *window* an ask may be answered from — in this process's memory,
-//! for one session tree, never on disk and never in a row. A key is what makes an ask cacheable,
-//! and what makes two asks at once one card.
-//!
-//! Three sentences are the whole design:
-//!
-//! - a key with a live value is answered without a card, and nothing is announced;
-//! - a key whose card is already up JOINS it, so a second helper waits on the same person;
-//! - an ask with no key is its own card, because there is no name to file it under later.
+//! Secrets the person gives, and the daemon's memory of them: the value never enters the log, and
+//! what is kept is the window an ask may be answered from, in this process's memory and never on
+//! disk. A key is what makes an ask cacheable, makes two asks at once one card, and files it later.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -178,11 +169,9 @@ impl SecretVault {
     }
 }
 
-/// Ask for a secret: the whole of the daemon's side, from one helper's frame to its answer.
-///
-/// `hub` is the session the helper belongs to (`tree_root()` is the scope), and `patience` is how
-/// long a helper waits before it gives up. A refusal's SENTENCE belongs to the caller, which is
-/// what knows how many heads were attached.
+/// Ask for a secret: the whole of the daemon's side, from one helper's frame to its answer. `hub`
+/// is the session the helper belongs to (`tree_root()` is the scope), and `patience` is how long a
+/// helper waits; a refusal's sentence belongs to the caller, which knows how many heads attached.
 pub fn obtain(
     registry: &Arc<Registry>,
     hub: &Arc<Hub>,
@@ -283,8 +272,8 @@ mod tests {
     use super::*;
 
     /// A window is a clock, not a promise: the value is answered inside it and forgotten at its
-    /// end. Measured with a short window rather than by moving a clock, because the clock here is
-    /// `Instant` and the point is that the expiry is honoured at all.
+    /// end. A short window rather than a moved clock, because the clock here is `Instant` and the
+    /// point is that the expiry is honoured at all.
     #[test]
     fn a_kept_value_is_answered_inside_its_window_and_not_after() {
         let v = SecretVault::new();

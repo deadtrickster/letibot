@@ -1,10 +1,6 @@
-//! A board row's two new words: `priority` - 0 urgent, 3 low, absent the ordinary
-//! row - and `raised_by`, the seat that raised the row on a board that is not its own.
-//!
-//! Both are additive `serde(default)` keys, and the four things that have to stay true are here:
-//! the words round-trip, a row pushed on the daemon's board frame carries them, a row written
-//! before them reads back exactly as it did, and a head written before them parses every byte this
-//! daemon sends it.
+//! A board row's two additive words: `priority` - 0 urgent, 3 low, absent the ordinary row - and
+//! `raised_by`, the seat that raised the row on a board that is not its own. These tests pin the
+//! contract: the words round-trip, an old row reads back unchanged, and an older head parses both.
 
 use letibot_sessionlog::event::{
     SessionEvent, TODO_PRIORITY_LOW, TODO_PRIORITY_URGENT, TodoBy, TodoEntry, TodoStatus,
@@ -67,10 +63,9 @@ fn a_rows_priority_and_raiser_round_trip_through_the_wire() {
     }
 }
 
-/// A row written before either key existed - the bytes every store blob and every log line holds
-/// today - reads back as the plain row it always was. Absent is NORMAL, not the lowest number: a
-/// migration that wrote `Some(3)` would move every board on the box to the bottom of the head's
-/// order, which is the opposite of what an old row means.
+/// A row written before either key existed reads back as the plain row it always was. Absent is
+/// NORMAL, not the lowest number: a migration that wrote `Some(3)` would move every board to the
+/// bottom of the head's order, which is the opposite of what an old row means.
 #[test]
 fn a_row_written_before_the_two_keys_reads_back_as_the_plain_row() {
     let whole = r#"{"event":"todos_updated","todos":[{"content":"fix the flake","status":"in_progress","by":"model","when":null,"needs":[]}]}"#;
@@ -103,11 +98,9 @@ fn a_row_written_before_the_two_keys_reads_back_as_the_plain_row() {
     );
 }
 
-/// The head one version below this build, as a reader: the fields it had and no others. Two things
-/// have to hold: the board this daemon sends such a head is the plain board it already parsed - an
-/// ordinary row carries neither key - and a row that DOES carry the words parses through that
-/// reader too, because the keys are none of its business. The version comes from the const, so the
-/// test survives the number moving.
+/// The head one version below this build, as a reader: the fields it had and no others. The plain
+/// board it already parsed is unchanged, and a row that DOES carry the words parses through that
+/// reader too, because the keys are none of its business.
 #[test]
 fn a_head_written_before_the_bump_parses_what_this_build_sends_it() {
     #[derive(serde::Deserialize, Debug, PartialEq)]
@@ -184,9 +177,8 @@ fn a_head_written_before_the_bump_parses_what_this_build_sends_it() {
 }
 
 /// The frame a head pushes its own half of the board on: both words are in the bytes the daemon
-/// reads, and they come back on the way out. This is the door an operator's row enters the store
-/// through, so a key missing here is gone before anything persists it - and a row the head pushes
-/// without them must not find a priority invented for it on the far side.
+/// reads, and they come back on the way out. A row pushed without them must not find a priority
+/// invented for it on the far side.
 #[test]
 fn a_head_pushing_its_half_sends_both_words_and_gets_them_back() {
     let push = |items: Vec<TodoEntry>| ClientFrame::SetOperatorTodos {

@@ -153,8 +153,8 @@ fn an_ask_answered_elsewhere_is_retracted_from_every_head() {
         vec![("ask-2".to_string(), "operator".to_string())]
     );
     assert!(set.ids().is_empty());
-    // The answer takes the card off the session's screens by itself - the asker's close is
-    // no longer what brings it down, so a sink that says nothing still leaves no card behind.
+    // The answer takes the card off the session's screens by itself, so a sink that says nothing
+    // still leaves no card behind.
     assert!(
         open_ids(&main).is_empty(),
         "the settled card is still on the session's screens: {:?}",

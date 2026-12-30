@@ -351,10 +351,9 @@ pub trait AnswerSink: Send + Sync {
     /// sentence when a deadline closed the ask first, and never announces it as made.
     fn answer(&self, req_id: &str, identity: &str, reply: &Reply) -> bool;
 
-    /// Why an answer to `req_id` is late, when this sink waited on it and its deadline passed
-    /// first: when it expired and what the asker was told, beginning with
-    /// [`crate::protocol::REJECT_EXPIRED_DECISION`]. `None` for any other id - never asked here,
-    /// still open, or answered in time.
+    /// Why an answer to `req_id` is late, when this sink waited and its deadline passed first:
+    /// when it expired and what the asker was told, beginning with
+    /// [`crate::protocol::REJECT_EXPIRED_DECISION`]. `None` for any other id.
     fn expired(&self, _req_id: &str) -> Option<String> {
         None
     }
@@ -751,14 +750,8 @@ impl std::ops::Index<usize> for CommandQueue {
 }
 
 /// One head's own word about whether a person is looking at it, for the queue reading
-/// (`harnessd::waiting`) and nothing else: it decides which of the operator's server queues a
-/// request joins, and never what the conversation says.
-///
-/// `visible` is `None` for a head that never says - a build older than protocol 95's
-/// `ClientFrame::HeadVisibility`, or a terminal that does not report focus - and such a head is
-/// read as looked at while it is attached.
-/// `seen_ms` is the last moment anything said a person WAS looking at it: a report that says so, or
-/// a prompt typed there. A report that says they are not looking does not move it.
+/// (`harnessd::waiting`) only. `visible` is `None` for a head that never says, read as looked at
+/// while attached; `seen_ms` is the last moment anything said a person WAS looking at it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadWord {
     pub visible: Option<bool>,
@@ -791,10 +784,9 @@ struct Inner {
     /// The durable copy of the warnings that say how to recover, once the daemon set one.
     disclosures: Option<Disclosures>,
     heads: Vec<Head>,
-    /// The last word each IDENTITY has said about being looked at: `(identity, visible, seen_ms)`,
-    /// newest last. Keyed by identity rather than by head because a chat page says it on a
-    /// connection of its own and the completion that follows is a DIFFERENT head with the same
-    /// identity, and because a hidden page says it once, on its way to the background.
+    /// The last word each IDENTITY said about being looked at, newest last. Keyed by identity, not
+    /// head: a chat page says it on its own connection and the next completion is a DIFFERENT head
+    /// with the same identity, and a hidden page says it once, on its way to the background.
     visibility: Vec<(String, bool, u64)>,
     /// Admitted operator calls their head has not reported yet, keyed by the head's own
     /// `call_id` -> `(owning head, name, who)`. See [`Hub::detach`].
@@ -839,9 +831,8 @@ struct Inner {
     /// the card here alone. See [`crate::pending_asks`].
     escalation: Option<Arc<crate::pending_asks::PendingAsks>>,
     /// Open secret requests: `req_id` -> what the ask is for and the channel the `askpass`
-    /// connection waits on. The value goes through the channel and nowhere else - not the log,
-    /// not the view, not a `CommandIssued`. The ask is kept beside it so a card that turns out to
-    /// answer MORE than one ask can say so without raising a second question.
+    /// connection waits on. The value goes through the channel and nowhere else; the ask is kept
+    /// beside it so one card can answer MORE than one ask without raising a second question.
     secrets: HashMap<String, OpenSecret>,
     next_secret: u64,
     /// The session whose tree this one belongs to: `""` until the daemon says, and then the
@@ -915,10 +906,8 @@ fn secret_asks(secrets: &HashMap<String, OpenSecret>) -> Vec<crate::view::OpenSe
 }
 
 /// The event that raises a secret card, from the ask plus how many waits this one card settles.
-///
-/// Two fields are the CARD's rather than the asker's: `keep_ms` is what the person may choose (the
-/// asker's requested window clamped to the daemon's ceiling, and `None` for an ask with no key),
-/// and `waiting` is `1` until a second ask joins the same key.
+/// Two fields are the CARD's rather than the asker's: `keep_ms` is what the person may choose,
+/// clamped to the daemon's ceiling, and `waiting` is `1` until a second ask joins the same key.
 fn told(
     req_id: &str,
     want: &crate::vault::SecretWant,
@@ -1035,9 +1024,8 @@ pub struct Hub {
     /// Set by the registry from the session's origin; false until somebody says so.
     started_by_a_package: std::sync::atomic::AtomicBool,
     /// Every session's hub this daemon has open, `None` until the daemon shares them. A card
-    /// raised while the operator's head is looking at ANOTHER session is posted to that session
-    /// too - the project's heads, not one session's - and the answer comes back through the
-    /// asker's own sink.
+    /// raised while the operator's head looks at ANOTHER session is posted there too, and the
+    /// answer comes back through the asker's own sink.
     peers: Mutex<Option<Peers>>,
     /// The daemon's handler for commands a running turn can answer without the session reader.
     head_sink: Mutex<Option<Arc<dyn HeadCommandSink>>>,
@@ -1301,10 +1289,8 @@ impl Hub {
     }
 
     /// A head asked for the operator's own `!` run `job` to stop ([`ClientFrame::InterruptShell`]).
-    /// Recorded before the interrupt character is written, so a run that ends on that character
-    /// finds the request already there when its wait loop wakes. Taken by the run's own `bash` wait
-    /// loop through the backend, which owes the grace and the SIGKILL and the row that says how the
-    /// run ended.
+    /// Recorded before the interrupt character is written, so a run that ends on it finds the
+    /// request already there; the run's wait loop owes the grace, the SIGKILL and the ending row.
     pub fn request_run_interrupt(&self, job: &str) {
         *self.run_interrupt.lock().unwrap_or_else(|e| e.into_inner()) = Some(job.to_string());
     }
@@ -1550,11 +1536,9 @@ impl Hub {
         }
     }
 
-    /// Every password card raised for the operator's command `command` ([`SecretWant::command`] is
-    /// the `!` line's own text) is settled with nothing given. For a run the operator is stopping:
-    /// its asker is about to die with it, and a card left up would take a password from the person
-    /// for a program that is gone. Settled through [`Hub::abandon_secret`] and not answered, so the
-    /// card's `by` says what happened rather than *declined*. How many cards.
+    /// Every password card raised for the operator's command `command` is settled with nothing
+    /// given: a run the operator is stopping takes its asker with it, and a card left up would
+    /// take a password for a program that is gone. Returns how many cards.
     pub fn settle_secrets_of(&self, command: &str, by: &str) -> usize {
         let cards: Vec<String> = self
             .lock()
@@ -1707,12 +1691,9 @@ impl Hub {
             .unwrap_or_else(|e| e.into_inner()) = Some(source);
     }
 
-    /// Re-derive the value and publish it if it moved: the daemon's own state is what the source
-    /// reads, so this is how a change nothing announced still reaches a head.
-    ///
-    /// ONE refresh at a time, and the READ inside the guard: otherwise a reader that saw the queue
-    /// non-empty can publish a stale `Busy(Delivery)` after the thread that published `Quiet`.
-    /// Serialised, the last publish is always derived from the newest state.
+    /// Re-derive the value and publish it if it moved. ONE refresh at a time, and the READ inside
+    /// the guard: otherwise a reader that saw the queue non-empty can publish a stale
+    /// `Busy(Delivery)` after the thread that published `Quiet`.
     pub fn refresh_activity(&self) -> bool {
         let _one_at_a_time = self
             .activity_refresh
@@ -1824,9 +1805,8 @@ impl Hub {
     }
 
     /// [`Hub::deciding_heads_except`], narrowed to the head KINDS `is` accepts. A card belongs to
-    /// whoever may answer it, and for a mode confirmation that is a person: the bridge holds a
-    /// `remote` head per session, so "every head that can decide" includes the very program that
-    /// asked - and a second connection of it, which nobody is watching, is not a person either.
+    /// whoever may answer it, and for a mode confirmation that is a person: the bridge's `remote`
+    /// head is the very program that asked, and its second connection is not a person either.
     pub fn deciding_heads_except_where(
         &self,
         except: &str,
@@ -2006,10 +1986,9 @@ impl Hub {
                 }
             };
 
-            // 3. Register, with an empty queue: everything up to `at` has just been
-            //    handed over, and anything after it will be pushed here. Its word about being
-            //    looked at is the last one said under this identity - a chat page pinged it
-            //    between completions, and this head is the same window seen again.
+            // 3. Register with an empty queue: everything up to `at` was just handed over and
+            //    anything after it is pushed here. Its visibility word is the last said under
+            //    this identity - a chat page pinged it between completions.
             let (visible, seen_ms) = g
                 .visibility
                 .iter()
@@ -2303,9 +2282,8 @@ impl Hub {
     }
 
     /// A head's own word about whether a person can see it (`ClientFrame::HeadVisibility`).
-    /// Nothing is appended and nothing is fanned: the frame decides a queue and no row. It is kept
-    /// under the head's IDENTITY as well, because a chat page says it on a connection of its own
-    /// and the completion it is about arrives as a different head.
+    /// Nothing is appended or fanned: it decides a queue and no row. Kept under the IDENTITY too,
+    /// because a chat page says it on its own connection and the completion is a different head.
     pub fn set_head_visible(&self, head_id: &str, visible: bool) {
         let at = crate::event::now_ms();
         let mut g = self.lock();
@@ -2330,9 +2308,8 @@ impl Hub {
     }
 
     /// A head said something that is a person's ACT - the prompt they typed - which is a sign
-    /// somebody was looking at that window a moment ago whatever it last reported. Acks are not
-    /// this: a head that is drawing a turn acks continually, and a hidden terminal that reads a
-    /// turn must not keep its seat by keeping up with the stream.
+    /// somebody was looking at that window whatever it last reported. Acks are not this: a head
+    /// drawing a turn acks continually, and a hidden terminal must not keep its seat by reading.
     pub fn note_head_spoke(&self, head_id: &str) {
         let at = crate::event::now_ms();
         let mut g = self.lock();
@@ -2547,9 +2524,8 @@ impl Hub {
                 _ => false,
             };
             // An asker taking back an ask that never left this queue - behind a running turn it
-            // waits like any command - takes it off here, so it reaches no card at all. Under the
-            // lock that pushed it: an ask the worker already took is the harness's to close, and
-            // the withdraw goes on the queue for it below.
+            // waits like any command - takes it off here, so it reaches no card. An ask the worker
+            // already took is the harness's to close; the withdraw goes on the queue for it below.
             let off_queue = match &kind {
                 CommandKind::ModeWithdraw { ask } => {
                     let at = g.commands.iter().position(|q| {
@@ -2559,10 +2535,9 @@ impl Hub {
                     });
                     at.and_then(|at| g.commands.remove(at))
                 }
-                // The queue route's one-row take-back: the named row comes off if it is still
-                // waiting. Named, not owned - the head that queued it may be gone - so an
-                // attached head naming a queued prompt takes it back, and a row that already
-                // started is refused below rather than queued for nothing.
+                // The queue route's one-row take-back: the named row comes off if still waiting.
+                // Named, not owned - the head that queued it may be gone - so an attached head
+                // naming a queued prompt takes it back; one already started is refused below.
                 CommandKind::WithdrawPrompt { target } => {
                     let at = g.commands.iter().position(|q| {
                         q.client_request_id == *target
@@ -2728,10 +2703,8 @@ impl Hub {
 
             let verb = kind.verb();
             // An answer does not go on the command queue when anybody is waiting for one - see
-            // [`AnswerSink`]. It leaves the lock as a [`ToWaiter`] and reaches the waiter before
-            // anything is announced, because the waiter's own word decides the head's reply. A hub
-            // with no sink queues it instead. A relayed card's answer belongs to the session that
-            // asked, never to this one.
+            // [`AnswerSink`]. It reaches the waiter before anything is announced; with no sink it
+            // queues. A relayed card's answer belongs to the session that asked, never this one.
             let relayed = match &kind {
                 CommandKind::Answer { req_id, .. } => g.relays.remove(req_id),
                 _ => None,
@@ -3074,10 +3047,9 @@ impl Hub {
         self.hand_to_its_own_reader_with(None)
     }
 
-    /// A command the daemon took off this queue but must not run itself. The worker and a
-    /// subagent's own thread take from one queue, so the taker must say which it is. The mode door is
-    /// in the list for the same reason `/clear` is: the point it moves is a field of the harness the
-    /// OWNING thread holds, which for a subagent is not the thread that took the command.
+    /// A command the daemon took off this queue but must not run itself: the worker and a
+    /// subagent's own thread take from one queue, so the taker must say which it is. The mode
+    /// door is listed because it moves a field the OWNING thread holds, not the taker.
     pub fn give_back_to_its_own_reader(&self, cmd: QueuedCommand) -> bool {
         if !matches!(
             cmd.kind,
@@ -3234,12 +3206,8 @@ impl Hub {
     }
 
     /// Take a queued stop, leaving every other command where it is - a wait a person ended must
-    /// not eat the prompt they typed beside it. `None` when nobody asked for a stop.
-    ///
-    /// The reason and the CAUSE come back together, because a session that is stopped has to stop
-    /// its own children with the cause that stopped it rather than with a parent's act of its own.
-    /// The cause is the one the door stated (`CommandKind::Interrupt`'s `by`), not a reading of the
-    /// request id beside it.
+    /// not eat the prompt they typed beside it. `None` when nobody asked. The reason and the CAUSE
+    /// come back together: a stopped session stops its children with the door's stated cause.
     pub fn take_queued_interrupt(&self) -> Option<(String, crate::stop::StopCause)> {
         let mut g = self.lock();
         let i = (0..g.commands.len())
@@ -3344,12 +3312,9 @@ impl Hub {
         self.take_queued_prompts_matching(|k| matches!(k, CommandKind::Prompt { .. }))
     }
 
-    /// The queued prompts on the `steer` lane, in order, leaving the `queue` lane and every
-    /// other kind where they are. These are the operator's own words typed while nothing could hear
-    /// them - a re-ingest's carry, a turn still being got ready - and they belong ON TOP of the
-    /// conversation being prefilled rather than behind it, opening a turn (and a second prefill)
-    /// after. The `queue` lane is not taken: it says "as a turn of my own", and a carry has no turn
-    /// to be beside.
+    /// The queued prompts on the `steer` lane, in order, leaving the `queue` lane and every other
+    /// kind where they are. These are the operator's words typed while nothing could hear them, and
+    /// they belong ON TOP of the conversation being prefilled rather than behind it.
     pub fn take_queued_steers(&self) -> Vec<QueuedCommand> {
         self.take_queued_prompts_matching(|k| {
             matches!(
@@ -3854,9 +3819,8 @@ mod mode_steering_tests {
     }
 
     /// The queue read and the named take-back, the two doors the head-api opens: rows of both
-    /// lanes are listed in the order they will run, another head may take a named row off -
-    /// the queuing head may be gone - and a target that is not in the queue answers `Rejected`
-    /// in its own frame rather than quietly doing nothing.
+    /// lanes are listed in run order, any head may take a named row off, and a target not in the
+    /// queue answers `Rejected` in its own frame rather than quietly doing nothing.
     #[test]
     fn a_named_row_comes_off_the_queue_and_an_unknown_one_is_refused() {
         use crate::protocol::{PromptDelivery::Queue, PromptDelivery::Steer, ServerFrame};

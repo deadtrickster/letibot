@@ -1268,14 +1268,9 @@ fn a_close_waits_one_deadline_for_every_hub() {
     );
 }
 
-/// A one-shot waits for a job's end on the bell - the same ring the daemon's worker answers - so
-/// the wait takes ITS OWN session's entry and leaves every other one where it was: taking another
-/// session's would run a turn for a session this thread is not holding, and taking the queue's head
-/// would swallow a wake the worker owns.
-///
-/// It takes a wake of any kind on purpose. The queue holds one entry per session, so a settlement's
-/// ring is dropped while another kind sits there - the settlement itself is in the harness's queue,
-/// and the turn a wake opens reads that queue.
+/// A one-shot waits for a job's end on the bell, taking ITS OWN session's entry and leaving the
+/// rest: another session's would run a turn for a session this thread does not hold. Any kind is
+/// taken because the queue holds one entry per session and the settlement stays in its own queue.
 #[test]
 fn a_wake_wait_takes_its_own_session_and_leaves_the_rest() {
     let bell = Bell::new();

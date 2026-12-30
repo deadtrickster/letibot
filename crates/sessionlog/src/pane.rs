@@ -336,9 +336,8 @@ struct KvBody {
 }
 
 /// `{"stream":{"entries":[…],"highlight":"…","mentions":{…}}}` - a chat-shaped list anchored
-/// at the bottom. It is the one block the host scrolls itself: the tail is where the new entries
-/// are, older pages arrive above without moving the reader, and an entry is a stop, so the cursor
-/// moves by message rather than by screen row.
+/// at the bottom, the one block the host scrolls itself: an entry is a stop, so the cursor moves
+/// by message rather than by screen row.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stream {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

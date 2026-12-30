@@ -18,44 +18,30 @@ pub const PROTOCOL_VERSION: u32 = 100;
 /// with its card in `facts`. A head below it is sent the line as the harness's own `User` row.
 pub const OFFER_NOTICE_SINCE: u32 = 99;
 
-/// The first version whose board rows may carry `priority` and `raised_by`: how much the row
-/// matters (0 urgent .. 3 low, absent means normal) and the SEAT that raised it on a board that is
-/// not its own. Additive on both halves and left out of the bytes when unset, so a plain row is
-/// exactly the bytes a head below this already parses. The number moves because a row that DOES
-/// carry them is a row whose bytes changed, and a head below it draws that row with the ordering
-/// and the raiser missing.
+/// The first version whose board rows carry `priority` and `raised_by`. A row that carries them is
+/// different bytes, so a head below it draws the row with the ordering and the raiser missing.
 pub const TODO_PRIORITY_SINCE: u32 = 100;
 
-/// The first version whose daemons push [`ServerFrame::RoomChatMarkMoved`]: a pin or a reaction
-/// that moved on a line the operator's room view draws, applied in place instead of waiting for
-/// the next poll. Additive: a head below it is sent no push (the pump drops it) and reads a
-/// room's marks with the room's own `marks` request.
+/// The first version whose daemons push [`ServerFrame::RoomChatMarkMoved`] for a pin or reaction
+/// that moved. Additive: an older head is sent none and reads marks with the room's own request.
 pub const ROOM_MARKS_SINCE: u32 = 98;
 
 /// The first version whose daemons answer [`ClientFrame::GetSelection`] and
-/// [`ClientFrame::SetSelection`], and whose heads read [`ServerFrame::Selection`]: the selection
-/// every head of a session shares. New variants on both halves, so neither side sends one to a
-/// peer below it.
+/// [`ClientFrame::SetSelection`] and whose heads read [`ServerFrame::Selection`]. New variants on
+/// both halves, so neither side sends one to a peer below it.
 pub const SELECTION_SINCE: u32 = 96;
 
-/// The first version whose rows may name a picture by blob id instead of carrying it: a tool
-/// result's `Media` with `blob` set and `data_ref` empty, a prompt part whose `data_ref` is
-/// `blob:<id>`, and a tool result's `blobs`. A head below it is sent the bytes inline from the
-/// store (`compat`), or the picture's summary line when they are not here.
+/// The first version whose rows may name a picture by blob id instead of carrying it. An older
+/// head is sent the bytes inline from the store, or the picture's summary line when absent.
 pub const BLOB_MEDIA_SINCE: u32 = 97;
 
-/// The first version whose daemons read [`ClientFrame::HeadVisibility`]: a head's own word about
-/// whether a person is LOOKING at it, which is what decides the queue a session's model requests
-/// join. Additive: a head older than it sends nothing, and the daemon falls back to what it
-/// believed before - a terminal's head counts as looked at while it is attached, which is the rule
-/// every build up to this one ran by. Nothing is translated for an older head: it never sends the
-/// frame, and the daemon sends nothing back.
+/// The first version whose daemons read [`ClientFrame::HeadVisibility`]: a head's word on whether
+/// a person is looking at it, which decides the queue its model requests join. Additive; an older
+/// head sends nothing and falls back to counting an attached terminal's head as looked at.
 pub const HEAD_VISIBILITY_SINCE: u32 = 95;
 
-/// The first version whose snapshots carry [`Snapshot::open_secrets`]: the value asks (a `sudo`
-/// password, an `ssh` passphrase, a `letibot-secret` by name) open right now, so a head that
-/// attaches after one was raised can dock its card. Additive and `serde(default)`: an older head
-/// ignores the field and draws no card.
+/// The first version whose snapshots carry [`Snapshot::open_secrets`]: value asks open right now,
+/// so a head that attaches after one was raised can dock its card. Additive and `serde(default)`.
 pub const OPEN_SECRETS_SINCE: u32 = 92;
 
 /// The first version whose daemons read [`ClientFrame::ReseatSession`]'s `at_compaction`: a head
@@ -63,17 +49,14 @@ pub const OPEN_SECRETS_SINCE: u32 = 92;
 /// an older daemon parses the frame as a re-seat now.
 pub const RESEAT_AT_COMPACTION_SINCE: u32 = 91;
 
-/// The first version whose heads read [`crate::event::SessionEvent::DoorQueue`]: the door said how
-/// many requests it is holding for a slot, which is the difference between a self-hosted model
-/// that is busy and one that has stopped answering. A whole variant like the wait it enriches, so
-/// a head older than it is sent none and draws the wait row as it drew it before.
+/// The first version whose heads read [`crate::event::SessionEvent::DoorQueue`]: how many requests
+/// a door holds for a slot. A whole variant, so an older head is sent none and draws the wait row
+/// as before.
 pub const DOOR_QUEUE_SINCE: u32 = 90;
 
 /// The first version whose heads read [`crate::event::SessionEvent::FirstByte`]: the prompt is out
-/// on a door and nothing has come back, with the facts a reader needs to tell a cold prefill from
-/// a hang. A whole variant, so a head older than it cannot parse the frame; it skips the frame and
-/// draws the turn's own words (`Responding`), exactly as it did before, which is why there is
-/// nothing to translate.
+/// on a door and nothing has come back. A whole variant, so an older head skips it and draws the
+/// turn's own `Responding` row, leaving nothing to translate.
 pub const FIRST_BYTE_SINCE: u32 = 89;
 
 /// The first version whose daemons answer [`ClientFrame::ListQueuedPrompts`] and read
@@ -81,16 +64,13 @@ pub const FIRST_BYTE_SINCE: u32 = 89;
 /// and answers `Bye`, so a head asks only of one at this version or past.
 pub const QUEUE_READ_SINCE: u32 = 93;
 
-/// The first version whose daemons read [`ClientFrame::ModeConfirm`]'s `seat`: who is asking. A
-/// daemon below it parses the frame and drops the field in silence, which costs the asker nothing
-/// but its restore - the head confirm still runs - so a head sends it to either and needs no
-/// negotiation of its own.
+/// The first version whose daemons read [`ClientFrame::ModeConfirm`]'s `seat`: who is asking. An
+/// older daemon drops the field and the confirm still runs, so a head sends it to either.
 pub const MODE_CONFIRM_SEAT_SINCE: u32 = 88;
 
-/// The first version whose daemons read [`ClientFrame::ModeWithdraw`]: an asker taking back the
-/// confirmation it asked for once it stops waiting. A daemon below it fails the frame and answers
-/// `Bye`, which ends the connection the asker was holding, so a head sends it only to a daemon at
-/// this version or past; below, the ask stays open until somebody answers it.
+/// The first version whose daemons read [`ClientFrame::ModeWithdraw`]: an asker taking back an
+/// unanswered confirmation. An older daemon fails the frame and answers `Bye`, so a head sends it
+/// only at or past this version; below, the ask stays open until somebody answers it.
 pub const MODE_WITHDRAW_SINCE: u32 = 87;
 
 /// The first version whose heads read [`crate::SessionEvent::TurnEnded`]. An older head is sent
@@ -124,10 +104,8 @@ pub const CHAT_HEAD_SINCE: u32 = 94;
 /// needs translating for an older head: an older head cannot ask.
 pub const SEARCH_SINCE: u32 = 81;
 
-/// The first version whose [`crate::SessionEvent::CompactionProgress`] carries a `tail`: the end of
-/// what a summary turn has written, which is what the status row's `written` counter opens. It is
-/// additive and `serde(default)`, so a head older than it parses the event and drops the field -
-/// there is nothing to translate, and the row is here because a bump is never free.
+/// The first version whose [`crate::SessionEvent::CompactionProgress`] carries a `tail`: the end
+/// of what a summary turn has written. Additive and `serde(default)`, so an older head drops it.
 pub const SUMMARY_TAIL_SINCE: u32 = 82;
 
 /// The first version whose [`crate::SessionEvent::CompactionProgress`] carries `progress`: the
@@ -141,18 +119,13 @@ pub const COMPACTION_PREFILL_SINCE: u32 = 83;
 pub const OPERATOR_SHELL_STARTED_SINCE: u32 = 84;
 
 /// The first version whose [`crate::SessionEvent::CompactionProgress`] carries `model_prompt`: the
-/// half's prompt in the MODEL's tokens, and whether the provider reported it or the daemon scaled
-/// the ledger to get it. Additive and `serde(default)`, so an older head parses the event - and a
-/// newer head reading an older daemon's frame shows the ledger's count with ITS unit named, because
-/// a bare `tok` on that figure is the other unit's name and 3x the size on a door with another
-/// tokenizer.
+/// prompt in the model's tokens and who counted it. Additive, but a newer head reading an older
+/// daemon's ledger count shows it with its own unit named.
 pub const FOLD_PROMPT_SIZE_SINCE: u32 = 85;
 
 /// The first version whose daemons read [`ClientFrame::InterruptShell`]: a head's Esc on the
-/// operator's own `!` run, which the daemon answers with the interrupt character on the run's
-/// terminal and SIGINT to its processes. A daemon below it fails the frame and ends the
-/// connection, so a head sends it only to a daemon at or past this number; below, `/job kill`
-/// is the way.
+/// operator's own `!` run. An older daemon fails the frame and ends the connection, so a head
+/// sends it only at or past this version; below, `/job kill` is the way.
 pub const OPERATOR_SHELL_INTERRUPT_SINCE: u32 = 86;
 
 /// The names an operator may run through the head-run door: read-only and bounded, which admits
@@ -238,25 +211,19 @@ pub fn model_word(spelling: &str) -> &str {
 /// twice. Space-separated, one choice each, in the preset table's own order.
 pub const MODEL_DOORS_KEY: &str = "models.doors";
 
-/// The session's plan usage from its preset's usage endpoint, `5h 44% · resets 07:07` in the
-/// daemon's local time; `choices[0]` is the door it was read for, `[1]` the thresholds reached,
-/// `[2]` the read time in Unix millis and `[3]` the poll period in millis. The value carries the
-/// age as of the publish. Absent until a first reading.
+/// The session's plan usage from its preset's usage endpoint: `choices[0]` is the door, `[1]` the
+/// thresholds reached, `[2]` the read time in Unix millis, `[3]` the poll period, and the value
+/// carries its age. Absent until a first reading.
 pub const MODEL_USAGE_KEY: &str = "models.usage";
 
 /// One `<door> <level> <words>` choice per door the daemon knows anything of: its newest usage
-/// reading, `limited until 21:00`, or `no balance (1113) - will refuse`, written in the daemon's
-/// local time with the reading's age when stale. `level` is thresholds reached, as for
+/// reading, `limited until 21:00`, or `no balance`. `level` is thresholds reached, as for
 /// [`MODEL_USAGE_KEY`]. Built when the rows are read, so a picker's `Settings` gets it fresh.
 pub const MODEL_LIMITS_KEY: &str = "models.limits";
 
-/// One `<door> <level> <words>` choice per door this daemon can name, for a door whose price moves
-/// with the hour: `deepseek 1 PEAK until 18:30`, `deepseek 0 off-peak -50% until 02:30`, or
-/// `glm 3 flat` for one that publishes no windows. `level` is `1` for the expensive window (a
-/// warning), `2` for a record this tree will not trust, `0` for a discounted window and `3` for
-/// `flat` - the same shape and the same register as [`MODEL_LIMITS_KEY`], because a head paints
-/// both the same way, with `3` the one state a card says once per door rather than beside every
-/// model. The hours are the provider's published pricing, dated; the instant is this box's time.
+/// One `<door> <level> <words>` choice per door whose price moves with the hour, in the same shape
+/// as [`MODEL_LIMITS_KEY`]: `1` for the expensive window, `2` for a record this tree will not
+/// trust, `0` for a discounted window and `3` for `flat`.
 pub const MODEL_PRICE_KEY: &str = "models.price";
 
 /// The switch names the store's sessions were last moved to, newest activity first, comma-joined
@@ -268,10 +235,9 @@ pub const MODEL_RECENT_KEY: &str = "models.recent";
 /// Absent with nothing pending; a head re-reads this and never parses the warning's sentence.
 pub const MODELS_PENDING_KEY: &str = "models.pending";
 
-/// What THIS session's subagents run on: the value is the model in `/models`' spelling, or the word
-/// `inherit` when the session has chosen none and the tree's `[subagents] model` decides, and
-/// `source` says which. A row of this session's own, like `models.pending`, because the choice is
-/// the session's and not the box's - `/default-model` is the other scope and a head draws both.
+/// What THIS session's subagents run on: the model in `/models`' spelling, or `inherit` when the
+/// session chose none, and `source` says which. A row of this session's own, since `/default-model`
+/// is the other scope and a head draws both.
 pub const SUBAGENT_MODEL_KEY: &str = "subagents.model";
 
 /// The settings row `/remote-control` writes: `on` or `off` for this session's exposure to the
@@ -279,29 +245,24 @@ pub const SUBAGENT_MODEL_KEY: &str = "subagents.model";
 /// and the rows are already pushed to every head when one moves.
 pub const REMOTE_CONTROL_KEY: &str = "remote_control";
 
-/// The settings row `/priority` writes: the operator's own word about which queue this session's
-/// model requests join - `interactive`, `background`, or `auto` for the rule (a head that says a
-/// person is looking, or one that said it within the grace). A row rather than a wire variant for
-/// `remote_control`'s reason: a head draws it, and the rows are pushed to every head when one
-/// moves. Absent is `auto`, which is what a daemon older than the verb answers.
+/// The settings row `/priority` writes: which queue this session's model requests join -
+/// `interactive`, `background`, or `auto` for the rule. Absent is `auto`, which is what a daemon
+/// older than the verb answers.
 pub const PRIORITY_KEY: &str = "priority";
 
 /// The settings row that says what this session's NEXT model request claims - `interactive` or
-/// `batch` - which under `auto` is the reading of who is looking, not the setting. A head draws one
-/// and answers with the other: `/priority auto` with a focused terminal is a session that goes
-/// first, and a person asking "what is this session doing" wants the fact, not the rule.
+/// `batch` - which under `auto` is the reading of who is looking, not the setting. A person asking
+/// "what is this session doing" wants the fact, not the rule.
 pub const PRIORITY_EFFECTIVE_KEY: &str = "priority.effective";
 
-/// How many subagents THIS session's tree runs at once, as the number in force: the value is the
-/// count, and `source` says whether it is this session's `/subagents` or the config's own. A row of
-/// the session's own like [`SUBAGENT_MODEL_KEY`], because the cap is the session's rather than the
-/// box's - `[subagents] daemon_max_running` is the other scope and no verb here moves it.
+/// How many subagents THIS session's tree runs at once: the value is the count, and `source` says
+/// whether it is this session's `/subagents` or the config's own. A row of the session's own, since
+/// `[subagents] daemon_max_running` is the other scope and no verb here moves it.
 pub const SUBAGENT_CAP_KEY: &str = "subagents.max_running";
 
 /// The window this session's wall is judged against, in the units the header's count is in - the
-/// provider's own on a metered door, the ledger's on a local one. The head draws the context size
-/// AGAINST it, and cannot derive it: `--context-window`, a provider block's `window` and a `/props`
-/// answer are all the daemon's to read.
+/// provider's on a metered door, the ledger's on a local one. The head cannot derive it; the daemon
+/// reads `--context-window`, a provider block's `window` and a `/props` answer.
 pub const CONTEXT_WINDOW_KEY: &str = "context.window";
 
 /// The count at which the header's context size turns: the window less the reserve every round is
@@ -309,10 +270,9 @@ pub const CONTEXT_WINDOW_KEY: &str = "context.window";
 /// screen cannot warn about a wall the daemon would not act on.
 pub const CONTEXT_MARK_KEY: &str = "context.mark";
 
-/// Whether the context count the header shows is an estimate rather than a measured count:
-/// `yes` when the ledger counts bytes with no vocabulary loaded or no round has measured the
-/// answering model yet, `no` when a round or the provider measured it. A head marks the meter
-/// as estimated while this says `yes`.
+/// Whether the context count the header shows is an estimate: `yes` when no vocabulary is loaded or
+/// no round has measured the answering model yet, `no` once one has. A head marks the meter as
+/// estimated while this says `yes`.
 pub const CONTEXT_ESTIMATED_KEY: &str = "context.estimated";
 
 /// One door-tool as the daemon describes it to a head: which field a bare line goes into, and
@@ -660,12 +620,8 @@ pub struct JobEntry {
     #[serde(default)]
     pub slug: String,
     /// Which of this session's RUNNING children holds the job, spelled the way the parent calls it
-    /// by — its slug, else its id. Empty is the session's own job, which is every row a daemon
-    /// built before child rows existed: an old head reads such a row as its own, and that is what
-    /// it was.
-    ///
-    /// The tag is for reading. A child's handle named to `job_output` or `job_kill` is resolved in
-    /// the CALLER's own table, so the parent cannot act on a row it can see.
+    /// (slug, else id); empty is the session's own, as an old head reads it. For reading only: a
+    /// child's handle resolves in the caller's own table.
     #[serde(default)]
     pub child: String,
     /// `asked`, `promoted`, `promoted by NAME`.
@@ -683,10 +639,9 @@ pub struct JobEntry {
     #[serde(default)]
     pub redirect: Option<String>,
     pub produced: u64,
-    /// What the job's cgroup holds right now, in the daemon's words: `75 processes, 17.0 GiB now of
-    /// a 32.0 GiB cap, 591 OOM kills`. Empty for an older daemon, for a host with no cgroup, and for
-    /// a job whose scope is gone. It is the answer `ps` cannot give a seat in another PID namespace,
-    /// so a caller reading this never has to guess whether a job is alive.
+    /// What the job's cgroup holds right now, in the daemon's words. Empty for an older daemon, a
+    /// host with no cgroup, or a job whose scope is gone. The answer `ps` cannot give a seat in
+    /// another PID namespace.
     #[serde(default)]
     pub cgroup: String,
     pub elapsed_ms: u64,
@@ -965,11 +920,8 @@ pub enum ClientFrame {
     /// head sends after it receives [`ServerFrame::Resync`].
     Resync,
     /// This head's own word about whether a person can SEE the conversation right now: terminal
-    /// focus for a TUI, `document.visibilitychange` for a chat page. It decides the queue a
-    /// session's model requests join and nothing else - nothing is written to the log, nothing is
-    /// announced, and the frame is cheap enough to send on every change. A head that never sends it
-    /// is believed to be looked at while it is attached, which is the rule every build up to 95 ran
-    /// by.
+    /// focus for a TUI, `document.visibilitychange` for a chat page. It decides only the queue a
+    /// session's model requests join; one that never sends it counts as looked at.
     HeadVisibility {
         /// True while the person's window holds this session and is the window they are looking at.
         visible: bool,
@@ -1002,10 +954,9 @@ pub enum ClientFrame {
         client_request_id: String,
         expected_seq: u64,
     },
-    /// Take ONE named row back off the queue before its turn starts. `target` is a queued
-    /// prompt's `client_request_id`. Unlike [`Self::WithdrawPrompts`] this is not the queuing
-    /// head's own act - that head may be gone, which is why the row is named rather than
-    /// taken by owner. A row the worker has already taken answers `Rejected`.
+    /// Take ONE named row back off the queue before its turn starts. `target` is a queued prompt's
+    /// `client_request_id`. That head may be gone, so the row is named rather than taken by owner;
+    /// a row the worker has already taken answers `Rejected`.
     WithdrawPrompt {
         client_request_id: String,
         expected_seq: u64,
@@ -1115,13 +1066,9 @@ pub enum ClientFrame {
         client_request_id: String,
         expected_seq: u64,
         name: String,
-        /// Who is asking, in the seat's own spelling (`<host>/cc-<conversation>`) - empty for a head
-        /// that is not a seat. The seat that STARTED this session may put back an `allow-all`
-        /// the operator confirmed on it before, and this is the only way the daemon learns whose ask
-        /// it is, because every bridge head attaches under one identity. A claim, not proof: the
-        /// daemon checks it against the session's own row and the confirm it has on record, so a
-        /// bridge that names a seat that never started the session gets the head confirm it would
-        /// have got anyway. Defaulted, so a version-87 daemon ignores it and asks a person.
+        /// Who is asking, in the seat's own spelling - empty for a head that is not a seat. The
+        /// seat that STARTED this session may put back an `allow-all` it confirmed; a claim checked
+        /// against the session's row, and defaulted so an older daemon ignores it.
         #[serde(default)]
         seat: String,
     },
@@ -1135,12 +1082,9 @@ pub enum ClientFrame {
         req_id: String,
         yes: bool,
     },
-    /// The asker takes its [`ClientFrame::ModeConfirm`] back, because it has stopped waiting for
-    /// the answer. Not [`ClientFrame::ModeConsent`] with `no`: that is a PERSON refusing, and the
-    /// asker never learns the `req_id` anyway - the card goes to everybody but the head that asked.
-    /// `ask` is the asker's own `client_request_id` for the ask, and the daemon closes that ask as
-    /// taken back: the card comes down, a late answer on it settles nothing, and an ask still queued
-    /// behind a running turn is taken off before it reaches a card.
+    /// The asker takes its [`ClientFrame::ModeConfirm`] back because it stopped waiting. Not
+    /// [`ClientFrame::ModeConsent`] with `no`, which is a person refusing. `ask` is the asker's own
+    /// `client_request_id`: the card comes down and a late answer settles nothing.
     ModeWithdraw {
         client_request_id: String,
         expected_seq: u64,
@@ -1278,10 +1222,9 @@ pub enum ClientFrame {
     ListMergeQueue,
     /// The session's shared selection: answered with [`ServerFrame::Selection`] to this head only.
     GetSelection,
-    /// Replace the session's shared selection. The JSON is the heads' own (`TSelection` plus
-    /// `attached`) and opaque to the daemon; `None` clears it. `base_rev` is optimistic: a stale
-    /// one is answered to this head alone with `stale` and what is stored. Every write that lands
-    /// is fanned out to every head of the session.
+    /// Replace the session's shared selection: the heads' own JSON, opaque to the daemon; `None`
+    /// clears it. `base_rev` is optimistic: a stale one is answered to this head alone with what is
+    /// stored. Every write that lands is fanned out to every head of the session.
     SetSelection {
         client_request_id: String,
         #[serde(default)]
@@ -1296,10 +1239,9 @@ pub enum ClientFrame {
         client_request_id: String,
         op: serde_json::Value,
     },
-    /// The daemon's GitHub reviewer seat: `op` is one verb - `attach` with a scope, `pause`,
-    /// `resume`, `poll`, or `list` - and the answer is [`ServerFrame::Github`] carrying the snapshot
-    /// the seat's pane would be drawn from. The seat is the DAEMON's, so `letibot attach github
-    /// <scope>` asks here rather than polling in its own process.
+    /// The daemon's GitHub reviewer seat: `op` is one verb - `attach`, `pause`, `resume`, `poll` or
+    /// `list` - answered with [`ServerFrame::Github`]. The seat is the DAEMON's, so a caller asks
+    /// here rather than polling in its own process.
     Github {
         client_request_id: String,
         op: serde_json::Value,
@@ -1341,10 +1283,9 @@ pub enum ClientFrame {
         session_id: String,
         title: String,
     },
-    /// Put a session out of sight, or bring it back. A LIVE session is closed here first: an
-    /// archived conversation is not one to keep typing into, and the row is what the next daemon's
-    /// listing reads. Nothing is deleted - the rows stay and an `--session ID` opens it again.
-    /// Answered with [`ServerFrame::Sessions`], like a rename, so every head's picker is current.
+    /// Put a session out of sight, or bring it back. A LIVE session is closed here first, and
+    /// nothing is deleted - the rows stay and an `--session ID` opens it again. Answered with
+    /// [`ServerFrame::Sessions`], like a rename, so every head's picker is current.
     ArchiveSession {
         client_request_id: String,
         session_id: String,
@@ -1403,11 +1344,9 @@ pub enum ClientFrame {
         /// How many rows. Capped by the daemon for `len`'s reason: one request must not be able
         /// to pull a whole conversation.
         count: usize,
-        /// The transcript `from` numbers, when it is not the one the session speaks. A fork leaves
-        /// the rows it did not carry on the reader's screen as history, and a reader scrolling above
-        /// them is reaching into the transcript the fork replaced: those rows are still in the store
-        /// under their own ids, and nothing else can name them. `null` is the current transcript, so an
-        /// older daemon answers the usual question and a head that never asks this sends `null`.
+        /// The transcript `from` numbers, when it is not the one the session speaks: a fork left
+        /// rows above the reader in the transcript it replaced, still in the store under their own
+        /// ids. `null` is the current transcript, defaulted so an older daemon answers as before.
         #[serde(default)]
         transcript: Option<String>,
     },
@@ -1527,11 +1466,9 @@ pub enum ClientFrame {
         /// The line to write, verbatim. Empty is a bare Enter.
         line: String,
     },
-    /// Stop the operator's own `!` run: what Esc at a head is while the run is in flight. Off the
-    /// queue like `SendLine`, since the run's own thread is the one that has to see it. The
-    /// daemon puts the interrupt character down the run's terminal and SIGINTs what is in its
-    /// cgroup, then SIGKILLs what is left after a grace; the run's rows say how it ended. A `job`
-    /// that is not the run in flight is refused by name on the hub (`nothing_to_interrupt`).
+    /// Stop the operator's own `!` run: what Esc at a head is while the run is in flight. The
+    /// daemon puts the interrupt character down the run's terminal and signals what is in its
+    /// cgroup; a `job` that is not the run in flight is refused by name on the hub.
     InterruptShell {
         /// The job [`crate::SessionEvent::OperatorShellStarted`] named, so an Esc aimed at a run
         /// that has ended cannot stop the next one. Empty names whatever is in flight.
@@ -1823,10 +1760,9 @@ pub enum ServerFrame {
         client_request_id: String,
         name: String,
         applied: bool,
-        /// `yes`, `no`, `nobody`, or `withdrawn`. Not the identity: a caller that needs *which*
+        /// `yes`, `no`, `nobody`, or `withdrawn`. Not the identity: a caller that needs which
         /// person said yes reads the session log. `nobody` is a point that needed no answer or an
-        /// ask a newer one superseded; `withdrawn` is one the asker took back before anybody
-        /// answered ([`ClientFrame::ModeWithdraw`]), which is a refusal and never a settlement.
+        /// ask superseded; `withdrawn` is one the asker took back, a refusal, never a settlement.
         answer: String,
         said: String,
     },
@@ -1839,9 +1775,8 @@ pub enum ServerFrame {
         from: usize,
         rows: Vec<crate::view::SnapshotItem>,
         /// The transcript the page is a page OF, echoed from the ask. `null` is the session's own,
-        /// which is what every daemon that predates the field answers: a head that asked about an
-        /// earlier transcript must read a page it cannot place as *nothing came back* rather than
-        /// splice another transcript's rows where the history goes.
+        /// which is what a daemon predating the field answers; a head must read a page it cannot
+        /// place as nothing came back rather than splice another transcript's rows.
         #[serde(default)]
         transcript: Option<String>,
     },
@@ -1961,9 +1896,9 @@ pub const NOTE_STOPPING: &str = "stopping";
 /// staying, which is its own word rather than a `Stop`.
 pub const NOTE_SESSION_CLOSED: &str = "session closed";
 pub const REJECT_UNKNOWN_DECISION: &str = "no such open decision";
-/// An answer arrived after the decision's deadline had closed it: it settled nothing and
-/// nothing ran. It begins [`REJECT_UNKNOWN_DECISION`] because the decision IS no longer open, and a
-/// head that reads that as *do not put the card back* must read this so too; the rest says when.
+/// An answer arrived after the decision's deadline closed it: it settled nothing and nothing ran.
+/// It begins [`REJECT_UNKNOWN_DECISION`] because the decision is closed, and a head reading that
+/// as do not put the card back must read this too; the rest says when.
 pub const REJECT_EXPIRED_DECISION: &str = "no such open decision: expired";
 pub const REJECT_READ_ONLY: &str = "this head declared can_decide: false";
 /// A bridge seat answered a permission card of a session no package started. A seat may answer
@@ -2068,9 +2003,9 @@ mod the_door_verbs_transform {
         }
     }
 
-    /// `read_` and `read` are not the same word. The transform maps `_` to `-` on both sides of
-    /// the comparison, so a trailing underscore becomes a trailing hyphen and no longer matches -
-    /// which is right: accepting it would mean accepting anything one edit away from anything.
+    /// `read_` and `read` are not the same word: the transform maps `_` to `-` on both sides of
+    /// the comparison, so a trailing underscore becomes a hyphen and does not match. Accepting it
+    /// would mean accepting anything one edit away from anything.
     #[test]
     fn the_transform_is_exact_and_not_fuzzy() {
         assert_eq!(head_run_tool("read-", &HEAD_RUN_TOOLS), None);

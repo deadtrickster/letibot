@@ -31,10 +31,9 @@ pub enum Waiting {
     Child(String),
     /// A card is open and nobody has answered it. The one entry that does not end by itself.
     Ask(String),
-    /// A usage limit with a known reset: the provider's own clock is holding this session. The words
-    /// are the daemon's, because what they say depends on which answer the limit policy took -
-    /// `paused until 21:02:27 UTC` while it waits, `glm limited until 21:02:27 UTC, on deepseek`
-    /// while it works elsewhere - and a head that re-worded them would say something else.
+    /// A usage limit with a known reset: the provider's own clock holds this session. The words are
+    /// the daemon's (its policy's phrasing, e.g. `paused until 21:02:27 UTC`), and a head that
+    /// re-worded them would say something else.
     Limit(String),
 }
 

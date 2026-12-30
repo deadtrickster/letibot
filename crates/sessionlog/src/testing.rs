@@ -667,11 +667,9 @@ fn short_alias_at(temp: std::path::PathBuf, link: &str) -> std::path::PathBuf {
     }
 }
 
-/// A scratch name under [`scratch_root`] that no other call in this process can mint:
-/// `<prefix>-<pid>-<clock ns>-<counter>`. The counter is the guarantee: two tests released
-/// together can read the same nanosecond, and two fixtures sharing a name share a session store.
-/// A later run can reuse the pid, so a caller wanting an empty directory clears the name first.
-/// Nothing is created here, because a caller may want a socket or a file, not a dir.
+/// A scratch name under [`scratch_root`] that no other call in this process can mint: the counter
+/// guarantees it, since two tests released together can read the same nanosecond. Nothing is
+/// created here; a caller may want a file, and two fixtures sharing a name share a store.
 pub fn scratch(prefix: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

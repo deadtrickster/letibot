@@ -415,10 +415,9 @@ pub fn write(dir: &Path, head: u32) -> io::Result<()> {
     std::fs::write(dir.join("client.jsonl"), join(client_frames()))
 }
 
-/// Serve the corpus exchange at `sock` for `for_ms`, so a build OTHER than this one can attach its
-/// own head to it: `scripts/wire-skew.sh` runs an older release's `HeadClient` against this one.
-/// Every event is on the hub before the first attach, so the run needs no timing: the snapshot is
-/// the whole exchange, and a client that reads its Hello has read all of it.
+/// Serve the corpus exchange at `sock` for `for_ms`, so another build can attach its own head:
+/// `scripts/wire-skew.sh` runs an older release's `HeadClient` against this one. Every event is on
+/// the hub before the first attach, so the snapshot is the whole exchange.
 pub fn serve_for_an_older_head(sock: &Path, for_ms: u64) -> io::Result<()> {
     let hub = Hub::new("s");
     before_attach(&hub);
