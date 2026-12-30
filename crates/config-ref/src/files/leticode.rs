@@ -441,6 +441,8 @@ pub const LETICODE: File = File {
                 k("LETIBOT_CALIBRATION", "absolute path", "$HOME/.local/share/letibot/calibration", P, "the calibration directory the steps read (`context_claim_sentences.tsv`)", "\"/mnt/nvme8/letibot-models/calibration\""),
                 k("LETIBOT_COMPLETION_URL", "HOST:PORT", "127.0.0.1:8080", P, "the model server the live tests ask, as host:port with no scheme", "\"192.168.1.20:8080\""),
                 k("LETIBOT_MODEL_ALIAS", "word", "qwen-3.8-flash-next", P, "the model alias the live tests name when asking the server's /props", "\"qwen-3.8-flash-next\""),
+                k("LETIBOT_TEST_CHROME", "word", "unset", P, "the gate's word for the two screen tests that launch a headless browser: any value lets them run where Chrome is installed", "\"1\""),
+                k("LETIBOT_SCREEN_BROWSER", "absolute path", "the first Chrome found", P, "the browser executable the screen tool launches (its discovery tries this first)", "\"/home/dead/.local/bin/google-chrome\""),
             ],
         },
         Table {
