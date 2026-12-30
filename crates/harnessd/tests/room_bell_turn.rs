@@ -443,6 +443,9 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     // The seats routes print a seat's short id and pick out the DM room.
                     "letibot_room::chat::short_id(",
                     "letibot_room::chat::DM_ROOM",
+                    // Who owns a box: the declared owner a `who` answer draws on its box's group,
+                    // so the bridge reads the clause off the room's own type rather than spelling it.
+                    "letibot_room::wire::BoxOwner",
                     "letibot_room::SeatId;",
                     "letibot_room::chat::handle_of;",
                     "letibot_room::chat::NICK)",
