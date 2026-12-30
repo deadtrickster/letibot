@@ -98,6 +98,15 @@ pub enum PeerFrame {
     /// The `Message` with this author and `seq` was filed here, so the sender may stop holding it.
     /// Sent only to a box whose handshake said `acks`.
     Ack { author: String, seq: u64 },
+    /// The `Message` with this author and `seq` was NOT filed here and never will be: `why` is this
+    /// box's reason. It answers the sender in place of an `Ack`, so the seat that spoke the line is
+    /// told it went nowhere instead of being left to assume it arrived. Sent only to a box whose
+    /// handshake said `acks`; a box that does not know the word skips the line and keeps holding.
+    Nack {
+        author: String,
+        seq: u64,
+        why: String,
+    },
     /// The `Mark` with this row was handled here: applied, or kept until its line comes. Sent only
     /// to a box whose handshake said `acks`.
     MarkAck { mark: MarkRow },
@@ -170,6 +179,7 @@ impl PeerFrame {
             PeerFrame::Consents { .. } => "consents",
             PeerFrame::Mark { .. } => "mark",
             PeerFrame::Ack { .. } => "ack",
+            PeerFrame::Nack { .. } => "nack",
             PeerFrame::MarkAck { .. } => "mark_ack",
             PeerFrame::Bye { .. } => "bye",
             PeerFrame::Offers { .. } => "offers",
@@ -293,6 +303,11 @@ mod tests {
             PeerFrame::Ack {
                 author: "lab2x1/s-1792".to_string(),
                 seq: 7,
+            },
+            PeerFrame::Nack {
+                author: "lab2x1/s-1792".to_string(),
+                seq: 7,
+                why: "no seat on this box answers to it".to_string(),
             },
             PeerFrame::MarkAck {
                 mark: MarkRow {

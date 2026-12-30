@@ -77,6 +77,16 @@ pub enum PeerEvent {
         author: String,
         seq: u64,
     },
+    /// `host` refused the line this box shipped as `author`'s `seq`, and will not file it: `why` is
+    /// its own sentence. The seat that spoke the line is the only reader who can act on it, so the
+    /// room tells it - a line that crossed and was thrown away is otherwise indistinguishable from
+    /// one that arrived.
+    Nacked {
+        host: String,
+        author: String,
+        seq: u64,
+        why: String,
+    },
     /// A chat message for the ROOM both boxes hold: an announcement, which addresses no seat and so
     /// crosses as itself rather than as one line per seat here, over `host`'s link.
     Broadcast {
