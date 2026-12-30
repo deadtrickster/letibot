@@ -469,6 +469,9 @@ fn the_who_sentence_draws_the_owner_on_its_box() {
         seat: None,
         doing: String::new(),
         watches: Vec::new(),
+        infra: false,
+        gone: false,
+        package: false,
     };
     let rows = [row("xmg1/s-a", "s-a@xmg1"), row("lab2x1/s-b", "s-b@lab2x1")];
     let owners = [letibot_room::wire::BoxOwner {

@@ -104,13 +104,12 @@ fn room_schema(beat: &str) -> ToolSchema {
         TOOL,
         format!(
             "The rooms. TAG is a lock: one claim; `rule` the arbiter's. `say`: `to` dm, \
-             `@name` mention (wake); `fyi` only named. `host`: name `@name` or be \
+             `@name` mention (wake); `fyi` only named. `host`: name `@name` or \
              `announce`/`blocker`, else refused; `who` names each box's owner. Answer a dm in it. \
              `ask` path/topic; `answer`/`decline` settle. `own` scope; renew; `hand` waits \
-             `accept`. `status` line; expires. `rooms`; `archive`/`unarchive` hides/shows; \
+             `accept`. `status` expires. `rooms`; `archive`/`unarchive` hide/show; \
              `roster` lists a room; `who` lists chat targets as `name@box · doing` (`all`: \
-             everything else). Addressing: `name@box`; nick, title, id, `box/name`, \
-             `cc@folder` all resolve. \
+             the rest). Address `name@box`; nick, title, id, `box/name`, `cc@folder` resolve. \
              {beat} {STANDING_RULE}"
         ),
         json!({

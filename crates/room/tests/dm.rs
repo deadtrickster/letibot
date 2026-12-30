@@ -552,7 +552,7 @@ fn the_default_who_is_the_seats_a_person_chats_with() {
     });
 
     let live = match me.call(Request::Who { all: false }) {
-        Response::Who { rows, you } => {
+        Response::Who { rows, you, .. } => {
             assert_eq!(you, "s-asker");
             rows
         }
