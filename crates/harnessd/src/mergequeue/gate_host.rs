@@ -59,6 +59,9 @@ pub const BWRAP_APPARATUS: &str =
 /// `systemctl --user`): a box with no manager fails every such test with a sentence about the bus.
 pub const USER_MANAGER_APPARATUS: &str =
     "a systemd user manager (the user scope bus at $XDG_RUNTIME_DIR/systemd/private)";
+/// The vocabulary GGUF a test loads: a split model is useless without its other shards, and the
+/// tests that load it fail one by one instead of the machine being named once.
+pub const VOCABULARY_APPARATUS: &str = "a complete vocabulary GGUF (llama.cpp cannot load a split model whose other shards are missing)";
 
 /// What a machine can do about the apparatus a step DEMANDS - asked once per gate, and only
 /// when a step carries the prefix.
@@ -165,7 +168,20 @@ pub fn apparatus_probe() -> String {
         "manager=no; if systemd-run --user --scope --quiet -- true >/dev/null 2>&1; then \
          manager=yes; fi\n",
     );
-    s.push_str("printf 'manager=%s\\n' \"$manager\"\n");
+    // The two vocabularies the tests load, and every shard of a split one.
+    s.push_str(
+        "vocab=yes; \
+         for a in \"${LETIBOT_VOCAB_GGUF:-$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}\" \
+         \"${LETIBOT_GLM_GGUF:-$HOME/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf}\"; do \
+         [ -f \"$a\" ] || vocab=no; \
+         case \"$a\" in *-00001-of-?????.gguf) \
+         head=${a%-00001-of-*}; of=${a##*-of-}; of=${of%.gguf}; n=$of; \
+         while [ \"${n#0}\" != \"$n\" ]; do n=${n#0}; done; i=1; \
+         while [ \"$i\" -le \"$n\" ]; do \
+         [ -f \"$head-$(printf '%05d' \"$i\")-of-$of.gguf\" ] || vocab=no; \
+         i=$((i+1)); done;; esac; done\n",
+    );
+    s.push_str("printf 'manager=%s\\nvocab=%s\\n' \"$manager\" \"$vocab\"\n");
     s.push_str("printf 'cgroup=%s\\nbwrap=%s\\n' \"$cgroup\" \"$bwrap\"");
     s
 }
@@ -253,6 +269,9 @@ pub fn apparatus_from(said: &str) -> Apparatus {
     // same rule `tools_missing` keeps; the probe this build writes always names it.
     if field("manager=").is_some_and(|v| v != "yes") {
         missing.push(USER_MANAGER_APPARATUS.to_string());
+    }
+    if field("vocab=").is_some_and(|v| v != "yes") {
+        missing.push(VOCABULARY_APPARATUS.to_string());
     }
     let own_scope = match cgroup.as_str() {
         "here" => false,
@@ -1025,6 +1044,21 @@ impl Remote {
         self.call(
             &format!("putting the landing tree at {head} on {}", self.name),
             &worktree_script(&self.src, &self.tree, &head),
+            SETUP_BOUND,
+        )?;
+        // The bare store the host's worktree points into has no HEAD of its own: point it at the
+        // tip being judged, so a reader of the worktree's repository identity resolves `HEAD`.
+        self.call(
+            &format!(
+                "pointing the host repository's HEAD at the gated tip on {}",
+                self.name
+            ),
+            &format!(
+                "git -C {src} update-ref refs/gate/tip {head} && \
+                 git -C {src} symbolic-ref HEAD refs/gate/tip",
+                src = sq(&self.src),
+                head = sq(&head),
+            ),
             SETUP_BOUND,
         )?;
         cost.checkout_ms = Some(began.elapsed().as_millis() as u64);

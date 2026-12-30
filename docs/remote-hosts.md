@@ -837,12 +837,16 @@ makes a directory in its own cgroup and removes it, then tries the same inside t
 
 | the host answers | what the gate does |
 |---|---|
-| `cgroup=here`, `bwrap=yes`, `manager=yes` | nothing - the steps run byte for byte as the project wrote them |
+| `cgroup=here`, `bwrap=yes`, `manager=yes`, `vocab=yes` | nothing - the steps run byte for byte as the project wrote them |
 | `cgroup=own-scope` | starts each step that carries the demand inside a transient delegated scope, and **keeps the demand** |
 | anything missing | runs nothing from **that step** on: the step is `not_run` and the verdict is `GateVerdict::Infra` (unjudged, Blocked) |
 
 The manager is the user manager, asked with `systemd-run --user --scope --quiet -- true`: a box with
 none blocks the demanding step by name instead of failing every test that reaches the user scope bus.
+The vocabulary is the two model GGUFs the tests load (the caller's `LETIBOT_VOCAB_GGUF` and
+`LETIBOT_GLM_GGUF` when set, else the files under the host's HOME), each checked for every shard
+of a split model: a shard 1 whose other shards are absent blocks the step by name rather than
+failing a hundred tests that load it.
 A step gets a runtime dir of its own under `/tmp` (`mktemp -d`), with the host's
 `$XDG_RUNTIME_DIR/systemd/private` linked into it and no session bus - the same shape
 `scripts/gate-env.sh` gives a local step, so the manager answers and the operator's own sockets in

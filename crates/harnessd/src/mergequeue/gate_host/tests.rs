@@ -385,7 +385,7 @@ fn the_probe_asks_the_user_manager_and_a_machine_without_one_blocks_the_demand()
     );
     assert!(script.contains("manager=yes"), "{script}");
     assert!(
-        script.contains("printf 'manager=%s\\n' \"$manager\""),
+        script.contains("printf 'manager=%s\\nvocab=%s\\n' \"$manager\" \"$vocab\""),
         "{script}"
     );
     let step = "LETIBOT_REQUIRE_APPARATUS=1 cargo test --workspace";
@@ -397,6 +397,21 @@ fn the_probe_asks_the_user_manager_and_a_machine_without_one_blocks_the_demand()
     // An answer that never named the manager is not one that said it has none.
     let unasked = apparatus_from("cgroup=here\nbwrap=yes\n");
     assert!(unasked.missing.is_empty(), "{:?}", unasked.missing);
+}
+
+/// The vocabulary is part of the demand: a split model missing its other shards blocks the step by
+/// name instead of failing every test that loads it.
+#[test]
+fn the_probe_asks_for_a_complete_vocabulary_and_blocks_when_it_says_no() {
+    let script = apparatus_probe();
+    assert!(script.contains("vocab=no"), "{script}");
+    assert!(script.contains("*-00001-of-?????.gguf"), "{script}");
+    let step = "LETIBOT_REQUIRE_APPARATUS=1 cargo test --workspace";
+    let no = apparatus_from("cgroup=here\nbwrap=yes\nmanager=yes\nvocab=no\n");
+    assert_eq!(no.missing, vec![VOCABULARY_APPARATUS.to_string()]);
+    assert!(plan_step(step, &no).blocked);
+    let yes = apparatus_from("cgroup=here\nbwrap=yes\nmanager=yes\nvocab=yes\n");
+    assert!(yes.missing.is_empty(), "{:?}", yes.missing);
 }
 
 /// Wrapping is said on the row, and only when it happened.
