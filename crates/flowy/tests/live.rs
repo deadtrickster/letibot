@@ -129,6 +129,7 @@ fn the_fabric_shelf_lists_and_loads_a_skill() {
 
 /// The fabric block, live and then from the cache with the node "away".
 #[test]
+#[ignore = "live: the real flowy node - FLOWY_LIVE=1 and --ignored"]
 fn the_fabric_block_reads_live_then_serves_the_cache_labelled_stale() {
     if !live() {
         return;
@@ -179,6 +180,7 @@ fn the_fabric_block_reads_live_then_serves_the_cache_labelled_stale() {
 /// thing a fake cannot check: they were taken from a response body because the
 /// only in-tree mention of them describes the CLI.
 #[test]
+#[ignore = "live: the real flowy node - FLOWY_LIVE=1 and --ignored"]
 fn the_real_node_answers_nag_with_the_fields_this_struct_names() {
     if !live() {
         return;
