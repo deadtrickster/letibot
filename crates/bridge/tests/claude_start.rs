@@ -5,6 +5,8 @@
 //!
 //! `claude` is a fake on PATH that answers each line with one stream-json turn.
 
+#[path = "support/stdin_wait.rs"]
+mod stdin_wait;
 #[path = "support/world.rs"]
 mod world;
 
@@ -71,19 +73,13 @@ fn a_start_on_claude_runs_its_brief_on_claude_code_here() {
     let settled = wait_for_idle(&bridge, &session);
     assert_eq!(settled["model"], json!("claude/opus"), "{settled}");
 
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !bin.join("stdin").exists() {
-        assert!(
-            Instant::now() < deadline,
-            "claude never read the brief: {settled} {:?} {:?}",
-            bridge.status(&session),
-            bridge.transcript(&session, None, None, false)
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    }
+    // The fake logs each stdin line as it reads it, so the file is there from the `initialize`
+    // frame onward and the brief lands a beat later: the wait is for the marker, and what is left
+    // of the seconds is a wedge bound - past `daemon::START_PATIENCE` (300 s), the widest bound this
+    // path carries inside the app, so a busy box takes longer and never fails a correct start.
+    let stdin = stdin_wait::wait_for_stdin(&bin, "BRIEF-MARKER", Duration::from_secs(300));
     let argv = std::fs::read_to_string(bin.join("argv")).expect("claude was started");
     assert!(argv.contains("--model opus"), "{argv}");
-    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("the brief reached claude");
     assert!(stdin.contains("BRIEF-MARKER"), "{stdin}");
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
