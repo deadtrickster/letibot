@@ -1,11 +1,6 @@
 //! `holds` and `gc_plan`: what an owner holds and what would be reaped, for every agent, served
-//! over MCP so a Claude Code seat can see its own leftovers. Same index, discovery walk and
-//! verdicts as `letibot holds` and `letibot gc`. Read-only: nothing here removes, stops or writes.
-//!
-//! Both answers are bounded by ROWS and not by bytes: a busy box's plan is tens of megabytes,
-//! and one line that big costs a client its whole connection. `gc_plan` therefore answers counts,
-//! the biggest rows, and what it did not send with the argument that lists it - `mcp::MAX_LINE` is
-//! the backstop for everything else, not the plan's own bound.
+//! over MCP so a Claude Code seat can see its own leftovers. Read-only: nothing here removes, stops
+//! or writes; answers are bounded by ROWS, since a plan's megabytes cost a client its connection.
 
 use std::collections::BTreeMap;
 
@@ -84,11 +79,8 @@ pub fn holds(bridge: &Bridge, owner: Option<&str>, full: bool) -> Result<Value, 
 }
 
 /// `gc_plan`: what would be reaped and why, and when - the verdicts only, with the read-only
-/// promise in the answer so a caller never has to assume it. A plan is TENS OF MEGABYTES on a box
-/// with thousands of build directories, so what answers is its summary: totals by class, every
-/// owner's counts, the biggest `limit` rows, and `left_out` saying how many rows it did not send,
-/// whose they are, and the argument that lists the next ones. `class` narrows the OWNERS' holdings;
-/// the box's own logs, spills and gate caches are counted as they are, because no owner claims them.
+/// promise in the answer. What answers is the plan's summary, bounded by rows: totals by class,
+/// every owner's counts, the biggest `limit` rows, and `left_out`. `class` narrows OWNERS only.
 pub fn gc_plan(
     bridge: &Bridge,
     owner: Option<&str>,
@@ -271,7 +263,7 @@ fn row(owner: &str, h: &HoldingView) -> Value {
 }
 
 /// The one line `leticode_status` carries for a session: its own `holds:` line, or `None` when the
-/// owner was never recorded - a session opened before this build, which is not a failure.
+/// owner was never recorded - which is not a failure.
 pub fn status_line(bridge: &Bridge, session: &str) -> Option<String> {
     let store_path = store_of(bridge).ok()?;
     if !crate::store::exists(&store_path) {
@@ -364,7 +356,7 @@ mod tests {
         assert_eq!(full["owners"][0]["holds"][0]["bytes"], 4096);
 
         // The plan's answer is the same facts as a summary, and never the rendered plan beside the
-        // JSON: two spellings of one plan on one line is how the line got to 16 MB.
+        // JSON: one plan, one spelling on the line.
         let plan = gc_plan(&bridge, Some("s-42"), None, None, None).expect("the plan answers");
         assert_eq!(plan["read_only"], true);
         assert!(
@@ -461,10 +453,9 @@ mod tests {
         (line.len(), text)
     }
 
-    /// The whole plan is tens of megabytes on a busy box, and a client that is handed one
-    /// line that big drops the connection and every call in flight with it. What answers instead
-    /// is a summary that says how many rows it left out, which owner and class they are under, and
-    /// the argument that lists the next ones.
+    /// The whole plan is tens of megabytes on a busy box, and a client handed one line that big drops
+    /// its connection. What answers instead is a summary that says how many rows it left out, whose
+    /// they are, and the argument that lists the next ones.
     #[test]
     fn a_plan_of_twenty_thousand_rows_answers_under_the_bound_and_names_the_rows_it_left_out() {
         let f = Fixture::new("huge");

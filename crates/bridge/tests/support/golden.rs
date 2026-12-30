@@ -1,9 +1,6 @@
-//! Head-api's real output, pinned as the contract LibreChat's staging mock replays.
-//!
-//! A test hands what the server really answered to [`assert_golden`]; the file under
-//! `tests/fixtures/head_api/` is the same bytes with the volatile parts replaced by placeholders
-//! ([`normalise`]). One byte differs and the test fails with both texts, so the mock is taught the
-//! diff; `UPDATE_FIXTURES=1` rewrites the files instead. The directory's README has the formats.
+//! Head-api's real output, pinned as the contract LibreChat's staging mock replays: a test hands
+//! what the server answered to [`assert_golden`], and the file under `tests/fixtures/head_api/` is
+//! the same bytes with volatile parts replaced ([`normalise`]). `UPDATE_FIXTURES=1` rewrites them.
 
 use std::path::{Path, PathBuf};
 

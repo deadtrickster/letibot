@@ -1,7 +1,6 @@
 //! A bridge's seat: the id Claude Code hands its MCP servers, minted once and kept in the working
-//! folder. Two bridges of one Claude Code session are one seat; a fork (a new session id) is
-//! another; and a bridge started without the variable is still the folder's seat.
-//! One test, one process: the seat is process-wide.
+//! folder. Two bridges of one session are one seat, a fork is another, and a bridge started without
+//! the variable is still the folder's seat. One test, one process: the seat is process-wide.
 
 use std::sync::Arc;
 

@@ -1,11 +1,6 @@
 //! `GET /v1/sessions/{model}/status` → `progress`: what the running turn is doing, for a chat's
-//! wait line (`letibot_bridge::head_api::progress`).
-//!
-//! One row per phase, read off a real daemon. The fold's own events are published on the session's
-//! hub exactly as the harness publishes them, so the phases a provider cannot be scripted into (a
-//! seat wait, a door's queue, a prefill frame, a running call) are still the real wire's; and a
-//! turn held by the scripted provider on a gate - one text delta, then silence - is the long turn
-//! a second and third prompt queue behind.
+//! wait line (`letibot_bridge::head_api::progress`). One row per phase, read off a real daemon
+//! whose fold events are published on the session's hub as the harness publishes them.
 
 #[path = "support/golden.rs"]
 #[allow(dead_code)]
@@ -244,8 +239,8 @@ fn status(addr: SocketAddr, model: &str) -> Value {
     serde_json::from_str(&body).expect("status json")
 }
 
-/// Poll the status route until `progress` is a row `of` takes, and return it: a chat polls once a
-/// second, a test every 25 ms, for the same reason - the row moves with the turn.
+/// Poll the status route until `progress` is a row `of` takes, and return it: the row moves with
+/// the turn.
 fn wait_progress(addr: SocketAddr, model: &str, what: &str, of: impl Fn(&Value) -> bool) -> Value {
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     let mut seen: Vec<String> = Vec::new();
@@ -477,8 +472,7 @@ mod said {
 
 /// Every phase the fold names, from the events the harness publishes for one turn, folded by the
 /// watch head while no chat follows: the round opens, a seat is waited for, the send lands in the
-/// door's own queue, a frame that moves is the prefill, the first delta names the channel, a call
-/// runs, and the turn's ending takes the row down.
+/// door's queue, a frame moves as the prefill, and a call runs until the turn's end takes the row.
 #[test]
 fn the_turns_events_name_each_phase_in_turn() {
     let _env = lock_env();
@@ -558,8 +552,7 @@ fn the_turns_events_name_each_phase_in_turn() {
 
 /// A prompt queued behind a running turn is the row - the prompts ahead of it, the running turn
 /// counted - until its own turn opens; the latest prompt to join the queue is the one the row
-/// speaks for, and its place moves as the prompts ahead of it are taken. No watch head here: the
-/// completions' own folds are what the status row reads.
+/// speaks for, and its place moves as the prompts ahead of it are taken.
 #[test]
 fn a_queued_prompt_is_the_row_until_its_turn_opens() {
     let _env = lock_env();

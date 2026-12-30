@@ -1,7 +1,6 @@
-//! A real daemon in this process over a SCRIPTED fake provider, for the head-api tests. The
-//! provider answers each round from a queue, so a test can script a tool call, a question, a
-//! held stream or an answer after a card. The socket sits at the standard keyed rundir path so
-//! the head-api server finds it the way it finds every daemon's.
+//! A real daemon in this process over a SCRIPTED fake provider, for the head-api tests: the
+//! provider answers each round from a queue, so a test can script a tool call, a question, a held
+//! stream or an answer after a card. The socket sits at the standard keyed rundir path.
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
@@ -341,9 +340,8 @@ impl World {
     }
 
     /// The same world with a low inline cap on tool results, so a large output SPILLS: the row
-    /// carries a seam and the whole text goes to the project's spill directory on disk — the
-    /// directory the real daemon's `for_the_daemon` uses — where a reader outside the daemon
-    /// (`read_spill`, the head-api tool route) can find it.
+    /// carries a seam and the whole text goes to the project's spill directory on disk, where a
+    /// reader outside the daemon (`read_spill`, the head-api tool route) can find it.
     pub fn start_with_spill_cap(tag: &str, script: Vec<Script>, inline_bytes: usize) -> World {
         World::start_with(tag, script, None, Vec::new(), Some(inline_bytes), "")
     }

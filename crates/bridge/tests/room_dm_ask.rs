@@ -1,6 +1,5 @@
 //! `room_dm` with `kind: ask` on a real coordinator: the question is held in the dm between the
-//! two seats, whatever project each is in. The bridge's folder is a project of its own and the
-//! addressee is in none - the shape that went to the asker's project room and was refused there.
+//! two seats, whatever project each is in, even when the addressee is in no project at all.
 //! One test, one process: the seat and the handle are process-wide.
 
 use std::sync::Arc;

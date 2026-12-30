@@ -1,9 +1,6 @@
 //! A session on Claude Code talked to from a head like any session: its process runs at the
-//! permission mode the session's approval point maps to and follows `/mode`, a head sees the turn
-//! running while Claude Code works and the reply when it ends, and closing the session ends its
-//! `claude -p` at once rather than at the idle reaper.
-//!
-//! `claude` is a fake on PATH that speaks stream-json; nothing reaches a model.
+//! session's approval mode and follows `/mode`, a head sees the turn and its reply, and closing
+//! ends `claude -p` at once. `claude` is a fake on PATH; nothing reaches a model.
 
 #[path = "support/world.rs"]
 mod world;

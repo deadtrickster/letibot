@@ -1,20 +1,6 @@
 //! The pane board: the packages this bridge holds, the seat's todo rows and the followed
-//! transcript, published to a FILE that the plugin's panes read.
-//!
-//! The engine reports a plugin's MCP call back into the session, so panes that polled over the
-//! seat's own connection would flood it with task completions it never asked for. The polling
-//! belongs here, where the state already is: the bridge folds what the panes show into one small
-//! document and a pane refresh is a file read. Two rules the fold enforces:
-//!
-//! 1. Only what this bridge holds is polled. The session list is [`Bridge::list`], so a session
-//!    that ended or was dropped is not in the board and is not asked for anything.
-//! 2. A follow that names a session nobody holds is said once and deleted. The follow request is
-//!    a file the plugin writes; the bridge removes it the first time it finds the session gone, so
-//!    the stale id cannot outlive the session, a reconnect, or the pane.
-//!
-//! The plugin finds its board by listing [`dir`] and matching the `cwd` each file names, and the
-//! bridge finds its follow requests the same way: one directory and two suffixes are the whole
-//! contract, so no key rule is computed twice in two languages.
+//! transcript, published to a FILE the plugin's panes read. Polling belongs here, where the state
+//! already is, so a pane refresh is a file read; only what this bridge holds is polled.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

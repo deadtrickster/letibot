@@ -1,4 +1,6 @@
-//! `letibot-mcp` - the Claude Code bridge.
+//! `letibot-mcp` - the Claude Code bridge: the MCP server Claude Code keeps, and `wait`, a
+//! background command whose exit is the notification. stdout is the wire when serving, else the
+//! wait's payload; wait exits 0 turn end, 10 permission ask, 20 failure, 30 timeout, 40 provider.
 //!
 //! ```text
 //!   letibot-mcp                              MCP over stdio (what Claude Code runs)
@@ -7,18 +9,6 @@
 //!   letibot-mcp todo-wait [--timeout 2h]
 //!   letibot-mcp wait-queue <repository> <row> [--timeout 2h]
 //! ```
-//!
-//! `letibot-mcp` is the server Claude Code keeps for the conversation; `wait` is a background
-//! command whose exit is the notification, because Claude Code wakes its model when one finishes.
-//! stdout is the MCP wire when serving, and a wait's stdout holds only its payload. The wait exits:
-//!
-//! | code | means | on stdout |
-//! |---|---|---|
-//! | 0 | the turn ended | the last assistant message |
-//! | 10 | a permission ask is pending | the ask, as JSON |
-//! | 20 | the session failed, or could not be reached | why |
-//! | 30 | the timeout passed | nothing (the reason is on stderr) |
-//! | 40 | the provider is in trouble (not a stall, unless `--exit-on-stall`) | the event, as JSON |
 
 use std::time::{Duration, Instant};
 
@@ -226,8 +216,7 @@ fn serve() -> i32 {
     let stdout = std::io::stdout();
     // What this seat is on, into its room, on a slow poll: a Claude Code seat's branch and its
     // board's row change mid-session, and a peer's roster draws only what the room was last told.
-    // Speaking for a session: connect now and after every drop, so the seat's label is said
-    // without waiting for the model's first room call.
+    // Speaking for a session: connect now and after every drop, so the label is said without waiting.
     if letibot_bridge::rooms::speaks_for().is_some() {
         let holding = std::sync::Arc::downgrade(&bridge);
         std::thread::spawn(move || {
@@ -256,10 +245,9 @@ fn serve() -> i32 {
             }
         });
     }
-    // What the plugin's panes show - the packages this bridge holds, the seat's todo rows,
-    // the followed transcript - is folded to a FILE here, on a cadence, for as long as this client
-    // is here. Panes polling over the seat's MCP connection would wake the seat with every call;
-    // a pane refresh is a file read (see `panes`).
+    // What the plugin's panes show - the packages this bridge holds, the seat's todo rows, the
+    // followed transcript - is folded to a FILE here, on a cadence. Panes polling over the seat's MCP
+    // connection would wake it with every call; a pane refresh is a file read (see `panes`).
     let publishing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let (polls, stop, folding, at) = (

@@ -1,7 +1,6 @@
 //! A `leticode_start` whose model this box cannot answer to is refused BEFORE the session is
-//! opened. The old path opened the session, then failed to set its model, and left that session
-//! open with no brief behind it - an orphan the operator only knew about because the refusal
-//! named the id it had just minted.
+//! opened, so a refused start leaves no session open with no brief behind it - an orphan the
+//! operator would only know about from the id the refusal minted.
 
 use std::path::{Path, PathBuf};
 

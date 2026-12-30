@@ -1,7 +1,6 @@
-//! `room-wait` prints a message ONCE. The plugin's waiter is a loop that restarts this binary for
-//! every message, so a message it printed must not come back on the next pass of the same seat: the
-//! mark is the seat's, and it survives the process. Each run here is given its own parent shell, so
-//! a mark filed under whichever process did the waiting is a different mark every time.
+//! `room-wait` prints a message ONCE: the plugin's waiter restarts this binary for every message,
+//! so the mark is the seat's and survives the process. Each run here gets its own parent shell, so
+//! a mark filed under whichever process waited would be a different mark every time.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;

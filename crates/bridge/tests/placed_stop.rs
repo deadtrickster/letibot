@@ -1,11 +1,6 @@
 //! `leticode_stop` of a placed session waits for the daemon's own settle and reports it: the
-//! branch's home, what the sweep freed, and no pid of the settle's own marked ssh step named as a
-//! process of the session still running there. One test: the hosts file, the ssh program and the
-//! directory the branch comes home to are process facts, set before the bridge exists.
-//!
-//! The daemon's half is played by a worker thread that settles the placement it opened, and holds
-//! its own marked process on the host while the stop asks - the state a real close is in for the
-//! seconds between its ack and its last step on that machine.
+//! branch's home, what the sweep freed, and no pid of the settle's own ssh step named as a process
+//! still running. The daemon's half is played by a worker thread that holds its own marked process.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

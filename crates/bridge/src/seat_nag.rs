@@ -1,9 +1,6 @@
-//! A seat's todo nag as a MONITOR's work, not a channel push. Only the serving bridge's clock knows
-//! when the check is due - the seat's idleness is what arms it - so the bridge writes the notice
-//! into a log beside the seat and `letibot-mcp todo-wait` reports it. Claude Code delivers a channel
-//! frame only from a server named in `--dangerously-load-development-channels`, and drops the nag
-//! silently when the session was started without it; a monitor exits and wakes the session either
-//! way. The frame is still used when nobody is waiting, so a seat with the flag loses nothing.
+//! A seat's todo nag as a monitor's work, not a channel push. The bridge writes the notice into a
+//! log beside it and `letibot-mcp todo-wait` reports it, because Claude Code drops a channel frame
+//! when the session lacks the flag; the frame still goes out when nobody waits.
 
 use std::fs::{File, OpenOptions};
 use std::os::unix::io::AsRawFd;

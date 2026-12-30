@@ -1,6 +1,6 @@
-//! Known-issue pointers: a refusal whose code a TODO row explains says which row.
-//!
-//! The operator keeps `known-issues.toml` in the letibot config dir:
+//! Known-issue pointers: a refusal whose code a TODO row explains says which row. Every coded
+//! head-api error carries `"known_issue": {"row","title","url"?}` inside `error`; the key is
+//! additive. The operator keeps `known-issues.toml` in the letibot config dir:
 //!
 //! ```toml
 //! [[issue]]
@@ -9,9 +9,6 @@
 //! title = "old daemons refuse providers.toml with new keys"
 //! url = "https://example/R716"   # optional
 //! ```
-//!
-//! Every coded head-api error then carries `"known_issue": {"row","title","url"?}` inside
-//! `error`. The key is additive; a client that does not know it reads the error as before.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};

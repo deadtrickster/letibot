@@ -24,24 +24,22 @@ const ANSWER: &str = "answer-marker: done";
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// How long each phase is measured over: long enough that a full core shows as seconds, not
-/// rounding. Seven windows are 21 s of sleep, each opened by two settles of at least [`cpu::SPAN`]
-/// around a [`TICK`], so 56 s is the floor.
+/// rounding, with each window opened by two settles around a [`TICK`].
 const WINDOW: Duration = Duration::from_secs(3);
 
-/// Longer than the daemon's idle tick (`plugins::POLL_EVERY`, 2 s), so whatever a tick starts has
+/// Longer than the daemon's idle tick (`plugins::POLL_EVERY`), so whatever a tick starts has
 /// started before the second settle.
 const TICK: Duration = Duration::from_secs(3);
 
-/// What counts as idle. A spinning session thread spends about WINDOW of CPU; a waiting
-/// daemon spends a few milliseconds, its accept loop polling every 20 ms. A tenth of the window
-/// is the line between *asleep* and *working*, and it is far from both.
+/// What counts as idle: a spinning session thread spends about WINDOW of CPU, a waiting daemon a
+/// few milliseconds, so a tenth of the window is the line between asleep and working and is far
+/// from both.
 fn idle_budget() -> Duration {
     WINDOW / 10
 }
 
 /// The instrument: this process's own `utime + stime`, and the settle that opens a window on a
-/// condition rather than on a clock. See [`cpu`] and its own doc for the two numbers this file
-/// was measured with.
+/// condition rather than on a clock. See [`cpu`] and its own doc for the two numbers.
 #[path = "support/cpu.rs"]
 mod cpu;
 
@@ -359,8 +357,7 @@ impl World {
     }
 
     /// Wait for the daemon to reopen its review queue's session after a stop. The review pass
-    /// does that on its own 30 s clock, and an open is work: left to chance it landed inside
-    /// whichever window was being measured.
+    /// does that on its own clock, and an open is work: left to chance it lands inside a window.
     fn reopened(&self, session: &str) {
         let deadline = Instant::now() + PATIENCE;
         for (gone, what) in [(true, "closed"), (false, "reopened")] {
@@ -467,8 +464,8 @@ fn a_daemon_with_nothing_to_do_does_not_burn_a_core() {
     let two_stopped = assert_idle("both sessions of the daemon stopped");
 
     // --- 4. the same stop again -------------------------------------------
-    // The bridge no longer holds the session, so this is the refusal - and a refused stop is a
-    // path the field took too (a package stopping its own session twice).
+    // The bridge no longer holds the session, so this is the refusal - the path a package
+    // stopping its own session twice takes too.
     let again = bridge.stop(&first);
     assert!(again.is_err(), "the bridge no longer holds it: {again:?}");
     let twice = assert_idle("a second stop of the same session");

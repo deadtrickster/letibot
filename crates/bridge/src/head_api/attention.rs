@@ -1,10 +1,6 @@
 //! `GET /v1/attention`: everything on this box waiting on the operator, in one list, oldest first -
-//! open cards of every exposed session, room `blocker` lines no operator line has answered, board
-//! rows asking the operator a question, and provider trouble still standing. Only what the operator
-//! can act on: an `external` wait reads on its board, and a stale seat's board is left out.
-//!
-//! A read: nothing here answers anything. A card is answered through `POST /v1/cards/answer` and a
-//! blocker by a reply in its thread, each an explicit act on that one item.
+//! open cards, unanswered room `blocker` lines, board questions and standing provider trouble.
+//! A read: a card is answered through `POST /v1/cards/answer`, a blocker by a reply in its thread.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::TcpStream;

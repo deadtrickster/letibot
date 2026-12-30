@@ -138,8 +138,8 @@ pub fn parse(message: &str) -> Option<Report> {
         }
     }
     // The shas come from the commits section when there is one, and from the report as a
-    // whole when there is not: a model that instead wrote *"commit `4621097e`"* inside its build
-    // section has still told a reviewer the one thing that field is for.
+    // whole when there is not: a model that instead wrote a commit sha inside its build section
+    // has still told a reviewer the one thing that field is for.
     let scan = match &named {
         Some(body) => body.clone(),
         None => [
@@ -173,8 +173,8 @@ fn join_into(field: &mut String, body: String) {
 }
 
 /// The commit shas a report names, in order, without duplicates. A token has to be a whole
-/// word of 7 to 40 hex characters with at least one digit in it, which is what keeps English
-/// out: `deadbeef`, `facade`, `acceded` are hex-only words, and a `cafe`-shaped word is prose.
+/// word of 7 to 40 hex characters with at least one digit in it, which is what keeps hex-only
+/// English words out.
 fn short_shas(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for token in text.split(|c: char| !c.is_ascii_alphanumeric()) {

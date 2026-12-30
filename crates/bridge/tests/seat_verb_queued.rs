@@ -1,7 +1,6 @@
-//! A seat's verb (`/retry` through `leticode_send`, `leticode_model`) that the daemon took and
-//! has not answered is QUEUED, said at once: the line applies in arrival order when the session's
-//! worker takes it, and the seat is not held for the minutes a busy worker can take. No worker is
-//! started here, so the hub queues every frame and nothing answers.
+//! A seat's verb (`/retry` through `leticode_send`, `leticode_model`) that the daemon took and has
+//! not answered is QUEUED, said at once: the line applies in arrival order when the session's
+//! worker takes it, and the seat is not held for a busy worker. No worker is started here.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

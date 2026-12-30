@@ -1,7 +1,6 @@
 //! Device-code pairing for `head-api`: a LibreChat account links itself to a head-api token
-//! without a person copying one between the two. The state machine is in memory and its clock is
-//! handed in, so every transition (start, poll, approve, expire, reuse, deny) is testable without
-//! sleeping. A code is single-use, expires, and is compared in constant time.
+//! without copying one between the two. A code is single-use, expires, and is compared in
+//! constant time; the clock is handed in, so every transition is testable without sleeping.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

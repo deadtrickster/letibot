@@ -1,15 +1,6 @@
-//! `leticode_mode allow-all` on a session whose person does not answer, twice, over a real
-//! daemon and a real seat.
-//!
-//! `allow-all` without a boundary is a person's answer, so the tool asks, and the ask is a wait: when
-//! nobody answers within the patience the call is REFUSED - nothing was confirmed, so nothing may
-//! apply. The refusal is the daemon's too: the asker takes its question back when it stops waiting,
-//! so the card comes down, a late answer on it settles nothing, and the next call asks afresh with
-//! nothing to supersede. Before it, the first ask stayed open and the retry settled it itself with
-//! `answer: nobody`, which is what the seat read back as applied. The one thing that applies the
-//! point is the operator's own answer on a card that is open.
-//!
-//! One test per binary: the fixture sets process-global variables before the daemon exists.
+//! `leticode_mode allow-all` on a session whose person does not answer, over a real daemon and a
+//! real seat: `allow-all` without a boundary is a person's answer, so the tool asks, and a wait
+//! nobody answers ends REFUSED, with the question taken back and a late answer settling nothing.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
@@ -545,9 +536,8 @@ fn a_timed_out_allow_all_ask_is_refused_and_a_retry_asks_again() {
     );
 
     // --- the operator's own answer on the ask is what applies it ----------------------
-    // The ask BLOCKS until the answer settles it, so the person answers from another thread -
-    // the one head that was asked all along, answering the THIRD card: the two it let pass are
-    // known by id and skipped, so this is a yes on an open ask and not on a dead one.
+    // The ask BLOCKS until the answer settles it, so the person answers from another thread, on
+    // the THIRD card: the two it let pass are skipped by id.
     let answering = std::thread::spawn(move || {
         let seen = person.shown.len();
         let (req_id, asked) = person.answer_the_next_card(true, PATIENCE);

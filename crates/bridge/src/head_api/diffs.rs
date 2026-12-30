@@ -1,16 +1,6 @@
-//! The file changes a chat card draws, from the excerpt a tool row carries.
-//!
-//! The TUI draws an edit from the row's `edits` (both sides of the change, bounded to what differs
-//! plus three lines of context) and re-diffs them with `rano::diff` at three lines of context, so
-//! the hunks are the file's own. This does the same with the same crate on the same excerpt: the
-//! two heads cut hunks at the same places and number their gutters from the same lines, which is
-//! what makes a card in a browser and a card on the screen say the same thing about one change.
-//!
-//! Two shapes leave here. A tool fence carries `edits`: one entry per file the call changed, with
-//! the totals of the WHOLE change and the hunks as far as the budget reaches. A turn that changed
-//! files ends with one `letibot-files` fence: each file once, with the counts the cards showed.
-//! The bounds are size, not meaning — a file whose hunks were dropped is still listed, still with
-//! its counts, and says `truncated: true`.
+//! The file changes a chat card draws, from the excerpt a tool row carries. This re-diffs the same
+//! excerpt with `rano::diff` at the TUI's context, so heads cut hunks and number gutters alike.
+//! A tool fence carries `edits` per changed file; a turn's `letibot-files` fence carries totals.
 
 use std::collections::HashMap;
 
@@ -77,9 +67,8 @@ fn one_file(e: &ToolEditExcerpt, budget: &mut Budget) -> Value {
     let diff = diff_lines(&bs, &as_);
 
     // The totals are the whole change's, taken off the edit script before any hunk is cut, so a
-    // truncated card still says how big the change was. They are the excerpt's totals: when the
-    // tool itself cut the excerpt (`e.truncated`) the row carries no more than this, and the same
-    // flag tells the card so.
+    // truncated card still says how big the change was. When the tool itself cut the excerpt
+    // (`e.truncated`), the row carries no more than this, and the same flag tells the card so.
     let mut added = 0usize;
     let mut removed = 0usize;
     for op in &diff.ops {
@@ -130,13 +119,9 @@ fn one_file(e: &ToolEditExcerpt, budget: &mut Budget) -> Value {
     .to_value()
 }
 
-/// One hunk as a unified-diff section: `@@` numbers and the lines, each with its own line number
-/// on the side it belongs to (`null` on the other, which is what an add and a delete are). The
-/// numbers are 1-based file lines, so they match the TUI's gutters and what `read` numbered.
-///
-/// A hunk cut by the line or character budget keeps whole lines and its header describes the lines
-/// it kept: what is drawn is a valid diff of a part of the file, never a header that promises more
-/// than arrived.
+/// One hunk as a unified-diff section: `@@` numbers and the lines, each with its own 1-based file
+/// line on the side it belongs to. A hunk cut by the line or character budget keeps whole lines
+/// and its header describes the lines it kept, never promising more than arrived.
 fn hunk_json(
     rows: &[Row],
     before: &[&str],
@@ -240,8 +225,7 @@ pub struct TurnFiles {
 impl TurnFiles {
     /// Add one tool fence's contracts. Taking the contracts rather than the excerpts is on purpose:
     /// the counts the card showed are the counts the summary keeps, so the two cannot disagree.
-    /// A file two calls changed keeps one row with the two changes added up — the turn's own net
-    /// would need the file, and the card above already says what each call did.
+    /// A file two calls changed keeps one row with the two changes added up.
     pub fn add(&mut self, contracts: &[Value]) {
         for f in contracts {
             let Some(path) = f["path"].as_str() else {

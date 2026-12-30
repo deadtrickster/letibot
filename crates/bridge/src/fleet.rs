@@ -146,9 +146,8 @@ pub fn scan_in(
 }
 
 /// Who holds a session open when the daemon serving its folder does not answer with it: the box
-/// the claim names, the folder of the daemon its pid belongs to when a runtime record places it,
-/// the pid, and when the claim was taken. A wake of this session answers `409 held_elsewhere`, so
-/// a list carries the fact before the tap.
+/// the claim names, the daemon's folder when a runtime record places its pid, the pid, and when the
+/// claim was taken. A list carries this so a wake's `409 held_elsewhere` is known before the tap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// The claim's `host`: the box the holder runs on, `box` on the wire.
@@ -187,7 +186,7 @@ pub struct HeadRow {
     pub open_cards: usize,
     /// How many of `open_cards` are board questions relayed onto the session from another seat's
     /// or session's board (`seat-ask:`, `relay-ask:`): the dock lists and answers them here, but
-    /// they never block THIS session, so `state` does not count them (2026-12-26, additive).
+    /// they never block this session, so `state` does not count them.
     pub board_cards: usize,
     /// Another live process holds the session and its own daemon does not answer with it: the
     /// reason a wake would be `409 held_elsewhere`. `None` for every row a wake can act on.
@@ -214,13 +213,9 @@ impl HeadRow {
     }
 }
 
-/// A session's asks by whose they are: `(own, board)`. Own are the cards the session raised
-/// (`adj-…`, `q-…`, a value ask) and its own board's rows waiting on the operator; board are the
-/// questions relayed onto it from another seat's or session's board (`seat-ask:`, `relay-ask:`),
-/// which the dock lists and answers here but which never block THIS session. A child's card is
-/// neither: a chat never sees it. The daemon names the asker in `Pending::session` - the asking
-/// seat's id on a relayed card, the session's own on its own - which is what tells the two apart
-/// where an id prefix cannot (the session's own board rows are keyed `relay-ask:` too).
+/// A session's asks by whose they are: `(own, board)`. Own are cards the session raised or its own
+/// board's operator rows; board are questions relayed from another seat's board, which never block
+/// this session. The daemon names the asker in `Pending::session`, since a prefix cannot tell them.
 pub fn asks_of(b: &SessionBrief) -> (usize, usize) {
     b.pending.iter().fold((0, 0), |(own, board), p| {
         if p.session == b.session_id {
@@ -235,9 +230,7 @@ pub fn asks_of(b: &SessionBrief) -> (usize, usize) {
 
 /// The state a reader draws a session in: `asking` while its own card or its own board's operator
 /// row waits, `running` while a turn runs, else `idle`. One reading for the session list, the
-/// status route, the picker and the fleet (`head_api::status_route`, `browser::sessions::list`).
-/// Until 2026-12-26 every card in `pending` counted, so a question relayed from a Claude Code
-/// seat's board made the main session look blocked on another seat's question.
+/// status route, the picker and the fleet, so a relayed board question never makes it look blocked.
 pub fn state_of(b: &SessionBrief) -> &'static str {
     let (own, _) = asks_of(b);
     if b.waits_on_operator > 0 || own > 0 {
@@ -455,9 +448,8 @@ pub(crate) fn prompt_once(
     delivery: PromptDelivery,
 ) -> Result<u64, String> {
     // Recorded before anything is sent: a timed-out call may still be in flight, so a second
-    // submit of the same words is refused rather than run twice. A daemon's refusal is an
-    // answer, and forgetting the id then lets a corrected prompt through. The lane is part of
-    // the identity: `do this now` and `do this after the turn` are two prompts, not one.
+    // submit of the same words is refused rather than run twice. A daemon's refusal forgets the id,
+    // and the lane is part of the identity: `now` and `after the turn` are two prompts, not one.
     let id = prompt_id(session, from, text, delivery);
     remember(&id)?;
     let where_to = session.to_string();

@@ -136,9 +136,8 @@ impl Hub {
     }
 
     /// Take what a box listed as its own. A word this box holds is not that box's, whatever its
-    /// list says: the claim is ignored and said. And the first box to list a word keeps it - a
-    /// later list naming the same word changes nothing, so nothing ever follows a second claim
-    /// to another box. What this box holds is read once, outside the index lock.
+    /// list says; the first box to list a word keeps it, so nothing ever follows a second claim.
+    /// What this box holds is read once, outside the index lock.
     fn learn(&self, server: &Server, boxname: &str, ids: impl IntoIterator<Item = String>) {
         let ids: Vec<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
         if ids.is_empty() {
@@ -353,10 +352,9 @@ pub fn sessions_route(stream: &mut TcpStream, server: &Server, hub: &Hub, path_a
     super::reply::json(stream, 200, None, &json!({ "sessions": rows }));
 }
 
-/// The box a session word names, when it is not this one: a `@box` suffix, then the index.
-/// This box's own record comes first, always: a session it holds is answered here whatever a
-/// box's list says about it, and a name it holds is its own. A miss that this box cannot answer
-/// either asks every box once and looks again.
+/// The box a session word names, when it is not this one: a `@box` suffix, then the index. This
+/// box's own record comes first, always: a session it holds is answered here whatever a box's list
+/// says; a miss this box cannot answer asks every box once and looks again.
 pub fn box_of(server: &Server, hub: &Hub, word: &str) -> Option<String> {
     let word = decode_segment(word);
     if super::store_row(server, &word).is_some()
@@ -412,10 +410,9 @@ fn known_box(server: &Server, hub: &Hub, word: &str) -> Option<String> {
     hub.indexed(&word)
 }
 
-/// Why a secret card for `word` does not go to `boxname`, the box [`box_of`] named: a secret
-/// value follows a session to one box only - the one that owns it by this box's own record, which
-/// is this box and so no box at all, or by the first box that listed it. A `@box` suffix naming
-/// another box is not obeyed for it.
+/// Why a secret card for `word` does not go to `boxname`, the box [`box_of`] named: a secret value
+/// follows a session to one box only - the one that owns it by this box's record, or the first box
+/// that listed it. A `@box` suffix naming another box is not obeyed for it.
 fn secret_refusal(server: &Server, hub: &Hub, word: &str, boxname: &str) -> Option<String> {
     let bare = word.rsplit_once('@').map_or(word, |(n, _)| n);
     if held_here(server, word) || held_here(server, bare) {

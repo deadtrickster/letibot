@@ -131,8 +131,8 @@ impl World {
             Parts::load(&cfg).expect("a session with a byte vocabulary and no model"),
         ));
         // The store over THIS test's own fresh db, so it starts empty and still writes. Not
-        // `ModeStore::default()`, which holds no db at all and so writes no row anywhere: the
-        // assertions at the end are about WHICH row a moved session leaves behind.
+        // `ModeStore::default()`, which holds no db at all: the assertions at the end are about
+        // WHICH row a moved session leaves behind.
         *parts.mode_store.write().unwrap() =
             letibot_harnessd::modes::ModeStore::load(&root.join("sessions.db"));
 
@@ -384,11 +384,9 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         refused.contains(&format!("leticode --session {alone}")),
         "and names the session: {refused}"
     );
-    // Asking the SAME thing again is refused as fast as the first time. The daemon's
-    // sentence is the same bytes both times, so a bridge that recognised a refusal by its words
-    // read the second one as the refusal it was already holding and waited out the whole
-    // patience - which is how `leticode_mode allow-all` held a Claude Code session's stdio loop
-    // for 120 s.
+    // Asking the SAME thing again is refused as fast as the first time: the daemon's sentence is
+    // the same bytes both times, so a bridge that recognised a refusal by its words would read
+    // the second one as the refusal it already holds and wait out the whole patience.
     let began = Instant::now();
     let again = bridge
         .set_mode_within(&alone, "allow-all", Duration::from_secs(5))
@@ -558,8 +556,7 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
 
     // --- a head's `/mode` still records the project ---------------------------
     // The other door, and the only one the operator types into: what it writes is what every
-    // later session in this checkout opens on. That is the difference between it and a seat's
-    // call, and it must survive the seat's call learning to move one session alone.
+    // later session in this checkout opens on, unlike a seat's call, which moves one session.
     let (mut typing, _hello, reader) = HeadClient::attach(
         &world.socket,
         &plain,

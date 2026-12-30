@@ -43,8 +43,7 @@ pub const POLL_WAIT: Duration = Duration::from_secs(20);
 /// A command not taken by the worker inside this is answered as not taken.
 pub const TAKE_WITHIN: Duration = Duration::from_secs(10);
 
-/// A taken command with no result inside this is answered as lost. Navigation waits for the
-/// load inside the extension for at most 15 s.
+/// A taken command with no result inside this is answered as lost.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(40);
 
 const LINE_MAX: u64 = 64 * 1024;

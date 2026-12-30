@@ -1,15 +1,6 @@
-//! A folder's daemon running a build that is not the installed one is replaced, not joined.
-//!
-//! Measured 2026-12-28 22:40: `leticode_stop` closed the session, the worktree's daemon stayed up
-//! on the binary it started with, and the next start reattached to it (`daemon_started: false`),
-//! so no amount of stop-and-start moved a package onto a newly installed build. The socket cannot
-//! say which binary is behind it, so the daemon now writes its build beside it
-//! (`letibot_sessionlog::placement`) and a start that finds another one installed stops the quiet
-//! daemon and starts the installed one.
-//!
-//! The fake daemon is the real wire: `serve_registry` with an empty registry answers the bare
-//! control attach exactly as a daemon holding none does. The fake `harnessd` writes down the
-//! arguments it was started with and exits, which is how `reopen.rs` measures a start.
+//! A folder's daemon running a build that is not the installed one is replaced, not joined: the
+//! socket cannot say which binary is behind it, so the daemon writes its build beside it and a
+//! start that finds another installed stops it. The fake daemon is the real wire.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

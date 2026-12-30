@@ -1,9 +1,6 @@
-//! Whether a seat can act, not only that it holds a connection.
-//!
-//! The coordinator derives a session seat's state from its daemon's facts (`letibot_room::seat`):
-//! rate limited, provider error, waiting, in a turn, idle, stopped. This lifts that state onto the
-//! seat rows `/v1/rooms/who` and `/v1/seats` answer, and adds the one fact the coordinator does not
-//! hold: a local session at its context wall, read from the store's last measurement.
+//! Whether a seat can act, not only that it holds a connection. The coordinator derives a seat's
+//! state from its daemon's facts (`letibot_room::seat`); this lifts it onto the `/v1/rooms/who` and
+//! `/v1/seats` rows and adds a local session at its context wall.
 
 use letibot_room::SeatId;
 use letibot_tokencore::store::StoredSession;

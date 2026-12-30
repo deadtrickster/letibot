@@ -1,8 +1,6 @@
 //! One folder is ONE seat, whichever process speaks for it: the plugin's waiter and the MCP bridge
 //! of one Claude Code session join the same name, and only another SEAT - a different seat id - is
-//! suffixed. The waiter is a reader and names no id of its own, because the two processes agree on
-//! the folder and not on an id: Claude Code's session id reaches its MCP server, and a monitor's
-//! environment is not the same thing.
+//! suffixed, because the two processes agree on the folder and not on an id.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

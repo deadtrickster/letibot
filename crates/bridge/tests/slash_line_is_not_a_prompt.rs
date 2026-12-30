@@ -1,10 +1,6 @@
-//! A slash line a seat sends is a COMMAND, not a prompt. `leticode_send {"/models …"}` runs
-//! the verb (the model moves, and the line reaches no turn as a prompt row); a verb this door does
-//! not run is refused with the pointer, and nothing is queued; a line that begins with a PATH is
-//! still the prompt it looks like.
-//!
-//! Driven through `tools::call`, so a build without the rule fails on BEHAVIOUR: it delivers the
-//! verb's words to the model as a prompt and moves nothing.
+//! A slash line a seat sends is a COMMAND, not a prompt: `leticode_send {"/models …"}` runs the
+//! verb, a verb this door does not run is refused with the pointer and nothing queued, and a line
+//! that begins with a PATH is still the prompt it looks like. Driven through `tools::call`.
 
 #[path = "support/world.rs"]
 mod world;

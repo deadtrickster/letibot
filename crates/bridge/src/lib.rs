@@ -1,15 +1,12 @@
-//! The Claude Code bridge: leticode sessions as things Claude Code holds rather than
-//! processes it runs once.
+//! The Claude Code bridge: leticode sessions as things Claude Code holds rather than processes it
+//! runs once, where `daemon`, `head`, `tools` and `mcp` meet. Nothing here runs a model: the turn
+//! is the daemon's, and the bridge watches it and answers for it.
 //!
 //! ```text
 //! Claude Code ──stdio MCP── letibot-mcp ──unix socket── harnessd (one per worktree folder)
 //!      ▲                         │
 //!      └── background `letibot-mcp wait …` exits when a session needs attention
 //! ```
-//!
-//! Where [`daemon`] (which daemon serves a folder), [`head`] (the head protocol), [`tools`] (the
-//! verbs, and `wait` whose exit is the wake-up) and [`mcp`] (the thin wire) meet. Nothing here runs
-//! a model: the turn is the daemon's, and the bridge watches it and answers for it.
 
 pub mod browser;
 pub mod channel;

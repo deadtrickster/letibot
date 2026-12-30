@@ -1,10 +1,6 @@
-//! Whether the file this bridge was started from is a DIFFERENT BUILD from the one now installed
-//! at its path. Claude Code keeps one `letibot-mcp` for a conversation, so an install leaves it
-//! running the old build against newer daemons, and nothing else says so.
-//!
-//! What is compared is the build stamp the binary carries - the version and the commit `build.rs`
-//! baked in - and not the file's inode. An install of the SAME commit hands every Claude seat a
-//! new file with the same stamp, and there is nothing to restart for.
+//! Whether the file this bridge was started from is a different build from the one now installed
+//! at its path: Claude Code keeps one `letibot-mcp` per conversation, so an install leaves it
+//! running the old build. The stamp is compared, not the inode; the same commit needs no restart.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,9 +10,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 /// What a build stamp is embedded with. A stamp is read back out of another copy of this binary
-/// WITHOUT running it, so it has to be findable in the file's bytes: the marker, the value, and
-/// `];` to close it - a terminator is what tells the real record from the marker's own literal in
-/// this file's code.
+/// without running it, so it must be findable in the bytes: the marker, the value, and `];` to
+/// tell the real record from the marker's own literal in this file's code.
 const MARK: &[u8] = b"LETIBOT_BUILD_STAMP=[";
 
 /// The record this binary carries: `LETIBOT_BUILD_STAMP=[v0.9.22+5ec7e66f...];`. Bracket the value
@@ -176,9 +171,8 @@ pub fn refuse_if_replaced() -> Result<(), String> {
 }
 
 /// What the last scan found, and the file's own identity when it found it: `dev`, `ino`, length and
-/// mtime. A `leticode_*` call asks this on every start and attach, and the file is a binary of tens
-/// of megabytes in a release and gigabytes in a test tree - so the scan happens once per FILE, not
-/// once per call. The inode is only ever a key for this cache; it is never the verdict.
+/// mtime. The binary is large and a `leticode_*` call asks on every start and attach, so the scan
+/// happens once per file, not once per call; the inode is only a cache key, never the verdict.
 type Ident = (u64, u64, u64, u128);
 
 fn ident(path: &Path) -> Option<Ident> {
@@ -232,11 +226,9 @@ fn stamp_of_file(path: &Path) -> Option<String> {
     }
 }
 
-/// Fold every well-formed stamp in `bytes` into `seen`; `false` when two of them disagree.
-///
-/// The rule is ALL of them or none: a binary can carry a stamp-shaped literal of its own - a
-/// fixture, a resource, this file's own test - and a file that says two things about itself is one
-/// this build cannot judge. That is not a stale bridge, and a person is not sent to `/mcp` for it.
+/// Fold every well-formed stamp in `bytes` into `seen`; `false` when two of them disagree. The
+/// rule is all or none: a binary may carry a stamp-shaped literal of its own, and a file saying
+/// two things about itself is one this build cannot judge, not a stale bridge.
 fn fold_stamps(bytes: &[u8], seen: &mut Option<String>) -> bool {
     let mut from = 0;
     while let Some(at) = find(&bytes[from..], MARK) {

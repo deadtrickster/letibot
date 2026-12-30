@@ -53,8 +53,8 @@ impl Relay {
         Relay::with_bound(BOUND)
     }
 
-    /// A relay that forgets an id `bound` after it was asked - the tests' door, for a bound that
-    /// is measured in milliseconds rather than in half an hour.
+    /// A relay that forgets an id `bound` after it was asked - the tests' door, for a short test
+    /// bound rather than the production one.
     pub fn with_bound(bound: Duration) -> Relay {
         Relay {
             bound,

@@ -21,10 +21,8 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// A `harnessd` that binds the socket it is given and then waits - the whole of what
-/// `daemon::ensure` asks of a daemon (*is anything accepting?*). The wait is
-/// [`letibot_tools::testing::write_fake_harnessd`]'s, so a case that panics or is killed leaves
-/// no daemon behind.
+/// A `harnessd` that binds its socket and waits, the whole of what `daemon::ensure` asks of a
+/// daemon. The wait is the testing helper's, so a killed test leaves no daemon behind.
 fn fake_daemon(path: &Path) {
     letibot_tools::testing::write_fake_harnessd(path);
 }

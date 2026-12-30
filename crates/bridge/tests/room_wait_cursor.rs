@@ -1,11 +1,6 @@
-//! The waiter's print moves the SEAT's cursor. The plugin's waiter is a `while :` loop that
-//! restarts this binary for every message, so a seat's place in the log has to live where the loop
-//! cannot lose it: on the coordinator. The mark in the folder is a backstop for one attention read
-//! beside another - it is keyed by the handle, and a fresh process of a renamed or moved seat has
-//! none. The cursor is the seat's and outlives every one of them.
-//!
-//! ONE test: it sets the seat's environment, which the binary shares, and holds the env lock while
-//! it does.
+//! The waiter's print moves the SEAT's cursor. The plugin's waiter restarts this binary for every
+//! message, so a seat's place in the log lives on the coordinator, not in the folder's mark, which
+//! is keyed by the handle and lost when a seat is renamed or moved. One test, holding the env lock.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

@@ -1,12 +1,6 @@
 //! Whether this Claude Code session's channel is live, and the marker a waiter reads instead of
-//! guessing.
-//!
-//! Claude Code delivers `notifications/claude/channel` only from an MCP server the
-//! `--dangerously-load-development-channels` flag names, and that flag is on the command line of the
-//! `claude` process this bridge was started by - so the command line is the one place the fact can
-//! be read from. When the channel is live the plugin's room waiter is a SECOND wake for the same
-//! message and a second connection of the same seat, so the bridge marks the session and the waiter
-//! steps aside; with no channel (or no flag) the waiter is the only wake and runs.
+//! guessing. Claude Code delivers the channel only from an MCP server its flag names on the
+//! command line, so the bridge marks a live session and the plugin's room waiter steps aside.
 
 use std::path::{Path, PathBuf};
 
@@ -57,8 +51,7 @@ pub fn publish_for_this_seat() {
 
 /// Does this process's `claude` ancestor carry the development-channels flag naming this plugin?
 /// The walk is bounded and answers `false` when it cannot read the process table: an unreadable
-/// answer must leave the waiter running, because a waiter nobody needs costs a process and a
-/// listener, and a session with no wake at all costs the message.
+/// answer must leave the waiter running, since a missed wake costs the message.
 pub fn live() -> bool {
     let mut pid = std::process::id();
     for _ in 0..16 {

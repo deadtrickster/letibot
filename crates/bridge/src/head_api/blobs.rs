@@ -1,9 +1,6 @@
 //! A session's blobs by content id: `GET`/`HEAD /v1/sessions/{model}/blobs/{id}` streams one from
-//! the box's store, and `POST /v1/sessions/{model}/blobs` puts an upload there.
-//!
-//! The id is the SHA-256 of the bytes, so the bytes behind a URL never change: the answer carries
-//! `ETag: "<id>"` and an immutable cache, and one `Range` is honoured. A session may read only the
-//! ids its own rows name, so another session's blob is not here (404), as with `media::find`.
+//! the box's store, and `POST /v1/sessions/{model}/blobs` puts an upload there. The id is the
+//! SHA-256 of the bytes, so the answer carries an immutable cache and one `Range` is honoured.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
@@ -318,8 +315,8 @@ mod tests {
         assert_eq!(range(Some("bytes=0-"), 0), Range::Unsatisfiable);
     }
 
-    /// A blob past the old 64 MiB media cap streams: the route writes from the file a chunk at a
-    /// time, so its size bounds nothing but the time.
+    /// A blob past the media cap streams: the route writes from the file a chunk at a time, so
+    /// its size bounds nothing but the time.
     #[test]
     fn a_blob_bigger_than_the_media_cap_streams_whole_and_by_range() {
         let root = std::env::temp_dir().join(format!("head-api-blob-big-{}", std::process::id()));

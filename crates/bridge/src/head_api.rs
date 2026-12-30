@@ -1,166 +1,10 @@
 //! `letibot-mcp head-api`: an OpenAI-compatible endpoint that makes LibreChat another head of a
-//! letibot session.
+//! letibot session. Every completion is an ephemeral head; cards, verbs, session routes and rooms
+//! each have explicit routes, and `docs/remote-control.md` holds their contract.
 //!
 //! ```text
 //!   LibreChat ──POST /v1/chat/completions, Bearer <token>──▶ this ──unix socket──▶ the session's daemon
 //! ```
-//!
-//! Every completion is an EPHEMERAL HEAD: it attaches over the head protocol, sends the user's
-//! line as a `Prompt` frame (queued if a turn is running), renders the session's own events as
-//! OpenAI SSE, sends `/stop` as an `Interrupt`, and detaches when the turn ends or the client goes
-//! away - never interrupting on a disconnect: a stream LibreChat aborts is a detach and the turn
-//! carries on, so its Stop button calls `POST /v1/sessions/{model}/interrupt`, the same `Interrupt`
-//! by the id a chat addresses (202 `{"interrupting":true,"turn_id":…}` while a turn runs, 200
-//! `{"interrupting":false}` idle, 404 unknown), open to every token that may chat. A completion
-//! following the interrupted turn ends on one `_Stopped._` line. A chat message is ALWAYS a
-//! prompt: this server never guesses that a message answers a card.
-//!
-//! Cards are answered only through the explicit card API, because LibreChat draws them in a dock
-//! above the composer:
-//!
-//! * `GET /v1/cards?model=<model id>` lists the open cards THIS session raised itself (own
-//!   permission and question cards, never board/todo operator questions and never another
-//!   seat's ask), oldest first, and with them the value asks open right now. Each card is
-//!   `{req_id, kind, title, body, choices: [{index, label}], free_reply, created_ms}` with 1-based
-//!   choice indexes; an own permission card's `allow_always` choice also carries
-//!   `kind: "allow_always"` and `rule` (its default glob), and a board card keeps
-//!   `allow_always_hidden: true`. A card the gate asked an oracle about carries `advice`
-//!   (`{consulted, would, by, basis, cites, unsure, latency_ms}`), in the fence too.
-//! * A value ask - `sudo`'s password, an `ssh` passphrase, a key `letibot-secret` was asked for by
-//!   name - is listed as a card of the same shape with `kind` `sudo` or `secret`, `masked: true`,
-//!   no choices, `free_reply: false`, and `deadline_ms` (when the helper gives up) beside the
-//!   usual keys. `text` - a plain value, shown unmasked - is a dock kind head-api has no ask for:
-//!   every ask the daemon holds is a password or a key, so `masked` is never said to be false. A
-//!   value card carries NO value: head-api holds no copy of one to write, and the answer goes on
-//!   one frame to the program waiting for it.
-//! * `POST /v1/cards/secret` with `{"model","req_id","value":"..."}` gives the value and
-//!   `{"model","req_id","refuse":true}` refuses it, this command only: 200 `{"accepted":true}`
-//!   when a helper was waiting on it, 200 `{"accepted":false}` when nothing was (its helper had
-//!   given up), 404 `{"error":"stale"}` when the card is no longer open, and 400 for a body that
-//!   sends both, neither, or a value over `SECRET_VALUE_MAX` bytes (`value_too_long`).
-//!   `POST /v1/cards/answer` refuses a value card with 400 `use_secret_route`: an option number is
-//!   not a password.
-//! * `POST /v1/cards/answer` with `{"model","req_id","choice":<index>,"pattern"?: "<glob>"}` or
-//!   `{"model","req_id","text":"..."}` (text only on a `free_reply` card) answers one
-//!   card: 200 `{"answered":true}`, 409 `{"error":"stale","code":"card_expired"}` when the card is
-//!   gone, already answered or its session is no longer exposed, 400 for an out-of-range choice, text on a permission card, `pattern` on any choice
-//!   but an own `allow_always` (`pattern_not_allowed`), or the `allow_always` rung of a board
-//!   card. An own `allow_always` writes the rule: `pattern` trimmed, else the choice's `rule`.
-//! * Card changes still reach LibreChat through the notify push, whose payloads carry `req_id` so
-//!   the client can refetch `GET /v1/cards`.
-//! * Every card is this session's own (`"owner": "session"`) or a board question relayed onto it
-//!   (`relay-ask:`, `seat-ask:`; `"owner": "board"` with `seat` - the asking seat's printed handle
-//!   `name@box` - `seat_id`, the raw id its board is keyed by, and `board_row`). Only an
-//!   own card is written into a completion's text, as one `letibot-card` fence that ends the stream
-//!   there. The dock lists and answers both, the push carries both; a child's card and a peer's are
-//!   the TUI's alone.
-//!
-//! A verb is explicit, never parsed out of a chat message: a completion's text is always a prompt,
-//! so `/compact` typed into LibreChat reaches the model as words. The separate door is owner-only:
-//!
-//! * `GET /v1/sessions/{model}/verbs` lists the verbs a chat may run, each `{verb, args, about}`:
-//!   the ones this server answers itself with the TUI's own frames (`compact`, `rename`, `archive`,
-//!   `close`), then the daemon's (`tools::CHAT_VERBS`).
-//! * `POST /v1/sessions/{model}/verb` with `{"line":"/effort low"}` runs one: 200
-//!   `{verb, ok, text}`, `text` being the daemon's own reply and `ok` its verdict; 400
-//!   `verb_not_allowed` for a verb the daemon knows and a chat may not run (`/login`, `/gate`), and
-//!   for `/restart`, which needs the launcher; 400 `unknown_verb` for a word nobody knows.
-//!
-//! A session's model and mode move from the chat too, under `/v1/sessions/{model}/…`, owner-only
-//! like the verb routes:
-//!
-//! * `GET /v1/sessions/{model}/models` is the TUI's model picker, read over the daemon's own
-//!   `Settings` rows: `{current, models: [{id, label, window, hosting, current}]}`. `hosting` is
-//!   `self` for a door that needs no credential and `cloud` for one a key is held for; `window` is
-//!   the count its facts line spells, or `null` for one nobody named.
-//! * `POST /v1/sessions/{model}/model` with `{"llm":"provider/model","when":"now|turn_end|on_compaction"}`
-//!   sends the daemon's `/models` line: 200 `{current, applies}`, where `applies`
-//!   is the moment the switch took. A door this box cannot take is 400 `unknown_model`, a word that
-//!   names no moment 400 `bad_when`, and the refusal of a door whose window cannot hold the
-//!   conversation is 409 `window_too_small` carrying both counts.
-//! * `POST /v1/sessions/{model}/mode` with `{"mode":"default|writes-allowed|allow-all"}` - the
-//!   daemon's parser's words - moves a point: 200 `{mode}`, spelled as the daemon's row spells it.
-//!   `allow-all` is a person's answer, so it is ASKED: 202 `{pending_card}`, and the daemon puts that
-//!   card in front of a terminal's head only. The dock lists it from this server's own record until
-//!   a person answers, and an answer sent from the dock is the daemon's refusal (409).
-//!
-//! `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` is owner-only: it brings a stored session
-//! back into its folder's daemon (started on the id when down, resumed when the daemon holds none
-//! of it) and turns `/remote-control on`, so the session answers `/v1/models` and a completion.
-//!
-//! The two status routes are owner-only too, and both answer for the model id a chat addresses:
-//!
-//! * `GET /v1/sessions/{model}/status` answers `{state, llm, mode, ctx, turn_id, notice,
-//!   progress}`: what a chip bar and a chat's wait line draw. `state` is `running`, `asking`, `idle`
-//!   or `stopped` (a session the store holds and no daemon answers for), `ctx` is `{resident,
-//!   window, cached_pct}` from the row's own last measurement, `notice` is the latest provider
-//!   trouble still unresolved - the same object the stream carries, or `null` - and `progress` is
-//!   what the running turn is doing, in one of six phases, or `null` while no turn runs ([`progress`]).
-//! * `GET /v1/sessions/{model}/modes` answers `{modes: [{mode, about}], current}`: the three
-//!   points a chat has words for, and where this session stands among them.
-//!
-//! A chat may also look sideways at what the session is running and at what its person is tracking,
-//! both owner-only and both read from the daemon's own answers rather than a second source:
-//!
-//! * `GET /v1/sessions/{model}/children` answers `{children: [{id, title, state, model,
-//!   started_ms, last_message_preview, context_tokens?}]}`: the subagents this session spawned, by the subagent
-//!   pane's own rule for who is whose child. `state` is `running`, `done`, `stopped mid-turn`,
-//!   `idle` or `stopped`.
-//! * `GET /v1/sessions/{model}/children/{child}/transcript?limit=&before=&reasoning=1` answers
-//!   `{child, rows, total, dropped, next_before, open_cards?}`: a read-only page of that child's
-//!   rows, newest `limit` below `before`, each row `{i, ts, kind, text|block|calls}`. `next_before`
-//!   is the cursor for the page one row older, `null` at the top. 404 `no_child` for a session that
-//!   is not this one's to read.
-//! * `GET /v1/sessions/{model}/todos` answers `{todos: [{content, status, by, needs}]}`, and
-//!   `POST` / `PATCH` it with `{"content","status"}` adds or moves the person's OWN row. Both
-//!   writes answer 202 `{"accepted":true,…}` because the frame is queued and `GET` is where it is
-//!   read back; a row another author wrote is 403 `not_yours`, one the board does not hold is 404
-//!   `no_row`, and a row said twice is 409 `already_there`.
-//!
-//! `GET`/`PUT`/`DELETE /v1/sessions/{model}/selection` is the selection the session's heads share,
-//! kept by the daemon with an optimistic `rev` (409 `stale_rev`); [`selection`] has the shapes.
-//!
-//! `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` is owner-only too: it opens a
-//! NEW session for the chat through the chain `leticode_start` runs, in a folder `GET /v1/folders`
-//! lists and on a host `GET /v1/hosts` lists, turns `/remote-control on`, and answers `201` with
-//! the row `GET /v1/sessions` spells for it. A start the chain refuses is `502 start_failed`.
-//!
-//! The box's ROOMS are owner-only too, and they answer for the box rather than for one session:
-//! `GET /v1/rooms` lists them, `GET`/`POST /v1/rooms/{room}/messages` reads one and says a line in
-//! one, and `GET /v1/rooms/events` streams them live, each row naming its `room`.
-//! `GET /v1/rooms/announcements` lists every pinned `announce`, the banners a chat keeps up until
-//! the line is unpinned. head-api opens the coordinator's operator seat itself - the same one the
-//! TUI's room pane speaks through - so a posted line is authored `operator`, the room's own
-//! refusals come back as the room's own code and sentence, and reading moves no cursor. A line in
-//! `dm` names its other party in `to`, or names a dm thread's root in `thread` and the room reads
-//! the party off it. [`rooms`] has the shapes. `POST /v1/rooms/blobs` puts one picture or text
-//! file in the coordinator's blob store, a line names its id in `attachments`, and
-//! `GET /v1/rooms/blobs/{id}` reads the bytes back.
-//!
-//! What a call made that is not text reaches the chat as a PAIR of fences and one route. After the
-//! `letibot-tool` fence of the call that made it comes one `letibot-media` fence -
-//! `{version, call_id, items:[{id, kind, mime, name, bytes, width?, height?}]}`, `kind` one of
-//! `image`, `model`, `video`, `file`, and never a byte of the media itself - and `GET
-//! /v1/sessions/{model}/media/{id}`, owner-only like every route under `/v1/sessions/`, answers
-//! those bytes with the item's own `Content-Type`. The id is `m-` and a hash of the session, the
-//! call and the slot, so it is not a path and another session's id is no route here. A file is
-//! answered from inside the session's workspace only (`403 outside_workspace` for one outside it,
-//! `404 no_media` for one gone) and up to 64 MiB (`413 too_large`). The contract is `mod media`;
-//! `docs/remote-control.md` has the section. Bytes in the blob store are `…/blobs/{id}` by content
-//! id, with Range and an immutable cache, behind `media:read` (`mod blobs`).
-//!
-//! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
-//! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
-//! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
-//! agent. A line may also carry its `YYYY-MM-DD` date and the `owner` marker, in that order:
-//! `<label> <token> [YYYY-MM-DD] [owner]`. Only an `owner` line may list, start or wake sessions.
-//!
-//! Claude Code conversations on this box are a read-only session kind of their own,
-//! `/v1/claude-code/sessions[/{id}/history|/events]`, owner-only (`claude_code`).
-//!
-//! `GET /v1/term` (off unless `--term`, owner only) is a websocket terminal on the box: byobu or
-//! the TUI on one session (`term`, `docs/protocol/terminal.md`). A coded error gains
-//! `error.known_issue` when the operator's `known-issues.toml` names its code (`known_issues`).
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -315,8 +159,7 @@ pub mod term;
 
 /// Device-code pairing: a LibreChat account links itself to a token without copying one across.
 /// The client-facing half needs no bearer (the device secret is the credential); the operator half
-/// — lookup, approve, deny, links, revoke — needs the operator secret the server writes into
-/// `head-api.json` beside its address and token file.
+/// (lookup, approve, deny, links, revoke) needs the operator secret in `head-api.json`.
 pub const PATH_PAIR_START: &str = "/v1/pair/start";
 pub const PATH_PAIR_POLL: &str = "/v1/pair/poll";
 pub const PATH_PAIR_CANCEL: &str = "/v1/pair/cancel";
@@ -343,10 +186,8 @@ const LONGEST_BACKOFF: Duration = Duration::from_secs(8);
 pub const IDENTITY_PREFIX: &str = "librechat";
 
 /// The identity the head a request attaches under: its token's label under this front's prefix,
-/// added ONCE. A token paired through `/login chat` is stored under `librechat:<account>` already
-/// ([`pair::label_for`]), so prefixing it again spells the handle `librechat:librechat:<account>`.
-/// A handle is what a peer's line is signed with, so a doubled prefix is the person's words filed
-/// under somebody else's name.
+/// added once. A token paired through `/login chat` already carries `librechat:`, so prefixing it
+/// again doubles the handle that signs a peer's line.
 pub fn head_identity(label: &str) -> String {
     let label = label.trim();
     if label.starts_with(pair::LABEL_PREFIX) {
@@ -1144,10 +985,9 @@ impl Live {
         }
     }
 
-    /// The session's settings rows, the ones a TUI's picker draws - asked for over the
-    /// `Settings` frame and read back off this connection. The answer is the snapshot the harness
-    /// last published, EMPTY before that publish and repushed a beat later, so this asks again
-    /// until a frame names the `model` row and keeps the last frame that did.
+    /// The session's settings rows, the ones a TUI's picker draws - asked for over the `Settings`
+    /// frame and read back off this connection. The answer is the snapshot the harness last
+    /// published, EMPTY before that publish, so this asks again until a frame names `model`.
     fn settings(&mut self) -> Result<Vec<SettingRow>, String> {
         let deadline = Instant::now() + SETTINGS_PATIENCE;
         let mut last: Option<Vec<SettingRow>> = None;
@@ -1221,9 +1061,8 @@ impl Live {
     }
 
     /// The daemon's answer to the `/` line this head sent, as `Ok(Ok(said))` for its yes and
-    /// `Ok(Err(why))` for its no. A `/models` line asked of a running turn has a SECOND answer and
-    /// no slash reply (`harness/hub_io::switch_asked`): the round in flight says the pending line,
-    /// or refuses it, and the sentence names the model the line asked for.
+    /// `Ok(Err(why))` for its no. A `/models` line asked of a running turn has a second answer and
+    /// no slash reply: the round in flight says the pending line, or refuses it.
     fn line_said(&mut self, line: &str, request: &str) -> Result<Result<String, String>, String> {
         let target = line
             .strip_prefix("models ")
@@ -1428,12 +1267,7 @@ fn is_resume(text: &str) -> bool {
 
 /// Which turn each row belongs to, read row by row: one reading for the replay, the attach
 /// snapshot and the live stream. A turn is the operator's prompt and everything the session
-/// answers it with - and a wake turn is its own: an agent's or a peer's row (a held batch, a room
-/// message, a restart or reseat notice) that follows a finished answer or a restart or reseat
-/// opens one, named by its own row. A delivery that lands inside a running turn stays in that
-/// turn. Before 2026-12-26 only an operator's prompt moved the turn, so every wake turn inherited
-/// the operator's turn id and a chat that groups rows by it merged them into one message and
-/// lost the later ones.
+/// answers it with; a wake turn opens on its own row after a finished answer or a restart.
 #[derive(Debug, Default)]
 struct Turns {
     turn: Option<String>,
@@ -1582,9 +1416,8 @@ pub enum CardOwner {
     /// completion writes into its text, and the dock's own.
     Session,
     /// A board question relayed here (`relay-ask:`, `seat-ask:`): the dock lists it and answers it,
-    /// a completion never streams it. The daemon's relay names who asks (`queue_asks::card`,
-    /// `seat_asks::card`): `seat` is that seat's printed handle `name@box`, `seat_id` the raw id
-    /// the board is keyed by, `board_row` its row's title.
+    /// a completion never streams it. The daemon's relay names who asks: `seat` is that seat's
+    /// printed handle `name@box`, `seat_id` the raw id the board keys by, `board_row` its title.
     Board {
         seat: String,
         seat_id: String,
@@ -1596,9 +1429,8 @@ pub enum CardOwner {
 
 impl CardOwner {
     /// `owner` (and for a board question who asks) written into `v`: the same keys in a fence, a
-    /// list row and a push.
-    /// The owner keys as the card fence's contract carries them: the same keys [`Self::add_to`]
-    /// writes into a list row and a push.
+    /// list row and a push. The owner keys as the card fence's contract carries them, the same
+    /// keys [`Self::add_to`] writes.
     fn contract(&self) -> letibot_wire::contract::Owner {
         let mut o = letibot_wire::contract::Owner::session();
         match self {
@@ -1736,9 +1568,8 @@ fn card_from_open(d: &OpenDecision, session: &str, names: &SeatNames) -> Option<
 }
 
 /// A value ask as a dock card. It has no ladder and no value: the value is on the daemon's
-/// channel, and what a head is shown is the ask. It is always this session's own - a child's ask
-/// waits on the child's hub - so it never goes through `owner_of`, which knows only the `adj-` and
-/// `q-` prefixes.
+/// channel. It is always this session's own - a child's ask waits on the child's hub - so it never
+/// goes through `owner_of`, which knows only the `adj-` and `q-` prefixes.
 fn value_card(ask: &OpenSecretAsk) -> PendingCard {
     PendingCard {
         req_id: ask.req_id.clone(),
@@ -1756,9 +1587,8 @@ fn value_card(ask: &OpenSecretAsk) -> PendingCard {
 }
 
 /// Which value card an ask is: `sudo` when the program asking is sudo itself, `secret` for every
-/// other value - an `ssh` passphrase, a `git` password, a named `letibot-secret`. `text`, a plain
-/// value shown unmasked, is a kind the dock understands that head-api has no ask for: everything
-/// the daemon holds behind a card here is a password or a key.
+/// other value - an `ssh` passphrase, a `git` password, a named `letibot-secret`. Everything the
+/// daemon holds behind a card here is a password or a key.
 fn value_kind(ask: &OpenSecretAsk) -> &'static str {
     let first = ask.command.split_whitespace().next().unwrap_or_default();
     if first.rsplit('/').next().unwrap_or(first) == "sudo"
@@ -2028,9 +1858,8 @@ fn default_rule(label: &str) -> Option<String> {
 }
 
 /// The markdown block a card becomes in the chat: a permission's numbered ladder, or a question's
-/// numbered choices with the head's own `Reply…` row named last. A board question is headed by
-/// whose it is, as the TUI heads it. A value card has no ladder: it says what is wanted and where
-/// the value goes, and never the value - there is no copy of one here to write.
+/// numbered choices with the head's own `Reply...` row named last. A value card has no ladder: it
+/// says what is wanted and where the value goes, and never the value.
 pub fn describe_card(card: &PendingCard) -> String {
     if let Some(ask) = &card.value {
         // The ask in the program's own words, and the one rule the person typing into it needs.
@@ -2582,9 +2411,8 @@ impl Server {
     }
 
     /// File what the daemon says about its own provider trouble, so the status route can still
-    /// answer with it long after the stream that saw it closed. Every event reaches this - the
-    /// watch head's and a completion's - and each one goes through the model the TUI draws from, so
-    /// a line stands and comes down on the same events in both heads.
+    /// answer with it long after the stream that saw it closed. Every event reaches this, through
+    /// the model the TUI draws from, so a line stands and comes down the same in both heads.
     fn remember_notice(&self, session: &str, event: &SessionEvent, ts: u64) {
         let mut held = self.notices.lock().unwrap_or_else(|e| e.into_inner());
         held.entry(session.to_string())
@@ -2610,10 +2438,9 @@ impl Server {
         entry.fed_ms = now_ms();
     }
 
-    /// A head attached and read a snapshot: its reading of the turn is held against what was
-    /// held, by how the row is being fed ([`Server::fed`], [`progress::Fold::adopt`]). `spare` is
-    /// the completions not to count among the heads on the session - the one that is attaching
-    /// counts itself in `active` before it folds anything.
+    /// A head attached and read a snapshot: its reading of the turn is held against what was held,
+    /// by how the row is being fed ([`Server::fed`], [`progress::Fold::adopt`]). `spare` is the
+    /// completions not to count; the attaching head counts itself in `active` before it folds.
     fn seed_progress(&self, session: &str, fold: &progress::Fold, spare: usize) {
         // The feeding is weighed before the row is locked, so the locks are never nested.
         let fed = self.fed(session, spare);
@@ -2626,8 +2453,7 @@ impl Server {
 
     /// How the session's `progress` fold is being fed: no head of this server is on the session,
     /// one is and has folded nothing for [`progress::FED_STALE_MS`], or one is folding. A watch
-    /// counts as soon as the supervisor enters it, before its attach; a completion from the request
-    /// that holds `active`, less `spare`.
+    /// counts on entry, before its attach; a completion is `active` less `spare`.
     fn fed(&self, session: &str, spare: usize) -> progress::Fed {
         let watched = self
             .watches
@@ -2694,10 +2520,7 @@ impl Server {
 
     /// The `progress` of one session as a status read answers it. `snapshot` is the read's own,
     /// from the head it attached as, and `live` whether a daemon holds the session: nothing is
-    /// answered for a session no daemon answers for, whatever an old fold remembers. The held
-    /// fold is read against the snapshot by how it is being fed ([`Server::fed`]): with no head of
-    /// this server on the session the snapshot is the whole reading, and a turn the daemon has
-    /// left is not answered. A queued completion's claim outranks both.
+    /// answered when no daemon answers, and a queued completion's claim outranks the rest.
     fn progress_json(&self, session: &str, snapshot: Option<&Snapshot>, live: bool) -> Value {
         if !live {
             return Value::Null;
@@ -3109,10 +2932,8 @@ pub struct ModelRow {
 }
 
 /// Everything `/v1/models` lists: the live exposed sessions, and the ones the store holds with
-/// `/remote-control` on whose daemon is down. The stopped rows are what lets a chat survive a
-/// reboot - LibreChat validates the model id it stored against this list and refuses the whole
-/// conversation when it is not there, so a session that is merely asleep has to stay listed and
-/// say so. Archived sessions are not: `remote_control_sessions` leaves them out.
+/// `/remote-control` on whose daemon is down. A stopped session stays listed so a chat survives a
+/// reboot; archived sessions are not listed, as `remote_control_sessions` leaves them out.
 pub fn model_rows(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<ModelRow>, String> {
     let mut out: Vec<ModelRow> = exposed(store_path, rundir, host)?
         .into_iter()
@@ -3794,10 +3615,9 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                 ..
             })) => server.watch_selection(session, rev, &by),
             Ok(Inbound::Frame(ServerFrame::ModeSettled { req_id, .. })) => {
-                // A mode confirmation has settled - a person's yes or no at a terminal, or a
-                // newer ask's supersede - and the dock's copy comes down with it. The settle goes to
-                // every head of the session, so a watch sees it although the card was never posed in
-                // front of it: `remote` is not a person's head.
+                // A mode confirmation has settled - a person's yes or no, or a newer ask's
+                // supersede - and the dock's copy comes down with it. The settle reaches every
+                // head, so a watch sees it although the card was never posed in front of it.
                 server.settle_consent(session, &req_id);
             }
             Ok(Inbound::Frame(ServerFrame::Bye { .. })) => break,
@@ -3812,10 +3632,9 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
 fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) {
     // Every non-2xx answer the reply wrapper writes logs one line naming this request.
     let log = reply::RequestScope::enter();
-    // An upload into a session's blobs is the one body bigger than a JSON request.
     // Until the bearer is checked a connection is anyone's: its head and a small body must arrive
-    // by one deadline, and a larger body waits for the bearer. Writes are bounded for every
-    // connection, so a client that stops reading ends.
+    // by one deadline, and a larger body (a blob upload) waits for the bearer. Writes are bounded
+    // for every connection, so a client that stops reading ends.
     let deadline = Some(Instant::now() + server.limits.read);
     let _ = stream.set_write_timeout(Some(server.limits.write));
     let mut head = match crate::browser::http::read_head(stream, deadline) {
@@ -4115,10 +3934,8 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
         };
     }
     // The read-only session routes sit beside the verbs menu, behind the same owner gate as
-    // every other path under `/v1/sessions/`: what a session is doing right now, where it
-    // stands on the ladder a chat shows as three points, what its queue is holding, and the
-    // conversation it already had. The model and mode routes hang here too, addressed by the
-    // segment a completion's `model` names the session by.
+    // every other path under `/v1/sessions/`: status, modes, queue and history. The model and
+    // mode routes hang here too, addressed by the segment a completion's `model` names.
     if let Some((model, tail)) = session_action_path(path) {
         return match (req.method.as_str(), tail) {
             ("GET", SESSION_STATUS_TAIL) => status_route(stream, server, model),
@@ -4241,10 +4058,8 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
 }
 
 /// This server's own base URL as the requester sees it, for the absolute URLs the discovery
-/// documents and the `401` challenge must carry: the `Host` it asked with, or the address it
-/// reached when the request named none. The scheme is `http` because that is what this server
-/// speaks; behind a TLS terminator the host is still right and the operator's proxy carries the
-/// rest.
+/// documents and the `401` challenge must carry: the `Host` asked with, or the address reached.
+/// The scheme is `http`; behind a TLS terminator the operator's proxy carries the rest.
 fn base_url(stream: &TcpStream, req: &crate::browser::http::Request) -> String {
     let local = || {
         stream
@@ -4274,17 +4089,14 @@ fn base_url(stream: &TcpStream, req: &crate::browser::http::Request) -> String {
 
 /// Every fence this server writes, at the version it writes it at - `/v1/info`'s `fences`. The
 /// numbers are the constants the fence builders use, so the answer cannot name a version the wire
-/// does not carry. `letibot-tool` is 1 and not 2: the bump was reverted so a deployed chat keeps
-/// parsing it (`TOOL_FENCE_VERSION`).
+/// does not carry; `TOOL_FENCE_VERSION` stays 1 so a deployed chat keeps parsing it.
 fn fence_versions() -> Value {
     letibot_wire::fence_versions()
 }
 
-/// The stable NAMES of the routes this server answers (`docs/protocol/versioning.md` PROPOSED 1):
-/// names, never paths, so a path may move under a client that knows the name. What is here is what
-/// exists today - step 2's authorization endpoints are not routes yet and are not named here. The
-/// two `/.well-known/…` documents are not either: their URIs are fixed by their RFCs, which is the
-/// whole reason `routes` holds names rather than paths.
+/// The stable NAMES of the routes this server answers: names, never paths, so a path may move
+/// under a client that knows the name. The `/.well-known/...` documents are not named either:
+/// their URIs are fixed by their RFCs.
 use letibot_wire::ROUTE_NAMES;
 use letibot_wire::contract::{Card, CardOption as WireOption, Described};
 
@@ -4342,10 +4154,9 @@ fn protected_resource_route(stream: &mut TcpStream, base: &str) {
     );
 }
 
-/// `GET /.well-known/oauth-authorization-server` (RFC 8414): the ISSUER and no endpoint. There is
-/// no `/authorize`, `/token` or other flow yet (step 2, `docs/protocol/auth.md`), and naming them
-/// would point a client at a 404. The two REQUIRED members are empty; `note` says how a token is
-/// actually got on this box.
+/// `GET /.well-known/oauth-authorization-server` (RFC 8414): the ISSUER and no endpoint. Naming
+/// `/authorize` or `/token` would point a client at a 404; the two REQUIRED members are empty and
+/// `note` says how a token is actually got on this box.
 fn authorization_server_route(stream: &mut TcpStream, base: &str) {
     reply::json(
         stream,
@@ -4776,9 +4587,8 @@ fn box_models_json(server: &Server) -> Result<Value, String> {
 }
 
 /// The Claude Code rows of `GET /v1/models`, one per entry the daemon's picker lists: the id a
-/// `POST /v1/sessions {"model": …}` starts a session on, the label a person reads, and no
-/// `session_id`, since a completion cannot speak to an engine. `created` is `0`, so the sessions
-/// sort above them.
+/// `POST /v1/sessions {"model": ...}` starts a session on, the label a person reads, and no
+/// `session_id`, since a completion cannot speak to an engine; `created` is `0` sorts them first.
 fn claude_rows(entries: &[letibot_harnessd::claude_engine::Entry]) -> Vec<Value> {
     entries
         .iter()
@@ -4797,10 +4607,8 @@ fn claude_rows(entries: &[letibot_harnessd::claude_engine::Entry]) -> Vec<Value>
 }
 
 /// `GET /v1/sessions` - the operator's sessions panel: by default the top-level conversations with
-/// `/remote-control` on, the ones a remote operator can act on. Subagents, shadows, review work,
-/// unexposed sessions and anything archived are left out - both of the panel's store reads skip an
-/// archived row - so `?archived=1` shows through only beside `?all=1`, the head's own list, which
-/// it then widens to the archived top-level rows as well.
+/// `/remote-control` on. Subagents, shadows, review work, unexposed and archived sessions are left
+/// out; `?archived=1` shows through only beside `?all=1`, which widens to archived top-level rows.
 fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     match sessions_list_json(server, path_and_query) {
         Ok(body) => reply::json(stream, 200, None, &body),
@@ -4869,11 +4677,8 @@ fn panel_sessions(server: &Server) -> Result<Vec<Value>, String> {
 }
 
 /// Which of the head's rows belong in the remote-control panel: the ones the head already says are
-/// exposed, and the shape a conversation has - `is_operator_top_level`, the one test the launcher,
-/// the picker and the sidebar read, applied to the store's own row so the panel cannot disagree
-/// with them. A subagent, a shadow and the review queue's work are not a conversation to return to.
-/// An archived row is never named here either: `remote_control_sessions` and `list_sessions` each
-/// skip what is put away, whatever the caller asked `head_rows` for.
+/// exposed, and the shape a conversation has (`is_operator_top_level`), applied to the store's own
+/// row so the panel cannot disagree with the launcher, picker and sidebar. Archived rows stay out.
 fn panel_rows(
     store_path: &Path,
     rows: &[crate::fleet::HeadRow],
@@ -5020,11 +4825,7 @@ fn rooms_read_route(stream: &mut TcpStream, server: &Server, room: &str, path_an
 
 /// `POST /v1/rooms/{room}/messages` (owner-only): one line said as the operator, in the same
 /// voice the TUI's room pane uses. What the room refuses comes back as the room's own code and
-/// sentence; a `kind` this build has no word for is refused before a frame is sent.
-///
-/// In `dm` the line needs its other party: `to` names the seat, or `thread` names a dm thread's
-/// root and the room reads the party off it. A line with neither is refused here: the room's
-/// answer for it reads as a room name to fix, not a peer to name.
+/// sentence; in `dm` the line needs its other party in `to` or `thread`.
 fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &[u8]) {
     let v = match json_body(body) {
         Ok(v) => v,
@@ -5355,10 +5156,9 @@ fn room_path(path: &str) -> Option<String> {
     (!room.is_empty()).then_some(room)
 }
 
-/// `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` - bring a stored session back into a
-/// daemon and make it reachable from LibreChat: its daemon is started on the id when down, the
-/// session resumed when an up daemon holds none of it, then `/remote-control on` and, when asked,
-/// the model moved. The row answers as `GET /v1/sessions` spells it.
+/// `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` brings a stored session back into a daemon
+/// and makes it reachable from LibreChat: the daemon starts on the id when down, the session
+/// resumes when an up daemon holds none of it, then `/remote-control on` and the model if asked.
 fn sessions_wake_route(stream: &mut TcpStream, server: &Server, id: &str, body: &[u8]) {
     let want = match wake_model(body) {
         Ok(m) => m,
@@ -5493,13 +5293,9 @@ fn wake_session(
     woke
 }
 
-/// Wake `session` of `worktree`: the daemon first (one started on the id opens the session itself),
-/// a resume when an up daemon holds none of it, then `/remote-control on` and the model when one was
-/// asked for. The model, its endpoint and the dialect are the session row's own and the daemon
-/// restores them at both open paths, and the point it stands at is the recorded one, so a wake that
-/// names no model brings the session back exactly as it was. It returns `Live` once a head can
-/// attach, `Waking` when the bound passed with the daemon still working, and `Err` only for a wake
-/// that cannot come up at all.
+/// Wake `session` of `worktree`: the daemon first, a resume when an up daemon holds none of it,
+/// then `/remote-control on` and the model when one was asked for. The daemon restores the row's
+/// own model and point, so a wake naming no model brings the session back as it was.
 fn wake_now(
     store: &Path,
     session: &str,
@@ -5540,9 +5336,8 @@ fn wake_now(
 }
 
 /// What a wake says when its bound passes. A daemon that answers is still working through the
-/// resume: that is a wait and not a failure, so the wake route answers `202` and a chat tells the
-/// person to send it again. A daemon that does not answer is a wake that is not coming, and that is
-/// the failure.
+/// resume, so the wake route answers `202` and a chat tells the person to send it again; a daemon
+/// that does not answer is a wake that is not coming, and that is the failure.
 fn wake_bound_passed(daemon_up: bool, session: &str, socket: &Path) -> Result<Wake, String> {
     if daemon_up {
         Ok(Wake::Waking)
@@ -5577,8 +5372,7 @@ pub const CHAT_MODES: &[(&str, &str)] = &[
 
 /// `GET /v1/sessions/{model}/status`: one session as its chips read it - what is running, what
 /// answers it, where it stands, how full its window is, the provider trouble still unresolved,
-/// what its turn is doing right now (`progress`) and what its last finished turn cost it
-/// (`last_turn`).
+/// what its turn is doing (`progress`) and what its last finished turn cost it (`last_turn`).
 fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
     let row = match target(server, model) {
         Ok(row) => row,
@@ -5884,9 +5678,8 @@ fn text_preview(text: &str) -> String {
 }
 
 /// The lane a chat message asked for: `"steer"` joins a running turn at its next step
-/// boundary, `"queue"` waits for that turn's end, and `None` named no lane - see
-/// [`lane_for`]. Anything else is refused by name rather than guessed at: the two lanes mean different
-/// things and a typo is not a coin toss.
+/// boundary, `"queue"` waits for that turn's end, and `None` named no lane - see [`lane_for`].
+/// Anything else is refused by name rather than guessed at: a typo is not a coin toss.
 fn delivery_of(v: &Value) -> Result<Option<PromptDelivery>, String> {
     match v.get("delivery") {
         None | Some(Value::Null) => Ok(None),
@@ -6022,7 +5815,7 @@ fn store_row(server: &Server, session: &str) -> Option<StoredSession> {
 }
 
 /// `ctx` as the chips read it: the last turn's prompt tokens, the window that was measured
-/// against, and what share of it the provider served from cache. Zeros are *not measured yet*,
+/// against, and what share of it the provider served from cache. Zeros are not measured yet,
 /// which is a different fact from a full window and is drawn as one by the chip.
 fn ctx_json(row: Option<&StoredSession>) -> Value {
     let (tokens, cached, window) = match row {
@@ -6040,12 +5833,9 @@ fn ctx_json(row: Option<&StoredSession>) -> Value {
     })
 }
 
-/// `last_turn`: the three figures of the last finished turn - the ones the TUI header puts after
-/// the model (`· 45 tok/s · 12.3s · 1k out`), read from the same `usage` and `timings` the
-/// terminal reads, so a chat's header and the terminal's cannot disagree. Absent when there is no
-/// finished turn - no daemon answers with the session, nothing has ended, or one is running - and
-/// a key inside it is absent when that one figure was never measured. `duration_ms` is the round's
-/// own wall clock: a status read has no turn clock of its own, and one round is the ordinary turn.
+/// `last_turn`: the three figures of the last finished turn, read from the same `usage` and
+/// `timings` the terminal reads. Absent when no turn finished; a key inside it is absent when that
+/// figure was never measured, and `duration_ms` is the round's own wall clock.
 fn last_turn_json(snapshot: Option<&Snapshot>) -> Option<Value> {
     let figures = snapshot
         .and_then(|s| s.turn.as_ref())
@@ -6107,9 +5897,8 @@ fn mode_word(point: letibot_tools::mode::Mode) -> &'static str {
 }
 
 /// The notice a chip shows: the newest line still standing for this session, and `null` when
-/// nothing does. `since_ms` is how long it has been standing. A server that has seen the session's
-/// events holds the feed itself; one that has not replays the snapshot's warnings, as a head that
-/// attached mid-episode does.
+/// nothing does. A server that has seen the session's events holds the feed itself; one that has
+/// not replays the snapshot's warnings, as a head that attached mid-episode does.
 fn latest_notice(
     server: &Server,
     session: &str,
@@ -6176,15 +5965,9 @@ fn probe_once(
     }
 }
 
-/// `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` - open a NEW session
-/// for the chat through the chain `leticode_start` runs, on a host `GET /v1/hosts` lists. The
-/// folder is one `GET /v1/folders` lists, a registered project's, or any other the box says is a
-/// directory. `{"project", "host"?}` in place of `folder` starts in the project's folder on that
-/// box, its first candidate when no host is named, with the project's model and mode unless the
-/// body names them. The answer is the row `GET /v1/sessions` spells for it, live.
-///
-/// `{"package","brief"}` opens it in a worktree of its own on `pk/<id>/<package>`, cut from the
-/// folder's repository; the row then also says `package`, `worktree`, `branch` and the base.
+/// `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` opens a new session for the
+/// chat through the chain `leticode_start` runs; `{"project","host"?}` or `{"package","brief"}`
+/// stands in for `folder`, the package in a worktree cut from the folder's repository.
 fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
     let mut want = match start_want(body) {
         Ok(w) => w,
@@ -6404,9 +6187,8 @@ impl StartWant {
 }
 
 /// The body of a start, or the 400's code and sentence: a body that is not one JSON object, a
-/// folder or host that is missing or not a string, and an optional field that is not a string.
-/// A `project` stands in for `folder` and makes `host` optional, and so does a `package`, which is
-/// cut on this box and needs a `brief`.
+/// folder or host missing or not a string, and an optional field that is not a string. A
+/// `project` or `package` stands in for `folder`, makes `host` optional; a package needs a `brief`.
 fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
     let v = json_body(body).map_err(|why| ("invalid_request", why))?;
     if !v.is_object() {
@@ -6963,10 +6745,8 @@ fn history_route(stream: &mut TcpStream, server: &Server, model: &str, path_and_
 }
 
 /// One page of a session's history: the newest `limit` rows before `before`, newest page first with
-/// the rows of a page oldest first. Paging walks the **current** transcript, not the chain of them a
-/// compaction leaves behind: a compaction writes its summary and the tail it replaced into the new
-/// transcript, so the chain would replay the same rows twice. The rows a compaction replaced are
-/// what the live stream never showed either.
+/// the rows of a page oldest first. Paging walks the current transcript, not the chain a compaction
+/// leaves behind, so the chain cannot replay the same rows twice.
 fn history_page(
     server: &Server,
     row: &Exposed,
@@ -7007,8 +6787,7 @@ fn history_page(
     let start = end.saturating_sub(limit);
     // The turn the page's first row belongs to may have opened above the window, and an operator
     // prompt is the only row that names it, so the rows just above are read for that - and one
-    // further still, because the answer row of a question is not a prompt and the row before it
-    // is what says so.
+    // further, because a question's answer row is not a prompt and the row before it says so.
     let scan = if start == 0 {
         0
     } else {
@@ -7029,11 +6808,9 @@ fn history_page(
     }))
 }
 
-/// Which item a stored row becomes, or `None` when the row is the daemon's machinery rather than the
-/// conversation. This is the whole of what a replay shows: a kind this build does not name here has
-/// no item, so nothing a newer daemon records — a secret request, a board offer — reaches a chat
-/// through it. A secret ask in particular has no item at all: its answer goes to a person and the
-/// daemon strips it from what the model sees.
+/// Which item a stored row becomes, or `None` when the row is the daemon's machinery rather than
+/// the conversation. A kind this build does not name has no item, so nothing a newer daemon records
+/// reaches a chat; a secret ask in particular is stripped before it reaches head-api.
 pub fn history_role(kind: &str, row: &Value) -> Option<&'static str> {
     match kind {
         "user" => {
@@ -7070,10 +6847,9 @@ pub fn history_role(kind: &str, row: &Value) -> Option<&'static str> {
     }
 }
 
-/// The rows of one page as the items a chat renders, oldest first. The `seq` is the row's own number
-/// in the transcript, so a page names the rows it skipped and is still paged by them. The `scan`
-/// rows at the front are read only to find the turn the page opens inside, and the rows past `take`
-/// only to finish the last item: neither is emitted.
+/// The rows of one page as the items a chat renders, oldest first. The `seq` is the row's own
+/// number in the transcript. The `scan` rows at the front and the rows past `take` are read only
+/// to find the turn and finish the last item: neither is emitted.
 fn history_items(transcript: &str, rows: &[RowJson], scan: usize, take: usize) -> Vec<Value> {
     let rows: Vec<HistoryRow> = rows
         .iter()
@@ -7185,9 +6961,8 @@ pub(crate) fn history_items_of(
 }
 
 /// One live transcript row as the history item the stream's `row` event carries: the same keys
-/// `history_items_of` builds, with the same text, `of` and `messages`. Only `user` and `notice`
-/// rows ride here - assistant text, tools and cards are the stream's own content. `wake` marks the
-/// row that opened a wake turn, as the replay marks it.
+/// `history_items_of` builds. Only `user` and `notice` rows ride here; `wake` marks the row that
+/// opened a wake turn, as the replay marks it.
 fn live_row(
     item_id: &str,
     item: &TranscriptItem,
@@ -7310,10 +7085,9 @@ fn room_messages(text: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The question as the live stream renders it once it has been answered: the same contract fence,
-/// with the answer in `note`. `card_contract` is what the bridge emits at the moment it asks, when
-/// nothing has answered, so `settled` and `note` are set here and nothing else is — a chat that
-/// renders a live fence renders this one too.
+/// The question as the live stream renders it once answered: the same contract fence, with the
+/// answer in `note`. `card_contract` is what the bridge emits at the moment it asks, so `settled`
+/// and `note` are set here and nothing else is.
 fn settled_question_block(text: &str, note: Option<&str>) -> String {
     let (question, options) = asked_row_parts(text);
     let card = PendingCard {
@@ -7397,10 +7171,9 @@ fn tool_row(
     .0
 }
 
-/// What a stored row cannot say for itself: the arguments, which are on the assistant's row, and
-/// the whole output's weight and its spill locator. The stream reads both off the daemon's finish
-/// event; the store keeps them only as the seam line a spilled payload leaves in itself, which is
-/// the same reading `GET /v1/sessions/{model}/tool/{call_id}` makes of the same row.
+/// What a stored row cannot say for itself: the arguments on the assistant's row, and the whole
+/// output's weight and spill locator. The stream reads both off the daemon's finish event; the
+/// store keeps them only as the seam line, as the tool route also reads them.
 fn stored_facts(args: &str, payload: &str) -> ToolFacts {
     let mut facts = ToolFacts {
         args: args.to_string(),
@@ -7755,10 +7528,9 @@ fn token_count(w: &str) -> Option<u64> {
     digits.parse::<u64>().ok().map(|n| n * mult)
 }
 
-/// `GET …/models`'s body, off the daemon's `model`, `models.facts`, `models.keys` and
-/// `models.keyless` rows: only the rows this box can TAKE - a door a key is held for, or one that
-/// needs no credential at all - with the conversation's own row always kept, so `current` is one of
-/// `models` even on a box that has since lost the key it was started with.
+/// `GET .../models`'s body, off the daemon's `model`, `models.facts`, `models.keys` and
+/// `models.keyless` rows: only doors this box can take, with the conversation's own row always
+/// kept, so `current` is one of `models` even on a box that has since lost the key.
 fn models_json(rows: &[SettingRow]) -> Result<Value, String> {
     let model = settings_row(rows, MODEL_KEY)
         .ok_or_else(|| "the daemon answered no `model` row".to_string())?;
@@ -7845,8 +7617,7 @@ fn session_models_route(stream: &mut TcpStream, server: &Server, model: &str) {
 
 /// When the switch the chat asked for takes: `now` when the row already names the model asked for,
 /// else the moment the daemon parked it for, so a `turn_end` answer does not read as already
-/// switched. `models.pending` is published by the TURN, so a line the round has not taken up leaves
-/// no row; then the moment is the one the line named.
+/// switched. `models.pending` is published by the turn; without a row, the line's own moment holds.
 fn applies_of(
     before: Option<&str>,
     current: &str,
@@ -7886,11 +7657,9 @@ fn number_after(said: &str, mark: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// `POST /v1/sessions/{model}/model` with `{"llm": "provider/model", "when": "turn_end"}`: the
-/// daemon's own `/models` line, sent over a head and answered with what the rows say once the
-/// daemon has answered. The daemon's no to the line is this box's no to the door - 400
-/// `unknown_model`, in the daemon's words - except a too-small window, which is a count and not a
-/// name.
+/// `POST /v1/sessions/{model}/model` sends the daemon's own `/models` line and answers with what
+/// the rows say once it has answered. The daemon's no to the line is 400 `unknown_model`, except
+/// a too-small window, which is a count and not a name.
 fn session_model_route(stream: &mut TcpStream, server: &Server, model: &str, body: &[u8]) {
     let v = match json_body(body) {
         Ok(v) => v,
@@ -7994,12 +7763,9 @@ enum ModeMove {
     Broken(String),
 }
 
-/// `POST /v1/sessions/{model}/mode` with `{"mode": "default"}`: one of the session's permission
-/// points, in the words the daemon's own parser takes (`letibot_tools::mode::Mode::parse`, which
-/// is how a head types `/mode`), answered as the daemon's `mode` row spells the point - so
-/// `default` answers `always-ask` and `writes-allowed` answers `writes allowed`.
-///
-/// `allow-all` is the one point this server may not grant on a program's word. It asks.
+/// `POST /v1/sessions/{model}/mode` with `{"mode": "default"}` moves one permission point, in the
+/// words the daemon's own parser takes, answered as the daemon's `mode` row spells it.
+/// `allow-all` is the one point this server may not grant on a program's word: it asks.
 fn session_mode_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -8048,10 +7814,8 @@ fn session_mode_route(
 }
 
 /// `POST /v1/sessions/{model}/visibility` with `{"visible": true}`: whether a person is looking at
-/// this conversation now, which decides which server queue its next model request claims.
-///
-/// The daemon holds the rule and the grace clock; this carries the fact on the head identity the
-/// page's pings use. A POST and not a verb: a focus change is not a typed line.
+/// this conversation now, which decides which server queue its next model request claims. The
+/// daemon holds the rule and the grace clock; this carries the fact on the head identity.
 fn session_visibility_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -8117,9 +7881,8 @@ fn move_a_point(live: &mut Live, name: &str) -> ModeMove {
 }
 
 /// Ask a person to confirm `allow-all`. The daemon poses that card in front of a terminal's head
-/// only, never the asker's, so this head learns nothing about a card that was posed: the absence of
-/// a refusal within [`CONSENT_PATIENCE`] is what says it stands. The daemon's refusal - no head to
-/// confirm on - arrives against the request id, and is the answer to the POST.
+/// only, never the asker's, so the absence of a refusal within [`CONSENT_PATIENCE`] says it
+/// stands; the daemon's refusal arrives against the request id and is the answer to the POST.
 fn ask_allow_all(live: &mut Live, server: &Server, row: &Exposed, name: &str) -> ModeMove {
     let req = match live.client.mode_confirm(0, name, "") {
         Ok(r) => r,
@@ -8218,9 +7981,8 @@ fn consent_json(ask: &ConsentAsk) -> Value {
 }
 
 /// A dock answer to a mode confirmation, forwarded as the daemon's `ModeConsent`. The daemon
-/// refuses it - a program's head is not a person and cannot give the consent - and the
-/// refusal is the answer this route gives: the card stays up for the terminal that was shown it,
-/// so the record is NOT taken down here.
+/// refuses it - a program's head is not a person - and that refusal is this route's answer: the
+/// card stays up for the terminal that was shown it, so the record is not taken down here.
 fn consent_answer(
     stream: &mut TcpStream,
     server: &Server,
@@ -8350,10 +8112,8 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
         Ok(Some(_)) => return openai_error(stream, 404, &no_session_said(&model)),
         Ok(None) => {
             // Not up. It may still be a session the store exposes and `/v1/models` lists as
-            // `stopped`. An owner's token wakes it through the same path
-            // `POST /v1/sessions/<id>/wake` takes - same folder, same stored model and point - and
-            // the stream opens by saying it happened. Every other token gets the refusal and no
-            // wake it did not ask for.
+            // `stopped`. An owner's token wakes it as `POST /v1/sessions/<id>/wake` does and the
+            // stream says so; every other token gets the refusal and no wake it did not ask for.
             let Some(stored) = exposed_row_in_store(server, &model)
                 .filter(|s| server.reaches(label, owner, &[&s.id, &model]))
             else {
@@ -8457,12 +8217,8 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
     }
 
     // A chat message is ALWAYS a prompt; cards are answered only through `POST /v1/cards/answer`.
-    // `steer` joins a running turn at its next step boundary, `queue` waits behind it, and a body
-    // that names neither is `lane_for`'s.
-    //
-    // A daemon older than `CHAT_HEAD_SINCE` takes this head as a PEER and would sign the person's
-    // words as `librechat:<account>`, which the model reads as another agent. Say so and send
-    // nothing.
+    // A daemon older than `CHAT_HEAD_SINCE` takes this head as a peer and would sign the person's
+    // words as `librechat:<account>`, which the model reads as another agent: say so, send nothing.
     if live.proto < letibot_sessionlog::CHAT_HEAD_SINCE {
         return openai_error_code(
             stream,
@@ -8514,9 +8270,8 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
 }
 
 /// Follow the attached turn as a completion and write its answer, then detach. `wait` is the
-/// prompt's own row to skip past; `None` follows the turn already running from now on.
-/// `opening` is what the stream says before it follows the turn - the wake, the delivery - each in
-/// a paragraph of its own.
+/// prompt's own row to skip past; `None` follows the running turn. `opening` is what the stream
+/// says before it follows, each in a paragraph of its own.
 fn run_completion(
     stream: &mut TcpStream,
     server: &Server,
@@ -8645,10 +8400,9 @@ fn no_session_said(model: &str) -> String {
 /// How long the tool route waits for the daemon's rows before it says the daemon did not answer.
 const ROWS_PATIENCE: Duration = Duration::from_secs(10);
 
-/// `GET /v1/sessions/{model}/tool/{call_id}`: the whole arguments and the whole output of one call
-/// the fence only previewed. The owner gate covers the path, so this route is the owner's alone.
-/// `full` is the honest answer about `output`: a spilled result whose file the store no longer
-/// holds comes back as the row keeps it, with the size the seam names, and `full: false`.
+/// `GET /v1/sessions/{model}/tool/{call_id}`: the whole arguments and output of one call the
+/// fence only previewed, owner-only like every route under `/v1/sessions/`. A spilled result
+/// whose file the store no longer holds comes back as the row keeps it, with `full: false`.
 fn tool_payload_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -8728,10 +8482,9 @@ fn tool_payload_route(
     reply::json(stream, 200, None, &body);
 }
 
-/// `GET /v1/sessions/{model}/media/{id}`: the bytes one `letibot-media` fence named. The owner gate
-/// covers the path, so they are the owner's alone. The id is re-derived from the session's own rows
-/// rather than looked up in a table, which is what makes another session's id simply not here; a
-/// file is answered only from inside the session's workspace, and only up to the cap `media` names.
+/// `GET /v1/sessions/{model}/media/{id}`: the bytes one `letibot-media` fence named, owner-only
+/// like every route under `/v1/sessions/`. The id is re-derived from the session's own rows, so
+/// another session's id is no route here; a file must be inside the workspace and within the cap.
 fn media_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -9074,10 +8827,9 @@ fn child_json(b: &SessionBrief) -> Value {
     out
 }
 
-/// The state word, by the pane's own rule: a turn generating now is `running`, a stored
-/// conversation that ends on its answer is `done`, one cut mid-turn and not live is
-/// `stopped mid-turn`. Where the pane leaves the mark blank this says what the blank means, in the
-/// two words `GET /v1/sessions` already uses for the same pair of facts.
+/// The state word, by the pane's rule: a turn generating now is `running`, a stored conversation
+/// ending on its answer is `done`, one cut mid-turn and not live is `stopped mid-turn`; where the
+/// pane leaves the mark blank this says what the blank means.
 fn child_state(b: &SessionBrief) -> &'static str {
     if b.status.running {
         return "running";
@@ -9090,10 +8842,9 @@ fn child_state(b: &SessionBrief) -> &'static str {
     }
 }
 
-/// `GET /v1/sessions/{model}/children/{child}/transcript?limit=&before=&reasoning=1`: a read-only
-/// page of one child's rows. The rows come from the daemon's own read (`Peek` with
-/// [`PeekShape::Rows`], which answers a child this daemon holds from its hub and one it does not
-/// from the store), so a chat reads the same rows a head's pane draws.
+/// `GET /v1/sessions/{model}/children/{child}/transcript`: a read-only page of one child's rows.
+/// They come from the daemon's own read (`Peek` with [`PeekShape::Rows`]), so a chat reads the
+/// same rows a head's pane draws, from the hub or the store.
 fn child_transcript_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -9159,9 +8910,8 @@ fn child_transcript_route(
 }
 
 /// One page of a child's conversation, newest `limit` rows below `before`, in transcript order.
-/// Each row is rendered the way the completion stream renders it: the model's words as text and a
-/// call as one [`tool_block`] fence, with the arguments the assistant's row carries and the size
-/// the seam names. `next_before` is the cursor: ask with it and the next page ends one row older.
+/// Each row is rendered as the completion stream renders it: model words as text, a call as one
+/// [`tool_block`] fence; `next_before` is the cursor for the page one row older.
 fn child_page(
     child: &str,
     snap: &Snapshot,
@@ -9834,12 +9584,9 @@ fn card_title(owner: &CardOwner, question: bool) -> String {
     }
 }
 
-/// `POST /v1/cards/answer`: `{"model","req_id","choice":<1-based index>,"pattern"?}` or
-/// `{"model","req_id","text":"..."}` (text only on a `free_reply` card). An own card and a
-/// relayed board question both answer here, by the same `Answer` frame a TUI head sends; an own
-/// `allow_always` carries the operator's glob, or the rung's default rule when none was typed. A
-/// grant that outlives the call (`allow_session`, `allow_always`) and a typed glob are an owner
-/// token's alone. The head declares whether the token is an owner's, so the daemon bounds the rest.
+/// `POST /v1/cards/answer` answers an own card or a relayed board question by the same `Answer`
+/// frame a TUI head sends. A grant that outlives the call and a typed glob are an owner token's
+/// alone; the head declares whether the token is an owner's, so the daemon bounds the rest.
 fn cards_answer_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -10030,15 +9777,9 @@ fn card_expired(stream: &mut TcpStream) {
     );
 }
 
-/// `POST /v1/cards/secret`: `{"model","req_id","value":"..."}` gives the value a program is
-/// waiting for, `{"model","req_id","refuse":true}` refuses it, this command only. 200
-/// `{"accepted":true}` when a helper was waiting on the card, `{"accepted":false}` when nothing
-/// was; 404 `{"error":"stale"}` when the card is no longer open; 400 for a body that sends both,
-/// neither, or a value over `SECRET_VALUE_MAX` bytes (`value_too_long`).
-///
-/// The value is read out of the body and written to exactly one frame. It is never in a log line,
-/// never in an error sentence, never in the reply: every string this route answers with is a word
-/// it already had.
+/// `POST /v1/cards/secret` gives a waiting helper the value or refuses it; 200 says whether a
+/// helper was waiting, 404 `stale` when the card is closed, 400 on a malformed or oversized body.
+/// The value goes to one frame only and never into a log line, an error sentence or the reply.
 fn cards_secret_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -10116,10 +9857,9 @@ fn cards_secret_route(
     reply::json(stream, 200, None, &json!({ "accepted": accepted }));
 }
 
-/// Whether the session took what this head just sent. The daemon's `SecretSettled` for the ask is
-/// the word on it: `given` says a value reached a helper, and a `by` that is not this identity
-/// means another head answered first. A refusal this head sent is an answer the ask took, so it
-/// is not read as a miss. Nothing matched here is the value, and nothing is kept.
+/// Whether the session took what this head just sent: the daemon's `SecretSettled` for the ask
+/// is the word. `given` says a value reached a helper, a `by` that is not this identity means
+/// another head answered first; a refusal counts as an answer, and nothing matched is kept.
 fn secret_settled(live: &mut Live, req_id: &str, identity: &str, gave_value: bool) -> bool {
     let until = Instant::now() + SECRET_SETTLE_PATIENCE;
     loop {
@@ -10358,11 +10098,9 @@ fn row_said(item: &TranscriptItem) -> Option<String> {
     )
 }
 
-/// Whether this row is the prompt this stream sent. The daemon records a person's words as
-/// typed and a peer's under the sender's handle ([`Speaker::signed`]), so the binding cannot ask
-/// for the operator's signature: a chat head an older daemon classifies as a peer records the
-/// operator's prompt as `Peer`, and its row carries the handle in front. A steer that coalesced
-/// with the operator's prompt before it is one row with both lines.
+/// Whether this row is the prompt this stream sent. A chat head an older daemon classifies as
+/// a peer records the operator's prompt as `Peer` with the sender's handle in front
+/// ([`Speaker::signed`]); a steer coalesced with it before is one row with both lines.
 fn prompt_row_matches(item: &TranscriptItem, want: &str) -> bool {
     let Some(said) = row_said(item) else {
         return false;
@@ -10488,10 +10226,8 @@ fn args_value(raw: &str) -> (Value, bool) {
 pub use letibot_wire::fence::TOOL_VERSION as TOOL_FENCE_VERSION;
 
 /// The JSON contract of one tool call, followed by the blockquote fallback in comment markers.
-///
-/// The fence is a bounded preview; `GET /v1/sessions/{model}/tool/{id}` answers the whole. `edits`
-/// (from `diffs::file_diffs`) lets a chat card draw the diff from the fence alone, and is left out
-/// for a call that changed no file.
+/// The fence is a bounded preview; `GET /v1/sessions/{model}/tool/{id}` answers the whole, and
+/// `edits` lets a chat card draw the diff from the fence alone for a call that changed a file.
 pub fn tool_block(
     call_id: &str,
     name: &str,
@@ -10506,10 +10242,9 @@ pub fn tool_block(
     // `full_bytes` is what the daemon measured. Without its finish event this head has only the
     // row, and the row is all there is.
     let output_bytes = facts.full_bytes.unwrap_or(payload.len() as u64);
-    // The words a person reads, beside the id they stand for. `name` stays raw and first: the fork's
-    // parser reads it as the tool's identity and matches the fallback blockquote on it, so a label
-    // put there would break both. `server` is its own field because the label names the tool, not
-    // where it was mounted from - the chat's "in {{server}}" subtitle is the same fact.
+    // The words a person reads, beside the id they stand for. `name` stays raw and first: the
+    // parser reads it as the tool's identity and matches the fallback blockquote on it. `server`
+    // is its own field because the label names the tool, not where it was mounted from.
     use letibot_transcript::tool_labels::{mcp_parts, tool_label};
     let json = letibot_wire::contract::Tool {
         // Still version 1 on the wire: a deployed chat drops a fence whose version it does not
@@ -10541,10 +10276,8 @@ pub fn tool_block(
 }
 
 /// The fence for one tool result and the file contracts it drew, from the row's own excerpts.
-/// Every reader of a tool row comes through here - the live stream at `follow_turn`, and the
-/// history replay of the same row - so which of them read a call cannot change what its card
-/// draws. The contracts come back as well, because the stream adds them up into the turn's file
-/// summary.
+/// Every reader of a tool row comes through here, so live stream and replay cannot draw a
+/// different card; the contracts return so the stream can sum the turn's file summary.
 fn tool_fence(
     call_id: &str,
     name: &str,
@@ -10602,9 +10335,8 @@ fn emit_card(emitter: &mut Emitter<'_>, card: &PendingCard) -> bool {
 }
 
 /// Follow the session's events until the turn ends or raises a card. `wait` says whether the
-/// user's own row must be seen first (a prompt that may be waiting behind a running turn).
-/// `workspace` is the session's own tree, which is what a media item that names a file is
-/// measured against.
+/// user's own row must be seen first (a prompt queued behind a running turn); `workspace` is
+/// the session's tree, which a media item naming a file is measured against.
 fn follow_turn(
     emitter: &mut Emitter<'_>,
     live: &mut Live,
@@ -10728,9 +10460,9 @@ fn follow_turn(
                         return FollowEnd::ClientGone;
                     }
                 }
-                // Only this session's OWN card streams: a board question relayed here is the
-                // dock's - listed, answered, pushed - never the text's. An own card is owed even
-                // before this prompt's row.
+                // Only this session's own card streams: a relayed board question is the dock's,
+                // listed, answered and pushed, never the text's. An own card is owed before this
+                // prompt's row.
                 if let Some(card) = card_from_event(&event, session_id, &server.seat_names)
                     && card.owner.streams_into_chat()
                 {
@@ -10911,10 +10643,9 @@ fn follow_turn(
                                 _ => {}
                             }
                         }
-                        // The record's other rows ride the stream as their own event: a notice the
-                        // turn was handed (a room message, a monitor note) or a prompt another head
-                        // sent. Every row moves the turn as history reads it: an operator's prompt
-                        // opens one, and so does a wake after a finished answer.
+                        // Other rows stream as their own event: a notice or another head's prompt.
+                        // Every row moves the turn: an operator's prompt opens one, as does a wake
+                        // after a finished answer.
                         if let (Some(id), Some(row)) = (row_id, row)
                             && rows.insert(id.to_string())
                         {
@@ -10977,10 +10708,9 @@ fn follow_turn(
                 }
             }
             ServerFrame::QueuedPrompts { queued, .. } => {
-                // Our row's place: the prompts ahead of it, and the running turn counted when one
-                // is in flight or opening. A row the daemon no longer holds is one it is starting,
-                // and one with nothing ahead of it on an idle session is the same: no wait to
-                // speak of.
+                // Our row's place: prompts ahead and the running turn if one is in flight.
+                // A row the daemon no longer holds is starting, as is one with nothing ahead.
+                // On an idle session that is no wait to speak of.
                 if let Some(mine) = wait_id.as_deref().filter(|_| !taken)
                     && let Some((rows, at)) = queued
                         .iter()
@@ -11415,11 +11145,9 @@ mod tests {
         assert_eq!(session_verb_path("/v1/sessions/m@testbox/other"), None);
     }
 
-    /// The closed vocabulary of a replay. A row kind this build does not name has no item, so a
-    /// secret request — whose answer the daemon routes to a person and strips from what the model
-    /// sees — cannot be replayed, and neither can anything a newer daemon records. This is the
-    /// guarantee the HTTP route cannot express: the scripted daemon has no secret ask, and the
-    /// `SecretRequested` row is scrubbed from the live stream before it ever reaches head-api.
+    /// The closed vocabulary of a replay: a row kind this build does not name has no item, so a
+    /// secret request (routed to a person, stripped from what the model sees) cannot be replayed,
+    /// nor can anything a newer daemon records. The live stream scrubs `SecretRequested` too.
     #[test]
     fn a_history_row_kind_this_build_does_not_read_is_not_replayed() {
         let secret = json!({"parts": [{"kind": "text", "text": "a secret was asked for"}]});
@@ -11714,11 +11442,9 @@ mod tests {
             .collect()
     }
 
-    /// The rano sequence (`tui-letichat-divergence.md`, rows 885-924): the operator's turn, a
-    /// restart, then wake turn after wake turn - a held batch or a room message, a thought,
+    /// A restart followed by wake turn after wake turn: a held batch or a room message, a thought,
     /// "Standing by.", the monitor's note. Each wake is its own turn, named by the row that woke
-    /// it, and only that row says `wake`. Four turns, where the old reading gave all of them the
-    /// operator's.
+    /// it, and only that row says `wake`.
     #[test]
     fn a_wake_turn_opens_its_own_turn_after_a_finished_answer() {
         let rows = [
@@ -11806,10 +11532,9 @@ mod tests {
         );
     }
 
-    /// The other ways a turn is read: a question's answer is the card's note and not a prompt, a
-    /// peer's row after a finished answer wakes the session as an agent's does, an answer cut
-    /// short still closes its turn (the daemon's own reading, `restart::open_turn_began`), a
-    /// reseat opens what follows it, and rows before any prompt belong to no turn.
+    /// The other ways a turn is read: a question's answer is the card's note, a peer's row wakes
+    /// the session after a finished answer, an answer cut short closes its turn, a reseat opens
+    /// what follows it, and rows before any prompt belong to no turn.
     #[test]
     fn an_answer_is_not_a_prompt_and_a_cut_answer_closes_its_turn() {
         let rows = [
@@ -11907,11 +11632,9 @@ mod tests {
         turns(&items)
     }
 
-    /// The live stream reads the turn as the replay does. A follow attached after the operator's
-    /// turn - its rows are in the attach snapshot - sees the session woken twice: a held batch,
-    /// "Standing by.", a room line, "Standing by.". Each `row` event carries the turn history
-    /// will give it tomorrow: the row that wakes opens a turn and says `wake`, and a row inside a
-    /// wake keeps that wake's turn.
+    /// The live stream reads turns as the replay does: a row that wakes opens a turn and says
+    /// `wake`, and a row inside a wake keeps that wake's turn, even when a follow attaches after
+    /// the operator's turn and sees the session woken twice.
     #[test]
     fn a_follow_streams_each_wake_as_its_own_turn() {
         use letibot_sessionlog::registry::{Registry, SessionWiring};
@@ -12456,10 +12179,9 @@ mod tests {
         letibot_wire::contract::check("CardFence", &contract).expect("the wire's card shape");
     }
 
-    /// The dock lists this session's own cards and the board question relayed here, oldest
-    /// first, each saying whose it is; a peer's card stays out. An own permission card lists its
-    /// `allow_always` rung with `kind` and `rule` and carries no `allow_always_hidden`; a board card
-    /// keeps the field.
+    /// The dock lists this session's own cards and the relayed board question, oldest first,
+    /// each saying whose it is; a peer's card stays out. An own permission card lists its
+    /// `allow_always` rung and omits `allow_always_hidden`; a board card keeps that field.
     #[test]
     fn the_cards_list_is_the_own_cards_and_the_board_question_oldest_first() {
         let open = vec![
@@ -13379,10 +13101,9 @@ mod tests {
         assert_eq!(block.lines().count(), 3, "one fenced line: {block}");
     }
 
-    /// A token paired through `/login chat` is stored under a label that already carries the
-    /// front's prefix ([`pair::label_for`]). Adding it again spells `librechat:librechat:<account>`,
-    /// and a handle is what a peer's line is signed with, so the doubling is the person's words
-    /// filed under somebody else's name.
+    /// A token paired through `/login chat` already has the front prefix ([`pair::label_for`]).
+    /// Adding it again spells `librechat:librechat:<account>`, and a handle signs a peer's line, so
+    /// doubling it files the person's words under somebody else's name.
     #[test]
     fn a_tokens_label_is_prefixed_once_and_never_twice() {
         assert_eq!(head_identity("alice"), "librechat:alice");
@@ -13503,7 +13224,7 @@ mod tests {
     }
 
     /// The fence map is the constants, so it cannot claim a version the wire does not carry: the
-    /// `letibot-tool` bump was reverted, and the answer says 1 because the fence says 1.
+    /// answer says 1 because the fence says 1.
     #[test]
     fn the_fence_map_answers_what_the_writers_emit() {
         let fences = fence_versions();

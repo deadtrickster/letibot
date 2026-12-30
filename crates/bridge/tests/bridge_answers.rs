@@ -1,7 +1,6 @@
 //! A bridge seat answering a permission card, against a real hub and socket: the answer is filed as
-//! the agent's and never as a person's, and a card of a session no package started is refused. And
-//! an answer after the card's deadline: `leticode_answer` says `expired`, with what the model
-//! was told, instead of `answered: true`.
+//! the agent's and never as a person's, and a card of a session no package started is refused. An
+//! answer after the card's deadline says `expired` instead of `answered: true`.
 
 use std::path::PathBuf;
 use std::sync::Arc;

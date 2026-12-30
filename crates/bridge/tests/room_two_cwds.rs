@@ -1,7 +1,6 @@
 //! One Claude Code session is ONE seat, whatever directory each of its processes started in: the
-//! plugin's monitor may run in a subdirectory of the repository its MCP server was started in, and a
-//! handle or a room minted from whichever directory a process happened to start in split one seat
-//! into two rows of two projects.
+//! plugin's monitor may run in a subdirectory of its MCP server's, and a handle or room minted from
+//! a process's own directory would split one seat into two rows of two projects.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

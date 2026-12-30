@@ -1,8 +1,6 @@
 //! The seat's plan check as a MONITOR: the bridge's clock decides "due" and `letibot-mcp todo-wait`
-//! carries the notice, so a session started without `--dangerously-load-development-channels` is
-//! nagged instead of having every channel frame dropped (`crates/bridge/src/seat_nag.rs`).
-//!
-//! The waiter is the real binary, as the plugin's monitor runs it; the bridge is in this process.
+//! carries the notice, so a session without `--dangerously-load-development-channels` is nagged
+//! instead of having every channel frame dropped. The waiter is the real binary.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};

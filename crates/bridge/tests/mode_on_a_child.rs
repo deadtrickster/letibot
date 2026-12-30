@@ -1,11 +1,6 @@
-//! `leticode_mode` and `leticode_model` aimed at a CHILD the bridge can see.
-//!
-//! The operator's report: the subagent was idle and open in a head, and neither tool could move it.
-//! The model tool never reached the daemon at all, because `set_model` asked for a session THIS
-//! bridge started, and a child is started by its parent's turn. The daemon is real and in-process,
-//! the child is a real `task` child and the tools are the real ones - a unit test of the command
-//! mapping cannot see whether the head's wait is answered by a CHILD, which is what nothing had
-//! ever proven.
+//! `leticode_mode` and `leticode_model` aimed at a CHILD the bridge can see: the daemon is real
+//! and in-process, the child is a real `task` child and the tools are the real ones, since a unit
+//! test of the command mapping cannot see whether the head's wait is answered by a CHILD.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

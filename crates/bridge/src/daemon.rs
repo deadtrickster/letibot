@@ -254,10 +254,9 @@ pub fn resolve(workspace: &Path) -> Result<Daemon, String> {
     })
 }
 
-/// Where a daemon ALREADY serving this folder says its tools run, or `None` when nothing is up
-/// there or its record is not this socket's. Asked by a start that was given no placement: a
-/// seat joining a daemon runs where that daemon's tools do, and the session's answer must say
-/// the same thing the daemon does.
+/// Where a daemon already serving this folder says its tools run, or `None` when nothing is up
+/// there or its record is not this socket's. A seat joining a daemon runs where that daemon's
+/// tools do, and the session's answer must say the same thing the daemon does.
 pub fn placement_here(workspace: &Path) -> Option<Placement> {
     let d = resolve(workspace).ok()?;
     is_up(&d.socket).then_some(d.placement)?
@@ -367,10 +366,9 @@ fn daemon_args_for(
         // See this function's doc: a package's daemon serves no queue.
         "--no-queue".into(),
     ];
-    // A package is this seat's child, not a top-level service. The value is the SEAT'S ID and
-    // not the label it is drawn by: a session that seat started joins its starter's SUBTREE
-    // room, and the id is the one identity both halves of a start agree on - `lab2x1/cc-<conv>`
-    // here, and `cc-<conv>` as the parent edge of a session created later in a running daemon.
+    // A package is this seat's child, not a top-level service, and the value is the seat's id
+    // rather than its label: a session that seat starts joins its starter's subtree room, and
+    // both halves of a start agree on `lab2x1/cc-<conv>` here and `cc-<conv>` as the parent edge.
     if let Some(seat) = parent_seat.filter(|s| !s.trim().is_empty()) {
         args.push("--parent-seat".into());
         args.push(seat.into());
@@ -605,9 +603,8 @@ fn start_with(
         session,
         parent_seat,
     ))
-    // The daemon links libllama for its TOKENIZER, and ggml registers every backend at
-    // load - 1.1 GB of a card for ops it never runs. `scripts/letibot` blindfolds it
-    // with the same variable, for the same reason and for harnessd only.
+    // The daemon links libllama for its TOKENIZER, and ggml registers every backend at load,
+    // which would claim a card for ops it never runs; `scripts/letibot` blindfolds it too.
     .env("CUDA_VISIBLE_DEVICES", "")
     .stdin(Stdio::null())
     .stdout(Stdio::from(log))
@@ -1067,12 +1064,9 @@ fn ensure_here_for(
         // It held nothing, it stopped, and its socket went with it. What follows is the start,
         // which is the installed build.
     }
-    // A second daemon for one folder is what corrupts a transcript, and the refusal that
-    // catches it is harnessd's own folder claim. So the start is attempted, and a refusal
-    // reaches the caller as the log tail rather than being pre-empted by a guess.
-    //
-    // A daemon started for a session writes its output into that session's own log directory,
-    // beside its start record, and a refusal quotes both.
+    // A second daemon for one folder corrupts a transcript, so the start is attempted and
+    // harnessd's folder claim refuses it: the refusal reaches the caller as the log tail, which
+    // a session's daemon writes into its own log directory beside its start record.
     let record = session
         .filter(|s| !s.trim().is_empty())
         .map(|s| for_a_session(&mut d, s))
@@ -1201,13 +1195,9 @@ fn join_winner(mut d: Daemon, placement: &Placement) -> Result<Daemon, String> {
 /// Its own shutdown is an unlink-and-return, so this is patience for a stuck worker, not for boot.
 const BUILD_RESTART_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// The build the daemon beside this socket says it is, against the build this call would start.
-/// `Some((running, installed))` when both are known and they differ.
-///
-/// `None` means the two are the same or one side is unknown: a daemon from a build that predates
-/// the record's `build` line, a socket whose record belongs to a daemon that is gone, or a binary
-/// that carries no stamp. An unknown is `None` on purpose - a caller that stopped a daemon over it
-/// would end a session to fix nothing.
+/// The build the daemon beside this socket says it is, against the build this call would start;
+/// `Some((running, installed))` when both are known and differ. `None` covers the same build or
+/// an unknown one, since stopping a daemon over an unknown would end a session to fix nothing.
 fn build_skew(socket: &Path) -> Option<(String, String)> {
     let running = letibot_sessionlog::placement::build(socket)?;
     let installed = crate::exe_stamp::stamp_of_path(&daemon_binary().ok()?)?;
@@ -1220,12 +1210,9 @@ fn build_skew(socket: &Path) -> Option<(String, String)> {
 static JOINED_SKEWED: std::sync::Mutex<Option<(std::path::PathBuf, String, String)>> =
     std::sync::Mutex::new(None);
 
-/// [`retire_for_build`] for the path that runs on every verb that names a session: once this
-/// process has asked a daemon what it holds and joined its older build anyway, the same question is
-/// not asked again for the same two builds. Asking is a control attach whose `Hello` carries every
-/// session the daemon holds, which is a round trip bought per call for an answer that has not
-/// changed. An explicit start does not use this: `leticode_start` asks every time, because the
-/// session that held the old daemon open may have ended since.
+/// [`retire_for_build`] for every verb that names a session: once this process asked a daemon what
+/// it holds and joined its older build, the same question is not asked again for the same two
+/// builds, because the attach's `Hello` is a round trip. An explicit start asks every time.
 pub(crate) fn retire_for_build_once(d: &Daemon) -> bool {
     let Some((running, installed)) = build_skew(&d.socket) else {
         return false;
@@ -1243,16 +1230,9 @@ pub(crate) fn retire_for_build_once(d: &Daemon) -> bool {
     retire_for_build(d)
 }
 
-/// A daemon that is up is the build it started with, and the socket says nothing about which one
-/// that was. When the record beside it names another build than the one this call would start, and
-/// the daemon holds no live session, this call stops it so the start below is the installed build:
-/// `leticode_stop` then `leticode_start` is how a package is moved onto a new build, and until now
-/// the start reattached to the old process instead (`daemon_started: false`).
-///
-/// `true` is "it left - start your own". Every other answer is `false` and the caller joins as it
-/// did before: the stamps match, one is unknown, the daemon holds a session, it will not say what
-/// it holds, or it would not stop. A build one commit behind is worth less than a session ended,
-/// which is the same rule [`placed_elsewhere`] applies to a daemon placed somewhere else.
+/// A daemon that is up is the build it started with, and the socket says nothing about which one.
+/// When its record names another build and it holds no live session, this call stops it so the
+/// start is the installed build; any other answer joins it, since a session ended costs more.
 pub(crate) fn retire_for_build(d: &Daemon) -> bool {
     let Some((running, installed)) = build_skew(&d.socket) else {
         return false;
@@ -1350,8 +1330,7 @@ fn tail(path: &Path, n: usize) -> String {
 mod tests {
     use super::*;
 
-    /// A daemon still starting is waited for past the old fixed 30 s; a slow store at boot held
-    /// one for 40 s and the bridge gave up on a daemon that came up moments later.
+    /// A slow store at boot can hold a starting daemon for tens of seconds; the wait outlasts it.
     #[test]
     fn a_daemon_still_running_is_waited_for_past_thirty_seconds() {
         assert!(START_PATIENCE >= std::time::Duration::from_secs(120));

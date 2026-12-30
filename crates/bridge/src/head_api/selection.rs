@@ -1,18 +1,6 @@
-//! The selection a session's heads share (S13): `GET`/`PUT`/`DELETE
-//! /v1/sessions/{model}/selection`, owner-only like every route under `/v1/sessions/`.
-//!
-//! The daemon keeps one selection per session beside the session (`session_selection`), so the
-//! TUI and a chat read and write the same thing. Its body is letichat's `TSelection` plus the
-//! TUI's `attached`: `{v, rev, entries, attached}`. A container is the TUI's `{message: <item id>,
-//! part: 0, block: <diagram fence index>}`; head-api adds `fence`, the digest of that diagram's
-//! source, so a chat can find the same diagram among its own messages. A chat writes a container
-//! as `{fence}` alone and head-api resolves it to the newest item drawing that source.
-//!
-//! `rev` is optimistic: a `PUT` or `DELETE` naming a rev the daemon has moved past is `409
-//! {"error":"stale_rev", ...what is stored}`. A `PUT` without `attached` keeps the stored flag. A
-//! daemon below `SELECTION_SINCE` is `501 {"error":"selection_unsupported"}`. Every write that
-//! lands reaches the session's other heads at once, and a chat through the notify push:
-//! `{"type":"selection", label, session_id, model_id, title, aliases, rev, by}`.
+//! The selection a session's heads share: `GET`/`PUT`/`DELETE /v1/sessions/{model}/selection`,
+//! owner-only. The daemon keeps one per session so the TUI and a chat read and write the same
+//! thing; `rev` is optimistic (`409 stale_rev`), and every write that lands reaches the other heads.
 
 use sha2::{Digest, Sha256};
 

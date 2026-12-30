@@ -1,7 +1,6 @@
-//! A head-api as the fleet's hub. Two head-apis in this process: one over a real
-//! daemon stands in for a remote box behind a loopback port, the other is the hub with no
-//! sessions of its own. Lists merge with a `box`, session routes proxy, a down box keeps its last
-//! list as stopped and unreachable, and a prompt to it is `503 box_unreachable`.
+//! A head-api as the fleet's hub. Two head-apis in this process: one over a real daemon stands in
+//! for a remote box behind a loopback port, the other is the hub with no sessions of its own.
+//! Lists merge with a `box`, session routes proxy, and a down box keeps its last list as stopped.
 
 #[path = "support/world_scripted.rs"]
 mod world;

@@ -1,15 +1,6 @@
 //! What one seat knows about the age of each package it drives: the items it has handed it, when
 //! the first one landed, when the package last turned, and which stall it has already told the
-//! operator about.
-//!
-//! The numbers and the sentences are `letibot_tools::lifecycle`'s - its `item_refusal` and
-//! `stall_of` - and this is the ledger that holds the stamps a door needs to judge with. It lives
-//! here, in the bridge, because the seat is the manager: it is the one that hands a package its
-//! items, and the one whose head sees the package turn.
-//!
-//! It is this process's own. A bridge that restarts has forgotten what it handed out, which costs a
-//! cap that starts again - and not the alert, whose clock is the package's turn, read from the heads
-//! the new bridge holds.
+//! operator about. It is this process's own, so a bridge restart forgets what it handed out.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -149,11 +140,8 @@ pub struct LedgerEntry {
 }
 
 /// When this branch last moved on `origin`, as this repository's own ref file says: the moment of
-/// the last push it made or fetched.
-///
-/// `None` means this checkout cannot tell - a branch never pushed, a tree not a worktree of a
-/// repository, a `HEAD` that names no branch, a ref packed away rather than loose. It is never read
-/// as *never pushed*, and the alert's words say what is known and not more.
+/// the last push it made or fetched. `None` means this checkout cannot tell, never *never pushed*,
+/// and the alert's words say what is known and not more.
 pub fn pushed_ms(worktree: &Path) -> Option<i64> {
     let git = git_dir(worktree)?;
     let branch = branch_of_head(&git)?;
@@ -428,10 +416,9 @@ mod tests {
         );
     }
 
-    /// A push resets the silence clock: a package that has taken no turn for six hours but put its
-    /// work on `origin` a moment ago has delivered something, and is not the one to wake the operator
-    /// for. The push is read off the branch's own ref, in the ledger's own pass. (The other half -
-    /// both stamps past the threshold - is `stall_of`'s own test, where the instants can be named.)
+    /// A push resets the silence clock: a package that has taken no turn for hours but put its work on
+    /// `origin` a moment ago has delivered something, and is not the one to wake the operator for. The
+    /// push is read off the branch's own ref, in the ledger's own pass.
     #[test]
     fn a_recent_push_keeps_a_package_that_takes_no_turn_off_the_alert() {
         let repo = Repo::new("push-saves-it");
