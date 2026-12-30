@@ -98,6 +98,10 @@ impl App {
             | ServerFrame::ShellSuggestions { .. }
             | ServerFrame::Todos { .. }
             | ServerFrame::Settings { .. }) => self.on_lists(frame),
+            // The seatless list read (protocol 101) is answered to a connection that never attached,
+            // and ends it. This head attached, so nothing here asks for it: the arm keeps the match
+            // the enum's mirror and settles the frame as the control frame it is.
+            ServerFrame::SessionBriefs { .. } => Disposition::Control,
             frame @ (ServerFrame::Diagnostic { .. }
             | ServerFrame::RowFetched { .. }
             | ServerFrame::RowsFetched { .. }

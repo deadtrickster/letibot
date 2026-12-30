@@ -61,6 +61,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ClientFrame::Search { .. }
             | ClientFrame::Secret { .. }
             | ClientFrame::SendLine { .. }
+            | ClientFrame::SessionBriefs
             | ClientFrame::Settings
             | ClientFrame::PollUsage
             | ClientFrame::Slash { .. }
@@ -141,6 +142,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ServerFrame::Event(_)
             | ServerFrame::Secret { .. }
             | ServerFrame::Sessions { .. }
+            | ServerFrame::SessionBriefs { .. }
             | ServerFrame::Todos { .. }
             | ServerFrame::Settings { .. }
             | ServerFrame::Jobs { .. }
@@ -176,17 +178,21 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 100,
-        "the match above was last reconciled with the frame list at 100. 100 changed no frame and \
-             added no variant: a board row may carry `priority` - 0 urgent, 3 low, absent the \
-             ordinary row - and `raised_by`, the seat that raised it on a board that is not its \
-             own. Additive on both halves and left out of the bytes when unset, so a version-99 head \
-             parses a plain board exactly as it did, drops both keys on a row that carries them, and \
-             draws the board in the order it drew it before, and a version-99 daemon keeps the row it \
-             is sent with them. The number moves because a row that carries the words is a row whose \
-             bytes changed. 99 added `NoticeKind::Offer`, the stored line a round offered the model, \
-             with its card in `facts`: a version-98 head cannot decode the kind, so it is sent the \
-             words as the harness's own row. 98 added \
+        PROTOCOL_VERSION, 101,
+        "the match above was last reconciled with the frame list at 101. 101 added \
+             `ClientFrame::SessionBriefs` and `ServerFrame::SessionBriefs`: what a daemon holds, \
+             read without seating a head, so a listing of the box's sessions records no \
+             `operator.action attach`, builds no snapshot and leaves the session's head count \
+             where it was. It is a connection's first frame and the daemon ends the connection \
+             with the answer; a daemon that cannot parse it says nothing and hangs up, and the \
+             reader attaches the old way. 100 changed no frame and added no variant: a board row \
+             may carry `priority` - 0 urgent, 3 low, absent the ordinary row - and `raised_by`, \
+             the seat that raised it on a board that is not its own, additive on both halves and \
+             left out of the bytes when unset, so a version-99 head parses a plain board exactly as \
+             it did and a version-99 daemon keeps the row it is sent with them. 99 added \
+             `NoticeKind::Offer`, the stored line a round offered the model, with its card in \
+             `facts`: a version-98 head cannot decode the kind, so it is sent the words as the \
+             harness's own row. 98 added \
              `ServerFrame::RoomChatMarkMoved`: a pin or a reaction that moved on a line the \
              operator's room view draws, pushed to the heads that chat so the line's marks \
              change in place instead of at the next poll. A version-97 head cannot decode it, \
@@ -810,6 +816,9 @@ fn every_frame_round_trips() {
             note: None,
         },
         ClientFrame::ListSessions,
+        // The seatless read is its own frame, not a variant of `ListSessions`: a daemon that has
+        // never seen it must fail on the FIRST frame rather than after a seat is open.
+        ClientFrame::SessionBriefs,
         ClientFrame::ListTodos,
         ClientFrame::ListQueuedPrompts,
         ClientFrame::GetSelection,

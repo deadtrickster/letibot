@@ -11,8 +11,8 @@ use crate::protocol::{
     FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE,
     MODE_WITHDRAW_SINCE, OFFER_NOTICE_SINCE, OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
     OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE,
-    ROOM_MARKS_SINCE, SEARCH_SINCE, SELECTION_SINCE, SUMMARY_TAIL_SINCE, TODO_PRIORITY_SINCE,
-    TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    ROOM_MARKS_SINCE, SEARCH_SINCE, SELECTION_SINCE, SESSION_BRIEFS_SINCE, SUMMARY_TAIL_SINCE,
+    TODO_PRIORITY_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -35,6 +35,14 @@ pub const TODO_BY_PEER_SINCE: u32 = 77;
 pub const OLD_HEAD_INLINE_MAX: u64 = 64 * 1024 * 1024;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: SESSION_BRIEFS_SINCE,
+        what: "`ClientFrame::SessionBriefs` and its answer `ServerFrame::SessionBriefs`: what a \
+               daemon holds, read without seating a head. New variants on both halves: a reader \
+               asks one and attaches the old way when the socket closes unanswered, and a head \
+               older than it never sends or receives one, so there is nothing here to translate",
+        translated: true,
+    },
     Since {
         version: TODO_PRIORITY_SINCE,
         what: "`TodoEntry`'s `priority` and `raised_by`: how much a board row matters (0 urgent, \

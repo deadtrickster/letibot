@@ -41,7 +41,8 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
     let mut items: Vec<Value> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
 
-    let rows = crate::fleet::head_rows(
+    // A listing the dock reloads: one daemon read per moment.
+    let rows = crate::fleet::head_rows_cached(
         &server.store,
         &server.rundir,
         &server.host,
