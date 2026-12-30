@@ -91,6 +91,10 @@ room {"verb": "say", "text": "land m-3 before m-4", "kind": "decision"}
   and every one of them holds it for its next turn. It wakes nobody it did not name: an announcement
   that started a turn in each idle session of the host room was a cold prefill per session for a
   line none of them had to answer. A `say` reports in `woke` only the seats it starts a turn in.
+  A line that woke nobody reports that in `note` rather than passing as a plain success: no live seat
+  reads that room, or its live seats hold the line as a note for their next turns, and the note names
+  the seat to dm instead - the box's declared owner where `hosts.toml` declares one
+  (docs/remote-hosts.md), and the fleet room only for a seat that room takes.
 - **`ask` is the room's ask.** It must name its `to` (`ask_names_nobody` otherwise), and it becomes
   the same held ask `todo_write`'s `wait_on` makes: the target's own board carries the question,
   only `answer` or `decline` settles it, and the asking session's row is released by that settle.
@@ -147,7 +151,9 @@ all of them.
   rather than a reader. An announcement is one line (`announce_not_one_line`), a picture's
   `![alt](blob:<id>)` counting as a reference rather than a second line. A reply is not refused - it
   answers its root's author, who is named by the thread - and the operator's own unaddressed line in
-  `host` is what the room was built for, so it is not refused either.
+  `host` is what the room was built for, so it is not refused either. The refusal ends with the seat
+  that owns this box - `dm \`lab2x1@lab2x1\`` - where `hosts.toml` declares one, because the line the rule
+  stops is usually one about the machine and the seat that owns the machine sits on another box.
 - **A project room takes anything**, and counts a post that points at nothing
   (`project_post_without_ref`): the leak a digest would close, measured rather than refused.
 - **A status line is the roster's** (`status_post`). "starting X", "still on it", "working on X",
@@ -1076,7 +1082,9 @@ closing the socket in silence.
 
 Neither moved for `evidence` - a say's evidence is a `refs` entry of a new kind - nor for the `note` a
 `said` carries when the room has advice to give: it is `#[serde(default)]` and empty for every post the
-room has nothing to add to, so an older client reads the message it always read.
+room has nothing to add to, so an older client reads the message it always read. The `boxes` a `who`
+answer carries and the `owner` an unaddressed `host` refusal carries are the same kind of addition, and
+an older coordinator that sends neither is read as it always was.
 
 ### What is kept from flowy, and what is not
 
@@ -1258,7 +1266,7 @@ Tools:
 | `room_ask` | `{question, path, topic, to, room}` | the ask, with `lines` naming the owner and the rule that matched. Nothing named is refused here; a scope nothing owns is carried to the room |
 | `room_dm` | `{to, text, thread}` | the message, in room `dm` |
 | `room_roster` | `{room}` | who is in the room, each by its printed handle `name@box` |
-| `room_who` | `{all?}` | the one discovery call: live seats grouped by box, one line each `name@box · doing`, your own row marked `(you)`; Claude Code bridges are listed; `all` adds stopped sessions and gatekeepers |
+| `room_who` | `{all?}` | the one discovery call: live seats grouped by box, one line each `name@box · doing`, your own row marked `(you)`; a box's heading carries who owns its hardware and services where `hosts.toml` declares one; Claude Code bridges are listed; `all` adds stopped sessions and gatekeepers |
 | `room_inbox` | `{attention, limit, ack}` | what was missed since the cursor, `to_me` by default. `ack: true` moves the cursor past the rows returned |
 | `room_asks` | - | the asks between this seat and the other sessions: `of_me` (owed an answer) and `by_me`, with `state` and `lines` |
 | `room_answer` | `{ask, text}` | answers the ask: a thread reply in its room, and the asker's row is released |

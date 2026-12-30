@@ -2596,7 +2596,7 @@ fn a_note_said_where_seats_are_live_says_it_is_a_note() {
     assert!(note.contains("the 1 live seat(s)"), "{note}");
     assert!(note.contains("hold it as a note"), "{note}");
     // The other seat takes it as a note, and the line is in the room either way.
-    assert_eq!(b.next().text, "the migration is done");
+    assert_eq!(b.next().0.text, "the migration is done");
 }
 
 /// A package is not pointed at the fleet room: it is not a seat that room takes, and pointing a

@@ -94,17 +94,16 @@ impl Tool for HostsTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             TOOL,
-            "The machines this box may place work on — the operator's `hosts.toml`, read now, so \
-             a host added a minute ago is here. No arguments: one line per host (name, \
-             user@hostname, root), whether its key and host key are in place (no connection) and \
-             what the operator said about sharing it: `reserve` (cores held back), \
-             `flags` (`heavy`, `tmpfs`), `never_touch` (names letibot must never signal, stop or \
-             remove), `owner` (the seat to ask about that box's hardware and services) and \
-             `stable_paths` (one fixed name per tree: a shared cache). \
+            "The machines this box may place work on — the operator's `hosts.toml`, read now. \
+             No arguments: one line per host (name, user@host, root), whether its key and host \
+             key are in place (no connection) and what the operator declared: `reserve` (cores \
+             held back), `flags` (`heavy`, `tmpfs`), `never_touch` (names letibot must never \
+             signal, stop or remove), `owner` (the seat to ask about that box's hardware and \
+             services) and `stable_paths` (one fixed name per tree: a shared cache). \
              `probe: true`: one bounded connection per host, in parallel, and the \
              live facts — cores, load, the SPARE cores (`cores − load − reserve`), memory, disk, \
              `git`, the mise version and its pins — or the refusal. `names` narrows either answer. \
-             Read-only: nothing is written anywhere. This is how `where: \"host:NAME\"` is chosen.",
+             Read-only. This is how `where: \"host:NAME\"` is chosen.",
             serde_json::json!({
                 "type": "object",
                 "properties": {

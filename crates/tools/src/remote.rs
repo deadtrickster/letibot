@@ -287,7 +287,7 @@ impl Hosts {
                     None => Vec::new(),
                 };
                 local.owner = match kv.get("owner") {
-                    Some(raw) => Some(owner_handle("local", raw)?),
+                    Some(raw) => Some(owner_handle("[local]", raw)?),
                     None => None,
                 };
                 local.owns = kv

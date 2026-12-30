@@ -183,6 +183,8 @@ fn reserve_comes_off_the_spare_before_the_cap_is_counted() {
         sccache_dir: None,
         cargo_home: None,
         stable_paths: false,
+        owner: None,
+        owns: String::new(),
     };
     let spare = host
         .spare_cores(32, "0.5")
