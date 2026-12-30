@@ -2610,7 +2610,7 @@ repos = { lab2x1 = ["~/Projects/letibot/letibot", "~/Projects/rano/rano"] }
             ],
         };
         assert_eq!(view.checkouts_of("b").len(), 1);
-        assert_eq!(view.checkouts_of("a").len(), 0);
+        assert!(view.checkouts_of("a").is_empty());
         assert_eq!(
             view.repos_of("b"),
             ["github.com/o/new", "github.com/o/other"]

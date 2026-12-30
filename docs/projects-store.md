@@ -4,7 +4,7 @@ Operator 2026-12-29: projects must not be hard-coded in config. The registry now
 store (`docs/store-split.md` shared file). `projects.toml` stays as the box-local file it still is
 (schedules and start defaults) and is read once as an import for rows that predate the store.
 
-## Tables (schema 85, additive, `shared.db`)
+## Tables (schema 86, additive, `shared.db`)
 
 Projects span folders and boxes, so all three tables live in the shared file.
 
