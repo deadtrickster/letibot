@@ -1226,21 +1226,51 @@ fn safe_file_name(name: &str) -> String {
 
 /// The coordinator's blob store beside this link's socket: one file per sha256 it holds.
 fn attachment_copy(blob_dir: &Path, id: &str, name: &str) -> Option<PathBuf> {
+    copy_blob_to(&data_dir().join("room-attachments"), blob_dir, id, name)
+}
+
+/// [`attachment_copy`] with its root named, so the write is testable without moving the data dir.
+///
+/// The bytes land on an aside name and rename into place: `fs::copy` creates the destination before
+/// writing it, and a render that met the half-made file took it for the whole attachment and handed
+/// the seat an empty one - the channel event and `room_read` localise one message on two threads,
+/// and a rename inside one directory is the only step a reader cannot catch half-done. The early
+/// return compares the blob's length rather than settling for any file, so a copy a killed process
+/// left at zero bytes is repaired instead of served forever. The hard link is gone for the same
+/// reason: its `EEXIST` path led straight back to the in-place copy, and an attachment is capped at
+/// 8 MiB, so it was never saving what it risked.
+fn copy_blob_to(root: &Path, blob_dir: &Path, id: &str, name: &str) -> Option<PathBuf> {
     if !is_blob_id(id) {
         return None;
     }
-    let dir = data_dir().join("room-attachments").join(id);
+    let dir = root.join(id);
     let file = dir.join(safe_file_name(name));
-    if file.is_file() {
+    let src = blob_dir.join(id);
+    let want = src.metadata().ok().map(|m| m.len());
+    if file.metadata().ok().map(|m| m.len()) == want && want.is_some() {
         return Some(file);
     }
-    let src = blob_dir.join(id);
     if !src.is_file() {
-        return None;
+        // The store moved on. A local file is still what this box has, and the seat reads that.
+        return if file.is_file() { Some(file) } else { None };
     }
     std::fs::create_dir_all(&dir).ok()?;
-    if std::fs::hard_link(&src, &file).is_err() {
-        std::fs::copy(&src, &file).ok()?;
+    // Aside: this process, this thread, this instant, so two writers never share a temp.
+    let tmp = dir.join(format!(
+        ".{}.{}.{}.tmp",
+        safe_file_name(name),
+        std::process::id(),
+        hash(&format!("{:?}", std::thread::current().id()))
+    ));
+    if std::fs::copy(&src, &tmp).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    if std::fs::rename(&tmp, &file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        // Another writer renamed its own copy in while this one was at work; that file is the
+        // same bytes, so take it rather than fail the render.
+        return if file.is_file() { Some(file) } else { None };
     }
     Some(file)
 }
@@ -4497,6 +4527,46 @@ mod tests {
         assert_eq!(backoff(2), std::time::Duration::from_secs(60));
         assert_eq!(backoff(3), std::time::Duration::from_secs(120));
         assert!(backoff(TRIES) >= std::time::Duration::from_secs(600));
+    }
+
+    /// A local attachment that exists but is not the whole blob is not the file a seat is shown:
+    /// `fs::copy` makes the destination before the bytes land, so a render meeting it mid-write - or
+    /// one meeting the stub a killed copy left - handed over an empty file, and the `is_file()` early
+    /// return kept serving that stub forever. The copy lands aside and renames; the early return
+    /// checks the blob's own length.
+    #[test]
+    fn a_half_written_attachment_is_not_the_whole_file() {
+        let _held = letibot_testenv::EnvGuard::lock();
+        let root = std::env::temp_dir().join(format!(
+            "letibot-attach-copy-{}",
+            super::hash("half-written-root")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let blobs = root.join("blobs");
+        let store = root.join("room-attachments");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let id = format!("{:064x}", super::hash("a-half-written-attachment"));
+        let bytes: &[u8] = b"\x89PNG\r\n\x1a\nattachment bytes";
+        std::fs::write(blobs.join(&id), bytes).unwrap();
+        let dir = store.join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        // The name with no bytes in it: exactly what an interrupted copy leaves behind.
+        std::fs::write(dir.join("shot.png"), b"").unwrap();
+
+        let file =
+            super::copy_blob_to(&store, &blobs, &id, "shot.png").expect("this box holds the blob");
+        assert_eq!(
+            std::fs::read(&file).unwrap_or_default(),
+            bytes,
+            "the seat reads the attachment it was shown, not the stub beside it"
+        );
+        // And the aside name is gone: the directory holds the one file a render points at.
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("shot.png")], "{left:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A `/rename` typed while this bridge was running outranks a nick file written before it; a
