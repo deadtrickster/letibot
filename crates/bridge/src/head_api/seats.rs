@@ -44,8 +44,10 @@ pub const STALE_AFTER: Duration = Duration::from_secs(3 * 24 * 3600);
 /// How long since a seat was last heard from before the default listing leaves it out. Nothing is
 /// forgotten: `?all=1` still shows the row and a DM still reaches it. A seat that has said nothing
 /// for a day is not one anybody is working with, whatever it last claimed to be doing - a seat
-/// rate-limited five days ago kept its `provider error` line and was read as a stuck worker.
-pub const GONE_AFTER: Duration = Duration::from_secs(24 * 3600);
+/// rate-limited five days ago kept its `provider error` line and was read as a stuck worker. The
+/// room's `who` and a head's roster column fold on the same number (`letibot_room::seat`), so one
+/// listing cannot show a seat another has folded away.
+pub const GONE_AFTER: Duration = Duration::from_millis(letibot_room::seat::GONE_AFTER_MS);
 
 /// One seat's board as the store holds it.
 pub(super) struct Boards {
@@ -558,17 +560,22 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
         out["parent"] = json!(SeatId::of_session(&box_, parent).to_string());
     }
     // A seat nobody has heard from for a day is not one anybody is working with, whatever state it
-    // last reported. Its own facts are the age; this box's store only speaks for a seat here.
+    // last reported. Its own facts are the age; this box's store only speaks for a seat here. The
+    // coordinator's own verdict is folded in because one age exists nowhere else: another box's
+    // seat whose last call failed keeps that instant in its forwarded state, which this store
+    // never reads, and it stayed on the list a week after it stopped.
     let seen = row["seat"]["last_activity_ms"]
         .as_u64()
         .filter(|at| *at > 0)
         .or(last)
         .unwrap_or(0);
-    out["gone"] = json!(seat_is_gone(
-        seen,
-        out["state"].as_str() == Some("in_turn"),
-        super::now_ms(),
-    ));
+    out["gone"] = json!(
+        seat_is_gone(
+            seen,
+            out["state"].as_str() == Some("in_turn"),
+            super::now_ms(),
+        ) || row["gone"].as_bool().unwrap_or(false)
+    );
     Some(out)
 }
 

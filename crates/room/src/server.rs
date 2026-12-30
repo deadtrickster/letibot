@@ -4507,6 +4507,8 @@ impl Server {
             label: "queue seat".to_string(),
             seat: None,
             doing: String::new(),
+            infra: false,
+            gone: false,
             watches: Vec::new(),
         };
         {
@@ -4968,6 +4970,8 @@ impl Server {
                             label: m.label.clone(),
                             seat: None,
                             doing: String::new(),
+                            infra: false,
+                            gone: false,
                             watches: Vec::new(),
                         },
                     );
@@ -4993,6 +4997,8 @@ impl Server {
                 label: "guest".to_string(),
                 seat: None,
                 doing: String::new(),
+                infra: false,
+                gone: false,
                 watches: Vec::new(),
             });
         }
@@ -5021,6 +5027,8 @@ impl Server {
                 label: String::new(),
                 seat: None,
                 doing: String::new(),
+                infra: false,
+                gone: false,
                 watches: Vec::new(),
             });
             row.connected = true;
@@ -5078,6 +5086,8 @@ impl Server {
                         label: seat.line(),
                         seat: None,
                         doing: String::new(),
+                        infra: false,
+                        gone: false,
                         watches: Vec::new(),
                     },
                 );
@@ -5151,6 +5161,15 @@ impl Server {
                 };
                 row.seat = Some(view);
             }
+            // The two verdicts a listing folds on, derived once here so that every reader - the
+            // room's `who`, a head's roster column, the web's seat list - folds the same rows on
+            // one answer instead of each re-deriving an age from its own clock.
+            let local = crate::SeatId::parse(&row.seat_id)
+                .or_else(|| crate::SeatId::parse(&row.id))
+                .map(|s| s.local().to_string())
+                .unwrap_or_else(|| row.id.clone());
+            row.infra = crate::lease::is_coordinator_session(&local);
+            row.gone = row.seat.as_ref().is_some_and(|view| view.is_gone(now));
             if let Some(lines) = watches.get(&self.principal_of(&row.id)) {
                 row.watches = lines.clone();
             }
@@ -5158,9 +5177,11 @@ impl Server {
         rows
     }
 
-    /// The one discovery read: live seats only by default, one row each printed as `name@box` with
-    /// what it is doing, a Claude Code bridge included; `all` adds the stopped sessions and the
-    /// gatekeepers. The caller's own seat is always there, so a reader can mark its own row `you`.
+    /// The one discovery read: the seats a person chats with by default, one row each printed as
+    /// `name@box` with what it is doing, a Claude Code bridge included; `all` adds the stopped
+    /// sessions, the gatekeepers, the room's own coordinator seats and the seats nobody has been
+    /// heard from for a day. The caller's own seat is always there, so a reader can mark its own
+    /// row `you`.
     fn who_rows(&self, all: bool, caller: &str) -> Vec<chat::Presence> {
         let mine = self.seat_of(caller).unwrap_or_default();
         let mut rows = self.roster_of(chat::HOST_ROOM);
@@ -5188,6 +5209,13 @@ impl Server {
                     continue;
                 }
                 if !row.connected && !all {
+                    continue;
+                }
+                // The room's own machinery (`s-room-<box>` and the agents it dials in for a tag)
+                // and a seat nobody has been heard from for a day are not seats anybody chats with:
+                // eight coordinator rows and one idle for five days were read as a fleet at work.
+                // `all` answers both, and a DM still reaches either.
+                if !all && (row.infra || row.gone) {
                     continue;
                 }
             }

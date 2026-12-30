@@ -31,6 +31,33 @@ next call, and a DM still reaches a `gone` seat.
 A fold is therefore `parent` → the parent's `id`, with `children_count` as the badge, and the
 default list needs no filtering of its own.
 
+## The same fold on `who` and on the roster rows a head draws
+
+The coordinator's `who` - what `room_who`, `GET /v1/rooms/who` and the room CLI read - folded
+nothing, so eight `s-room-<box>` rows and a seat idle for 130 hours were listed as live chat
+targets. It folds the same two now, on the same 24 h bound (`letibot_room::seat::GONE_AFTER_MS`,
+which `GONE_AFTER` above is read from), so one seat cannot be live on one list and folded on
+another. No bridge changed: the fold is in the one place all three read through.
+
+Two keys ride the roster rows a head draws (`letibot_room::chat::Presence`, the `rows` of a
+`{"type": "roster"}` reply), each `false` when absent, so an old head ignores them and a new head
+against an old coordinator behaves as it does today:
+
+| key | what it says |
+|---|---|
+| `infra` | the row is the room's own coordinator session `s-room-<box>` or an agent it dials in for a tag |
+| `gone` | nothing has been heard from the seat for 24 h and no turn is in flight; an unmeasured seat is not gone |
+
+A head cannot derive `gone` for a seat on another box: the instant of a failed model call lives in
+the state the coordinator forwards and nowhere a head reads, so a seat that stopped a week ago
+went on being offered. That is why the verdict rides the row instead of being re-derived by each
+reader.
+
+The head's member column, its `N here` count and its `@` offer all use the two: a folded row is
+neither listed nor offered, and the roster key (`z`) lists everything the room knows. A member who
+is merely not connected is still offered at `@`, marked `away` - it may be back in seconds, and a
+day-silent seat reaches nobody.
+
 ## The names changed shape, not the keys
 
 A seat that never announced its own name is called by the tree it works in — the last segment of
@@ -52,3 +79,9 @@ its own staleness window, so a live Claude Code seat is no longer read as a sens
 `letibot_room::lease::is_coordinator_session` for `infra`. The regenerated fixture is written by
 running the seats test with `UPDATE_FIXTURES=1`; the golden test fails on the first byte that
 differs, so the file and this note cannot drift silently.
+
+For `who` and the roster rows: `crates/room/src/seat.rs` (`GONE_AFTER_MS`, `SeatView::is_gone`),
+`crates/room/src/chat.rs` (`Presence`), and `crates/room/src/server.rs` (`roster_of` derives both
+verdicts, `who_rows` folds on them). On the head side: `crates/tui/src/app/rooms.rs`
+(`Member::chatable`), `crates/tui/src/ui/panes/rooms.rs` (`ordered`, `member_column`) and
+`crates/tui/src/app/chat_input/mod.rs` (`room_completer`).

@@ -145,9 +145,9 @@ fn a_seat_held_on_a_permission_card_is_marked_from_its_kind_not_its_words() {
 #[test]
 fn the_member_column_folds_the_rows_that_are_not_chat_targets() {
     let mut a = opened(1_000);
-    reply(a, rooms_reply(&[("host", 5, 0, 0)]));
+    reply(&mut a, rooms_reply(&[("host", 5, 0, 0)]));
     reply(
-        a,
+        &mut a,
         json!({"type": "roster", "room": "host", "rows": [
             {"name": "operator", "kind": "operator", "connected": true, "project": "", "label": ""},
             {"name": "s-room-lab2x1-0a52", "kind": "session", "connected": true, "infra": true,

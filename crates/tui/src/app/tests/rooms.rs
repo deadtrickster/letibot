@@ -481,22 +481,23 @@ fn the_roster_key_toggles_the_offline_members() {
 }
 
 /// The bar says what `z` would DO now. It offered `roster: lists the offline members` over a
-/// roster that already listed them, so the press undid what the words promised.
+/// roster that already listed them, so the press undid what the words promised. The word is
+/// `hidden`, because the fold is whoever is offline, the room's own seats and a day-silent one.
 #[test]
 fn the_bar_says_what_the_roster_key_would_do() {
     let mut a = opened(1_000);
     let bar = a.hint_bar(200);
-    assert!(bar.contains("z roster: lists the offline members"), "{bar}");
+    assert!(bar.contains("z roster: lists the hidden members"), "{bar}");
     a.key(Key::Char('z'));
     let bar = a.hint_bar(200);
-    assert!(bar.contains("z roster: hides the offline members"), "{bar}");
+    assert!(bar.contains("z roster: hides the hidden members"), "{bar}");
     assert!(!bar.contains("lists the offline"), "{bar}");
     // The help lists both, because it is read without a pane in front of it.
     let (_, help) = a
         .surface_help(Surface::Rooms)
         .expect("rooms is in the help");
     assert!(
-        help.contains("z roster: lists or hides the offline members"),
+        help.contains("z roster: lists the hidden members, or hides them again"),
         "{help}"
     );
 }

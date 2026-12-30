@@ -108,8 +108,9 @@ fn room_schema(beat: &str) -> ToolSchema {
              `announce`/`blocker`, else refused; `who` names each box's owner. Answer a dm in it. \
              `ask` path/topic; `answer`/`decline` settle. `own` scope; renew; `hand` waits \
              `accept`. `status` line; expires. `rooms`; `archive`/`unarchive` hides/shows; \
-             `roster` lists a room; `who` lists live seats as `name@box · doing`. Addressing: \
-             `name@box`; nick, title, id, `box/name`, `cc@folder` all resolve. \
+             `roster` lists a room; `who` lists chat targets as `name@box · doing` (`all`: \
+             everything else). Addressing: `name@box`; nick, title, id, `box/name`, \
+             `cc@folder` all resolve. \
              {beat} {STANDING_RULE}"
         ),
         json!({
@@ -1599,7 +1600,7 @@ mod tests {
         );
         assert!(
             s.description
-                .contains("`who` lists live seats as `name@box · doing`"),
+                .contains("`who` lists chat targets as `name@box · doing`"),
             "{}",
             s.description
         );

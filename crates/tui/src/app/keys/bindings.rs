@@ -149,7 +149,8 @@ pub(crate) enum Act {
     /// The session list's `del`: put the row under the cursor out of sight - [`App::archive_selected`],
     /// asked twice: the first press names what would go, the second does it. See `app::archive`.
     Remove,
-    /// The rooms view's `z`: the roster also lists the offline members, or drops them.
+    /// The rooms view's `z`: the roster also lists the members the default folds out - whoever is
+    /// offline, the room's own seats, a seat nobody has heard from in a day - or drops them.
     Roster,
     /// The rooms view's `del`: drop the newest failed line of the selected channel, once its
     /// reason has been read.
@@ -400,13 +401,14 @@ fn fold_done_says(folded: bool) -> &'static str {
     if folded { "shows done" } else { "folds done" }
 }
 
-/// The words `r` carries now, on the same rule: a bar offering `lists the offline` over a roster
-/// that already lists them names a key whose press does the opposite of what it says.
-fn roster_says(offline_shown: bool) -> &'static str {
-    if offline_shown {
-        "roster: hides the offline members"
+/// The words `z` carries now, on the same rule: a bar offering `lists the hidden` over a roster
+/// that already lists them names a key whose press does the opposite of what it says. `hidden` and
+/// not `offline` because the fold is three kinds of row, only one of which is a dropped link.
+fn roster_says(hidden_shown: bool) -> &'static str {
+    if hidden_shown {
+        "roster: hides the hidden members"
     } else {
-        "roster: lists the offline members"
+        "roster: lists the hidden members"
     }
 }
 
@@ -586,7 +588,7 @@ const ROOMS: &[Binding] = &[
         &[On::Char('z')],
         Empty,
         Act::Roster,
-        Says::Switch("roster: lists or hides the offline members"),
+        Says::Switch("roster: lists the hidden members, or hides them again"),
     ),
     b(
         &[On::Delete],
