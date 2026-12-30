@@ -9,7 +9,7 @@ use std::io::Write;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 use letibot_harnessd::config::{Config, ProviderConfig, Seat};
@@ -157,6 +157,8 @@ struct World {
     /// Mode confirmation cards any head of this world was shown.
     cards: Arc<AtomicUsize>,
     forks: Arc<AtomicUsize>,
+    /// The session a `/fork` named in its own reply, once the reply has landed.
+    fork_said: Arc<Mutex<Option<String>>>,
 }
 
 impl World {
@@ -182,6 +184,7 @@ impl World {
             ups: 0,
             cards: Arc::default(),
             forks: Arc::default(),
+            fork_said: Arc::default(),
         };
         match start {
             Start::PersonSlash => {
@@ -290,7 +293,11 @@ impl World {
         .expect("a head attaches");
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || pump(reader, tx));
-        let (cards, forks) = (self.cards.clone(), self.forks.clone());
+        let (cards, forks, fork_said) = (
+            self.cards.clone(),
+            self.forks.clone(),
+            self.fork_said.clone(),
+        );
         std::thread::spawn(move || {
             for inb in rx {
                 match inb {
@@ -301,6 +308,14 @@ impl World {
                         if matches!(env.event, SessionEvent::TranscriptForked { .. }) =>
                     {
                         forks.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Inbound::Frame(ServerFrame::Event(env)) => {
+                        if let SessionEvent::Warning { code, detail, .. } = &env.event
+                            && code == "slash"
+                            && let Some(id) = fork_named(detail)
+                        {
+                            *fork_said.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+                        }
                     }
                     _ => {}
                 }
@@ -376,6 +391,14 @@ impl World {
             .count()
     }
 
+    /// The session id the last `/fork` reply of this world named.
+    fn fork_said(&self) -> Option<String> {
+        self.fork_said
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     fn a_turn(&self, h: &mut Head) {
         let before = self.answers(SESSION);
         h.client.prompt(0, "say hello").expect("a prompt");
@@ -445,6 +468,15 @@ fn row_on(
         }
     }
     assert!(lost.is_empty(), "{path}:\n  {}", lost.join("\n  "));
+}
+
+/// The session a `/fork` reply names: `forked at message N into s-…: 1 row(s) carried…`.
+fn fork_named(said: &str) -> Option<String> {
+    said.lines()
+        .find_map(|l| l.strip_prefix("forked at message "))?
+        .split(" into ")
+        .nth(1)
+        .map(|rest| rest.split(':').next().unwrap_or(rest).to_string())
 }
 
 fn same() -> String {
@@ -645,19 +677,16 @@ fn over_a_fork() {
         let mut h = w.head(SESSION, "tui");
         w.a_turn(&mut h);
         h.client.slash(0, "fork 1").expect("the fork");
-        let forked = || {
-            letibot_tokencore::Store::open(&w.db())
-                .and_then(|s| s.list_sessions())
-                .unwrap_or_default()
-                .into_iter()
-                .map(|s| s.id)
-                .find(|id| id != SESSION)
-        };
+        // The fork is the session `/fork` named, and no other way of pointing at it will do:
+        // the store holds every session of this folder, and the daemon's review queue opens
+        // one of its own there (`is_gatekeeper_session`). "The first id that isn't mine" finds
+        // THAT session whenever its row lands first, and it has no point of its own: it opens
+        // at the flag's, which is the `writes allowed` this row is here to refuse.
         assert!(
-            wait_until(PATIENCE, || forked().is_some()),
-            "no fork was written"
+            wait_until(PATIENCE, || w.fork_said().is_some()),
+            "`/fork` never named the session it made"
         );
-        let id = forked().expect("the fork");
+        let id = w.fork_said().expect("the fork");
         w.down();
         w.up(argv);
         let wiring = w.registry.wiring(SESSION);
