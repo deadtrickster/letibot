@@ -94,17 +94,28 @@ pub struct HoldingView {
 }
 
 impl HoldingView {
-    /// `6.1G`, or `?` for a size nobody measured - which is said rather than shown as nothing.
-    pub fn size(&self) -> String {
-        self.bytes.map(human_bytes).unwrap_or_else(|| "?".into())
+    /// The measured number as text, prefixed `>= ` when the walk that produced it hit its bound: a
+    /// truncated walk is a lower bound and must not read as the tree (gap 12-30).
+    fn size_text(&self) -> Option<String> {
+        self.bytes.map(|bytes| {
+            if self.size_partial {
+                format!(">= {}", human_bytes(bytes))
+            } else {
+                human_bytes(bytes)
+            }
+        })
     }
 
-    /// The size with its cache age when it came from the background cache: `52 MiB, 3m ago`.
+    /// `6.1 MiB`, or `?` for a size nobody measured - which is said rather than shown as nothing.
+    pub fn size(&self) -> String {
+        self.size_text().unwrap_or_else(|| "?".into())
+    }
+
+    /// The size with its cache age when it came from the background cache: `52 MiB, 3m ago`, or
+    /// `>= 52 MiB, 3m ago` when the walk that measured it was truncated.
     pub fn size_with_age(&self) -> String {
-        match (self.bytes, self.size_age_ms) {
-            (Some(bytes), Some(age)) => {
-                format!("{}, {} ago", human_bytes(bytes), human_millis(age))
-            }
+        match (self.size_text(), self.size_age_ms) {
+            (Some(size), Some(age)) => format!("{size}, {} ago", human_millis(age)),
             _ => self.size(),
         }
     }
