@@ -8,8 +8,6 @@ pub mod call;
 pub mod child_page;
 pub mod cite;
 pub mod diagram_pick;
-// The edit card's row budget: which lines a folded diff draws when the rows run short.
-pub mod diff_budget;
 pub mod item;
 pub mod job_card;
 pub mod line_cards;

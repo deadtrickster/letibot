@@ -203,7 +203,7 @@ fn a_detected_diff_is_drawn_as_the_edit_card_draws_one() {
     let folded = rows(Fold::Folded);
     // The rows are the DIFF's own rows: the change under its hunk, indented as a card indents
     // them, not a second rendering of the excerpt.
-    let all = crate::ui::edit_diff_rows(&e, 116, &cfg, false, usize::MAX).rows_under(target);
+    let all = crate::ui::edit_diff(&e, 116, &cfg, false).rows_under(target);
     let drawn: Vec<String> = all.iter().map(|l| l.plain()).collect();
     assert!(
         folded.len() > 1 && folded.len() < drawn.len(),
@@ -224,14 +224,12 @@ fn a_detected_diff_is_drawn_as_the_edit_card_draws_one() {
         8,
         "the card's own fold keeps the first rows: {kept:?}"
     );
-    // The edit card's own seam: the hunk header and six of the twenty-four added lines are on the
-    // screen, and the seam counts the lines it hid - not the rows, which is what a reader cannot
-    // check.
-    let seam = format!("… +{} changed lines · /t unfolds it", 24 - 6);
+    // The edit card's own seam, counting what it hid.
+    let seam = format!("… +{} diff rows · /t unfolds it", drawn.len() - 8);
     assert_eq!(
         folded.last().map(|l| l.trim()),
         Some(seam.as_str()),
-        "the lines after the kept ones are counted: {folded:?}"
+        "the rows after the kept ones are counted: {folded:?}"
     );
 
     let open = rows(Fold::Open);

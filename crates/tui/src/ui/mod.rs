@@ -39,7 +39,6 @@ pub(crate) use rano::agent::fit::{Fit, FitInput, fit_ladder};
 pub(crate) use transcript::assistant::*;
 pub(crate) use transcript::blocks::*;
 pub(crate) use transcript::call::*;
-pub(crate) use transcript::diff_budget::*;
 pub(crate) use transcript::item::*;
 pub(crate) use transcript::live::*;
 pub(crate) use transcript::markers::*;

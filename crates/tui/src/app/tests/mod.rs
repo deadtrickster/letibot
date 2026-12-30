@@ -1530,7 +1530,6 @@ mod decisions;
 mod detected;
 mod diagnostics;
 mod diagram_sel;
-mod diffbudget;
 mod diffcard;
 mod draft;
 mod drawio;
