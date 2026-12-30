@@ -10,8 +10,11 @@ use letibot_harnessd::sessions::Sessions;
 use letibot_sessionlog::registry::{Registry, SessionWiring};
 use letibot_tools::builtins::task::Placement;
 
-/// The session id, whose last eight characters name the checkout and the branch.
-const SESSION: &str = "s-01abcdef";
+/// This run's own session id, whose last eight characters name the checkout and the branch. The
+/// fake host is this box, so a shared id would have a stop read another run's still-marked process
+/// as this session's and refuse to sweep.
+static SESSION: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(letibot_tools::testing::session_id);
 const SHORT: &str = "01abcdef";
 
 struct Rig {
@@ -114,7 +117,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 /// A session whose tools run on the fake host, on the byte vocabulary so no GGUF is needed.
 fn config_for(rig: &Rig) -> Config {
     let mut cfg = Config::for_this_box(&rig.repo);
-    cfg.session_id = SESSION.into();
+    cfg.session_id = SESSION.clone();
     cfg.seat = Seat::Leticode;
     cfg.allow_bash = true;
     cfg.vocab_gguf = None;
@@ -143,7 +146,7 @@ fn the_stop_brings_a_placed_session_branch_home_from_its_own_thread() {
     let registry = Registry::new();
     registry
         .create(
-            SESSION,
+            SESSION.as_str(),
             "the package",
             SessionWiring {
                 model: cfg.model.clone(),

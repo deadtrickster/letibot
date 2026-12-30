@@ -97,7 +97,7 @@ fn a_sweep_that_never_answered_does_not_claim_a_retry() {
     )
     .expect("the connection is arranged")
     .with_bound(Duration::from_secs(1))
-    .with_mark("s-01abcdef");
+    .with_mark(&letibot_tools::testing::session_id());
 
     let said = ssh
         .end_session_processes("/nonexistent-letibot-ledger")

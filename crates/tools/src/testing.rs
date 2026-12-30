@@ -1240,6 +1240,27 @@ pub fn repo_config(repo: &std::path::Path) {
     letibot_testenv::repo_config(repo)
 }
 
+/// A session id no other fixture holds, in this process or another. Its last eight characters are
+/// `01abcdef`, the short id a suite keeps as `SHORT` and asserts on in owner-home paths and branch
+/// names, so a fixture that spells those does not change.
+///
+/// A fixture that places on the box it runs on (the fake `ssh` is a local script) must not share
+/// one id with another fixture: `lifecycle::remote::live_check` reads every `/proc/*/environ` for
+/// the session's mark before a sweep, so a shared id reads another fixture's still-running marked
+/// command - a sibling test in the same binary, or another run of the same suite - as a process of
+/// this session, and the close refuses to free anything. That is a red `nothing was freed on
+/// <host>: a process of this session (pid N) still runs there` with the pid belonging to nobody
+/// who is being asked about.
+pub fn session_id() -> String {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    format!(
+        "s-{}x{}x01abcdef",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 /// How long a test waits for a thing to happen before it calls it never-happened. Generous on
 /// purpose: nothing here asserts how FAST anything is, and a loaded box is slow.
 pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);

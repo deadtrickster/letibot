@@ -31,13 +31,7 @@ fn fixture_name(tag: &str) -> String {
 /// close refuses to sweep while any process on the box carries the session's mark, so a shared id
 /// reads every parallel test's jobs as this session's.
 fn session_name() -> String {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    format!(
-        "s-{}x{}x{SHORT}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    )
+    letibot_tools::testing::session_id()
 }
 
 /// One fake remote: a temporary home, a repository to send, and an `ssh` that runs
@@ -1139,7 +1133,7 @@ fn a_plain_folder_is_refused_for_remote_placement() {
     std::fs::create_dir_all(&plain).expect("a folder");
     let refused = SshBackend::place(&SshSpec {
         host: rig.host.clone(),
-        name: "s-01abcdef".into(),
+        name: session_name(),
         source: plain.clone(),
         writable: true,
         exec: true,
@@ -1473,7 +1467,7 @@ fn spec_for(fake: &Fake, repo: &Path, paths: &Paths, bound: Duration) -> SshSpec
     std::fs::write(paths.known_hosts(), known).expect("the host key");
     SshSpec {
         host,
-        name: "s-01abcdef".into(),
+        name: session_name(),
         source: repo.to_path_buf(),
         writable: true,
         exec: true,
@@ -1538,8 +1532,8 @@ fn a_stop_before_the_placement_sends_nothing_to_the_host() {
 fn a_session_that_ran_no_turn_brings_no_branch_back() {
     let fake = Fake::new("discard", "exec bash -lc \"$last\"");
     let (repo, paths) = repo_and_paths(&fake.dir.join("rig"));
-    let b = place_patiently(&spec_for(&fake, &repo, &paths, Duration::from_secs(30)))
-        .expect("the placement is arranged");
+    let spec = spec_for(&fake, &repo, &paths, Duration::from_secs(30));
+    let b = place_patiently(&spec).expect("the placement is arranged");
     let fetched_before = fake.count("fetch");
     let said = b.discard().expect("the end is said");
     assert!(
@@ -1560,7 +1554,7 @@ fn a_session_that_ran_no_turn_brings_no_branch_back() {
     // fake ssh was asked. `branch_home` is the same proof a placement's close reads to decide the
     // checkout on that machine may go.
     assert!(
-        !letibot_tools::remote::branch_home(&repo, &fake.name, "s-01abcdef"),
+        !letibot_tools::remote::branch_home(&repo, &fake.name, &spec.name),
         "the back-branch is in the local repository, so the branch was fetched home"
     );
 }
@@ -2341,7 +2335,7 @@ fn place_spec_for_test(program: &Path, repo: &Path, paths: &Paths, host: Host) -
     std::fs::write(paths.known_hosts(), known).expect("the host key");
     SshSpec {
         host,
-        name: "s-01abcdef".into(),
+        name: session_name(),
         source: repo.to_path_buf(),
         writable: true,
         exec: true,
