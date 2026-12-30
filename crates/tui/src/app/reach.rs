@@ -64,6 +64,10 @@ impl App {
         let row = |k: &str| self.settings.iter().find(|r| r.key == k);
         let model = row("model")?;
         let first = model.value.split_whitespace().next().unwrap_or("");
+        // Claude Code is keyless but has no server here to probe: its door is the `claude` login.
+        if first == "claude" || first.starts_with("claude/") {
+            return None;
+        }
         if !self.keyless_choices().iter().any(|k| k == first) {
             return None;
         }

@@ -351,3 +351,37 @@ fn the_health_probe_reads_refused_loading_and_up() {
         }
     }
 }
+
+/// A Claude Code session is keyless but has no local server: on a box with no local model the
+/// message still goes at once, with no chooser and no probe.
+#[test]
+fn a_claude_code_session_sends_on_a_box_with_no_local_model() {
+    let mut a = on_local(
+        "",
+        "none — the byte vocabulary: a cloud provider's, or no model chosen yet",
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    stub(&mut a, Arc::new(AtomicBool::new(false)), calls.clone());
+    for model in ["claude", "claude/opus5.5"] {
+        a.apply(ServerFrame::Settings {
+            rows: vec![
+                row("model", model, CHOICES),
+                row(MODEL_KEYS_KEY, "", &[]),
+                row(MODEL_KEYLESS_KEY, "local,claude", &[]),
+                row("endpoint", EP, &[]),
+                row(
+                    "vocab",
+                    "none — the byte vocabulary: a cloud provider's, or no model chosen yet",
+                    &[],
+                ),
+            ],
+        });
+        assert_eq!(
+            send(&mut a, "hi"),
+            Some(Action::Prompt("hi".into())),
+            "{model}"
+        );
+        assert!(a.pick.is_none(), "{model}: no chooser");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing probed");
+}
