@@ -9,7 +9,7 @@ set -u
 }
 S=$1
 shift
-mkdir -p "$S/home/.cargo" "$S/home/.rustup" "$S/data" "$S/state" "$S/run" || exit 2
+mkdir -p "$S/home/.cargo" "$S/home/.rustup" "$S/home/.cache/letibot/firecode" "$S/data" "$S/state" "$S/run" || exit 2
 chmod 700 "$S/run" || exit 2
 real=${HOME:-/nonexistent}
 [ -f "$real/.gitconfig" ] && cp "$real/.gitconfig" "$S/home/.gitconfig"

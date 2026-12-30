@@ -1633,7 +1633,7 @@ fn ended(code: i32, tail: String) -> StepEnd {
 // ---------------------------------------------------------------------------------------------
 
 /// The launcher - one file per step, sent over the connection's stdin and never spliced into an
-/// argv, so the step's text needs no quoting. `( … )` is a subshell, not `{ … }`. `ulimit -c 0`
+/// argv, so the step's text needs no quoting. `( … )` is a subshell, not `{ … }`. `ulimit -Sc 0`
 /// covers the step and everything it forks: a step the gate kills for size dumps no core. The last
 /// thing it starts is the watchdog ([`gate_tick::watchdog_script`]), so a step whose daemon stops
 /// poking it - a crash, a `SIGKILL`, a box that went to sleep - ends itself.
@@ -1738,6 +1738,23 @@ pub fn launcher_script_for_env(
          export XDG_RUNTIME_DIR=\"$rt\"; \
          unset DBUS_SESSION_BUS_ADDRESS; \
          unset real_run";
+    // A step in a transient user scope: its bash moves itself into a leaf of the scope and enables
+    // the scope root's controllers there, so `host_tree` can root a memory-capable tree beside the
+    // leaf even when cargo, nextest and the tests share it. BASH_ENV is read once, by the `bash -c`
+    // inside the scope, and that shell unsets it before the step runs.
+    let leaf = if own_scope {
+        "cat > \"$rt/scope-leaf\" <<'LEAF'\n\
+line=$(cat /proc/self/cgroup 2>/dev/null) || line=\n\
+own=/sys/fs/cgroup${line#*:*:}\n\
+if [ -n \"${line#*:*:}\" ] && mkdir -p \"$own/step\" 2>/dev/null && echo $$ > \"$own/step/cgroup.procs\" 2>/dev/null; then\n\
+  for c in $(cat \"$own/cgroup.controllers\" 2>/dev/null); do echo \"+$c\" > \"$own/cgroup.subtree_control\" 2>/dev/null || true; done\n\
+fi\n\
+unset BASH_ENV\n\
+LEAF\n\
+export BASH_ENV=\"$rt/scope-leaf\"; "
+    } else {
+        ""
+    };
     // What the run is compared against, written on the host beside this step's output: the same two
     // facts a local step is handed in its environment (`gate.rs::StepEnv`).
     let subject = subject.prelude(&format!("{out}.changed"));
@@ -1746,8 +1763,9 @@ pub fn launcher_script_for_env(
         "#!/bin/bash\n\
          if [ -z \"${{LETIBOT_GATE_NICED:-}}\" ]; then exec env LETIBOT_GATE_NICED=1 nice -n {GATE_STEP_NICE} bash \"$0\" \"$@\"; fi\n\
          echo $$ > '{pid}'\n\
-         ulimit -c 0\n\
+         ulimit -Sc 0\n\
          cd '{tree}' || exit 97\n\
+         mkdir -p \"$HOME/.cache/letibot/firecode\" 2>/dev/null || true\n\
          export CARGO_TARGET_DIR='{target}'\n\
          export CARGO_BUILD_JOBS=\"${{CARGO_BUILD_JOBS:-{GATE_DEFAULT_JOBS}}}\"\n\
          export NEXTEST_TEST_THREADS=\"${{NEXTEST_TEST_THREADS:-{GATE_DEFAULT_JOBS}}}\"\n\
@@ -1755,6 +1773,7 @@ pub fn launcher_script_for_env(
          rm -f '{out}.refused'\n\
          export LETIBOT_APPARATUS_REFUSALS='{out}.refused'\n\
          {runtime}\n\
+         {leaf}\n\
          {apparatus}\n\
          {env}{subject}\n\
          printf '0\\n' > '{beat}'\n\

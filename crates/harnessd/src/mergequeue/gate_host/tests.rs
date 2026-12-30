@@ -133,9 +133,32 @@ fn the_launcher_runs_the_step_in_a_subshell_with_the_hosts_own_cache() {
     // And the step keeps no core dump, whatever the host's own limit is: a step the gate kills for
     // size is not a crash anybody is owed a report about.
     assert!(
-        script.lines().any(|l| l.trim() == "ulimit -c 0"),
-        "the launcher zeroes the core limit before the step runs: {script}"
+        script.lines().any(|l| l.trim() == "ulimit -Sc 0"),
+        "the launcher zeroes the soft core limit before the step runs, keeping the hard: {script}"
     );
+}
+
+/// A scoped step's shell moves itself into a leaf of its user scope and enables the scope's
+/// controllers there, so a tree rooted beside it caps memory; and every step makes the empty
+/// firecode cache the real-cache test walks.
+#[test]
+fn a_scoped_step_enables_its_scope_controllers_and_every_step_makes_the_firecode_cache() {
+    let scoped = launcher_script("cargo test", "/t", "/c", &files(Tick::default()), true);
+    assert!(scoped.contains("BASH_ENV"), "{scoped}");
+    assert!(scoped.contains("cgroup.subtree_control"), "{scoped}");
+    assert!(
+        scoped
+            .lines()
+            .any(|l| l.contains("mkdir -p") && l.contains(".cache/letibot/firecode")),
+        "{scoped}"
+    );
+    let bare = launcher_script("cargo test", "/t", "/c", &files(Tick::default()), false);
+    assert!(
+        bare.lines()
+            .any(|l| l.contains("mkdir -p") && l.contains(".cache/letibot/firecode")),
+        "{bare}"
+    );
+    assert!(!bare.contains("BASH_ENV"), "{bare}");
 }
 
 /// A step that must have a cgroup of its own is started in a transient delegated scope, with the
