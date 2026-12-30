@@ -1,0 +1,54 @@
+# The seats list: what the letichat staging mock must learn
+
+The head-api goldens in `crates/bridge/tests/fixtures/head_api/README.md` are the contract that
+mock replays, and `seats-list.json` was regenerated for `ik/seat-presence-truth` (2026-12-30).
+This note is that diff in words, for the letichat side, which lives in another repository.
+
+Nothing was renamed or removed, so a mock that learns nothing still parses. What it misses is the
+row set: it keeps showing the room's own machinery and seats nobody has heard from in a week.
+
+## The keys a `GET /v1/seats` row gained
+
+| key | when drawn | what it says |
+|---|---|---|
+| `infra` | every row, `true`/`false` | the row is the room's own infrastructure: the coordinator's session `s-room-<box>` or one of the agents it dials in for a tag (`s-room-<box>-<slug>`). Nobody started these. |
+| `children_count` | every row, a number | how many sessions this one started. In the regenerated fixture the session seat carries `1`: its subagent, which is itself a row only under `?all=1`. |
+| `gone` | every row, `true`/`false` | nothing has been heard from the seat for 24 h and it is not in a turn. An unmeasured seat is not gone: absence of a measurement is not an age. |
+| `parent` | only a row that has one | the seat id of whoever started this session, spelled exactly like `id` (`<box>/s-…`), so a child row joins its parent's row with no lookup. On the `?all=1` subagent rows too. |
+| `operator_cards` | only when there is at least one | how many of the operator's cards the seat is sitting on. A count, never their contents. |
+
+The three always-drawn ones land between `says` and `project`, which is where the fixture shows
+them: the Claude Code seat with `"infra":false,"children_count":0,"gone":false`, the session seat
+with `children_count: 1`.
+
+## The rows themselves: the default list is now the seats a person works with
+
+`GET /v1/seats` without `all` drops every row with `infra: true` and every row with `gone: true`.
+`?all=1` answers the whole roster exactly as before, packages and infrastructure included. Nothing
+is deleted from the route and no seat is forgotten: one that reports again is listed again on the
+next call, and a DM still reaches a `gone` seat.
+
+A fold is therefore `parent` → the parent's `id`, with `children_count` as the badge, and the
+default list needs no filtering of its own.
+
+## The names changed shape, not the keys
+
+A seat that never announced its own name is called by the tree it works in — the last segment of
+its workspace, the package's own name — before its title and before the tail of its session id. A
+package reads as `decode-tolerant-rows@lab2x1` instead of a hex tail nobody can address or read.
+Subagent rows do the same, falling back to the title and then to the id's tail. `name`, `who`,
+`kind`, `box` and `id` keep their shape.
+
+Presence (`state`, `can_act`, `says`, `until_ms`, `error`, `waiting_on`) keeps its shape too. Two
+of its sentences moved: an operator card that is open while no turn is parked on it is no longer
+`waiting` — the state stays what the facts say and the card rides at the end of `says` (`· the
+operator's approval`) and in the count above — and a bridge whose facts ride a slow poll declares
+its own staleness window, so a live Claude Code seat is no longer read as a sensor that went dark.
+
+## Where it is in this tree
+
+`crates/bridge/src/head_api/seats.rs` (`GONE_AFTER`, `listed_by_default`, `seat_row`,
+`session_label`), `crates/bridge/src/head_api/capability.rs` (`add_to`, `add_wall`), and
+`letibot_room::lease::is_coordinator_session` for `infra`. The regenerated fixture is written by
+running the seats test with `UPDATE_FIXTURES=1`; the golden test fails on the first byte that
+differs, so the file and this note cannot drift silently.

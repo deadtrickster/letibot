@@ -427,6 +427,9 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::room_of_name(",
                     "letibot_room::host_key",
                     "letibot_room::lease::host_key_of",
+                    // Which ids are the room's own infrastructure, so the seats list can hide them
+                    // by default: a prefix test on an id string that opens no lease and dials nothing.
+                    "letibot_room::lease::is_coordinator_session(",
                     "letibot_room::socket_path(",
                     "letibot_room::id::",
                     "letibot_room::SeatId::",
@@ -463,9 +466,9 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                 "`{crate_name}` may name only the room crate's wire types and pure helpers: the \
                  protocol number, upgrade hint, frame refusal and the frame-version table, a \
                  prompt's basis, the message, its reach and a refusal's type, the operator's name, the peer-text \
-                 checks, the digest's author and page size, the room-naming helpers, the host key \
-                 and socket path, the seat id, handle and nick helpers, and the row kinds and the \
-                 drawn name"
+                 checks, the digest's author and page size, the room-naming helpers, the host key, \
+                 the socket path and the room's own session ids, the seat id, handle and nick \
+                 helpers, and the row kinds and the drawn name"
             );
             continue;
         }

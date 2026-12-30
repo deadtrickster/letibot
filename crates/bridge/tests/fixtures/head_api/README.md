@@ -129,8 +129,14 @@ Rules the set pins:
   `session`, the box, whether the coordinator holds its connection, the `who` line, the open board
   rows (`null` for a seat on another box), when it was last active, and `stale` (not connected, board
   last written over 3 days ago). Each board row carries `changed_ms`, when its status or waits last
-  changed. `?all=1` adds the local store's subagent
-  sessions (`"subagent": true`, the parent named in `who`). `GET /v1/seats/{id}/todos` answers
+  changed. Every row also carries `infra` (the room's own session - `s-room-<box>`, or an agent it
+  dials in for a tag), `children_count` (how many sessions it started) and `gone` (nothing heard of
+  it for 24 h and not in a turn); `parent` - the starter's seat id, spelled like `id` - only where
+  there is one, and `operator_cards` only where the seat sits on at least one. The default list
+  drops `infra: true` and `gone: true`; `?all=1` answers the whole roster and adds the local store's
+  subagent sessions (`"subagent": true`, the parent named in `who`, `parent` its seat id). A seat
+  that never announced its own name is called by the tree it works in before its title and before
+  the id's tail. `GET /v1/seats/{id}/todos` answers
   `{"seat","rows","updated_ms","stale"}` from this store's board for that seat, finished rows only
   with `?all=1`; a `job` or `pid` wait carries `state` (`running`, `ended`, `unknown`) and, when
   recorded, `exit_code` and `detail`;
@@ -380,7 +386,7 @@ Rules the set pins:
 | `rooms-post-201.json` | `POST /v1/rooms/host/messages` with `{"text":…, "kind":"fyi"}`: the `seq` the room gave the line, whose author and kind are `operator`. |
 | `rooms-post-400-too-long.json` | the same route with a line over the room's 4000-byte cap: the room's own `chat_too_long` refusal and sentence, and nothing was said. |
 | `rooms-read-404.json` | `GET /v1/rooms/nowhere/messages`: the room's own `unknown_chat_room` refusal. |
-| `seats-list.json` | `GET /v1/seats` for an owner with a session seat and a Claude Code seat connected, each holding an open board row: both rows with their printed handles, kinds, liveness and open rows. |
+| `seats-list.json` | `GET /v1/seats` for an owner with a session seat and a Claude Code seat connected, each holding an open board row: both rows with their printed handles, kinds, liveness, open rows and fold keys (`infra`, `children_count`, `gone`). |
 | `seats-todos.json` | `GET /v1/seats/{id}/todos` for a cc seat whose board holds one open row and one finished row: the open row only, with its status, author and waits. |
 | `seats-messages.json` | `GET /v1/seats/{id}/messages?since=0` after one DM from the chat and one the seat said back: the two lines of that thread, oldest first, and `last_seq`. |
 | `history-turn.json` | `GET /v1/sessions/{model}/history` after one turn with a question answered mid-way: prompt, tool row, settled card, reply - the four items those eight rows hold, oldest first, `before` null. The tool row's fence is the one the completion of that turn streamed. |
