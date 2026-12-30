@@ -14,16 +14,16 @@ makes each of them a decision somebody took.
 
 - A tool call is checked before it runs, and what the gate was shown is stored with the decision.
 - Context is summarised in levels, and each level says what it cost and what it dropped.
-- The wire carries facts, not summaries of facts, so a head attaching to a session that has been
-  running for hours draws it correctly.
+- The wire carries facts, not summaries, so a head attaching to a session that has run for hours
+  draws it correctly.
 
 ## What it does
 
 - Local models through llama.cpp, or DeepSeek, GLM and Grok, per session and per subagent.
 - Subagents as real sessions: attachable, steerable mid-run, each in its own git worktree or a
   firecode VM.
-- A merge queue. A finished branch is reviewed by a gatekeeper that never sees the author's
-  report, rebased onto the target's tip, run through the repository's own gate, then landed.
+- A merge queue: a gatekeeper reviews a finished branch without seeing the author's report,
+  rebases it onto the target's tip, runs the repository's own gate, then lands it.
 - Background jobs and monitors that settle into the conversation; `!cmd` for a shell line, `!term`
   for a terminal pane that survives detaching, `ctrl-e` for an editor pane.
 
@@ -39,8 +39,8 @@ the source build (Rust 1.98) and how to opt in to local models.
 
 The default install is cloud-only: DeepSeek, GLM, Grok or any OpenAI-compatible endpoint, with no
 llama.cpp linked. `LETIBOT_LOCAL=1 sh install.sh` adds local models; `install.sh --plan` says which
-build this machine gets. Nothing answers a turn until a model is reachable: the first message opens
-the `/models` chooser, and a cloud key is saved mode 0600, never in the session log.
+build this machine gets. A cloud key is saved mode 0600, never in the session log, and the first
+message opens the `/models` chooser until a model is reachable.
 
 From Claude Code, the `leticode` plugin carries the bridge - MCP tools, channel, room waiter and
 skills ([claude-plugin/](claude-plugin/README.md)):
