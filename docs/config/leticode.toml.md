@@ -544,6 +544,7 @@ Read from the user file, or $LETIBOT_GC_SETTINGS.
 | `root` | path | the data dir | user only | base for owner roots |
 | `disk_every` | span (10m, 1h) | 10m | user only | period of the disk sweep, one daemon per box |
 | `targets_cap` | size (600G) | none: every unused one | user only | total gc --targets keeps /build/target-* under |
+| `scratch_keep` | span (7d, 12h) | 7d | user only | how long a closed session's scratch (its owner root's tmp/, spill inside it) is kept before a pass removes it. A stop or a close never deletes it outright. |
 
 ## `[gc.shared[]]`
 
