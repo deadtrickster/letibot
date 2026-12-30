@@ -1,8 +1,9 @@
 //! A tool call's card: the verb and subject, how it ended, and its body - drawn by
 //! `rano::agent::card` from this head's call state.
 
+use super::diff_budget::{CARD_ROWS, Hidden};
 use crate::app::*;
-use crate::ui::render::{RenderConfig, row_strings};
+use crate::ui::render::{RenderConfig, row, row_strings};
 use letibot_sessionlog::view::CallState;
 use rano::agent::card::{
     Budget, CallState as Live, CardConfig, DisplayMode, EditDiff, RawCall, ToolCall, Verb,
@@ -128,20 +129,11 @@ pub(crate) fn raw_call_lines(cfg: &RenderConfig, raw: &str) -> Vec<String> {
     )
 }
 
-/// A file edit's before/after as `rano::agent` takes it: rano's own edit view at `width`.
-/// Sanitised before the diff is taken, not after it is rendered, so the two sides the differ
-/// compares are the two the reader sees and a `\r` cannot move the cursor inside a row.
-pub(crate) fn edit_diff(
-    e: &letibot_transcript::ToolEditExcerpt,
-    width: usize,
-    cfg: &RenderConfig,
-    diff_split: bool,
-) -> EditDiff {
-    edit_diff_rows(e, width, cfg, diff_split, 60)
-}
-
-/// [`edit_diff`] with the row budget given: the permission card folds the rows itself, so it asks
-/// for all of them and says how many it left out.
+/// A file edit's before/after as `rano::agent` takes it: rano's own edit view at `width`, with
+/// the row budget given. Sanitised before the diff is taken, not after it is rendered, so the two
+/// sides the differ compares are the two the reader sees and a `\r` cannot move the cursor inside
+/// a row. Every surface folds its own diff with [`edit_diff_folded`]; `max_rows` is what rano
+/// cuts at, and a card that measures its rows asks for all of them.
 pub(crate) fn edit_diff_rows(
     e: &letibot_transcript::ToolEditExcerpt,
     width: usize,
@@ -155,7 +147,7 @@ pub(crate) fn edit_diff_rows(
         palette: cfg.palette(),
         // The excerpt already carries ±3 lines of context around the change; re-diffing
         // with the same keeps it intact.
-        context: 3,
+        context: super::diff_budget::DIFF_CONTEXT,
         line_numbers: true,
         intra_line: false,
         max_rows,
@@ -193,6 +185,47 @@ pub(crate) fn edit_diff_rows(
         rows,
         capped_at: e.truncated.then_some(e.after_lines),
     }
+}
+
+/// The rows rano cuts an open transcript card's diff at - the number a row has always asked for,
+/// kept because a transcript row has a pane to be short of and a permission card does not.
+pub(crate) const OPEN_DIFF_ROWS: usize = 60;
+
+/// [`edit_diff_rows`] folded to the rows a card has: the rows it draws and what the fold left out.
+///
+/// Only a folded card calls this. An open one draws every row the renderer gave it and shows no
+/// seam, so it calls [`edit_diff_rows`] with its own budget - [`OPEN_DIFF_ROWS`] for a transcript
+/// row, `usize::MAX` for a permission card, which is laid out whole.
+///
+/// `target` is the header the row is drawn with: `EditDiff::rows_under` drops the diff's own name
+/// line when that header already names the file, and adds a line when the excerpt was capped.
+/// Both take a row of the budget, so the fold has to know about them before it decides what fits.
+/// The rows handed over never exceed `budget`, which is what keeps rano's own row fold from
+/// running a second time over the head's choice.
+pub(crate) fn edit_diff_folded(
+    e: &letibot_transcript::ToolEditExcerpt,
+    width: usize,
+    cfg: &RenderConfig,
+    diff_split: bool,
+    target: &str,
+    budget: usize,
+) -> (EditDiff, Option<Hidden>) {
+    // Every row, because the head has to see the whole diff to choose the rows it draws: a list
+    // rano had already cut cannot be measured, and its `… N more diff lines not shown` line is not
+    // a line of the excerpt.
+    let mut diff = edit_diff_rows(e, width, cfg, diff_split, usize::MAX);
+    let taken = usize::from(!rano::agent::text::header_names_the_file(
+        target, &diff.path,
+    )) + usize::from(diff.capped_at.is_some());
+    let room = budget.saturating_sub(taken);
+    if let Some((rows, hidden)) =
+        super::diff_budget::budget_rows(e, &diff.rows, width, diff_split, room)
+    {
+        diff.rows = rows;
+        let hid = (hidden.changed + hidden.context > 0).then_some(hidden);
+        return (diff, hid);
+    }
+    (diff, None)
 }
 
 /// Edit diffs already drawn, by a hash of everything that shapes them. Bounded, oldest out first.
@@ -333,8 +366,9 @@ pub(crate) struct DiffRows<'a> {
 
 /// The rows a change detected after a command draws; rano draws an [`EditDiff`] only for an edit
 /// verb, the `under_a_panel` case, so each file is drawn here by the row an `edit` is drawn by:
-/// the same diff, the same fold - its first rows and `… +N diff rows · /t unfolds it`, or all of
-/// them when open. A person who wrote the change with a command reads what an edit card says.
+/// the same diff, the same fold - the change's first rows and `… +3 changed lines · 2 context`,
+/// or all of them when open. A person who wrote the change with a command reads what an edit
+/// card says.
 pub(crate) fn detected_diff_rows(
     edits: &[letibot_transcript::ToolEditExcerpt],
     d: DiffRows<'_>,
@@ -358,19 +392,33 @@ pub(crate) fn detected_diff_rows(
         }
         // One file's block, drawn through the widget an edit call is drawn by so the two cannot
         // drift: the header is the row's own, and only the diff under it is this file's.
+        let row_target = if i == 0 {
+            target.to_string()
+        } else {
+            String::new()
+        };
+        let (diff, hidden) = if fold.is_open() {
+            (
+                edit_diff_rows(e, width, cfg, diff_split, OPEN_DIFF_ROWS),
+                None,
+            )
+        } else {
+            edit_diff_folded(e, width, cfg, diff_split, &row_target, CARD_ROWS)
+        };
+        // The fold's seam, at the indent the rows above it carry: rano gives its own seam those
+        // two columns in its literal, and this one is written outside the widget. Read it here,
+        // before `row` is the widget below and not the row-writer.
+        let seam = hidden.map(|h| row(&h.seam_row(2, width + 2, "/t"), cfg.palette()));
         let row = ToolRow {
             // The row's own header names the command, so the diff keeps its name line - that is
             // where the reader learns which file this is.
-            target: if i == 0 {
-                target.to_string()
-            } else {
-                String::new()
-            },
-            diff: Some(edit_diff(e, width, cfg, diff_split)),
+            target: row_target,
+            diff: Some(diff),
             fold: fold.into(),
             ..ToolRow::new("edit", "", Outcome::Ok, Vec::new())
         };
         out.extend(row_strings(&row.lines(width + 2)[1..], cfg.palette()));
+        out.extend(seam);
     }
     out
 }
@@ -477,22 +525,46 @@ pub(crate) fn call_card(
         drawn_word(&c.name, edits.first())
     };
     let verb = rano::agent::card::Verb::of(&name);
+    // An edit card names its file, and a note's target is its stem and its text.
+    let card_target = match edits.first() {
+        Some(e) if name != c.name => e.path.clone(),
+        _ => c.target.clone(),
+    };
+    // The diff and, when the fold had to cut it, the seam that says what is under the cut. Open,
+    // it is every row the renderer gave the row, wrapped as it wrapped them.
+    let (card_diff, card_folded) = match edits.first().filter(|_| verb.is_an_edit()) {
+        Some(e) if fold.is_open() => (
+            Some(edit_diff_rows(
+                e,
+                ToolCall::diff_width(cfg.width),
+                cfg,
+                diff_split,
+                OPEN_DIFF_ROWS,
+            )),
+            None,
+        ),
+        Some(e) => {
+            let (d, h) = edit_diff_folded(
+                e,
+                ToolCall::diff_width(cfg.width),
+                cfg,
+                diff_split,
+                &card_target,
+                CARD_ROWS,
+            );
+            (Some(d), h)
+        }
+        None => (None, None),
+    };
     let call = ToolCall {
         name: name.clone(),
         call_id: c.call_id.clone(),
-        // An edit card names its file, and a note's target is its stem and its text.
-        target: match edits.first() {
-            Some(e) if name != c.name => e.path.clone(),
-            _ => c.target.clone(),
-        },
+        target: card_target.clone(),
         state,
         // The before/after view, only for the verbs that draw one: the card indents its
         // body by two and the turn block steps the card in by the activity indent after
         // it has rendered, so the panels are built for the width the row will have.
-        diff: edits
-            .first()
-            .filter(|_| verb.is_an_edit())
-            .map(|e| edit_diff(e, ToolCall::diff_width(cfg.width), cfg, diff_split)),
+        diff: card_diff,
         decision: c.decision.as_ref().map(settled_decision),
         fold: fold.into(),
     };
@@ -515,6 +587,11 @@ pub(crate) fn call_card(
         call.lines(cfg.width)
     };
     let mut out = row_strings(&lines, cfg.palette());
+    // The seam this card's own diff folded at, right under it - and only where the card drew the
+    // diff at all: `Card::card` gives a proposed call no body, and a seam over nothing is a lie.
+    if let Some(h) = card_folded.filter(|_| matches!(c.state, CallState::Finished { .. })) {
+        out.push(row(&h.seam_row(2, cfg.width, "/t"), cfg.palette()));
+    }
     // The same panel the settled row draws, for the same reason: a diff that appeared only
     // when the card settled would flicker one frame with the change and one without.
     if !edits.is_empty() {

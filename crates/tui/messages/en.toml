@@ -108,6 +108,17 @@ card.option.grant_memory = "Let this command have it"
 card.option.grant_memory_session = "Let this session have up to this — ask again above it"
 card.option.memory_deny = "No — it does not start"
 
+# -- what a folded diff hides ------------------------------------------------
+
+# The seam under a diff the card cut short. The change is named first: whether the part a person
+# came for is under the cut is the question the seam answers. rano's `+N diff rows` could not say
+# it - one wrapped paragraph and one real change both counted as rows.
+diff.fold.changed.one = "+{n} changed line"
+diff.fold.changed.other = "+{n} changed lines"
+diff.fold.context.one = "{n} context line"
+diff.fold.context.other = "{n} context lines"
+diff.fold.more = "… {what} · {key} unfolds it"
+
 # -- the session list's own words, drawn by its layer -----------------------
 # The head hands these to the built-in `sessions` layer in the feed's `words`, so a head in
 # another language says the group headers, the legends and the facts in it too.

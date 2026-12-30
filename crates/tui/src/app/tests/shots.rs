@@ -306,6 +306,68 @@ fn write_the_shots() {
     a.visibility = Visibility::starting();
     a.invalidate_history();
 
+    // The 12-29 card: an edit to a note whose third context line is a paragraph long enough to
+    // wrap several times at 80 columns. The change - a blank line and three lines of text - has
+    // to be on the card, and the seam has to say what the fold hid. Its own session, so the row
+    // is the only thing on the frame and the session above it keeps its own find bar.
+    let mut note = the_session();
+    note.apply(ServerFrame::Event(env(
+        3,
+        testing::appended("r0", "assistant"),
+    )));
+    note.apply(ServerFrame::Event(env(
+        4,
+        SessionEvent::TranscriptContent {
+            item_id: "r0".into(),
+            item: Box::new(TranscriptItem::Assistant {
+                text: "Adding the decision to the note.".into(),
+                tool_calls: vec![letibot_transcript::ToolCall {
+                    id: "c1".into(),
+                    name: "edit".into(),
+                    arguments: "{\"path\": \"notes/plan.md\"}".into(),
+                }],
+                truncated: false,
+            }),
+        },
+    )));
+    let paragraph = "word ".repeat(120);
+    let before = format!("## Notes\nA short line.\n{}", paragraph.trim_end());
+    let after = format!("{before}\n\nadded one\nadded two\nadded three");
+    note.apply(ServerFrame::Event(env(
+        5,
+        testing::appended("r1", "tool_result"),
+    )));
+    note.apply(ServerFrame::Event(env(
+        6,
+        SessionEvent::TranscriptContent {
+            item_id: "r1".into(),
+            item: Box::new(TranscriptItem::ToolResult {
+                call_id: "c1".into(),
+                name: "edit".into(),
+                outcome: letibot_transcript::ToolOutcome::Ok,
+                payload: "edited notes/plan.md".into(),
+                edits: vec![letibot_transcript::ToolEditExcerpt {
+                    path: "notes/plan.md".into(),
+                    created: false,
+                    before_start: 15,
+                    after_start: 15,
+                    before_lines: before.lines().count(),
+                    after_lines: after.lines().count(),
+                    truncated: false,
+                    before,
+                    after,
+                    note: String::new(),
+                }],
+                origin: None,
+                media: None,
+                ran_ms: Some(3),
+                decision: None,
+                blobs: Vec::new(),
+            }),
+        },
+    )));
+    scenes(&mut note, "note-diff", &dir);
+
     // US-120: the find bar after its first Enter, and a hold with nothing below it.
     a.key(Key::CtrlF);
     typed(&mut a, "guard");

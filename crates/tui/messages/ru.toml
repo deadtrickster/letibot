@@ -114,6 +114,16 @@ card.option.grant_memory = "Пусть эта команда возьмёт ст
 card.option.grant_memory_session = "Пусть сеанс берёт до этого — выше спросить снова"
 card.option.memory_deny = "Нет — пусть не запускается"
 
+# -- что скрывает складка диффа ----------------------------------------------
+
+diff.fold.changed.one = "+{n} изменённая строка"
+diff.fold.changed.few = "+{n} изменённые строки"
+diff.fold.changed.many = "+{n} изменённых строк"
+diff.fold.context.one = "{n} контекстная строка"
+diff.fold.context.few = "{n} контекстные строки"
+diff.fold.context.many = "{n} контекстных строк"
+diff.fold.more = "… {what} · {key} развернёт дифф"
+
 # -- слова списка сеансов, которые рисует его слой --------------------------
 
 sessions.title = "сеансы этого демона"

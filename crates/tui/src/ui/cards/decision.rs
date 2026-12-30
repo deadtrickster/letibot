@@ -327,13 +327,29 @@ impl App {
                     out.push(row(&rano::agent::pane::faint(&l), p));
                 }
             }
-            let diff = edit_diff_rows(
-                e,
-                w.saturating_sub(2),
-                &self.cfg,
-                self.diff_split,
-                usize::MAX,
-            );
+            let (diff, folded) = if open {
+                // Open: the card is laid out whole, so nothing is cut and there is no seam to say
+                // what was. It is the one surface with no pane to be short of.
+                (
+                    edit_diff_rows(
+                        e,
+                        w.saturating_sub(2),
+                        &self.cfg,
+                        self.diff_split,
+                        usize::MAX,
+                    ),
+                    None,
+                )
+            } else {
+                edit_diff_folded(
+                    e,
+                    w.saturating_sub(2),
+                    &self.cfg,
+                    self.diff_split,
+                    &d.target,
+                    CARD_DIFF_ROWS,
+                )
+            };
             let rows = diff.rows_under(&d.target);
             let keep = if open {
                 rows.len()
@@ -345,6 +361,12 @@ impl App {
                     .into_iter()
                     .map(|l| format!("  {l}")),
             );
+            // The fold's own words when the head chose the rows: what is under the cut is the
+            // change and the context, and a person reads which before they reach for the key.
+            if let Some(h) = folded {
+                out.push(row(&h.seam_row(2, w, CARD_DIFF_KEY), p));
+                continue;
+            }
             let said = match rows.len() - keep {
                 0 if open && rows.len() > CARD_DIFF_ROWS => {
                     format!(
@@ -352,6 +374,8 @@ impl App {
                         crate::i18n::tf("card.diff.folded", &[("key", CARD_DIFF_KEY)])
                     )
                 }
+                // The rows could not be measured to their source lines: `+N diff rows` is the
+                // only count that is honest about a cut whose shape is unknown.
                 0 => continue,
                 hidden => format!(
                     "  {}",

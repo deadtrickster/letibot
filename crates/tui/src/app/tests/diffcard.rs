@@ -121,7 +121,7 @@ fn a_huge_diff_folds_with_a_count_and_alt_d_opens_it() {
     );
     let fold = folded
         .lines()
-        .find(|l| l.contains("diff rows · alt-d shows the whole diff"))
+        .find(|l| l.contains("changed lines · alt-d unfolds it"))
         .unwrap_or_else(|| panic!("no fold line:\n{folded}"));
     let hidden: usize = fold
         .split("+")
@@ -137,7 +137,7 @@ fn a_huge_diff_folds_with_a_count_and_alt_d_opens_it() {
     assert_eq!(
         hidden + CARD_DIFF_ROWS,
         all,
-        "the count is not the rows left out"
+        "the count is not the lines left out"
     );
     // The ladder stays on the screen either way.
     assert!(folded.contains("Allow once"), "{folded}");
