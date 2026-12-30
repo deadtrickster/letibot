@@ -696,6 +696,11 @@ impl SkillRegistry {
             // How to answer "what do I edit to do X": the reference first, then a proposal the
             // operator answers.
             ("config", include_str!("../../../../skills/config/SKILL.md")),
+            // How a system audit fans out: decomposition, graph, workflow, live page.
+            (
+                "system-decomposition",
+                include_str!("../../../../skills/system-decomposition/SKILL.md"),
+            ),
         ]
         .into_iter()
         .filter_map(|(what, text)| {
