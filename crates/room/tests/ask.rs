@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use letibot_room::client::Client;
+use letibot_room::server::ASK_UNROUTABLE_MS;
 use letibot_room::server::Server;
 use letibot_room::{
     AskState, AskView, DM_ROOM, Event, Group, HOST_ROOM, Member, OPERATOR, Refused, Request,
@@ -124,6 +125,35 @@ impl Seated {
             Response::History(h) => h.rows,
             other => panic!("expected the history of `{room}`: {other:?}"),
         }
+    }
+
+    /// The newest seq in `room`. A line written there moves it; a settle that says nothing does not.
+    fn frontier(&self, room: &str) -> u64 {
+        match self.call(Request::Read {
+            room: room.into(),
+            since: 0,
+            last: None,
+            thread: None,
+            before: None,
+        }) {
+            Response::History(h) => h.last_seq,
+            other => panic!("expected the history of `{room}`: {other:?}"),
+        }
+    }
+
+    /// A line hanging from `thread` in `room`. The room answers a thread out of its ring, so a
+    /// thread whose root is gone is refused however full the log behind that ring still is.
+    fn reply_in(&self, id: &str, room: &str, thread: u64, text: &str) -> Response {
+        self.call(Request::Say {
+            id: id.into(),
+            room: room.into(),
+            text: text.into(),
+            to: None,
+            thread: Some(thread),
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: SayKind::Post,
+        })
     }
 
     fn asks(&self) -> (Vec<AskView>, Vec<AskView>) {
@@ -975,5 +1005,197 @@ fn any_seat_behind_a_stored_family_label_may_answer() {
     assert!(
         matches!(ask.state, AskState::Answered { .. }),
         "the answer settles it: {ask:?}"
+    );
+}
+
+// Settling an ask by its row: the question that carried it can leave the room's visible history,
+// and the handle it was asked of can stop existing.
+
+/// How many lines push a room's ring past its cap. The ring keeps the newest lines and drops the
+/// oldest, and an old ask's question is the oldest thing in it. The lines are short on purpose: a
+/// long one is filed as a record and the ring carries only its first line, so bytes never overflow.
+fn past_the_ring() -> usize {
+    letibot_room::chat::RING + 8
+}
+
+/// `n` lines in `room` from `s`, with the per-sender budget out of the way: the point is to push a
+/// message out of the ring, not to be polite about it.
+fn flood(s: &Seated, room: &str, n: usize, to: Option<&str>) {
+    for i in 0..n {
+        let said = s.call(Request::Say {
+            id: format!("f{i}"),
+            room: room.into(),
+            text: format!("f{i}"),
+            to: to.map(str::to_string),
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: SayKind::Post,
+        });
+        assert!(matches!(said, Response::Said { .. }), "{said:?}");
+    }
+}
+
+/// The ring is 500 lines and 256 KiB per room; the ask row is kept past it because it is the whole
+/// of *A waits on B*. An answer to a question that has left the room's history still has to land -
+/// it was refused `unknown_thread`, which left the ask open for ever.
+#[test]
+fn an_answer_settles_the_ask_whose_question_left_the_ring() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    server.with_budget(2000);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let b = seat(&server, "s-b", A, Seat::Session);
+    let room = letibot_room::project_room(A);
+    let ask = asked(a.ask("q1", "s-b", "which port?"));
+
+    flood(&b, &room, past_the_ring(), None);
+    // A thread is answered out of the ring, not the log: the question is gone from what the room
+    // can hang a line on, which is the refusal that used to end an answer's route.
+    assert!(
+        matches!(
+            refused(b.reply_in("probe", &room, ask.seq, "still there?")),
+            Refused::UnknownThread { thread } if thread == ask.seq
+        ),
+        "the question is out of the room's visible history"
+    );
+    let frontier = a.frontier(&room);
+
+    let settled = asked(b.reply("r1", ask.seq, "5433"));
+    assert!(
+        matches!(&settled.state, AskState::Answered { text, .. } if text == "5433"),
+        "the answer lands on the row: {settled:?}"
+    );
+    let (by_me, _) = a.asks();
+    assert!(
+        matches!(&by_me[0].state, AskState::Answered { text, .. } if text == "5433"),
+        "and the asker reads it back: {by_me:?}"
+    );
+    // The answer is recorded, not said: the room whose thread is gone gains no line at all.
+    assert_eq!(
+        a.frontier(&room),
+        frontier,
+        "a settle with no thread in the room wrote nothing"
+    );
+}
+
+/// A dm ask whose asker's daemon has been gone for days and whose question is long out of the dm
+/// ring. The target still owns the answer, and its decline still ends the ask - the asker being gone
+/// is not a reason nobody may settle it.
+#[test]
+fn a_decline_settles_the_ask_whose_asker_is_gone_and_whose_question_left_the_ring() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    server.with_budget(2000);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let b = seat(&server, "s-b", A, Seat::Session);
+    let ask = asked(a.call(Request::Ask {
+        id: "q1".into(),
+        room: DM_ROOM.into(),
+        to: "s-b".into(),
+        path: String::new(),
+        topic: String::new(),
+        question: "rcheck please: branch pk/x at deadbeef".into(),
+    }));
+    assert_eq!(ask.room, DM_ROOM, "{ask:?}");
+
+    // The dm goes on, and the question goes out of the ring with it; then the asker is gone.
+    flood(&a, DM_ROOM, past_the_ring(), Some("s-b"));
+    assert!(
+        matches!(
+            refused(a.call(Request::Dm {
+                id: "probe".into(),
+                to: "s-b".into(),
+                text: "still there?".into(),
+                thread: Some(ask.seq),
+                attachments: Vec::new(),
+            })),
+            Refused::UnknownThread { thread } if thread == ask.seq
+        ),
+        "the question is out of the dm's visible history"
+    );
+    drop(a);
+    wait_until("`s-a` to be gone", || server.connections() == 1);
+
+    let settled = asked(b.decline("r1", ask.seq, "no cargo here, ask lab1x2"));
+    assert!(
+        matches!(&settled.state, AskState::Declined { text, .. } if text == "no cargo here, ask lab1x2"),
+        "the decline lands on the row: {settled:?}"
+    );
+    let (_, of_me) = b.asks();
+    let mine = of_me
+        .iter()
+        .find(|q| q.seq == ask.seq)
+        .unwrap_or_else(|| panic!("the ask is still the target's to read: {of_me:?}"));
+    assert!(!mine.open(), "and it is no longer owed: {mine:?}");
+}
+
+/// A handle no seat answers to any more is not a session the operator owes a restart, and an open
+/// ask is kept for ever: past the unroutable window the room closes it with the reason on the row,
+/// so no board waits on a name that does not exist.
+#[test]
+fn an_ask_of_a_handle_that_answers_to_nobody_is_closed_with_a_reason() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let ghost = seat(&server, "cc@letibot", "", Seat::External);
+    let ask = asked(a.call(Request::Ask {
+        id: "q1".into(),
+        room: DM_ROOM.into(),
+        to: "cc@letibot".into(),
+        path: String::new(),
+        topic: String::new(),
+        question: "what does the door do when safesearch is absent?".into(),
+    }));
+    assert_eq!(ask.target, "cc@letibot", "{ask:?}");
+
+    drop(ghost);
+    wait_until("`cc@letibot` to be gone", || server.connections() == 1);
+    // One pass of the clock first: the room notices the handle is absent, and noticing is not closing.
+    server.tick(server.started_ms());
+    let gone = server
+        .gone_since("cc@letibot")
+        .expect("the room knows the handle has no connection");
+
+    server.tick(gone + ASK_UNROUTABLE_MS - 1);
+    let (by_me, _) = a.asks();
+    assert!(
+        by_me[0].open(),
+        "a bridge that is only away keeps its ask: {by_me:?}"
+    );
+
+    server.tick(gone + ASK_UNROUTABLE_MS);
+    let (by_me, _) = a.asks();
+    assert!(
+        !by_me[0].open(),
+        "a day on, nothing answers to the handle: {by_me:?}"
+    );
+    assert!(
+        matches!(&by_me[0].state, AskState::Declined { text, .. } if text.contains("no seat answers")),
+        "the row says why it ended: {:?}",
+        by_me[0]
+    );
+}
+
+/// The other side of that window: a session that stopped is a member of its project's tree, so it
+/// answers to its name and its asks wait for the restart however long that takes.
+#[test]
+fn a_session_that_stopped_keeps_its_ask_open_past_that_window() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let b = seat(&server, "s-b", A, Seat::Session);
+    tell(&b, vec![top("s-b", "bbe")]);
+    let ask = asked(a.ask("q1", "s-b", "which port?"));
+
+    drop(b);
+    wait_until("`s-b` to be gone", || server.connections() == 1);
+    let gone = server.gone_since("s-b").expect("`s-b` is gone");
+    server.tick(gone + ASK_UNROUTABLE_MS);
+
+    let (by_me, _) = a.asks();
+    assert!(
+        by_me[0].open() && by_me[0].seq == ask.seq,
+        "a stopped session is a restart owed, not a handle that answers to nobody: {by_me:?}"
     );
 }

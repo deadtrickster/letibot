@@ -67,6 +67,12 @@ const PEER_EVENT_TICK_MS: u64 = 50;
 /// settles anything - only the explicit verbs and a deleted session do that.
 pub const ASK_GRACE_MS: u64 = 300_000;
 
+/// How long an ask may stand whose TARGET answers to nobody at all - no connection, no guest, no
+/// seat a linked box announced, no member of a project's tree. A session that stopped keeps its
+/// tree row, so this is never a liveness settle; a handle nothing resolves to can never answer, and
+/// an open ask is kept for ever.
+pub const ASK_UNROUTABLE_MS: u64 = 24 * 60 * 60 * 1000;
+
 /// How many frames one connection may have waiting for its writer thread: roughly a megabyte at a
 /// chat message's 4 000 bytes each. That is the slack a reader may fall behind by, and past it the
 /// connection is not reading any more.
@@ -1732,8 +1738,14 @@ impl Server {
     }
 
     /// A settle made here, told to the ask's other end when that end is on another box. `said` is
-    /// the line this box wrote for it, whose seq orders the frame in an away box's queue.
-    fn ship_settle(&self, ask: &chat::AskView, state: &chat::AskState, said: &chat::Message) {
+    /// the line this box wrote for it, whose seq orders the frame in an away box's queue; `None` is
+    /// the settle that had no thread to answer in, and takes its shape from the row.
+    fn ship_settle(
+        &self,
+        ask: &chat::AskView,
+        state: &chat::AskState,
+        said: Option<&chat::Message>,
+    ) {
         let (kind, other, mine, origin) = match ask.origin {
             None if self.remote_host(&ask.target).is_some() => {
                 (PEER_ASK, &ask.target, &ask.asker, ask.seq)
@@ -1758,7 +1770,21 @@ impl Server {
             kind: Seat::Session,
             to: Some(other.clone()),
             text,
-            ..said.clone()
+            // The line said here is the template. With no thread to answer in there is no line, and
+            // the row is the only shape left for the frame the other box still has to hear.
+            ..said.cloned().unwrap_or_else(|| chat::Message {
+                seq: ask.seq,
+                ts: state.settled_ms().unwrap_or(0),
+                room: ask.room.clone(),
+                author: mine.clone(),
+                kind: Seat::Session,
+                to: Some(other.clone()),
+                thread: None,
+                refs: Vec::new(),
+                attachments: Vec::new(),
+                text: String::new(),
+                via: Vec::new(),
+            })
         };
         self.ship_ask_frame(&message, kind, word, origin);
     }
@@ -2809,8 +2835,9 @@ impl Server {
             .retain(|_, b| now.saturating_sub(b.started_ms) < crate::watch::FOLD_MS);
     }
 
-    /// The ask half of the clock: note every absent end of an open ask, and drop settled asks past
-    /// their keep window. Nothing is settled here - liveness only escalates.
+    /// The ask half of the clock: note every absent end of an open ask, drop settled asks past
+    /// their keep window, and close the ones whose target answers to nobody. Nothing is settled
+    /// here for being gone - liveness only escalates; only a name nothing resolves to ends an ask.
     fn sweep_asks(&self, now: u64) {
         let here: BTreeSet<String> = self
             .conn_list()
@@ -2838,6 +2865,55 @@ impl Server {
         if pruned > 0 {
             eprintln!("room: dropped {pruned} settled ask(s) older than the keep window");
         }
+        self.close_unroutable_asks(now);
+    }
+
+    /// The asks whose target has answered to nobody for [`ASK_UNROUTABLE_MS`], ended with the reason
+    /// on the row. The asker learns it from its own pass, which settles a board row off the row
+    /// here; a line said in the room would be said to a target that is not here.
+    fn close_unroutable_asks(&self, now: u64) {
+        let dead: Vec<chat::AskView> = {
+            let chat = self.inner.chat.lock().expect("the chat lock");
+            chat.asks_by_any()
+                .into_iter()
+                .filter(|a| a.open() && self.answers_to_nobody(&a.target, now))
+                .collect()
+        };
+        for ask in dead {
+            let state = chat::AskState::Declined {
+                text: format!(
+                    "the room closed this ask: no seat answers to this handle on {}",
+                    self.seat_host()
+                ),
+                ms: now,
+            };
+            let closed = self
+                .inner
+                .chat
+                .lock()
+                .expect("the chat lock")
+                .settle_ask(ask.seq, state.clone());
+            if !closed {
+                continue;
+            }
+            eprintln!(
+                "room: ask #{} of `{}` is closed - nothing answers to that handle any more",
+                ask.seq, ask.target
+            );
+            self.ship_settle(&ask, &state, None);
+        }
+    }
+
+    /// Is `target` a name nothing answers to, and has it been one since past
+    /// [`ASK_UNROUTABLE_MS`]? A seat of another box is that box's to judge.
+    fn answers_to_nobody(&self, target: &str, now: u64) -> bool {
+        if target == chat::OPERATOR || self.remote_host(target).is_some() {
+            return false;
+        }
+        !self.is_known(target)
+            && self
+                .gone_since(target)
+                .is_some_and(|at| now.saturating_sub(at) >= ASK_UNROUTABLE_MS)
     }
 
     /// The open questions, oldest first - what the tie-breaker is prompted with, from EVERY room,
@@ -8391,6 +8467,7 @@ impl Server {
 
     /// `reply` and `decline`: the target's answer. Posted as a thread reply in the ask's room,
     /// addressed to the asker, and only then does the ask settle - a plain thread reply does not.
+    /// An ask whose question has left the room's history settles on the row, with no line said.
     #[allow(clippy::too_many_arguments)]
     fn ask_settled(
         &self,
@@ -8466,8 +8543,12 @@ impl Server {
             Vec::new(),
             &said,
         );
+        // The row outlives the message that carried the question, so a thread the ring has dropped
+        // is not a reason the answer cannot be given: it is the row's state, and the asker's board
+        // settles off that. The line is said only where its thread still is.
         let message = match appended {
-            Ok(m) => m,
+            Ok(m) => Some(m),
+            Err(crate::Refused::UnknownThread { .. }) => None,
             Err(why) => return refuse(why),
         };
         self.inner
@@ -8475,8 +8556,10 @@ impl Server {
             .lock()
             .expect("the chat lock")
             .settle_ask(ask, state.clone());
-        self.deliver(&message, now);
-        self.ship_settle(&found, &state, &message);
+        if let Some(message) = &message {
+            self.deliver(message, now);
+        }
+        self.ship_settle(&found, &state, message.as_ref());
         // A consent ask's answer IS the consent: `allow once` is one message, `allow for the
         // session` stays. Anything else, or a decline, leaves the pair where it was.
         if let Some((from, to)) = self
@@ -8571,7 +8654,7 @@ impl Server {
         );
         if let Ok(message) = note {
             self.deliver(&message, now);
-            self.ship_settle(&found, &state, &message);
+            self.ship_settle(&found, &state, Some(&message));
         }
         let settled = self
             .inner
@@ -8628,7 +8711,7 @@ impl Server {
                 );
                 if let Ok(message) = note {
                     self.deliver(&message, now);
-                    self.ship_settle(ask, &state, &message);
+                    self.ship_settle(ask, &state, Some(&message));
                 }
             }
         }

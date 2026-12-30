@@ -781,7 +781,7 @@ The whole text of a message filed as a record is kept beside the ring, up to **1
 | `ack {seq}` | `acked {cursor}` | moves the cursor forward only, never past the head. It writes the seat's mark too: an ack says the reader has the row |
 | `seen {seq}` | `acked {cursor}` | says `seq` reached this seat's READER - a bridge wrote it to its channel - and writes the mark without moving the cursor, so a bridge that restarts resumes there instead of handing the row over twice |
 | `ask {id, room, to?, path?, topic?, question}` | `asked {id, ask}`, or `said` when nothing owns the scope | posts the question as a `say` addressed to the owner with a ref `{"kind": "ask", "id": <seq>}` and holds the ask. A `path` or a `topic` is resolved to its owner (see **Asking another session a question**); `to` names one outright. `room` empty is the project room, and a scope is resolved in that room's project. A session or a `cc@` seat; the same asker, target and question already open answers the SAME ask |
-| `reply {id, ask, text}` | `asked {id, ask}` | the target's answer: a thread reply in the ask's room addressed to the asker, and the ask becomes `answered`. Only the target may send it, and only while the ask is open |
+| `reply {id, ask, text}` | `asked {id, ask}` | the target's answer: a thread reply in the ask's room addressed to the asker, and the ask becomes `answered`. Only the target may send it, and only while the ask is open. An ask whose question has left the room's visible history settles on the row alone, with no line said |
 | `decline {id, ask, text}` | `asked {id, ask}` | the target will not answer. Posted like a `reply`; the ask becomes `declined` |
 | `withdraw {id, ask}` | `asked {id, ask}` | the asker, or the operator's seat, takes the ask back. A `system` note in the thread says so |
 | `retire {id, session}` | `asks {by_me, of_me}` | the session named is deleted, so every open ask of it ends `down` and every ask it made is withdrawn. That session's own connection only, sent before it closes |
@@ -795,6 +795,15 @@ where `why` is the rule that resolved a scope ask (empty for one addressed to a 
 in `by_me`, the asker's in `of_me` — and are derived from the connection the room can see, never kept:
 a reconnect clears them. An unknown ask is `unknown_ask`, a reply from anybody but the target is
 `ask_not_the_target`, and an ended ask takes no second answer (`ask_settled`).
+
+The ask row outlives the message that carried the question: a room's ring keeps 500 lines and 256 KiB,
+and the row is kept past them because it is the whole of *A waits on B*. So `reply`, `decline` and
+`withdraw` settle an old ask on the row even when its thread is gone; the line is said where the thread
+still is, and an asker's board settles off the row either way. And an ask whose TARGET has answered to
+nobody for a day - no connection, no guest, no seat a linked box announced, no member of any project's
+tree - is closed `declined` with that reason: a session that stopped keeps its tree row and waits for
+the operator's restart, but a handle nothing resolves to can never answer, and an open ask is kept for
+ever. `room {"verb": "asks"}` lists it closed; presence stops drawing the wait.
 
 A repeated `say`, `dm` or `notify` with the same `(author, id)` returns the first message and appends
 nothing, inside a window of 256 requests. Refusals are `refused {id, why}`; a room a connection may not
