@@ -377,6 +377,17 @@ pub trait ExecBackend: Send + Sync {
     fn discard(&self) -> Option<String> {
         self.close()
     }
+
+    /// The session asked for its committed branch to be carried into the tree its working copy
+    /// was made from, NOW rather than when its boundary goes away: a check that reads the host's
+    /// worktree cannot judge a VM's commits until the VM stops, and the session is still running.
+    /// `None` by default — for a session whose tools already run where its work is, there is
+    /// nothing to carry. The firecode backend answers with the rescue's own carriage (a bundle
+    /// out of the guest over `firecode in`, no network) and fast-forwards the host branch,
+    /// refusing with the reason rather than merging when the host moved.
+    fn sync_out(&self) -> Option<Result<crate::firecode::keep::Synced, String>> {
+        None
+    }
 }
 
 /// See [`HostBackend::with_interrupt_probe`]. A newtype so the backend keeps its `Debug`.

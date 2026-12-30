@@ -1615,6 +1615,193 @@ impl FirecodeBackend {
         *self.rescued.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
     }
 
+    /// Where a branch bundle read out of the guest is written on this box: beside the copy, as
+    /// the rescue bundle is, and removed by the door itself once git has taken it.
+    fn sync_bundle_path(&self) -> PathBuf {
+        let name = self
+            .project
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "copy".into());
+        self.project.with_file_name(format!("{name}.sync.bundle"))
+    }
+
+    /// The door a session in the guest calls to put its commits in the host worktree NOW, so a
+    /// check that reads that worktree can judge them while the VM is still up instead of after
+    /// it stops. The carriage is [`Self::rescue`]'s — the guest stages its branch as a bundle, the
+    /// bundle comes out over `firecode in`, git on this box fetches it — and no network at either
+    /// end. The one rule the rescue has no need of is the point of the door: the host's branch
+    /// moves only by fast-forward. A host branch that moved is refused with its own two tips and
+    /// left exactly as it was; nothing here is merged, rebased or overwritten.
+    pub fn carry_branch_out(&self) -> Result<keep::Synced, String> {
+        if self.mounted {
+            return Err(format!(
+                "{} is mounted into the guest read-write, so the commits are already in the tree \
+                 a check reads; nothing was carried",
+                self.source.display()
+            ));
+        }
+        if let Some(name) = &self.pool {
+            return Err(format!(
+                "this session runs in the pooled VM `{name}`: its tree is the pool's, not a copy \
+                 of a host worktree; nothing was carried"
+            ));
+        }
+        if !self.owns {
+            return Err(
+                "this session runs in its parent's VM, in a copy that its parent's own close \
+                 delivers; nothing was carried"
+                    .to_string(),
+            );
+        }
+        let staged = keep::guest_sync_bundle(&self.project);
+        let (bytes, code) = self
+            .guest(&keep::guest_branch_bundle(
+                &shell_quote(&self.project.display().to_string()),
+                self.base.as_deref(),
+                &staged,
+            ))
+            .map_err(|e| format!("the guest did not answer: {e}"))?;
+        let said = String::from_utf8_lossy(&bytes).into_owned();
+        let Some(g) = said.lines().find_map(keep::parse_branch) else {
+            let why = said.trim();
+            return Err(format!(
+                "the guest could not stage its branch: {} (exit {code})",
+                if why.is_empty() {
+                    "it gave no reason"
+                } else {
+                    why
+                }
+            ));
+        };
+        let source = self.source.as_path();
+        let host_branch =
+            keep::git_said(source, &["symbolic-ref", "--short", "HEAD"]).map_err(|e| {
+                format!(
+                    "the host worktree {} has no branch a fast-forward could move ({e}); nothing \
+                     was carried",
+                    source.display()
+                )
+            })?;
+        let from = keep::git_head(source).ok_or_else(|| {
+            format!(
+                "the host worktree {} has no commit to fast-forward from; nothing was carried",
+                source.display()
+            )
+        })?;
+        if g.branch != host_branch {
+            return Err(format!(
+                "the guest's HEAD is on `{}` and the host worktree is on `{}`: the door carries \
+                 only the branch the copy was cut on. Switch the guest back to it, or take the \
+                 work by hand; nothing was carried.",
+                g.branch, host_branch
+            ));
+        }
+        // The cheap answer first, with no bytes moved: a host that already holds the guest's tip
+        // needs nothing, whether it sits exactly there or has run on past it.
+        if keep::git_yes(
+            source,
+            &["cat-file", "-e", &format!("{}^{{commit}}", g.head)],
+        ) && keep::git_yes(source, &["merge-base", "--is-ancestor", &g.head, &from])
+        {
+            return Ok(keep::Synced {
+                branch: g.branch,
+                worktree: self.source.clone(),
+                from: from.clone(),
+                to: from,
+                commits: 0,
+                dirty: g.dirty,
+            });
+        }
+        let Some(size) = g.bundle else {
+            return Err(format!(
+                "the guest's branch is still at the commit this copy was made at ({}) and the \
+                 host branch `{host_branch}` no longer holds it: the host moved, and there is \
+                 nothing to carry",
+                self.base.as_deref().map(keep::short).unwrap_or("the base")
+            ));
+        };
+        if size > keep::MAX_BUNDLE {
+            return Err(format!(
+                "the branch is a bundle of {}, over the {} that is read out of a guest",
+                human(size),
+                human(keep::MAX_BUNDLE)
+            ));
+        }
+        let bundle = self.sync_bundle_path();
+        let taken = match self.read(&staged) {
+            Ok(bytes) => std::fs::write(&bundle, &bytes)
+                .map_err(|e| format!("{}: {e}", bundle.display()))
+                .and_then(|()| self.take_sync(&bundle, &host_branch, &from)),
+            Err(e) => Err(format!("reading the bundle out of the guest: {e}")),
+        };
+        // The bundle is a step and not a record: by now the commits are in the host's own object
+        // database, or they are nowhere this door put them.
+        let _ = std::fs::remove_file(&bundle);
+        let to = taken?;
+        let commits = keep::git_said(source, &["rev-list", "--count", &format!("{from}..{to}")])
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        Ok(keep::Synced {
+            branch: g.branch,
+            worktree: self.source.clone(),
+            from,
+            to,
+            commits,
+            dirty: g.dirty,
+        })
+    }
+
+    /// Fetch the branch out of `bundle` into a ref of the harness's own, prove the host's tip is
+    /// in its history, and take it with `--ff-only` so the worktree's files move with the branch
+    /// and no commit is made. Every refusal is git's own sentence; the staging ref goes either
+    /// way, so a door call that refused leaves nothing behind for the next one to trip over.
+    fn take_sync(&self, bundle: &Path, host_branch: &str, from: &str) -> Result<String, String> {
+        let source = self.source.as_path();
+        let want = format!("refs/heads/{host_branch}");
+        let taken = (|| -> Result<String, String> {
+            let (incoming, head_ref) = keep::bundle_head(bundle).ok_or_else(|| {
+                format!(
+                    "{} came out of the guest with no ref in it",
+                    bundle.display()
+                )
+            })?;
+            // The bundle's own ref name, not what the guest echoed: the fetch can only ever
+            // target the branch the host worktree is on, whatever the line said.
+            if head_ref != want {
+                return Err(format!(
+                    "the bundle carries `{head_ref}`, not the host worktree's `{want}` (it came \
+                     out as {incoming}); nothing was carried"
+                ));
+            }
+            keep::git_said(
+                source,
+                &[
+                    "fetch",
+                    "-q",
+                    "--no-tags",
+                    &bundle.display().to_string(),
+                    &format!("+{want}:{}", keep::SYNC_REF),
+                ],
+            )?;
+            let to = keep::git_said(source, &["rev-parse", keep::SYNC_REF])?;
+            if !keep::git_yes(source, &["merge-base", "--is-ancestor", from, &to]) {
+                return Err(format!(
+                    "the host branch `{host_branch}` moved: {} is not an ancestor of the guest's \
+                     {}, so a fast-forward would drop the host's own commits. Nothing was \
+                     carried; reconcile the two by hand.",
+                    keep::short(from),
+                    keep::short(&to)
+                ));
+            }
+            keep::git_said(source, &["merge", "--ff-only", &to])?;
+            keep::git_said(source, &["rev-parse", "HEAD"])
+        })();
+        let _ = keep::git_said(source, &["update-ref", "-d", keep::SYNC_REF]);
+        taken
+    }
+
     /// A delivered tree that has the guest's HEAD holds what the bundle holds, short of a dirty
     /// tree, which the copy-out delivers as files.
     fn drop_rescue_held_by(&self, landed: &Path) {
@@ -1871,6 +2058,11 @@ impl ExecBackend for FirecodeBackend {
     /// A session that ran no turn: down with `--discard`, and nothing copied back.
     fn discard(&self) -> Option<String> {
         self.abandon()
+    }
+
+    /// The copy-out now, for the session that wants its commits checked before its VM ends.
+    fn sync_out(&self) -> Option<Result<keep::Synced, String>> {
+        Some(self.carry_branch_out())
     }
 
     fn close(&self) -> Option<String> {
