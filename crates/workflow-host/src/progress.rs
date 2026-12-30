@@ -109,8 +109,9 @@ fn run_state(state: &State) -> &'static str {
 }
 
 fn why(state: &State) -> Option<&str> {
-    match (&state.ended, state.parked.as_deref()) {
-        (Some(crate::journal::Ended::Failed { why }), _) | (None, Some(why)) => Some(why),
+    match &state.ended {
+        Some(crate::journal::Ended::Failed { why }) => Some(why),
+        None => state.parked.as_deref(),
         _ => None,
     }
 }

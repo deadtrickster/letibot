@@ -34,8 +34,9 @@ pub struct Spec {
     pub folder: String,
 }
 
-/// What a step's directory says about it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a step's directory says about it. No `Eq`: an outcome holds JSON, and JSON has no
+/// equality that means anything here.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Seen {
     /// No runner has taken it: the command has not started.
     Unclaimed,
@@ -172,7 +173,7 @@ fn session(dir: &Path, spec: &Spec, s: &SessionSpec) -> Result<Outcome, (ErrorKi
         args.push(OsString::from(model));
     }
     args.push(OsString::from("--summary-json"));
-    args.push(summary.clone());
+    args.push(summary.clone().into_os_string());
     // The brief is the positional argument after `--`: nothing of it is read as a flag of ours.
     args.push(OsString::from("--"));
     args.push(OsString::from(&s.prompt));
@@ -265,8 +266,8 @@ enum Ended {
 
 /// Wait for the child to exit, killing its whole process group when its time is up. The group is
 /// the child's own pid: `process_group(0)` made it the leader.
-fn wait_out(child: &mut Child, group: u32, started: Instant, deadline_s: u64) -> Ended {
-    let deadline = Duration::from_secs(deadline_s.into());
+fn wait_out(child: &mut Child, group: u32, started: Instant, deadline_s: u32) -> Ended {
+    let deadline = Duration::from_secs(deadline_s as u64);
     let mut signalled: Option<Instant> = None;
     let status = loop {
         match child.try_wait() {
