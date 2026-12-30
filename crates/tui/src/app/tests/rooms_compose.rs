@@ -100,6 +100,46 @@ fn at_completes_from_the_room_roster_connected_first() {
     );
 }
 
+/// The room's own coordinator and its agents, and a seat nobody has heard from in a day, are not
+/// chat targets, and `@` does not offer them at all. A member who is merely away still is: it may
+/// be back in seconds, and the line reaches it in the room's history.
+#[test]
+fn at_does_not_offer_the_rooms_own_seats_or_a_day_silent_one() {
+    let mut a = opened(1_000);
+    reply(
+        &mut a,
+        json!({"type": "roster", "room": "host", "rows": [
+            {"name": "s-a", "kind": "session", "connected": true, "project": "", "label": ""},
+            {"name": "s-room-lab2x1-0a52", "kind": "session", "connected": true, "infra": true,
+             "project": "", "label": ""},
+            {"name": "s-gone", "kind": "session", "connected": true, "gone": true, "project": "",
+             "label": ""},
+            {"name": "s-b", "kind": "session", "connected": false, "project": "", "label": ""},
+        ]}),
+    );
+    a.set_composer("@");
+    assert!(a.rooms_complete(), "tab opens the roster");
+    let answer = a.rooms_completion().expect("an answer").clone();
+    let inserts: Vec<&str> = answer
+        .candidates
+        .iter()
+        .map(|c| c.insert.as_str())
+        .collect();
+    assert!(inserts.contains(&"@s-a"), "{inserts:?}");
+    assert!(
+        inserts.contains(&"@s-b"),
+        "the away member is still a target: {inserts:?}"
+    );
+    assert!(
+        !inserts.contains(&"@s-room-lab2x1-0a52"),
+        "the room's own seat is not: {inserts:?}"
+    );
+    assert!(
+        !inserts.contains(&"@s-gone"),
+        "a silent seat is not: {inserts:?}"
+    );
+}
+
 /// A member whose name starts with the fragment ranks before one whose name merely contains it.
 #[test]
 fn a_prefix_match_ranks_before_a_substring_match() {
