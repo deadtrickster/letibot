@@ -445,6 +445,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // Claude Code ended a turn on `--max-turns`: the bound the operator set did its job, and the
     // sentence says how to go on.
     ("claude_turn_cap", Class::Routine, Action::Nothing),
+    // The build's rules moved under a seated session: the bytes it was seated with stay in force
+    // and the new wording lands at its next fold or an explicit `/reseat`. By design, nothing at
+    // risk, and the sentence says which - so the box's own hum is not painted as a fault.
+    ("rules_move_deferred", Class::Routine, Action::Nothing),
     // The stop the operator asked for did not happen; the sentence carries Claude Code's reason.
     ("claude_task_stop_refused", Class::Refused, Action::Nothing),
     ("provider_timeout", Class::Routine, Action::Nothing),
@@ -1158,6 +1162,14 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A Claude Code subagent's row that did not reach its child session: the rows are still in
     // Claude Code's own subagent file.
     ("claude_child_unstored", Class::Failure, Action::Developer),
+    // The switch onto Claude Code could not record that the conversation is still owed to it: the
+    // next turn of this run carries it, and a restart before that turn loses the carry, so the
+    // reader's move is to let a turn run.
+    (
+        "claude_carry_unrecorded",
+        Class::Failure,
+        Action::Do("let a turn run on Claude Code before restarting"),
+    ),
     ("prefix_divergence", Class::Failure, Action::Developer),
     // The process died under its turn, with its last stderr lines in the sentence.
     (
@@ -2366,15 +2378,15 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_154_routine_19_refused_and_145_failures() {
+    fn the_table_is_155_routine_19_refused_and_146_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 318, "the table's size");
-        // 154: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 154, "the limits are routine");
+        assert_eq!(TABLE.len(), 320, "the table's size");
+        // 155: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 155, "the limits are routine");
         assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
-        // 145, and 154 + 19 + 145 is the 318 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 145);
+        // 146, and 155 + 19 + 146 is the 320 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 146);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
