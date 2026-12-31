@@ -15,7 +15,8 @@ use letibot_workflow_host::{root_in, step};
 
 const USAGE: &str = "\
 letibot workflow run [--manifest FILE] MODULE|NAME [ARGS...]
-                              run a workflow; its result is printed as JSON on stdout
+                              run a workflow; `run <id>` is the first line of stderr,
+                              the result is JSON on stdout
 letibot workflow resume RUN   take up a run whose process is gone
 letibot workflow watch [RUN] [--once] [--json]
                               where a run stands, one line per step, redrawn as it changes
@@ -189,7 +190,10 @@ fn go(mut run: Run) -> Result<ExitCode, String> {
         .as_ref()
         .map(|name| FileProgress::new(&run.dir, name, &host));
     let mut runner = ProcessRunner::new(vec!["workflow".into(), "exec".into()]);
-    eprintln!("{} in {}", run.id(), run.dir.display());
+    // First, before a step of any kind, and on stderr where the result is not: the id is what
+    // `watch` and `resume` take, and the run worth reading from a second window is one still going.
+    eprintln!("run {}", run.id());
+    eprintln!("  in {}", run.dir.display());
     eprintln!("may run: {}", or_nothing(&run.manifest.grant.exec));
     if let Some(models) = &run.manifest.grant.session {
         eprintln!("may ask a session: {}", session_words(models));
