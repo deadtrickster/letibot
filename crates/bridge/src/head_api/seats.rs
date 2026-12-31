@@ -394,15 +394,29 @@ pub(super) struct JobFacts {
 }
 
 impl JobFacts {
-    fn read(server: &Server, kind: &str, key: &str) -> Self {
+    /// `key` is what the board is filed under and `handle` the principal the seat speaks as. A
+    /// Claude Code seat's jobs are filed under its seat key - its board's - and a row a bridge
+    /// wrote before the two were one name is under its handle (`cc@<project>`), so both are read
+    /// and the seat key wins on a handle both hold.
+    fn read(server: &Server, kind: &str, key: &str, handle: &str) -> Self {
         let mut out = JobFacts::default();
         let table = if kind == "cc-seat" { "seat_job" } else { "job" };
         let Ok(store) = crate::store::open_read(&server.store, table, None) else {
             return out;
         };
         if kind == "cc-seat" {
-            for j in store.seat_jobs(key).unwrap_or_default() {
-                out.jobs.push((j.handle, j.state, Some((j.pid, j.start))));
+            let mut seen: HashSet<String> = HashSet::new();
+            let keys = if handle.is_empty() || handle == key {
+                vec![key]
+            } else {
+                vec![key, handle]
+            };
+            for k in keys {
+                for j in store.seat_jobs(k).unwrap_or_default() {
+                    if seen.insert(j.handle.clone()) {
+                        out.jobs.push((j.handle, j.state, Some((j.pid, j.start))));
+                    }
+                }
             }
         } else {
             for j in store.jobs(key).unwrap_or_default() {
@@ -779,7 +793,10 @@ pub fn todos_route(stream: &mut TcpStream, server: &Server, id: &str, path_and_q
     } else {
         session_of(&row)
     };
-    let facts = JobFacts::read(server, kind, &key);
+    // The principal the seat speaks as: what a Claude Code seat's jobs were filed under before
+    // its seat key, and still the answer for a bridge that has not restarted since.
+    let handle = row["id"].as_str().unwrap_or("");
+    let facts = JobFacts::read(server, kind, &key, handle);
     add_wait_states(&mut rows_out, &rows, &facts, procs::alive_edge);
     let updated = board_updated(kind, &row, &boards, true);
     let live = row["connected"].as_bool().unwrap_or(false);

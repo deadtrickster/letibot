@@ -10327,6 +10327,68 @@ fn a_seats_board_rows_carry_their_change_time_and_wait_states() {
     assert!(cc["open_rows"][0]["changed_ms"].is_u64(), "{body}");
 }
 
+/// A Claude Code seat's jobs are keyed by its HANDLE - the principal its bridge speaks as,
+/// `cc@<project>` - while its board is keyed by its stable seat id (`lab2x1/cc-<uuid>`). A row on
+/// that board waiting on `j1` must find the job its seat wrote under the handle: the chip that
+/// reads `unknown` on a job running right there is a chip that opens nothing.
+#[test]
+fn a_seats_job_wait_is_read_under_the_seats_handle() {
+    let _env = lock_env();
+    let world = World::start("seathandlewait", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("seathandlewait");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    // The bridge speaks as its handle; SEAT is the stable id the same seat writes its board under.
+    let _client = seated(
+        &room.socket(),
+        "cc@wait",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    let mut waits = board_row("wait on the gate", TodoStatus::Pending, TodoBy::Model);
+    waits.needs = vec![TodoNeed::Job {
+        handle: "j1".into(),
+    }];
+    store.put_seat_todos(SEAT, &[waits]).expect("the board");
+    store
+        .put_seat_job(
+            "cc@wait",
+            &letibot_tokencore::store::SeatJob {
+                handle: "j1".into(),
+                command: "false".into(),
+                cwd: "/".into(),
+                name: String::new(),
+                pid: 0x7fff_fff1,
+                start: 1,
+                log: String::new(),
+                state: "exited 7".into(),
+                started_ms: 1,
+                ended_ms: 2,
+                elapsed_ms: 1,
+                produced: 0,
+            },
+        )
+        .expect("the job");
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/todos"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let need = &v["rows"][0]["needs"][0];
+    assert_eq!(
+        need["state"], "ended",
+        "the job is under the seat's handle, not its board id: {body}"
+    );
+    assert_eq!(need["exit_code"], 7, "{body}");
+    assert_eq!(need["detail"], "exited 7", "{body}");
+}
+
 // ---------------------------------------------------------------------------
 // `GET /v1/sessions/{model}/history` - replaying a conversation
 // ---------------------------------------------------------------------------
