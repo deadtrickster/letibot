@@ -72,7 +72,9 @@ h1 = "20px"
 h2 = "15px"
 radius = "8px"
 
-# Where the generated sheet is written, relative to the repository root. A target that does not
-# exist yet is skipped by `--write` and reported; `--check` refuses one that exists and drifts.
+# Where the generated sheet is written, relative to the repository root, or `${VAR}`-absolute.
+# A target whose folder is not there is skipped by `--write` and reported; `--check` refuses one
+# that exists and drifts. `HANDS_OFF` points at the skills repo, so `--check` there compares the
+# copy the skill carries, and `--write` turns it into a generated one.
 [copy]
-targets = ["ui/tokens.css", "skills/web-ui-look/tokens.css"]
+targets = ["ui/tokens.css", "skills/web-ui-look/tokens.css", "${HANDS_OFF}/skills/web-ui-look/tokens.css"]

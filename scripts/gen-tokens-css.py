@@ -13,6 +13,7 @@ skipped and said.
 from __future__ import annotations
 
 import difflib
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -161,9 +162,27 @@ def check_contrast(doc: dict) -> list[str]:
     return problems
 
 
-def targets(doc: dict) -> list[Path]:
+def targets(doc: dict) -> list[tuple[str, Path | None]]:
+    """Every copy the config names, as `(label, path)`. `${VAR}` is expanded, and a target whose
+    variable is unset has no path: a box without that folder has no copy of the sheet, and the
+    sheet is generated where the folder is, never invented where it is not."""
     listed = doc.get("copy", {}).get("targets", ["ui/tokens.css"])
-    return [ROOT / rel for rel in listed]
+    out: list[tuple[str, Path | None]] = []
+    for entry in listed:
+        expanded = os.path.expandvars(entry)
+        if "$" in expanded:
+            name = expanded[expanded.index("$") + 1 :].lstrip("{").split("}")[0].split("/")[0]
+            out.append((f"{entry} - this box has no ${name}", None))
+            continue
+        path = Path(expanded)
+        if not path.is_absolute():
+            path = ROOT / path
+        try:
+            label = str(path.relative_to(ROOT))
+        except ValueError:
+            label = str(path)
+        out.append((label, path))
+    return out
 
 
 def main(argv: list[str]) -> int:
@@ -181,22 +200,36 @@ def main(argv: list[str]) -> int:
     problems = check_contrast(doc)
 
     print("copies:")
-    for path in targets(doc):
+    for label, path in targets(doc):
+        if path is None:
+            print(f"  skipped: {label}")
+            continue
         if not path.parent.is_dir():
-            print(f"  skipped, no folder for it: {path.relative_to(ROOT)}")
+            print(f"  skipped, no folder for it: {label}")
             continue
         current = path.read_text() if path.exists() else None
         if current == text:
-            print(f"  up to date: {path.relative_to(ROOT)}")
+            print(f"  up to date: {label}")
             continue
         if mode == "--write":
             path.write_text(text)
-            print(f"  wrote: {path.relative_to(ROOT)}")
+            print(f"  wrote: {label}")
             continue
-        problems.append(f"{path.relative_to(ROOT)} is not what ui/tokens.toml says")
+        # A copy outside the repository is reported and not gated: this repository cannot make a
+        # branch carry somebody else's file, and a gate that went red for a folder it does not own
+        # would be a gate nobody can fix from the branch.
+        inside = True
+        try:
+            path.relative_to(ROOT)
+        except ValueError:
+            inside = False
+        if not inside:
+            print(f"  drift, outside the repository and not gating: {label}")
+            continue
+        problems.append(f"{label} is not what ui/tokens.toml says")
         for line in difflib.unified_diff(
             (current or "").splitlines(), text.splitlines(),
-            fromfile=f"{path.relative_to(ROOT)} (on disk)", tofile="generated", lineterm="",
+            fromfile=f"{label} (on disk)", tofile="generated", lineterm="",
         ):
             print(line)
 

@@ -27,6 +27,11 @@ python3 scripts/gen-tokens-css.py --check    # what CI says: drift + contrast, e
 refuses anything under 4.5:1. That is the house rule. State colours are printed and not judged -
 they are drawn as a word on a card, never as text on a band.
 
+A copy is written where its folder is: `skills/web-ui-look/tokens.css` once that skill is in the
+tree, and `${HANDS_OFF}/skills/web-ui-look/tokens.css` for the skills repo. A copy outside the
+repository is reported and never gates, because a branch cannot carry a file the repository does
+not own.
+
 To have the queue enforce it, the line to add to `main`'s `## Quick gate` is:
 
 ```sh
