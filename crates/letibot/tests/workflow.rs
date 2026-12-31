@@ -308,11 +308,14 @@ fn script(at: &Path, body: &str) {
     assert!(wrote.success(), "writing {}", at.display());
 }
 
-/// Three rows as the ledger prints them: what can still be lost, the oldest, and one the fake
-/// engine answers wrongly on purpose. `"verdict": null` is what the fake ledger greps for.
+/// Three rows the way `ledger.py list --unreviewed --json` prints them: what can still be lost, a
+/// worktree whose `ref`, `newest_date` and `unlanded_by_subject` the scan writes as `null` (99 of
+/// the real ledger's rows have one, and a run that could not read a null would stop before it
+/// reviewed anything), and one the fake engine answers wrongly on purpose. `"verdict": null` is
+/// what the fake ledger greps for.
 const ROWS: &str = concat!(
     "{\"id\": \"r/r:branch:lost\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"branch\", \"ref\": \"pk/lost\", \"sha\": \"aaa1111\", \"scan_class\": \"LOST RISK\", \"newest_date\": \"2026-11-02\", \"unlanded_by_subject\": 3, \"subjects\": [\"a thing nobody saved\"], \"pushed_where\": [], \"verdict\": null}\n",
-    "{\"id\": \"r/r:branch:old\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"branch\", \"ref\": \"pk/old\", \"sha\": \"bbb2222\", \"scan_class\": \"STALE\", \"newest_date\": \"2026-09-01\", \"unlanded_by_subject\": 1, \"subjects\": [\"an old branch\"], \"pushed_where\": [\"origin\"], \"verdict\": null}\n",
+    "{\"id\": \"r/r:branch:old\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"worktree\", \"ref\": null, \"sha\": \"bbb2222\", \"scan_class\": \"STALE\", \"newest_date\": null, \"unlanded_by_subject\": null, \"subjects\": [\"an old branch\"], \"pushed_where\": [\"origin\"], \"verdict\": null}\n",
     "{\"id\": \"r/r:branch:bad\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"branch\", \"ref\": \"pk/bad\", \"sha\": \"ccc3333\", \"scan_class\": \"PUSHED NOT MERGED\", \"newest_date\": \"2026-12-01\", \"unlanded_by_subject\": 2, \"subjects\": [\"answered wrongly\"], \"pushed_where\": [\"origin\"], \"verdict\": null}\n",
 );
 
@@ -434,12 +437,14 @@ fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
     assert_eq!(lines.len(), 4, "{writes_now}");
     assert!(
         lines[0].starts_with("set r/r:branch:lost landed workflow:"),
-        "{lines[0]}"
+        "{}",
+        lines[0]
     );
     assert_eq!(lines[1], "md r/r");
     assert!(
         lines[2].starts_with("set r/r:branch:old landed workflow:"),
-        "{lines[2]}"
+        "{}",
+        lines[2]
     );
     assert_eq!(lines[3], "md r/r");
 
