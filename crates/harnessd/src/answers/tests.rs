@@ -465,6 +465,105 @@ fn a_head_answers_a_question_and_the_answer_carries_who_gave_it() {
     );
 }
 
+/// What a child of this test binary reads to become "a daemon that has just started": the file it
+/// writes its first question ids to. A file and not stdout, because `--nocapture` puts libtest's
+/// `test <name> ... ` banner in front of whatever a test prints first.
+const ID_CHILD: &str = "LETIBOT_HARNESSD_QUESTION_ID_CHILD";
+const ID_CHILD_TEST: &str =
+    "answers::tests::a_restarted_daemon_never_asks_with_an_id_it_already_used";
+
+/// A question id is the only thing head-api remembers a card by: the `answered` set is keyed by
+/// `(session, req_id)` and lives as long as head-api, not as long as the daemon that raised the
+/// card. A restart resets the counter the id is built from, so the resumed session's first ask
+/// carries an id the dead daemon already asked with, and head-api drops the new card as one
+/// already answered - nobody is asked, and the wait hangs. Two daemon starts may therefore never
+/// hand out the same id for one session. A child of this binary is what a restart is from the
+/// inside: a second process, whose counter starts at 1 again.
+#[test]
+fn a_restarted_daemon_never_asks_with_an_id_it_already_used() {
+    if let Ok(where_to) = std::env::var(ID_CHILD) {
+        // The child's whole life, as far as ids go: three questions of one session.
+        let ids: Vec<String> = (0..3).map(|_| question_id("s-1")).collect();
+        std::fs::write(&where_to, ids.join("\n"))
+            .unwrap_or_else(|e| panic!("the child cannot write its ids to {where_to}: {e}"));
+        return;
+    }
+    let asked_by_one_daemon = |tag: &str| -> Vec<String> {
+        let file =
+            std::env::temp_dir().join(format!("letibot-question-ids-{}-{tag}", std::process::id()));
+        let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", ID_CHILD_TEST, "--test-threads=1"])
+            .env(ID_CHILD, &file)
+            .output()
+            .expect("the child daemon runs");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success(),
+            "the child daemon failed: {}",
+            one_line(&said)
+        );
+        let wrote = std::fs::read_to_string(&file).unwrap_or_else(|e| {
+            panic!(
+                "the child daemon wrote no ids to {}: {e}\nit said: {}",
+                file.display(),
+                one_line(&said)
+            )
+        });
+        let _ = std::fs::remove_file(&file);
+        wrote.lines().map(str::to_string).collect()
+    };
+    // The first daemon's ids are what head-api keeps across the restart.
+    let answered = asked_by_one_daemon("first");
+    let after_the_restart = asked_by_one_daemon("second");
+    assert_eq!(answered.len(), 3, "the first daemon asked: {answered:?}");
+    assert_eq!(
+        after_the_restart.len(),
+        3,
+        "the restarted daemon asked: {after_the_restart:?}"
+    );
+    let reused: Vec<&String> = after_the_restart
+        .iter()
+        .filter(|id| answered.contains(id))
+        .collect();
+    assert!(
+        reused.is_empty(),
+        "the restarted daemon asked with {reused:?}, ids the daemon before it asked with \
+         ({answered:?}); head-api keys its answered set by (session, req_id), so it reads the \
+         new card as one already answered and the person is never asked"
+    );
+}
+
+/// Every reader of a question id cuts it at the last `-`: `owner_of` knows this session's own by
+/// the `q-<session>-` prefix, and `a_siblings_card` reads the asker off everything in front of
+/// the number and requires digits behind it. So the id stays `q-<session>-` and one run of
+/// digits, and that run is a clock reading rather than a count that restarts at 1.
+#[test]
+fn a_question_id_names_the_asker_and_ends_in_one_run_of_digits() {
+    let session = "s-1798705730122890867";
+    let id = question_id(session);
+    let number = id
+        .strip_prefix(&format!("q-{session}-"))
+        .unwrap_or_else(|| panic!("not this session's own question id: {id}"));
+    assert!(
+        !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
+        "everything after the last `-` has to be the number, or a reader takes part of it for \
+         the asker: {id}"
+    );
+    let n: u64 = number
+        .parse()
+        .unwrap_or_else(|e| panic!("{id} does not end in a number: {e}"));
+    assert!(
+        n > 1_000_000_000_000,
+        "{id} ends in a count, not in a start instant: a restarted daemon counts from 1 again \
+         and asks with an id the daemon before it asked with, which head-api still remembers"
+    );
+    assert_ne!(id, question_id(session), "two asks of one session, one id");
+}
+
 /// The exchange is recorded where the session can write it down, and only an answer is: what a
 /// session turns into the operator's own row is what a person said, and a question nobody
 /// answered is not something they said.
