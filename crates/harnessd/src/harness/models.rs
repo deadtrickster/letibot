@@ -490,13 +490,10 @@ impl Harness {
             tools_json: crate::harness::open::head_tools_json(
                 &wiring,
                 &self.runtime.registry,
-                // The fleet entry's own word if it said one, the door's otherwise: this is the one
-                // switch that moves the session to a model the door entry does not name, and the
-                // shape must follow whatever is about to answer.
-                m.profile
-                    .room_schema
-                    .map(crate::harness::open::tools_room_shape)
-                    .unwrap_or_else(|| crate::harness::open::room_shape(&self.cfg)),
+                // The fleet entry's own word if its `[model."NAME"]` block said one, the door's
+                // otherwise: this is the one switch that moves the session to a model the door entry
+                // does not name, and the shape must follow whatever is about to answer.
+                crate::harness::open::room_shape_for(&self.cfg, &m.name),
             ),
         };
         let measured = engine

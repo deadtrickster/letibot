@@ -635,7 +635,7 @@ pub fn delta_turns(name: &str, file: Option<&Path>) -> bool {
 /// answer is `today`, which is the shape every build has shipped. The shape is the tool's to build;
 /// this only reads which one the file asked for, and it never looks at a model name to decide.
 pub fn room_schema(name: &str, file: Option<&Path>) -> crate::presets::RoomSchema {
-    if let Some(shape) = crate::keys::model_profile("", name, file).room_schema {
+    if let Some(shape) = crate::keys::model_room_schema(name, file) {
         return shape;
     }
     Registry::read(file)

@@ -1092,9 +1092,6 @@ pub struct ModelProfile {
     /// chat template, which cannot drift from what the server renders; this is the escape for a
     /// server too old to report one, and an unknown value is refused at the switch.
     pub dialect: Option<String>,
-    /// The `room` tool's parameter shape for this entry, when the block said one. `None` leaves the
-    /// `[provider.NAME]` entry's `room_schema` — and a door that says nothing — to decide.
-    pub room_schema: Option<crate::presets::RoomSchema>,
 }
 
 /// Every key a `[model.*]` block may set beside `effort`, and how to read it. llama.cpp's names
@@ -1172,14 +1169,13 @@ pub fn model_profile(family: &str, alias: &str, file: Option<&Path>) -> ModelPro
                     out.dialect = Some(v.clone());
                     continue;
                 }
-                // The `room` tool's parameter shape for this entry: the same two words the door key
-                // takes, so a fleet entry (`[model."local.darwin"]`) and a `[provider.NAME]` door
-                // say it one way. The block named for one served model is the per-model half of the
-                // choice; the door entry is the per-door half.
+                // The shape this entry asks the `room` tool to carry, in the door's own two words, so
+                // a fleet entry (`[model."local.darwin"]`) and a `[provider.NAME]` entry say it one
+                // way. Consumed rather than stored: `model_room_schema` reads the answer, and a word
+                // that is neither is filed under `unknown` here, where a typo is loud.
                 "room_schema" => {
                     match v.trim().trim_matches('"') {
-                        "today" => out.room_schema = Some(crate::presets::RoomSchema::Today),
-                        "oneof" => out.room_schema = Some(crate::presets::RoomSchema::OneOf),
+                        "today" | "oneof" => {}
                         other => out
                             .unknown
                             .push(format!("room_schema = {other} (not today or oneof)")),
@@ -1210,6 +1206,25 @@ fn model_section<'a>(parsed: &'a ProvidersFile, key: &str) -> Option<&'a BTreeMa
         let rest = sec.strip_prefix("model.")?;
         (rest.trim_matches('"') == key).then_some(kv)
     })
+}
+
+/// The `room` tool's parameter shape a `[model."NAME"]` block states, or `None` when it said nothing
+/// or said a word that is neither. Read on its own rather than as a `ModelProfile` field on purpose:
+/// that struct sits inside `ModelChoice::Local`, where eight more bytes tip clippy's
+/// `large_enum_variant` against `Metered`, and one word a door states is not worth boxing a variant
+/// for. A word that is neither is already loud in `ModelProfile::unknown`.
+pub fn model_room_schema(alias: &str, file: Option<&Path>) -> Option<crate::presets::RoomSchema> {
+    let path = file.map(|p| p.to_path_buf()).unwrap_or_else(config_file);
+    let parsed = parse_file(&path).ok()?;
+    match model_section(&parsed, alias)?
+        .get("room_schema")?
+        .trim()
+        .trim_matches('"')
+    {
+        "today" => Some(crate::presets::RoomSchema::Today),
+        "oneof" => Some(crate::presets::RoomSchema::OneOf),
+        _ => None,
+    }
 }
 
 fn number(v: &str, kind: Num) -> Option<serde_json::Value> {
@@ -1358,11 +1373,15 @@ mod tests {
              [model.\"qwen-3.8-27b\"]\nroom_schema = \"branced\"\n",
         );
         let p = model_profile("", "local.darwin", Some(&f));
-        assert_eq!(p.room_schema, Some(crate::presets::RoomSchema::OneOf));
+        assert_eq!(
+            model_room_schema("local.darwin", Some(&f)),
+            Some(crate::presets::RoomSchema::OneOf)
+        );
         assert!(p.unknown.is_empty(), "{:?}", p.unknown);
         let q = model_profile("", "qwen-3.8-27b", Some(&f));
         assert_eq!(
-            q.room_schema, None,
+            model_room_schema("qwen-3.8-27b", Some(&f)),
+            None,
             "a word this build does not read decides nothing"
         );
         assert!(
@@ -1370,10 +1389,18 @@ mod tests {
             "and says which word it was: {:?}",
             q.unknown
         );
+        assert_eq!(
+            q.unknown
+                .iter()
+                .filter(|u| u.contains("room_schema"))
+                .count(),
+            1,
+            "filed once, not twice: {:?}",
+            q.unknown
+        );
         // A block that says nothing leaves the door's own `room_schema` to answer, which is what
         // `None` is for.
-        let s = model_profile("", "no-block", Some(&f));
-        assert_eq!(s.room_schema, None);
+        assert_eq!(model_room_schema("no-block", Some(&f)), None);
     }
 
     /// A fleet model is a block with an address, and a block without one is a sampling

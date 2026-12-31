@@ -280,15 +280,37 @@ pub fn head_schema_in(shape: RoomShape) -> ToolSchema {
 /// carries names the OTHER verbs, which a branch has no use for, and paying it 32 times over is
 /// most of the ~1,900 tokens this shape costs the head.
 fn one_of_branches(parameters: &Value) -> Vec<Value> {
-    // The red-first tip: the switch is here and the builder is not, so the tests that read a
-    // branch fail by name rather than failing to compile.
-    let _ = (
-        parameters,
-        bare_definition(&Value::Null),
-        needs_of("say"),
-        READS.len(),
-    );
-    Vec::new()
+    let props = parameters
+        .get("properties")
+        .and_then(|p| p.as_object())
+        .expect("the room schema declares its properties");
+    READS
+        .iter()
+        .map(|(verb, reads)| {
+            let needs = needs_of(verb);
+            let mut fields = serde_json::Map::new();
+            fields.insert("verb".to_string(), json!({"type": "string", "const": verb}));
+            for key in needs
+                .iter()
+                .chain(reads.iter().filter(|k| !needs.contains(k)))
+            {
+                // A param the door reads but the flat schema never declared (`read`'s `before`) has
+                // no definition to carry, and a branch may not invent one. The gap is the flat
+                // schema's, and `a_branch_carries_the_fields_the_verb_reads_and_no_other` names it.
+                if let Some(def) = props.get(*key) {
+                    fields.insert((*key).to_string(), bare_definition(def));
+                }
+            }
+            let mut required: Vec<Value> = vec![json!("verb")];
+            required.extend(needs.iter().map(|k| json!(*k)));
+            json!({
+                "type": "object",
+                "properties": fields,
+                "required": required,
+                "additionalProperties": false
+            })
+        })
+        .collect()
 }
 
 /// One property definition with its prose off: the keys that say what a call may hold.
@@ -2050,10 +2072,14 @@ mod tests {
             oneof.description, today.description,
             "the description is not the shape's to move"
         );
-        assert!(
-            oneof.description.len() <= 800,
-            "{} bytes",
-            oneof.description.len()
+        // The 800-byte budget in `the_description_is_clean_and_fits_the_prompt` is the RUNTIME
+        // schema's, and the head has never been inside it: `HEAD_BEAT` is 30 bytes longer than the
+        // runtime sentence, so the head's description is 827 today. What the shape must not do is
+        // move it, which is what the line above says; the head it must equal is the shipped one.
+        assert_eq!(
+            today.description,
+            RoomTool::new(Arc::new(NoRoom)).head_schema().description,
+            "today's shape is the head a seat opens with"
         );
         for key in ["type", "properties", "required"] {
             assert_eq!(
