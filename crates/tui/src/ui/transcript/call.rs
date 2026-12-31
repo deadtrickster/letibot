@@ -394,7 +394,12 @@ fn without_preamble(
         give += 1;
         kept = kept_with(give);
     }
-    if budget.saturating_sub(change_at - give - off) == 0 {
+    // Where the first changed row sits once the trim is on: the name line, the hunk header when
+    // the card keeps it, and the context rows given back above the change. `change_at` is where it
+    // sat in the whole list, which is exactly what the trim moved, so it declines a trim that
+    // leaves no room for the change without ever letting one that does.
+    let change_row = 1 + usize::from(with_header > 0) + give;
+    if budget.saturating_sub(change_row.saturating_sub(off)) == 0 {
         return None;
     }
     Some(kept)
