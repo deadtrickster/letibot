@@ -46,9 +46,20 @@ pub struct SeatJobs {
 
 impl SeatJobs {
     /// The seat's jobs, with the rows a dead bridge left `running` settled by the process table
-    /// rather than by a guess. `key` is the store's key for the seat and `handle` the name it
-    /// speaks by; the two are one string for a seat that has never moved its key.
+    /// rather than by a guess. One name for the seat: filed under it and spoken by it.
     pub fn new(
+        seat: impl Into<String>,
+        store: impl Into<PathBuf>,
+        dir: impl Into<PathBuf>,
+    ) -> Arc<SeatJobs> {
+        let seat = seat.into();
+        SeatJobs::with_key(seat.clone(), seat, store, dir)
+    }
+
+    /// [`SeatJobs::new`] for a seat whose jobs are filed under one key and named by another: its
+    /// board's key (the stable seat id) and the handle its channel speaks by, which its log
+    /// directory is called for.
+    pub fn with_key(
         key: impl Into<String>,
         handle: impl Into<String>,
         store: impl Into<PathBuf>,
@@ -380,7 +391,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("a scratch dir");
         let store = dir.join("sessions.db");
         Store::open(&store).expect("the store the daemon's first start makes");
-        let jobs = SeatJobs::new("cc@test", "cc@test", &store, dir.join("jobs"));
+        let jobs = SeatJobs::new("cc@test", &store, dir.join("jobs"));
         let started = jobs
             .start(
                 &[serde_json::json!("sleep"), serde_json::json!("60")],
@@ -427,7 +438,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("a scratch dir");
         let store = dir.join("sessions.db");
         Store::open(&store).expect("the store");
-        let jobs = SeatJobs::new("lab2x1/cc-1", "cc@proj", &store, dir.join("jobs"));
+        let jobs = SeatJobs::with_key("lab2x1/cc-1", "cc@proj", &store, dir.join("jobs"));
         assert_eq!(jobs.seat(), "cc@proj", "the handle it speaks by");
         assert_eq!(jobs.key(), "lab2x1/cc-1", "the key its board is under");
         let started = jobs

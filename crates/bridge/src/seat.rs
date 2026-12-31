@@ -113,7 +113,7 @@ impl Seat {
         let board = TodoBoard::new(load(&store, &id));
         // The jobs are filed under the same key as the board - the seat's stable id - and named
         // by its handle, which is what its log directory is called (`docs/seat-job-output.md`).
-        let jobs = SeatJobs::new(
+        let jobs = SeatJobs::with_key(
             id.clone(),
             handle.clone(),
             store.clone(),
