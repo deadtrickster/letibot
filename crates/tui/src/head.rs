@@ -462,7 +462,17 @@ fn replay(args: &Args, cfg: RenderConfig) {
             let first_ts = envelopes.first().map_or(0, |e| e.ts);
             let began = now_ms();
             for env in envelopes {
+                // Whoever started this head to look at a log may have died looking at it: leave
+                // rather than paint the rest of the log for nobody.
+                if terminal_is_gone(&term) {
+                    return;
+                }
                 while realtime && now_ms().saturating_sub(began) < env.ts.saturating_sub(first_ts) {
+                    // The log's clock can hold this wait for minutes, and a frame per pace is a
+                    // core spent on a terminal nobody is reading.
+                    if terminal_is_gone(&term) {
+                        return;
+                    }
                     app.tick(now_ms());
                     let (w, h) = term.size();
                     term.draw_with_cursor(&app.screen(w, h), app.cursor());
@@ -499,6 +509,12 @@ fn replay(args: &Args, cfg: RenderConfig) {
                 }
             }
             loop {
+                // The log is drawn and this is the loop an orphaned head never leaves: it has no
+                // sleep in it, because a read is supposed to be what paces it, and a hung-up
+                // terminal answers a read at once. One pass of this is a full frame rendered.
+                if terminal_is_gone(&term) {
+                    return;
+                }
                 // The composer's double-tap windows are measured against a clock
                 // the head is told about, so a replay that never tells it one has
                 // an Esc from ten minutes ago still armed.
@@ -1014,6 +1030,11 @@ fn live(
                         if app.should_quit() {
                             return Ok(app.session_id().to_string());
                         }
+                        // The terminal went while the `Hello` was still on its way: nobody is
+                        // left to draw the waiting cat for.
+                        if terminal_is_gone(t) {
+                            return Ok(app.session_id().to_string());
+                        }
                         app.clock(now_ms());
                         let (w, h) = t.size();
                         let frame = app.screen(w, h);
@@ -1096,6 +1117,12 @@ fn live(
                 // A failed handover puts the screen back before the next pass, so a pass that runs
                 // has one. See the restart block at the bottom of the loop.
                 let Some(t) = term.as_ref() else { break };
+                // The glass is gone. The daemon may be perfectly well and the link perfectly up,
+                // and the reconnect logic below would happily hold this head alive on the socket
+                // forever: what a head is for is a person at a terminal, and there is neither.
+                if terminal_is_gone(t) {
+                    break;
+                }
                 // The read, as rano's events and routed: the editor pane takes every key while it has the keyboard
                 // and every mouse report inside it, and what comes back is this head's keys.
                 let (keys, raw) = read_routed(t, &mut app);
@@ -1946,6 +1973,32 @@ fn poll_media(
     // SAFETY: `fds` is a live initialised array of `n` pollfds and its count is passed.
     let r = unsafe { libc::poll(fds.as_mut_ptr(), n, ms) };
     r > 0 && fds[0].revents & libc::POLLIN != 0
+}
+
+/// Has this head's terminal gone away?
+///
+/// A shot or tap driver starts a head on a pty, reads it, and dies without killing it. The head
+/// survives with a descriptor that reads EOF, answers every write with `EIO` and reports
+/// `POLLHUP`, and the loop it is left in paints a whole frame per pass for nobody: 51 of these
+/// held lab2x1 at load ~95 on 2026-12-31 and voided a production model gate.
+///
+/// The kernel's own ending is not the mechanism here. `SIGHUP` on a hang-up goes to the terminal's
+/// foreground process group and to the session holding the line as *controlling*, and a head a
+/// driver started in the background belongs to neither; a head spawned by a process that BLOCKS
+/// `SIGHUP` (the bridge does, so everything under it does) inherits that mask and never takes the
+/// signal even when it is addressed. So the head asks its own descriptor, once a pass, and the
+/// same answer covers the read (EOF) and the write (`EIO`): both are this hang-up.
+fn terminal_is_gone(term: &Terminal) -> bool {
+    let mut fd = libc::pollfd {
+        fd: term.raw_fd(),
+        // Asking for nothing costs nothing: `POLLERR`, `POLLHUP` and `POLLNVAL` are reported
+        // whether or not they were asked for, so this never waits.
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one live initialised `pollfd`, and the count passed is 1.
+    let n = unsafe { libc::poll(&mut fd, 1, 0) };
+    n > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
 }
 
 /// One read of the terminal, as this head's keys: whatever `Terminal::events` returns  -
