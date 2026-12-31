@@ -10389,6 +10389,399 @@ fn a_seats_job_wait_is_read_under_the_seats_handle() {
     assert_eq!(need["detail"], "exited 7", "{body}");
 }
 
+/// A log directory under the runtime dir the way a bridge makes one, and the log inside it.
+fn seat_log_dir(key: &str, seat: &str) -> std::path::PathBuf {
+    let dir = letibot_tools::lifecycle::rundir().join(format!("{key}.seat-jobs-{seat}"));
+    std::fs::create_dir_all(&dir).expect("a seat-jobs dir under the runtime dir");
+    dir
+}
+
+/// One job a seat recorded, as the store keeps it.
+fn seat_job(handle: &str, state: &str, log: &str, pid: u32) -> letibot_tokencore::store::SeatJob {
+    letibot_tokencore::store::SeatJob {
+        handle: handle.into(),
+        command: "env SSH_AUTH_SOCK=/home/dead/.ssh/agent.sock ssh -A lab1x2 nice -n 10 \
+                  ~/pull-from-lu3.sh"
+            .into(),
+        cwd: "/w".into(),
+        name: "pull-lab1x2-data".into(),
+        pid,
+        start: 0,
+        log: log.into(),
+        state: state.into(),
+        started_ms: 1_700_000_000_000,
+        ended_ms: 1_700_000_000_500,
+        elapsed_ms: 500,
+        produced: 17,
+    }
+}
+
+/// `GET /v1/seats/{id}/jobs` lists the seat's jobs newest first, under the seat's own key and the
+/// handle its bridge spoke by, with the environment's values masked and the board row that waits
+/// on each one; `GET /v1/seats/{id}/jobs/{handle}/output` answers that job's tail and pages it.
+#[test]
+fn a_seats_jobs_are_listed_with_the_env_masked_and_the_output_tail_is_served() {
+    let _env = lock_env();
+    let world = World::start("seatjobs", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("seatjobs");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let _client = seated(
+        &room.socket(),
+        "cc@wait",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    let dir = seat_log_dir("aaaaaaaaaaaa", "cc-dead");
+    let log = dir.join("j23.log");
+    let text = "pulling 12 files\n";
+    std::fs::write(&log, text).expect("the log");
+    let mut waits = board_row("collect the package", TodoStatus::Pending, TodoBy::Model);
+    waits.needs = vec![TodoNeed::Job {
+        handle: "j23".into(),
+    }];
+    store.put_seat_todos(SEAT, &[waits]).expect("the board");
+    // The job under the seat's own key - its board's - and one under the handle its bridge spoke
+    // by before the two were one name.
+    store
+        .put_seat_job(
+            SEAT,
+            &seat_job("j23", "running", &log.to_string_lossy(), std::process::id()),
+        )
+        .expect("j23");
+    store
+        .put_seat_job(
+            "cc@wait",
+            &seat_job("j22", "exited 0", "/run/user/1/letibot/x.seat-jobs-cc-wait/j22.log", 0),
+        )
+        .expect("j22");
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["seat"], SEAT, "{body}");
+    let jobs = v["jobs"].as_array().expect("jobs");
+    assert_eq!(jobs.len(), 2, "both keys' jobs are this seat's: {body}");
+    let j23 = jobs
+        .iter()
+        .find(|j| j["handle"] == "j23")
+        .unwrap_or_else(|| panic!("j23: {body}"));
+    assert_eq!(
+        j23["command"],
+        "env SSH_AUTH_SOCK=*** ssh -A lab1x2 nice -n 10 ~/pull-from-lu3.sh",
+        "the environment's names are shown and its values never: {body}"
+    );
+    assert_eq!(j23["name"], "pull-lab1x2-data", "{body}");
+    assert_eq!(j23["state"], "running", "{body}");
+    assert_eq!(j23["running"], true, "this test's own pid: {body}");
+    assert_eq!(j23["produced"], json!(text.len()), "{body}");
+    assert_eq!(
+        j23["log"], "j23.log",
+        "the file's name, never the path on the box: {body}"
+    );
+    assert_eq!(
+        j23["wait_rows"],
+        json!(["collect the package"]),
+        "the row that waits on it: {body}"
+    );
+    let j22 = jobs
+        .iter()
+        .find(|j| j["handle"] == "j22")
+        .unwrap_or_else(|| panic!("j22: {body}"));
+    assert_eq!(j22["running"], false, "{body}");
+    assert_eq!(j22["wait_rows"], json!([]), "{body}");
+
+    // The output: the tail, then a forward page from an offset, `next` saying there is more.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs/j23/output"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["seat"], SEAT, "{body}");
+    assert_eq!(v["job"], "j23", "{body}");
+    // `progress_lines` splits on `\n` exactly as a session job's window does, so a file that ends
+    // in one carries the empty last row a pane draws its cursor on.
+    assert_eq!(v["lines"], json!(["pulling 12 files", ""]), "{body}");
+    assert_eq!((v["from"].as_u64(), v["to"].as_u64()), (Some(0), Some(17)));
+    assert_eq!(v["produced"], 17, "{body}");
+    assert_eq!(v["dropped"], 0, "{body}");
+    assert!(v["next"].is_null(), "the end is here: {body}");
+    assert_eq!(v["missing"], false, "{body}");
+    assert_golden(
+        "seats-job-output.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs/j23/output?from=8&follow=0"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["from"], 8, "{body}");
+    assert_eq!(v["to"], 17, "{body}");
+    assert_eq!(v["lines"], json!(["12 files", ""]), "{body}");
+
+    // The listing, pinned: one job, the row it waits on, its masked command.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs?limit=1"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let one: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(one["jobs"].as_array().expect("jobs").len(), 1, "{body}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a saved path that is not the seat's own log is refused with, and what a job with no file
+/// yet reads as: never a path read out of the seat-jobs rundir, and never an empty answer taken
+/// for a job that wrote nothing.
+#[test]
+fn a_seat_jobs_log_is_read_only_from_the_seat_jobs_rundir() {
+    let _env = lock_env();
+    let world = World::start("seatlog", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("seatlog");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let _client = seated(
+        &room.socket(),
+        "cc@wait",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    let dir = seat_log_dir("bbbbbbbbbbbb", "cc-dead");
+    // A file that exists but is not under the rundir, and one inside the rundir that is not written.
+    store
+        .put_seat_job(SEAT, &seat_job("j9", "exited 0", "/etc/passwd", 0))
+        .expect("a path outside");
+    let absent = dir.join("j10.log");
+    store
+        .put_seat_job(SEAT, &seat_job("j10", "running", &absent.to_string_lossy(), std::process::id()))
+        .expect("a log not written yet");
+    store
+        .put_seat_job(
+            SEAT,
+            &seat_job("j11", "exited 0", &dir.join("j10.log").to_string_lossy(), 0),
+        )
+        .expect("another job's file");
+
+    // A stored path that leaves the seat-jobs rundir is refused by name.
+    for handle in ["j9", "j11", "../j10"] {
+        let (status, body) = call(
+            addr,
+            "GET",
+            &format!("/v1/seats/{SEAT}/jobs/{handle}/output"),
+            Some(TOKEN_A),
+            None,
+        );
+        assert_eq!(
+            match handle {
+                "j9" => 403,
+                "j11" => 403,
+                _ => 404,
+            },
+            status,
+            "{handle}: {body}"
+        );
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            v["error"]["code"],
+            if handle == "../j10" { "no_job" } else { "log_outside_rundir" },
+            "{handle}: {body}"
+        );
+    }
+    // A job whose file is not there is `missing`, not empty text.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs/j10/output"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["missing"], true, "{body}");
+    assert_eq!(v["lines"], json!([]), "{body}");
+    assert_eq!(v["produced"], 0, "{body}");
+    assert_golden(
+        "seats-job-output-missing.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    // A handle the seat has no row for, a seat nobody knows, and a token that is not the owner.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs/j404/output"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "no_job",
+        "{body}"
+    );
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/seats/lab2x1/cc-not-here/jobs",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "no_seat",
+        "{body}"
+    );
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs"),
+        Some(TOKEN_B),
+        None,
+    );
+    assert_eq!(status, 403, "owner-only like every seats route: {body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "not_owner",
+        "{body}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Read an events stream into `acc` until `ready` says it holds enough, or the stream ends.
+fn pump_until(s: &mut TcpStream, acc: &mut String, ready: impl Fn(&str) -> bool) {
+    let mut buf = [0u8; 4096];
+    while !ready(acc) {
+        match s.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(0) | Err(_) => return,
+            Ok(k) => acc.push_str(&String::from_utf8_lossy(&buf[..k])),
+        }
+    }
+}
+
+/// The follow stream: the tail first, then every byte as it lands, then `event: end` once the job
+/// has ended and its output has all gone out.
+#[test]
+fn a_seat_jobs_output_follows_the_file_to_its_end() {
+    let _env = lock_env();
+    let world = World::start("seatfollow", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("seatfollow");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let _client = seated(
+        &room.socket(),
+        "cc@wait",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    let dir = seat_log_dir("cccccccccccc", "cc-dead");
+    let log = dir.join("j7.log");
+    std::fs::write(&log, "first line\n").expect("the log");
+    // A job that really runs: this test's own pid, so `running` is the truth and not the row's word.
+    store
+        .put_seat_job(
+            SEAT,
+            &seat_job("j7", "running", &log.to_string_lossy(), std::process::id()),
+        )
+        .expect("j7");
+
+    let mut stream = request(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs/j7/output?follow=1"),
+        Some(TOKEN_A),
+        None,
+    );
+    let mut acc = String::new();
+    pump_until(&mut stream, &mut acc, |a| {
+        a.contains("\r\n\r\n") && named_events(a, "output").len() >= 1
+    });
+    assert!(acc.contains("text/event-stream"), "{acc}");
+    let first = named_events(&acc, "output");
+    assert_eq!(
+        first[0]["lines"],
+        json!(["first line", ""]),
+        "{first:?}"
+    );
+    assert_eq!(first[0]["job"], "j7", "{first:?}");
+    assert_eq!(first[0]["running"], true, "{first:?}");
+
+    // What it writes next arrives on its own, starting where the last frame ended.
+    std::fs::write(&log, "first line\nsecond line\n").expect("more output");
+    pump_until(&mut stream, &mut acc, |a| named_events(a, "output").len() >= 2);
+    let grown = named_events(&acc, "output");
+    assert_eq!(grown[1]["from"], 11, "{grown:?}");
+    assert_eq!(grown[1]["lines"], json!(["second line", ""]), "{grown:?}");
+
+    // Its end settles the row and closes the stream.
+    store
+        .put_seat_job(
+            SEAT,
+            &seat_job("j7", "exited 0", &log.to_string_lossy(), std::process::id()),
+        )
+        .expect("the ending");
+    pump_until(&mut stream, &mut acc, |a| named_events(a, "end").len() >= 1);
+    let ended = named_events(&acc, "end");
+    assert_eq!(ended.len(), 1, "one end: {ended:?}");
+    assert_eq!(ended[0]["state"], "exited 0", "{ended:?}");
+    assert_eq!(ended[0]["running"], false, "{ended:?}");
+    assert_eq!(ended[0]["produced"], 23, "{ended:?}");
+    let mut rest = String::new();
+    let _ = stream.read_to_string(&mut rest);
+    assert!(rest.trim().is_empty(), "nothing after the end: {rest:?}");
+
+    // A stream opened on a job that has already ended: the tail, then the end, and it closes.
+    let mut done = request(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/jobs/j7/output?follow=1"),
+        Some(TOKEN_A),
+        None,
+    );
+    let mut body = String::new();
+    let _ = done.read_to_string(&mut body);
+    let (head, frames) = body
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("a head: {body:?}"));
+    assert!(head.contains("text/event-stream"), "{head}");
+    let outputs = named_events(frames, "output");
+    assert_eq!(outputs.len(), 1, "one window, then the end: {frames:?}");
+    assert_eq!(
+        outputs[0]["lines"],
+        json!(["first line", "second line", ""]),
+        "{frames:?}"
+    );
+    assert_eq!(outputs[0]["running"], false, "{frames:?}");
+    assert_eq!(named_events(frames, "end").len(), 1, "{frames:?}");
+    assert_golden(
+        "seats-job-output-follow.sse",
+        &normalise(frames, &volatile(&world)),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ---------------------------------------------------------------------------
 // `GET /v1/sessions/{model}/history` - replaying a conversation
 // ---------------------------------------------------------------------------

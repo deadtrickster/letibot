@@ -1,0 +1,2 @@
+HTTP/1.1 200
+{"seat":"lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab","job":"j23","name":"pull-lab1x2-data","command":"env SSH_AUTH_SOCK=*** ssh -A lab1x2 nice -n 10 ~/pull-from-lu3.sh","state":"running","running":true,"produced":17,"from":0,"to":17,"dropped":0,"lines":["pulling 12 files",""],"next":null,"missing":false}

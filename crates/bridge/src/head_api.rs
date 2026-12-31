@@ -240,6 +240,10 @@ pub const SEAT_TODOS_TAIL: &str = "/todos";
 /// The operator's answer to a row's question on a seat's board: the act the TUI's card performs.
 pub const SEAT_TODO_ANSWER_TAIL: &str = "/todos/answer";
 pub const SEAT_MESSAGES_TAIL: &str = "/messages";
+/// A Claude Code seat's own jobs, and one job's output: `/v1/seats/{id}/jobs` and
+/// `/v1/seats/{id}/jobs/{handle}/output` (`docs/seat-job-output.md`).
+pub const SEAT_JOBS_TAIL: &str = "/jobs";
+pub const SEAT_JOB_OUTPUT_TAIL: &str = "/output";
 /// The caller's own room read marks, kept here so every device of one account agrees.
 pub const PATH_ROOMS_READ: &str = "/v1/rooms/read";
 /// The coordinator's blob store: `POST` one picture, `GET …/{id}` its bytes.
@@ -310,6 +314,7 @@ pub mod projects;
 pub mod read_marks;
 pub mod reply;
 pub mod rooms;
+pub mod seat_jobs;
 pub mod seats;
 pub mod term;
 
@@ -4103,6 +4108,27 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
             return match req.method.as_str() {
                 "GET" => seats::messages_read_route(stream, server, &id, &req.path),
                 "POST" => seats::messages_post_route(stream, server, &id, &req.body),
+                _ => openai_error(stream, 405, "wrong method"),
+            };
+        }
+        // A seat's jobs and their output: the handle is one segment after `/jobs/`, and the seat
+        // id before it may hold slashes of its own (`lab2x1/cc-<uuid>`), so the split is the last
+        // `/jobs/` in the path.
+        if let Some((id, tail)) = rest.rsplit_once("/jobs/") {
+            if let Some(handle) = tail.strip_suffix(SEAT_JOB_OUTPUT_TAIL) {
+                let id = decode_segment(id);
+                return match req.method.as_str() {
+                    "GET" => {
+                        seat_jobs::output_route(stream, server, &id, &decode_segment(handle), &req.path)
+                    }
+                    _ => openai_error(stream, 405, "wrong method"),
+                };
+            }
+        }
+        if let Some(id) = rest.strip_suffix(SEAT_JOBS_TAIL) {
+            let id = decode_segment(id);
+            return match req.method.as_str() {
+                "GET" => seat_jobs::list_route(stream, server, &id, &req.path),
                 _ => openai_error(stream, 405, "wrong method"),
             };
         }

@@ -196,7 +196,7 @@ pub(super) fn session_of(row: &Value) -> String {
 }
 
 /// The board rows this store holds for a seat, or `None` when the seat is on another box.
-fn board_rows<'a>(
+pub(super) fn board_rows<'a>(
     kind: &str,
     row: &Value,
     boards: &'a Boards,
@@ -229,7 +229,7 @@ fn board_changed<'a>(kind: &str, row: &Value, boards: &'a Boards) -> Option<&'a 
 }
 
 /// The key a Claude Code seat's board is stored under: its id, else the principal it wrote by.
-fn seat_board_key(row: &Value, boards: &Boards) -> String {
+pub(super) fn seat_board_key(row: &Value, boards: &Boards) -> String {
     let id = canonical_id(row);
     let raw = row["id"].as_str().unwrap_or("");
     if !boards.seats.contains_key(&id) && boards.seats.contains_key(raw) {
@@ -237,6 +237,49 @@ fn seat_board_key(row: &Value, boards: &Boards) -> String {
     } else {
         id
     }
+}
+
+/// Whether this store holds the seat `row`: a Claude Code seat's board, or a session's row. A seat
+/// on another box is not here, and no local read answers for it.
+pub(super) fn seat_here(
+    server: &Server,
+    row: &Value,
+    kind: &str,
+    boards: &Boards,
+    host: &str,
+) -> bool {
+    let raw = row["id"].as_str().unwrap_or("");
+    let held = if kind == "cc-seat" {
+        boards.seats.contains_key(&canonical_id(row)) || boards.seats.contains_key(raw)
+    } else {
+        boards.rows.contains_key(&session_of(row))
+    };
+    is_local(&seat_box(row, host), server, host, held)
+}
+
+/// Every job one Claude Code seat recorded: under its own key - its board's - and under the
+/// handle its bridge spoke by for a row written before the two were one name, deduplicated so a
+/// handle both hold is the seat's own key's.
+pub(super) fn seat_job_rows(
+    store: &letibot_tokencore::store::Store,
+    key: &str,
+    handle: &str,
+) -> Vec<letibot_tokencore::store::SeatJob> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    let keys = if handle.is_empty() || handle == key {
+        vec![key]
+    } else {
+        vec![key, handle]
+    };
+    for k in keys {
+        for j in store.seat_jobs(k).unwrap_or_default() {
+            if seen.insert(j.handle.clone()) {
+                out.push(j);
+            }
+        }
+    }
+    out
 }
 
 /// Whether a seat is stale: not connected, and its board last written more than [`STALE_AFTER`]
@@ -405,18 +448,8 @@ impl JobFacts {
             return out;
         };
         if kind == "cc-seat" {
-            let mut seen: HashSet<String> = HashSet::new();
-            let keys = if handle.is_empty() || handle == key {
-                vec![key]
-            } else {
-                vec![key, handle]
-            };
-            for k in keys {
-                for j in store.seat_jobs(k).unwrap_or_default() {
-                    if seen.insert(j.handle.clone()) {
-                        out.jobs.push((j.handle, j.state, Some((j.pid, j.start))));
-                    }
-                }
+            for j in seat_job_rows(&store, key, handle) {
+                out.jobs.push((j.handle, j.state, Some((j.pid, j.start))));
             }
         } else {
             for j in store.jobs(key).unwrap_or_default() {
@@ -729,7 +762,7 @@ pub fn list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
 }
 
 /// The coordinator's row for `id`, by seat id, principal id or printed handle.
-fn find_seat(server: &Server, id: &str) -> Result<Option<Value>, rooms::RoomError> {
+pub(super) fn find_seat(server: &Server, id: &str) -> Result<Option<Value>, rooms::RoomError> {
     let who = server.rooms.who_rows(true)?;
     let host = seat_host();
     for row in who["rows"].as_array().into_iter().flatten() {
@@ -746,7 +779,7 @@ fn find_seat(server: &Server, id: &str) -> Result<Option<Value>, rooms::RoomErro
     Ok(None)
 }
 
-fn no_seat_said(id: &str) -> String {
+pub(super) fn no_seat_said(id: &str) -> String {
     format!("no seat `{id}`; `GET /v1/seats` lists the seats the coordinator knows")
 }
 

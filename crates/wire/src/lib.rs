@@ -68,6 +68,8 @@ pub const ROUTE_NAMES: &[&str] = &[
     "seats.todo",
     "seats.todo.answer",
     "seats.todo.move",
+    "seats.jobs",
+    "seats.job.output",
     "claudecode.sessions",
     "claudecode.history",
     "claudecode.events",

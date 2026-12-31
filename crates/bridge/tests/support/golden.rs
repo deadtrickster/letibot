@@ -62,6 +62,9 @@ pub const TS_MS: &str = "<ts>";
 /// A child's own start: the daemon's clock at the moment it was spawned, which no two runs
 /// share.
 pub const STARTED_MS: &str = "<started_ms>";
+/// A seat job's clocks: when it ended and how long it ran - the wall clock of the job's own row.
+pub const ENDED_MS: &str = "<ended_ms>";
+pub const ELAPSED_MS: &str = "<elapsed_ms>";
 /// How long a tool call ran: a measurement, never the same twice.
 pub const DURATION_MS: &str = "<duration_ms>";
 /// The hex part of a media id, after its `m-`: a hash of the session, so another run holds another
@@ -136,6 +139,8 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
     }
     for (needle, placeholder) in [
         ("\"started_ms\":", STARTED_MS),
+        ("\"ended_ms\":", ENDED_MS),
+        ("\"elapsed_ms\":", ELAPSED_MS),
         // A tool fence's clock, escaped inside a message's text.
         ("\\\"started_ms\\\":", STARTED_MS),
         ("\\\"duration_ms\\\":", DURATION_MS),
