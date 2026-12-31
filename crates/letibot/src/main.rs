@@ -58,6 +58,7 @@ mod browser;
 mod catalogue;
 mod config_ref;
 mod doctor;
+mod findings;
 mod gc;
 mod github;
 mod loglevel;
@@ -280,6 +281,7 @@ pub const VERB_WORDS: &[&str] = &[
     "dash",
     "doctor",
     "fb",
+    "findings",
     "gc",
     "hold",
     "holds",
@@ -586,6 +588,10 @@ fn main() -> ExitCode {
                 } else if word == "store" {
                     // The operator's repair of a move a dead import left half-written.
                     store::run(&tail())
+                } else if word == "findings" {
+                    // WP33b: one finding's repro, run in a firecode VM over one sha, and its
+                    // verdict appended to the findings table. Never on this host.
+                    findings::run(&tail())
                 } else if word == "doctor" {
                     doctor::run(&tail())
                 } else if word == "--config-reference" {
@@ -681,6 +687,8 @@ VERBS
   session VERB [ARGS]         the stored sessions: list, show, rename, archive, unarchive,
                               delete (`letibot session --help`)
   store forget-import ID      clear the marker a dead import left, so the move can be retried
+  findings verify ID --sha    run a finding's repro (docs/review/ID/repro.sh) in a firecode VM on
+   SHA                        that sha and append the verdict to its evidence — never on this host
   where [FOLDER]              the socket this folder's daemon listens on and whether it is up:
                               `--ensure` starts it, `--json` prints socket, live, project
                               and folder in one object (`letibot --where` is the same verb)

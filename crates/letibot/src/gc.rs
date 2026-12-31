@@ -270,8 +270,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 /// `90s`, `30m`, `6h`, `2d`, or `1h30m` as milliseconds. Every unit is a multiple of a second, so a
-/// span is read as a sum of them and a bare number is refused rather than guessed at.
-fn span_ms(span: &str) -> Result<i64, String> {
+/// span is read as a sum of them and a bare number is refused rather than guessed at. `findings
+/// verify --timeout` reads the same spelling through this, so the binary has one of them.
+pub(crate) fn span_ms(span: &str) -> Result<i64, String> {
     let mut total: i64 = 0;
     let mut digits = String::new();
     let mut any = false;
