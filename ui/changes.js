@@ -203,12 +203,12 @@
     if (!h) return el('div', 'half empty');
     if (h.note) {
       const half = el('div', 'half');
-      half.append(el('span', 'sign', ''), el('span', 'no', ''), el('span', 'txt', h.note));
+      half.append(el('span', 'no', ''), el('span', 'sign', ''), el('span', 'txt', h.note));
       return half;
     }
     const half = el('div', `half ${h.line.op}`.trim());
-    half.append(el('span', 'sign', h.line.op === 'add' ? '+' : h.line.op === 'del' ? '-' : ''));
     half.append(el('span', 'no', h.no === null || h.no === undefined ? '' : String(h.no)));
+    half.append(el('span', 'sign', h.line.op === 'add' ? '+' : h.line.op === 'del' ? '-' : ''));
     const txt = el('span', 'txt');
     txt.innerHTML = LetibotDiff.lineText(h.line, marks.get(h.line), wsLines.has(h.line));
     half.append(txt);

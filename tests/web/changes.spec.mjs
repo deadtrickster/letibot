@@ -188,12 +188,18 @@ test('a phone list says it opens, and a dropped folder leaves its dots', async (
   watch.assert();
 });
 
-test('1440 shows the folded line only while the list is folded', async ({ page }) => {
+test('1440 shows the folded line only while the list is folded, and the file list keeps its dots', async ({ page }) => {
   const watch = watchConsole(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/changes.html');
   // On a desk the list is open, so the row itself says which commit is selected.
   await expect(page.locator('#commits-note')).toBeHidden();
+  // The 320px column drops a long path's folders; `…/` stays in front of the name.
+  const row = page.locator('#file-list li').filter({ hasText: 'a_really_long_module_name' }).first();
+  await expect(row.locator('.dirs-short')).toBeVisible();
+  await expect(row.locator('.dirs-short')).toHaveText('\u2026/');
+  await expect(row.locator('.dirs')).toBeHidden();
+  await expect(row.locator('.path')).toHaveAttribute('title', /crates\/bridge\/src\/head_api\//);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/changes.html');
   await expect(page.locator('#commits-note')).toBeVisible();

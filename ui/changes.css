@@ -82,7 +82,7 @@ kbd { font: var(--mono); font-size: 11px; border: 1px solid var(--line); border-
 /* Side by side: the old text and the new text in two panes of the same width. */
 .diff.sbs .body { display: block; }
 .diff .sbs-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.diff .sbs-row > .half { display: grid; grid-template-columns: 1.5ch 4.5ch minmax(0, 1fr); min-width: 0; }
+.diff .sbs-row > .half { display: grid; grid-template-columns: 4.5ch 1.5ch minmax(0, 1fr); min-width: 0; }
 .diff .sbs-row > .half + .half { border-left: 1px solid var(--line); }
 .diff .sbs-row .no { padding: 1px 5px; color: var(--dim); text-align: right; user-select: none;
                      font-variant-numeric: tabular-nums; }
@@ -112,7 +112,8 @@ kbd { font: var(--mono); font-size: 11px; border: 1px solid var(--line); border-
   .keys { display: none; }
 }
 
-@media (max-width: 430px) {
-  .list .path.long .dirs { display: none; }
-  .list .path.long .dirs-short { display: inline; }
-}
+/* The list column is 320px on a desk and a phone is narrower still: a long path there drops its
+   folders for `…/`, so the name never reads as a file at the root, and the title keeps the whole
+   path. */
+.list .path.long .dirs { display: none; }
+.list .path.long .dirs-short { display: inline; }
