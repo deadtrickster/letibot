@@ -14,8 +14,8 @@
 //!
 //! The ledger is the record and this is one way of filling it: each row says which run wrote it
 //! (`--by workflow:<run id>`), so the session behind a verdict can be opened. The answer's shape is
-//! not written here — it is read out of `ledger.schema.json` beside the ledger, so the file that is
-//! the contract stays the only copy of it.
+//! not written here — it is the ledger's own `schema --json`, so the file that is the contract
+//! stays the only copy of it.
 //!
 //! `progress.json` in the run's folder says where each reviewer stands; `letibot workflow watch RUN`
 //! draws it in a window. Resume takes up where the run stopped and never asks a session twice. The
@@ -173,7 +173,6 @@ pub async fn branch_triage(ctx: Ctx, args: Vec<String>) -> Result<Value, Error> 
 struct Plan {
     dir: String,
     script: String,
-    schema: String,
     repo: String,
     /// Reviewers at a time, not rows in total: `--limit` is the total.
     max: usize,
@@ -256,7 +255,6 @@ fn plan(args: &[String], run_id: &str) -> Result<Plan, Error> {
     let dir = if dir.is_empty() { "/".to_string() } else { dir };
     Ok(Plan {
         script: format!("{dir}/ledger.py"),
-        schema: format!("{dir}/ledger.schema.json"),
         by: format!("workflow:{run_id}"),
         dir,
         repo,
@@ -277,17 +275,11 @@ fn ledger(plan: &Plan, words: &[&str]) -> Command {
     .deadline_s(120)
 }
 
-/// The whole schema document, as the ledger's file holds it. `ledger.py` has no command that prints
-/// it, so this reads the file the same read-only way the rest of the ledger is read.
+/// The whole schema document, printed by the ledger's own command. The contract is the file beside
+/// the ledger; this is the read the ledger offers for it, so the shape cannot drift from what
+/// `ledger.py set` writes.
 fn schema_read(plan: &Plan) -> Command {
-    Command::new([
-        "python3",
-        "-c",
-        "import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))",
-        plan.schema.as_str(),
-    ])
-    .dir(plan.dir.clone())
-    .deadline_s(60)
+    ledger(plan, &["schema", "--json"])
 }
 
 /// The review shape out of that document, as a schema this host checks: a `$ref` into its own

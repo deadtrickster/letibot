@@ -357,13 +357,13 @@ fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
     std::fs::write(ledger.join("ledger.schema.json"), REVIEW_SCHEMA).unwrap();
     std::fs::write(ledger.join("ledger.jsonl"), ROWS).unwrap();
 
-    // `python3` with the ledger's three commands and the one read of its schema file. Like the real
-    // one it is called as `python3 <script> <command> …`, so the script name is shifted off before
-    // the command is read.
+    // `python3` with the ledger's four commands. Like the real one it is called as
+    // `python3 <script> <command> …`, so the script name is shifted off before the command is read.
     let python = format!(
-        "#!/bin/sh\nL='{}'\nW='{}'\ncase \"$1\" in\n  -c) cat \"$3\"; exit 0 ;;\n  *) shift ;;\nesac\ncmd=$1; shift\ncase \"$cmd\" in\n  list) grep '\"verdict\": null' \"$L\" || true ;;\n  set)\n    sed -i \"\\#$1#s#\\\"verdict\\\": null#\\\"verdict\\\": \\\"$3\\\"#\" \"$L\"\n    echo \"set $1 $3 $9\" >> \"$W\"\n    ;;\n  md) echo \"md $2\" >> \"$W\"; echo \"wrote $2.md\" ;;\n  *) echo \"the fake ledger was asked for `$cmd`\" >&2; exit 2 ;;\nesac\n",
+        "#!/bin/sh\nL='{}'\nW='{}'\nS='{}'\nshift # the script name, the way python3 takes it\ncmd=$1; shift\ncase \"$cmd\" in\n  schema) cat \"$S\" ;;\n  list) grep '\"verdict\": null' \"$L\" || true ;;\n  set)\n    sed -i \"\\#$1#s#\\\"verdict\\\": null#\\\"verdict\\\": \\\"$3\\\"#\" \"$L\"\n    echo \"set $1 $3 $9\" >> \"$W\"\n    ;;\n  md) echo \"md $2\" >> \"$W\"; echo \"wrote $2.md\" ;;\n  *) echo \"the fake ledger was asked for `$cmd`\" >&2; exit 2 ;;\nesac\n",
         ledger.join("ledger.jsonl").display(),
-        writes.display()
+        writes.display(),
+        ledger.join("ledger.schema.json").display()
     );
     // A session that answers a review and writes down the time it was running. The row whose ref is
     // `bad` is answered with a verdict the schema does not allow.

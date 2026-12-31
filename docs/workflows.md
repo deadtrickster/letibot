@@ -132,8 +132,8 @@ async fn triage(ctx: Ctx, args: Vec<String>) -> Result<String, Error> {
 - The one that ships is `plugins/workflows/branch-triage`: it reads a repository's unreviewed branch
   ledger rows, one session each, at most `--max` of them at a time, and writes every verdict back
   with the run's own name as the reviewer, so a row can be traced to the session that decided it.
-  The shape a reviewer answers in is read out of `ledger.schema.json` beside the ledger, not written
-  into the plugin.
+  The shape a reviewer answers in is the ledger's own `ledger.py schema --json`, so the file that is
+  the contract stays the only copy of it and the plugin holds no second version.
 
   ```sh
   letibot workflow run branch-triage \
