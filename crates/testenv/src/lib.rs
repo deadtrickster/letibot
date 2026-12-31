@@ -317,18 +317,18 @@ pub fn isolate() -> &'static Path {
 fn runtime_scratch() -> &'static Path {
     static RUN: OnceLock<PathBuf> = OnceLock::new();
     RUN.get_or_init(|| {
-        let p = std::env::temp_dir().join(format!("letibot-testenv-run-{}", std::process::id()));
+        // The one name `letibot_paths::test_runtime_dir` gives a run under test, so a crate's
+        // `rundir()` and this scratch dir are the same directory.
+        let p = letibot_paths::test_runtime_dir();
         std::fs::create_dir_all(&p).expect("the scratch runtime dir");
         p
     })
 }
 
-/// Give this process a runtime dir of its own, once, and answer it - the harness half of
-/// `letibot_paths::refuse_live_runtime_dir` for a crate whose own unit tests reach its `rundir()`:
-/// under `#[cfg(test)]` that resolution asks here first, so a unit test of this tree gets a
-/// scratch dir and never the box's live one, where a running seat keeps its job logs. An
-/// integration test is another crate and says its own `XDG_RUNTIME_DIR`; a binary is not under
-/// test at all.
+/// Give this process a runtime dir of its own, once, and answer it: the directory
+/// `letibot_paths::runtime_base_for_test` resolves for a run cargo started, so a test and every
+/// daemon it spawns through [`command`] agree on one scratch path and never name the box's live
+/// runtime dir, where a running seat keeps its job logs.
 pub fn isolate_runtime() -> &'static Path {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {

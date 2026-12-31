@@ -162,22 +162,54 @@ fn refuses_default_store_given(flag: Option<&str>) -> bool {
     }
 }
 
-/// Panic when a runtime base resolves to the box's LIVE per-user runtime dir in a run under test,
-/// where a running daemon keeps its sockets and a seat its jobs' logs. A test of this tree once
-/// resolved it there and deleted a running seat's job log directory.
+/// A runtime directory a run under test may resolve instead of the box's live one: a scratch of
+/// this process's own, under the temp directory - the directory `letibot_testenv::isolate_runtime`
+/// names and hands to every child it starts, so a daemon a test spawned and the test agree on one
+/// path.
+pub fn test_runtime_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("letibot-testenv-run-{}", std::process::id()))
+}
+
+/// Is cargo the one running this process - a test binary, or a child a test started? `cargo test`
+/// sets `CARGO_MANIFEST_DIR` for the binary it runs and for everything that binary spawns; an
+/// installed binary has none.
+pub fn cargo_is_running_us() -> bool {
+    std::env::var_os("CARGO_MANIFEST_DIR").is_some()
+}
+
+/// The runtime base a process resolves, from the base its caller read: `runtime_base` itself,
+/// except that a run under test ([`refuses_default_store`]) may never resolve the box's LIVE
+/// per-user runtime dir, where a running daemon keeps its sockets and a seat its job logs. A test
+/// of this tree once resolved it there and deleted a running seat's job log directory.
 ///
-/// Both the runtime base and the live one are handed in, and whether this run is under test with
-/// them: the callers resolve the uid, and this crate has no dependencies to ask the kernel.
-pub fn refuse_live_runtime_dir(runtime_base: &Path, live: &Path, refuses_default: bool) {
-    if refuses_default && runtime_base == live {
-        panic!(
-            "runtime dir: this process is under test and resolves `{}` - the box's LIVE runtime \
-             dir, where running seats keep their job logs. Give the test a runtime dir of its own \
-             (`XDG_RUNTIME_DIR` through `letibot_testenv::isolate()` or `EnvGuard::lock().set(..)`), \
-             or set {REFUSE_DEFAULT_STORE}=0 to drive the live daemon on purpose",
-            runtime_base.display(),
-        );
+/// - `cargo` is running us (a test binary, or a child of one): [`test_runtime_dir`], made - so a
+///   test that says nothing about its runtime directory still never names the live one.
+/// - a person started a debug build by hand: a panic naming the variable, because that reader
+///   chose the directory and only they can say which one they meant.
+///
+/// Both the base and the live one are handed in, with whether this run is under test and whether
+/// cargo runs it: the callers resolve the uid, and this crate has no dependencies to ask the kernel.
+pub fn runtime_base_for_test(
+    runtime_base: &Path,
+    live: &Path,
+    refuses_default: bool,
+    cargo: bool,
+) -> PathBuf {
+    if !refuses_default || runtime_base != live {
+        return runtime_base.to_path_buf();
     }
+    if cargo {
+        let scratch = test_runtime_dir();
+        let _ = std::fs::create_dir_all(&scratch);
+        return scratch;
+    }
+    panic!(
+        "runtime dir: this process is under test and resolves `{}` - the box's LIVE runtime dir, \
+         where running seats keep their job logs. Give the test a runtime dir of its own \
+         (`XDG_RUNTIME_DIR` through `letibot_testenv::isolate()` or `EnvGuard::lock().set(..)`), or \
+         set {REFUSE_DEFAULT_STORE}=0 to drive the live daemon on purpose",
+        runtime_base.display(),
+    );
 }
 
 /// End the process when `path` is this process's default data directory or anything inside it, and

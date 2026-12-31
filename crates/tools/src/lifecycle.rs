@@ -468,24 +468,25 @@ pub fn data_dir() -> PathBuf {
 /// `$XDG_RUNTIME_DIR/letibot`, else `/run/user/<uid>/letibot`, else the temp directory - the same
 /// rule the launcher and the bridge resolve, so a plan run by hand finds the daemon it is about.
 ///
-/// Panics when a run under test would resolve the box's LIVE runtime dir:
-/// [`letibot_paths::refuse_live_runtime_dir`]. A unit test of this crate asks
-/// [`letibot_testenv::isolate_runtime`] first, so it states a scratch dir of its own instead.
+/// A run under test never resolves the box's LIVE runtime dir
+/// ([`letibot_paths::runtime_base_for_test`]): cargo runs it, so it gets a scratch dir of its own,
+/// and a debug build a person started by hand panics and names the variable.
 pub fn rundir() -> PathBuf {
-    #[cfg(test)]
-    let xdg: Option<std::ffi::OsString> = Some(
-        letibot_testenv::isolate_runtime()
-            .as_os_str()
-            .to_os_string(),
-    );
-    #[cfg(not(test))]
-    let xdg: Option<std::ffi::OsString> = std::env::var_os("XDG_RUNTIME_DIR");
-    rundir_given(xdg.as_deref(), letibot_paths::refuses_default_store())
+    rundir_given(
+        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        letibot_paths::refuses_default_store(),
+        letibot_paths::cargo_is_running_us(),
+    )
 }
 
-/// [`rundir`] with both readings handed in - the runtime base and whether this process is the one
-/// under test - so a test states its own directory and the unit test of the rule sets no variable.
-fn rundir_given(xdg_runtime_dir: Option<&std::ffi::OsStr>, refuses_default: bool) -> PathBuf {
+/// [`rundir`] with every reading handed in - the runtime base, whether this process is the one
+/// under test, and whether cargo runs it - so a test states its own directory and the unit test of
+/// the rule sets no variable.
+fn rundir_given(
+    xdg_runtime_dir: Option<&std::ffi::OsStr>,
+    refuses_default: bool,
+    cargo: bool,
+) -> PathBuf {
     let uid = unsafe { libc::getuid() };
     let live = PathBuf::from(format!("/run/user/{uid}"));
     let base = match xdg_runtime_dir {
@@ -498,8 +499,7 @@ fn rundir_given(xdg_runtime_dir: Option<&std::ffi::OsStr>, refuses_default: bool
             }
         }
     };
-    letibot_paths::refuse_live_runtime_dir(&base, &live, refuses_default);
-    base.join("letibot")
+    letibot_paths::runtime_base_for_test(&base, &live, refuses_default, cargo).join("letibot")
 }
 
 /// This box's name: what a stamp says the owner belongs to, so a directory carried to another

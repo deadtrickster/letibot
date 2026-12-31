@@ -313,19 +313,24 @@ Same rule, separate landings, listed here so the contract does not walk away fro
 - **Checks**: `~/letibot-build/bin/rcheck-iso.sh <worktree> 192.168.1.145 lab1x1
   "letibot-bridge letibot-tui letibot-sessionlog letibot-harnessd letibot-tokencore"`, nothing after
   it on the line; the TUI compiles; no test is deleted or weakened.
-- **A run under test refuses the box's live runtime dir** (`letibot_paths::refuse_live_runtime_dir`):
-  `letibot_tools::lifecycle::rundir()`, `bridge::daemon::rundir()` and the daemon's
-  `placement_service::readers::rundir()` panic when, in a process under test (a debug build, or
-  `LETIBOT_REFUSE_DEFAULT_STORE` set), the runtime base resolves to `/run/user/<uid>` — the
-  directory a running seat keeps its job logs in. `LETIBOT_REFUSE_DEFAULT_STORE=0` is the way out
-  for a debug run that drives the live daemon on purpose. `letibot_testenv::isolate()` and
-  `isolate_data()` set `XDG_RUNTIME_DIR` to a scratch dir of the process's own, so a test that
-  isolates its data is not refused and a daemon it starts cannot reach a live seat's logs. The rule
-  has the seam `rundir_given(xdg, refuses_default)`; the red test is
-  `lifecycle::tests::a_build_under_test_refuses_the_live_runtime_dir`. The scratch runtime dir
-  hides the box's user bus from a `systemd-run --user` (a test's memory-capped scope), so the swap
-  sets `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus` when it is unset and that socket
-  exists; the guard refuses only letibot's own rundir resolution, never the bus. A crate's own
-  unit tests get the scratch dir from `letibot_testenv::isolate_runtime()` (the `#[cfg(test)]`
-  branch of each guarded `rundir()`), so the panic is left to an integration test or a binary that
-  resolves the live dir without saying so.
+- **A run under test never resolves the box's live runtime dir**
+  (`letibot_paths::runtime_base_for_test`): `letibot_tools::lifecycle::rundir()`,
+  `bridge::daemon::rundir()` and the daemon's `placement_service::readers::rundir()` ask it, and in
+  a process under test (a debug build, or `LETIBOT_REFUSE_DEFAULT_STORE` set) that would resolve
+  `/run/user/<uid>` — where a running seat keeps its job logs — the answer is:
+  - **cargo is running us** (`CARGO_MANIFEST_DIR` is set, so a test binary or a child it started):
+    the scratch `letibot_paths::test_runtime_dir()`, `$TMPDIR/letibot-testenv-run-<pid>`, made — the
+    same directory `letibot_testenv::isolate_runtime()` names and `letibot_testenv::command()` hands
+    to a child, so a test that says nothing about its runtime directory still never names the live
+    one, and a daemon it spawned resolves the same path;
+  - **a person started a debug binary by hand**: a panic naming the variable, because that reader
+    chose the directory. `LETIBOT_REFUSE_DEFAULT_STORE=0` is the way out for a debug run that drives
+    the live daemon on purpose.
+
+  `letibot_testenv::isolate()` and `isolate_data()` also set `XDG_RUNTIME_DIR` to that scratch dir,
+  and the swap sets `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus` when it is unset and
+  that socket exists — the scratch dir would otherwise hide the user bus a `systemd-run --user`
+  (a test's memory-capped scope) reaches through `$XDG_RUNTIME_DIR/bus`. The rule's seam is
+  `lifecycle::rundir_given(xdg, refuses_default, cargo)`; the tests are
+  `lifecycle::tests::a_hand_started_build_under_test_refuses_the_live_runtime_dir` and
+  `a_run_cargo_started_gets_a_scratch_runtime_dir_and_a_release_build_keeps_the_live_one`.
