@@ -10,8 +10,8 @@ use std::time::Duration;
 use letibot_room::client::Client;
 use letibot_room::server::Server;
 use letibot_room::{
-    Attention, Event, Group, HOST_ROOM, Member, Message, OPERATOR, Presence, Refused, Request,
-    Response, Room, Seat, Speaker, project_room, room_name,
+    Attention, Event, FLEET_ROOM, Group, HOST_ROOM, Member, Message, OPERATOR, Presence, Refused,
+    Request, Response, Room, Seat, Speaker, project_room, room_name,
 };
 
 const A: &str = "aaaaaaaaaaaa";
@@ -264,16 +264,22 @@ fn the_host_roster_holds_every_projects_toplevel_and_carries_the_project() {
     server.stop();
 }
 
-/// A bridge whose folder is in no project is in the host room alone: the `""` Hello an older bridge
-/// still sends reads as *I do not say*, and there is no project room to be in.
+/// A bridge whose folder is in no project is in the host room and in the fleet: the `""` Hello an
+/// older bridge still sends reads as *I do not say*, so there is no project room to be in - and a
+/// seat with no room of its own is exactly who `fleet` was built for. Another project's room is
+/// still not its room.
 #[test]
-fn an_external_with_no_project_is_in_host_only() {
+fn an_external_with_no_project_is_in_host_and_fleet() {
     let dir = Scratch::new();
     let server = coordinator(&dir);
     let a1 = seat(&server, "s-a1", A, Seat::Session);
     let cc = seat(&server, "cc@letibot", "", Seat::External);
 
-    assert_eq!(cc.rooms(), vec![HOST_ROOM.to_string()]);
+    assert_eq!(
+        cc.rooms(),
+        vec![FLEET_ROOM.to_string(), HOST_ROOM.to_string()],
+        "the fleet leads, and `host` stays"
+    );
     let host = a1.roster(HOST_ROOM);
     assert!(
         host.iter()

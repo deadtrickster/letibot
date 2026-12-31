@@ -5532,7 +5532,12 @@ impl Server {
                  there, every box that links later reads",
             );
         }
-        let listed = others.iter().take(8).copied().collect::<Vec<_>>().join(", ");
+        let listed = others
+            .iter()
+            .take(8)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
         let more = others.len().saturating_sub(8);
         format!(
             "fleet: {} of them on {box_word} - {listed}{}; `say @<name> <text>` reaches \

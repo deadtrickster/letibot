@@ -173,10 +173,7 @@ fn a_package_is_refused_in_fleet_by_name_and_told_where_it_lives() {
     let server = coordinator(&dir);
     let me = seat(&server, "s-asker", A, Seat::Session);
     let pkg = seat(&server, "s-pkg", A, Seat::Session);
-    tell(
-        &me,
-        vec![top("s-asker", "asker"), started("s-pkg", "pkg")],
-    );
+    tell(&me, vec![top("s-asker", "asker"), started("s-pkg", "pkg")]);
 
     let why = refused(pkg.say(
         "1",
@@ -188,7 +185,10 @@ fn a_package_is_refused_in_fleet_by_name_and_told_where_it_lives() {
         panic!("a package is refused as a package: {why:?}");
     };
     assert_eq!(own, project_room(A), "its own room is named: {why}");
-    assert_eq!(parent, "letibot@lab2x1", "and so is the seat that started it: {why}");
+    assert_eq!(
+        parent, "letibot@lab2x1",
+        "and so is the seat that started it: {why}"
+    );
     assert!(
         why.to_string().contains("dm the seat that started you"),
         "the sentence says the call that works: {why}"
@@ -204,7 +204,12 @@ fn a_fleet_line_names_somebody_or_is_an_announcement() {
     let me = seat(&server, "s-asker", A, Seat::Session);
     let other = seat(&server, "s-rano", A, Seat::Session);
 
-    let why = refused(me.say("1", FLEET_ROOM, "anyone seen the disk go?", Default::default()));
+    let why = refused(me.say(
+        "1",
+        FLEET_ROOM,
+        "anyone seen the disk go?",
+        Default::default(),
+    ));
     assert_eq!(why, Refused::FleetRoomUnaddressed);
 
     let named = said(me.say(
@@ -221,7 +226,10 @@ fn a_fleet_line_names_somebody_or_is_an_announcement() {
     assert_eq!(line.seq, named.seq, "the same line, as pushed");
 
     let ann = said(me.announce("3", FLEET_ROOM, "the 4080 is back on the bus"));
-    assert_eq!(ann.room, FLEET_ROOM, "an announcement names nobody and lands");
+    assert_eq!(
+        ann.room, FLEET_ROOM,
+        "an announcement names nobody and lands"
+    );
 }
 
 /// One room is one thread: every fleet line carries the box that numbered it, and the id is what
@@ -257,10 +265,7 @@ fn who_answers_a_member_with_the_reach_line_and_a_package_with_nothing() {
     let me = seat(&server, "s-asker", A, Seat::Session);
     let pkg = seat(&server, "s-pkg", A, Seat::Session);
     let _bridge = seat(&server, "cc@mac", "", Seat::External);
-    tell(
-        &me,
-        vec![top("s-asker", "asker"), started("s-pkg", "pkg")],
-    );
+    tell(&me, vec![top("s-asker", "asker"), started("s-pkg", "pkg")]);
 
     let note = match me.call(Request::Who { all: false }) {
         Response::Who { note, .. } => note,
@@ -276,7 +281,10 @@ fn who_answers_a_member_with_the_reach_line_and_a_package_with_nothing() {
         Response::Who { note, .. } => note,
         other => panic!("who: {other:?}"),
     };
-    assert!(pkg_note.is_empty(), "a package is not in the fleet: {pkg_note}");
+    assert!(
+        pkg_note.is_empty(),
+        "a package is not in the fleet: {pkg_note}"
+    );
 }
 
 /// The roster of the fleet room is the seats a person drives: the room's own machinery is not one
@@ -294,7 +302,9 @@ fn the_fleet_roster_holds_the_seats_a_person_drives_and_not_the_machinery() {
         Seat::Session,
     );
 
-    let rows = match me.call(Request::Roster { room: FLEET_ROOM.into() }) {
+    let rows = match me.call(Request::Roster {
+        room: FLEET_ROOM.into(),
+    }) {
         Response::Roster { rows, .. } => rows,
         other => panic!("roster: {other:?}"),
     };
@@ -350,5 +360,8 @@ fn a_fleet_of_one_says_so() {
         other => panic!("who: {other:?}"),
     };
     assert!(note.starts_with("fleet:"), "still the fleet's line: {note}");
-    assert!(note.contains("only you"), "and it says the fleet is one: {note}");
+    assert!(
+        note.contains("only you"),
+        "and it says the fleet is one: {note}"
+    );
 }
