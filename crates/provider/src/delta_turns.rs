@@ -507,6 +507,34 @@ pub fn miss_reason(body: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A delta answer that means the state the server kept cannot carry this conversation on, so the
+/// full body is the ask instead of another tail: the server's own `resend_full`, or a refusal
+/// naming a media part of the request as having no data. A picture's bytes go out once, inside the
+/// kept prefix; a tail that makes the server re-render that prefix is answered the same empty
+/// chunk every time, and the full body is the one that carries the picture again.
+pub fn state_cannot_continue(body: &str) -> bool {
+    is_resend_full(body) || letibot_http::retry::Policy::names_an_unreadable_media_chunk(body)
+}
+
+/// The chain's reason for a miss, for the metrics row and the sentence a head reads: the server's
+/// `reason` for a `resend_full`, and for a refusal about a media part its own `message`.
+pub fn chain_miss_reason(body: &str) -> Option<String> {
+    miss_reason(body).or_else(|| {
+        if !letibot_http::retry::Policy::names_an_unreadable_media_chunk(body) {
+            return None;
+        }
+        serde_json::from_str::<Value>(body)
+            .ok()
+            .and_then(|v| {
+                v.get("error")?
+                    .get("message")?
+                    .as_str()
+                    .map(|m| m.to_string())
+            })
+            .or_else(|| Some("a media chunk to encode has no data".to_string()))
+    })
+}
+
 /// Whether a 200 to a delta is the server taking it: the hit header names where the previous
 /// state was found. Absent or `full`, the tail was answered as a whole conversation.
 pub fn honoured(hit_header: Option<&str>) -> bool {
@@ -641,6 +669,43 @@ pub fn said(t: &Turn, link: Option<&Link>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_that_a_media_chunk_has_no_data_breaks_the_chain() {
+        // The measured refusal, verbatim. Left in the chain, one delta body was refused 34 times
+        // over 57 minutes on one session and 21 times on another; the chain broke by luck once
+        // (`resend_full`, `unknown_id`) and that turn went.
+        let body = "{\"error\":{\"message\":\"failed to process mtmd chunk: a media chunk to \
+                    encode has no data\",\"code\":500}}";
+        assert!(
+            state_cannot_continue(body),
+            "a delta refused for an empty media chunk was left in the chain to be retried"
+        );
+        let reason = chain_miss_reason(body).expect("the miss carries no reason");
+        assert!(
+            reason.contains("a media chunk to encode has no data"),
+            "the server's own sentence is not in the reason: {reason}"
+        );
+    }
+
+    /// The server's own ask still breaks the chain, with its `reason` beside the metrics row -
+    /// and an answer that is neither of them does not: a miss for some other reason is no cause
+    /// to pay a full re-prefill on every turn.
+    #[test]
+    fn only_an_answer_saying_the_state_cannot_carry_on_breaks_it() {
+        let ask = "{\"error\":{\"code\":\"resend_full\",\"reason\":\"unknown_id\"}}";
+        assert!(state_cannot_continue(ask));
+        assert_eq!(chain_miss_reason(ask).as_deref(), Some("unknown_id"));
+        for body in [
+            "",
+            "{}",
+            "{\"error\":{\"message\":\"server overloaded\"}}",
+            "{\"error\":{\"message\":\"no data in the request\",\"code\":503}}",
+        ] {
+            assert!(!state_cannot_continue(body), "{body}");
+            assert_eq!(chain_miss_reason(body), None, "{body}");
+        }
+    }
 
     /// The chain goes on a miss that says the id names nothing, and stays on one that is about the
     /// request: dropping it for a `media` tail would throw away a record the next turn can use. A

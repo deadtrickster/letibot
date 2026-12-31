@@ -514,11 +514,24 @@ impl TurnEngine {
     /// The prompt as the text a server tokenizes itself, with `marker` where each image sits.
     ///
     /// Walked out of the ids about to be submitted, never re-rendered, so the two agree.
-    fn prompt_as_text(&self, tokens: &[TokenId], marker: &str) -> Option<(String, usize)> {
+    /// `slots` is the transcript's pictures in the same order: a marker is placed only where
+    /// there are bytes to put in it, and a picture with none leaves its sentence instead. A
+    /// marker with no payload behind it is what a server answers `a media chunk to encode has no
+    /// data` for, and the turn cannot be had back by asking again.
+    fn prompt_as_text(
+        &self,
+        tokens: &[TokenId],
+        marker: &str,
+        slots: &[letibot_transcript::media::MediaSlot],
+    ) -> Option<(String, usize)> {
         let decoder = self.decoder();
         let mut out = String::new();
         let mut run: Vec<TokenId> = Vec::new();
         let mut images = 0usize;
+        // A picture the transcript holds but nothing here can read. Counted, because a prompt
+        // that said so in text is a different prompt from the bare ids and must go as text.
+        let mut missing = 0usize;
+        let mut at = 0usize;
         let flush = |run: &mut Vec<TokenId>, out: &mut String| {
             if !run.is_empty() {
                 out.push_str(&decoder.decode(run));
@@ -531,8 +544,22 @@ impl TurnEngine {
                 // picture, so the opening role places the marker and the other two are swallowed.
                 Some(ControlRole::ImageOpen) => {
                     flush(&mut run, &mut out);
-                    out.push_str(marker);
-                    images += 1;
+                    match slots.get(at) {
+                        // No slot for this marker is the renderer's own business, not the
+                        // picture's: the count check below turns the whole turn back to ids.
+                        Some(letibot_transcript::media::MediaSlot {
+                            payload: None,
+                            said,
+                        }) => {
+                            out.push_str(said);
+                            missing += 1;
+                        }
+                        _ => {
+                            out.push_str(marker);
+                            images += 1;
+                        }
+                    }
+                    at += 1;
                 }
                 Some(ControlRole::Image) | Some(ControlRole::ImageClose) => {
                     flush(&mut run, &mut out);
@@ -541,7 +568,7 @@ impl TurnEngine {
             }
         }
         flush(&mut run, &mut out);
-        (images > 0).then_some((out, images))
+        (images > 0 || missing > 0).then_some((out, images))
     }
 
     fn decoder(&self) -> VocabDecoder<'_> {
@@ -874,10 +901,12 @@ impl TurnEngine {
         let opens_in_reasoning = items::lead_opens_reasoning(&lead, &self.decoder());
         // The same prompt as TEXT, when it carries a picture. Built from the ids about to be
         // submitted, so the two cannot describe different prompts; media is taken in item
-        // order, which is the order the markers appear.
+        // order, which is the order the markers appear. A picture with no readable bytes is not
+        // sent: the sentence goes where its marker would have been.
         let multimodal = self.media_marker.as_deref().and_then(|marker| {
-            let (string, images) = self.prompt_as_text(&prompt, marker)?;
-            let media = letibot_transcript::media::media_in_order(&session.items);
+            let slots = letibot_transcript::media::media_slots(&session.items);
+            let (string, images) = self.prompt_as_text(&prompt, marker, &slots)?;
+            let media: Vec<String> = slots.iter().filter_map(|s| s.payload.clone()).collect();
             if images != media.len() {
                 // Fail safe, and loudly: a mismatch means the renderer placed a different
                 // number of images than the transcript holds, which would substitute a
@@ -891,7 +920,8 @@ impl TurnEngine {
             }
             // And the row is told the bytes went out: a picture the daemon dropped and one
             // the model ignored read identically on a transcript that does not say which,
-            // and only one of those is the operator's to fix.
+            // and only one of those is the operator's to fix. So a picture that could not be
+            // read stays marked undelivered: it is the dropped one, and it is still missing.
             letibot_transcript::media::mark_delivered(&mut session.items);
             Some((string, media))
         });

@@ -589,15 +589,35 @@ pub fn admit(
         })
         .collect();
     let mut blobs: Vec<BlobRef> = blobs;
-    let media = media.map(|m| match admit_media(m, tool, store) {
-        Some((m, r)) => {
-            blobs.push(r);
-            m
-        }
-        None => m.clone(),
-    });
+    // A picture with no bytes in it is not recorded. The row would claim an attachment the model
+    // can never be given, and a server handed the empty chunk answers `a media chunk to encode
+    // has no data` and takes the turn with it - every retry, and every later turn, the same.
+    // The sentence goes where the claim was, in the payload the model already reads.
+    let (media, missing) = match media {
+        Some(m) if !m.has_payload_bytes() => (None, Some(m.name().to_string())),
+        Some(m) => (
+            match admit_media(m, tool, store) {
+                Some((m, r)) => {
+                    blobs.push(r);
+                    Some(m)
+                }
+                None => Some(m.clone()),
+            },
+            None,
+        ),
+        None => (None, None),
+    };
+    let payload = match missing {
+        Some(name) => format!(
+            "{}\n\n{} — the `{tool}` call produced no image bytes, so nothing is attached to \
+             this result. Say what was wanted and it can be had another way.",
+            out.payload,
+            letibot_transcript::media::missing_said(&name, 0),
+        ),
+        None => out.payload,
+    };
     Admitted {
-        payload: out.payload,
+        payload,
         blobs,
         media,
     }
@@ -636,6 +656,54 @@ pub fn admit_bytes(tool: &str, bytes: &[u8], store: &dyn SpillStore) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool result whose picture holds no bytes records NO attachment, and says so in the
+    /// payload the model reads. The row is the durable source of every later request, and an
+    /// empty media part in it is the chunk a server answers `a media chunk to encode has no
+    /// data` with - a 500 that reads as "the provider said to try again", on this turn and on
+    /// every turn after it, until the session is wedged.
+    #[test]
+    fn a_media_with_no_bytes_is_not_recorded_and_says_so() {
+        let store = MemoryStore::new();
+        let empty = letibot_transcript::media::Media {
+            mime: "image/png".into(),
+            bytes: 0,
+            width: None,
+            height: None,
+            data_ref: String::new(),
+            delivered: false,
+            blob: None,
+        };
+        let got = admit("the file is a picture", Some(&empty), "read", 4096, &store);
+        assert!(
+            got.media.is_none(),
+            "an empty picture was recorded as an attachment for every later turn"
+        );
+        assert!(
+            got.payload.contains("[image missing: image/png, 0 bytes]"),
+            "the model was left to guess why nothing came: {}",
+            got.payload
+        );
+        // The text the model DID read survives: only the claim is taken away.
+        assert!(
+            got.payload.starts_with("the file is a picture"),
+            "{}",
+            got.payload
+        );
+
+        // A real picture is recorded exactly as it was.
+        let good = letibot_transcript::media::Media::of(
+            "shot.png",
+            &letibot_transcript::testing::png(8, 8),
+        )
+        .expect("a png");
+        let got = admit("the file is a picture", Some(&good), "read", 4096, &store);
+        assert!(
+            got.media.is_some(),
+            "a picture with bytes was dropped along with the empty one"
+        );
+        assert!(!got.payload.contains("image missing"), "{}", got.payload);
+    }
 
     fn ctx<'a>(args: &'a serde_json::Value, bytes: usize) -> SpillContext<'a> {
         SpillContext {
