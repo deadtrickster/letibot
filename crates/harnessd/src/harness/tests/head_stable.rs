@@ -698,3 +698,110 @@ fn the_head_is_one_text_on_every_open_path() {
         "project b's late tier names project b only: {b_late:?}"
     );
 }
+
+/// A door that asks for the `oneOf` head changes ONE entry of the head, and `Today` is the bytes
+/// every build has shipped: a session on a door that says nothing is what `HEAD_SHA256_PIN` above
+/// holds, and a session on a door that says `oneof` differs from it in the `room` entry alone.
+#[test]
+fn a_door_that_asks_for_the_oneof_head_moves_only_the_room_entry() {
+    use letibot_tools::builtins::room::RoomShape;
+    let wiring = crate::dialect::Dialect::Qwen.wiring(None);
+    let registry = letibot_tools::Registry::new();
+    let today = crate::harness::open::head_tools_json(&wiring, &registry, RoomShape::Today);
+    let oneof = crate::harness::open::head_tools_json(&wiring, &registry, RoomShape::OneOf);
+    // `Today` does no work at all: it is the cached set, rendered as it always was. This is the
+    // statement that the pin above still holds for every door that never heard of the shape.
+    assert_eq!(
+        today,
+        wiring.tools_json(&letibot_tools::head::schemas()),
+        "a door that says nothing gets the head exactly as it was"
+    );
+    assert_eq!(
+        today.len(),
+        oneof.len(),
+        "the same tools, in the same order"
+    );
+    let moved: Vec<usize> = (0..today.len())
+        .filter(|i| today[*i] != oneof[*i])
+        .collect();
+    assert_eq!(
+        moved.len(),
+        1,
+        "one entry of {} differs: {moved:?}",
+        today.len()
+    );
+    let room = &oneof[moved[0]];
+    assert!(
+        room.contains("\"room\""),
+        "the entry that moved is the room tool's: {room}"
+    );
+    assert!(room.contains("\"oneOf\""), "and it carries the branches");
+    assert!(
+        !today[moved[0]].contains("\"oneOf\""),
+        "the flat head carries none"
+    );
+    // The A/B measured about 1,900 tokens for this on the darwin tokenizer; a jump far past that is
+    // prose in the branches, which is what the tools test pins shut.
+    assert!(
+        room.len() > today[moved[0]].len(),
+        "the branches cost the head something"
+    );
+    assert!(
+        room.len() - today[moved[0]].len() < 12_000,
+        "the room entry grew by {} bytes, far past what the shape costs",
+        room.len() - today[moved[0]].len()
+    );
+}
+
+/// Which head a session opens with is the door's word in `providers.toml` and nothing else: the
+/// `[provider.NAME]` entry, the `[model."NAME"]` block of one served model over it, and `today` for
+/// a door that says nothing — including a session with no door at all, which is the daemon's own
+/// server. No code names a model to get there.
+#[test]
+fn the_room_shape_follows_the_door_and_nothing_else() {
+    use letibot_tools::builtins::room::RoomShape;
+    let dir = Dir::new("room-shape");
+    let providers = dir.path().join("providers.toml");
+    let own = "protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\n";
+    std::fs::write(
+        &providers,
+        format!(
+            "[provider.trial]\n{own}room_schema = \"oneof\"\n\n\
+             [provider.silent]\n{own}\n\n\
+             [model.\"local.fleet\"]\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nroom_schema = \"oneof\"\n"
+        ),
+    )
+    .expect("a providers file");
+    let mut cfg = Config::for_this_box(dir.path());
+    cfg.providers_file = Some(providers);
+    let seated = |name: &str| {
+        let mut c = cfg.clone();
+        c.provider = Some(crate::config::ProviderConfig {
+            name: name.to_string(),
+            ..Default::default()
+        });
+        crate::harness::open::room_shape(&c)
+    };
+    assert_eq!(seated("trial"), RoomShape::OneOf, "the door said the word");
+    assert_eq!(
+        seated("silent"),
+        RoomShape::Today,
+        "a door that says nothing"
+    );
+    assert_eq!(
+        seated("no-such-door"),
+        RoomShape::Today,
+        "and a door the file has never heard of"
+    );
+    assert_eq!(
+        seated("local.fleet"),
+        RoomShape::OneOf,
+        "one served model's own block answers for its name"
+    );
+    cfg.provider = None;
+    assert_eq!(
+        crate::harness::open::room_shape(&cfg),
+        RoomShape::Today,
+        "no door is the daemon's own server, and it is not a door's to guess"
+    );
+}

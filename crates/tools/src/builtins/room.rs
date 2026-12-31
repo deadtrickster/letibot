@@ -61,6 +61,20 @@ impl RoomLink for NoRoom {
     }
 }
 
+/// The `room` tool's parameter shape in the prompt head.
+///
+/// `Today` is the shape every build has shipped: one `verb` enum, `verb` the only required field,
+/// and the door refusing a param a verb does not read. `OneOf` stands a branch per verb beside it
+/// — the verb as a `const`, only that verb's own fields, `additionalProperties: false` — which the
+/// 12-29 A/B measured at +6 [+2, +12] points on darwin's real room calls and +21 [+8, +33] on the
+/// harder synthetic ones, for about 1,900 more tokens in every head. Nothing separated on qwen4,
+/// so the shape is a door's choice and not a build's: `room_schema` in `providers.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoomShape {
+    Today,
+    OneOf,
+}
+
 /// The kinds a `say` may name: the room's own list, in the order a reader needs them.
 pub const SAY_KINDS: [&str; 6] = ["post", "fyi", "ask", "blocker", "decision", "announce"];
 
@@ -98,6 +112,11 @@ pub fn head_context(beats: bool, package: bool) -> String {
     }
     said
 }
+
+/// The beat sentence the fixed head says, in one place: the schema a session opens with and the
+/// one a reshaped head is rebuilt from must not disagree about it.
+pub const HEAD_BEAT: &str = "`beat` keeps a claim alive; the context block says whether your \
+    daemon beats for you.";
 
 fn room_schema(beat: &str) -> ToolSchema {
     ToolSchema::new(
@@ -242,6 +261,47 @@ fn room_schema(beat: &str) -> ToolSchema {
     )
 }
 
+/// The head's `room` schema in the shape a door asked for. `Today` is the bytes every build has
+/// shipped; `OneOf` is those bytes with a branch per verb added beside them, and nothing else —
+/// the description, the property list and the top-level `required` stay exactly as they are, so a
+/// head on the other shape differs in one key and every other tool's entry is untouched.
+pub fn head_schema_in(shape: RoomShape) -> ToolSchema {
+    let mut schema = room_schema(HEAD_BEAT);
+    if shape == RoomShape::OneOf {
+        let branches = one_of_branches(&schema.parameters);
+        schema.parameters["oneOf"] = Value::Array(branches);
+    }
+    schema
+}
+
+/// The `oneOf` branches, one per verb in [`READS`]: the verb as a `const`, the fields that verb
+/// reads and no other, its required list, and `additionalProperties: false`. Each field definition
+/// is the flat schema's stripped to the keys that decide what a call may hold: the prose each one
+/// carries names the OTHER verbs, which a branch has no use for, and paying it 32 times over is
+/// most of the ~1,900 tokens this shape costs the head.
+fn one_of_branches(parameters: &Value) -> Vec<Value> {
+    // The red-first tip: the switch is here and the builder is not, so the tests that read a
+    // branch fail by name rather than failing to compile.
+    let _ = (
+        parameters,
+        bare_definition(&Value::Null),
+        needs_of("say"),
+        READS.len(),
+    );
+    Vec::new()
+}
+
+/// One property definition with its prose off: the keys that say what a call may hold.
+fn bare_definition(def: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for key in ["type", "enum", "items"] {
+        if let Some(v) = def.get(key) {
+            out.insert(key.to_string(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+
 impl Tool for RoomTool {
     fn schema(&self) -> ToolSchema {
         // The beat sentence comes from the link: a model told the wrong one loses its claim.
@@ -249,10 +309,7 @@ impl Tool for RoomTool {
     }
 
     fn head_schema(&self) -> ToolSchema {
-        room_schema(
-            "`beat` keeps a claim alive; the context block says whether your daemon beats for \
-             you.",
-        )
+        room_schema(HEAD_BEAT)
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
@@ -665,6 +722,61 @@ const READS: &[(&str, &[&str])] = &[
     ("release", &["scope"]),
     ("status", &["text", "ttl"]),
 ];
+
+/// What each verb refuses the call without, in the order the `missing` check in [`dispatch`] asks,
+/// one entry per verb in [`READS`]. The `oneOf` head's branch requires exactly these, and
+/// `a_branch_requires_what_the_verb_refuses_without` reads both tables out of the door itself: for
+/// every verb it takes one field out of a complete call and asks whether `dispatch` refuses it and
+/// by which name, so neither table can drift from the check.
+///
+/// Three refusals are not one field and so are not here: a `say` whose `room` is the dm needs `to`,
+/// an `ask` must name who to ask (`path`, `topic` or `to`), and a `post` whose line was written in
+/// `text` is folded into `body` before the check runs. A branch cannot say a conditional in one
+/// `required` list, so the door keeps refusing the first two, and the `post` branch is stricter than
+/// the door in the one call where the alias would have saved it.
+const NEEDS: &[(&str, &[&str])] = &[
+    ("post", &["tag", "body"]),
+    ("claim", &["tag"]),
+    ("claim_item", &["item"]),
+    ("beat", &["item"]),
+    ("waiting", &["item"]),
+    ("done", &["item"]),
+    ("abandon", &["item", "why"]),
+    ("dispute", &["item", "says"]),
+    ("rule", &["question", "decision"]),
+    ("queue", &["tag"]),
+    ("item", &["item"]),
+    ("holding", &[]),
+    ("reminders", &[]),
+    ("questions", &[]),
+    ("say", &["text"]),
+    ("ask", &["text"]),
+    ("read", &[]),
+    ("answer", &["ask", "text"]),
+    ("decline", &["ask", "text"]),
+    ("asks", &[]),
+    ("rooms", &[]),
+    ("roster", &[]),
+    ("who", &[]),
+    ("invite", &["room", "session"]),
+    ("leave", &["room"]),
+    ("archive", &[]),
+    ("unarchive", &[]),
+    ("own", &["scope"]),
+    ("hand", &["scope", "to"]),
+    ("accept", &["scope"]),
+    ("release", &["scope"]),
+    ("status", &[]),
+];
+
+/// The fields `verb` refuses a call without.
+fn needs_of(verb: &str) -> &'static [&'static str] {
+    NEEDS
+        .iter()
+        .find(|(v, _)| *v == verb)
+        .map(|(_, f)| *f)
+        .unwrap_or(&[])
+}
 
 /// The params `verb` reads; `None` for a verb this tool does not know, which is the room's to
 /// refuse.
@@ -1729,5 +1841,285 @@ mod tests {
         assert!(text.contains("nothing opened one for it"), "{text}");
         assert!(text.contains("its project's room"), "{text}");
         assert!(text.contains("`task_message`"), "{text}");
+    }
+
+    // --- the `oneOf` head shape -------------------------------------------------------------
+
+    /// The verbs the flat schema offers, in its own order.
+    fn schema_verbs(schema: &ToolSchema) -> Vec<String> {
+        schema.parameters["properties"]["verb"]["enum"]
+            .as_array()
+            .expect("the room schema enumerates its verbs")
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The branches, or a failure that says the shape never landed.
+    fn branches(schema: &ToolSchema) -> Vec<Value> {
+        schema.parameters["oneOf"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no `oneOf` in the room parameters"))
+            .clone()
+    }
+
+    /// A call per verb that fills every field that verb reads, each with a value of the type the
+    /// schema declares. The two tests below take one field out at a time, so the fixture being
+    /// complete is what makes either half mean anything.
+    fn complete_call(verb: &str) -> Value {
+        let mut call = serde_json::Map::new();
+        call.insert("verb".to_string(), json!(verb));
+        for field in reads_of(verb).unwrap_or(&[]) {
+            call.insert(
+                field.to_string(),
+                match *field {
+                    "item" | "since" | "last" | "thread" | "question" | "ask" | "before" => {
+                        json!(1)
+                    }
+                    "check" | "all" => json!(true),
+                    "attachments" => json!([]),
+                    "kind" => json!("fyi"),
+                    "decision" => json!("retry"),
+                    _ => json!("a line"),
+                },
+            );
+        }
+        // A `say`'s `body` and a `post`'s `text` are the alias of the field the verb needs, and the
+        // door folds one into the other before it checks. A fixture carrying both could never show
+        // what the verb refuses without, so the alias stays out of it; the narrowing it leaves on
+        // the branch is said in `the_words_alias_is_looser_in_the_door_than_in_the_branch`.
+        match verb {
+            "say" => {
+                call.remove("body");
+            }
+            "post" => {
+                call.remove("text");
+            }
+            _ => {}
+        }
+        Value::Object(call)
+    }
+
+    #[test]
+    fn the_oneof_head_stands_one_branch_per_verb() {
+        let oneof = head_schema_in(RoomShape::OneOf);
+        let got = branches(&oneof);
+        // The schema's own verb list is the source: a verb with no branch is a call the grammar
+        // cannot build, and a branch for no verb is dead weight in every head.
+        let verbs = schema_verbs(&oneof);
+        assert_eq!(got.len(), verbs.len(), "one branch per verb");
+        let mut seen: Vec<&str> = got
+            .iter()
+            .map(|b| b["properties"]["verb"]["const"].as_str().unwrap())
+            .collect();
+        seen.sort_unstable();
+        let mut want: Vec<&str> = verbs.iter().map(|v| v.as_str()).collect();
+        want.sort_unstable();
+        assert_eq!(
+            seen, want,
+            "each verb once, and none the enum does not offer"
+        );
+        for branch in &got {
+            let verb = branch["properties"]["verb"]["const"].as_str().unwrap();
+            assert_eq!(
+                branch["type"],
+                json!("object"),
+                "`{verb}`'s branch is an object"
+            );
+            assert_eq!(
+                branch["additionalProperties"],
+                json!(false),
+                "`{verb}` takes nothing its branch does not name"
+            );
+        }
+    }
+
+    /// The pin the shape is worth its ~1,900 tokens for: a branch requires a field for every verb
+    /// that refuses a call without it, and for no other. Both directions go through `dispatch`, so
+    /// the branch cannot drift from the door that answers the call.
+    #[test]
+    fn a_branch_requires_what_the_verb_refuses_without() {
+        for branch in branches(&head_schema_in(RoomShape::OneOf)) {
+            let verb = branch["properties"]["verb"]["const"].as_str().unwrap();
+            let required: Vec<&str> = branch["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            let complete = complete_call(verb);
+            // The fixture itself reaches the room, or the two halves below prove nothing.
+            let (ok, text) = invoke(Recorder::new(Ok("said")), complete.clone());
+            assert!(ok, "a complete `{verb}` must be accepted: {text}");
+            for field in &required {
+                if *field == "verb" {
+                    continue;
+                }
+                let mut cut = complete.clone();
+                cut.as_object_mut().unwrap().remove(*field);
+                let link = Recorder::new(Ok("never"));
+                let (ok, text) = invoke(link.clone(), cut);
+                assert!(!ok, "`{verb}` without `{field}` must be refused");
+                assert!(text.contains(field), "it must name `{field}`: {text}");
+                assert!(
+                    link.seen.lock().unwrap().is_empty(),
+                    "nothing reaches the room: {text}"
+                );
+            }
+            // And every field the branch does NOT require is one the door takes the call without.
+            for key in complete.as_object().unwrap().keys() {
+                if key == "verb" || required.contains(&key.as_str()) {
+                    continue;
+                }
+                let mut cut = complete.clone();
+                cut.as_object_mut().unwrap().remove(key);
+                let (ok, text) = invoke(Recorder::new(Ok("said")), cut);
+                assert!(
+                    ok,
+                    "`{verb}` without the optional `{key}` must be accepted: {text}"
+                );
+            }
+        }
+    }
+
+    /// A branch carries its verb's own fields and nobody else's: the verb as a `const`, then the
+    /// fields `READS` says that verb reads, each with the flat schema's definition minus the prose.
+    #[test]
+    fn a_branch_carries_the_fields_the_verb_reads_and_no_other() {
+        let flat = head_schema_in(RoomShape::Today);
+        let declared: Vec<&str> = flat.parameters["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str())
+            .collect();
+        let mut undeclared: Vec<String> = Vec::new();
+        for (branch, (verb, reads)) in branches(&head_schema_in(RoomShape::OneOf))
+            .iter()
+            .zip(READS)
+        {
+            let props = branch["properties"].as_object().unwrap();
+            let keys: Vec<&str> = props.keys().map(|k| k.as_str()).collect();
+            let needs = needs_of(verb);
+            let mut want: Vec<&str> = needs.to_vec();
+            want.extend(
+                reads
+                    .iter()
+                    .filter(|k| !needs.contains(k) && declared.contains(k)),
+            );
+            assert_eq!(
+                keys, want,
+                "`{verb}`'s branch carries its own fields, required first"
+            );
+            for field in *reads {
+                if !declared.contains(field) {
+                    undeclared.push(format!("{verb}.{field}"));
+                }
+            }
+            // No branch carries prose: the flat description names the OTHER verbs, which a branch
+            // has no use for, and paying it 32 times over is most of the cost the A/B measured.
+            for (key, def) in props {
+                assert!(
+                    def.get("description").is_none(),
+                    "`{verb}.{key}` carries no description"
+                );
+            }
+        }
+        // The one field the door reads that the flat schema never declared, named so it cannot grow
+        // in silence: a branch may not invent a definition for it, so `read`'s `before` stays the
+        // flat schema's gap rather than turning into a field the grammar refuses.
+        assert_eq!(
+            undeclared,
+            vec!["read.before".to_string()],
+            "`read`'s `before` is the only read the schema never declared"
+        );
+    }
+
+    /// The shape adds one key. Everything else is the bytes every build has shipped, including the
+    /// description's 800-byte budget and the runtime schema a seat validates with.
+    #[test]
+    fn the_oneof_shape_adds_one_key_and_touches_nothing_else() {
+        let today = head_schema_in(RoomShape::Today);
+        let oneof = head_schema_in(RoomShape::OneOf);
+        assert_eq!(
+            today.parameters.get("oneOf"),
+            None,
+            "the shipped shape has no `oneOf`"
+        );
+        assert_eq!(
+            oneof.description, today.description,
+            "the description is not the shape's to move"
+        );
+        assert!(
+            oneof.description.len() <= 800,
+            "{} bytes",
+            oneof.description.len()
+        );
+        for key in ["type", "properties", "required"] {
+            assert_eq!(
+                oneof.parameters[key], today.parameters[key],
+                "`{key}` stays the flat one"
+            );
+        }
+        // A session's head and the runtime schema an MCP seat or the bridge advertises are Today's
+        // bytes: the shape only reaches a head a door asked for, and nothing validates a call with
+        // it — `crate::args` reads `properties` to salvage a malformed call and does not read
+        // branches, which is one more reason the flat list stays exactly where it is.
+        let tool = RoomTool::new(Arc::new(NoRoom));
+        assert_eq!(tool.head_schema().parameters, today.parameters);
+        assert_eq!(tool.schema().parameters, today.parameters);
+    }
+
+    /// The A/B measured the room tool at 1,109 tokens flat and 2,981 with the branches on the
+    /// darwin tokenizer: about 2.7 times, ~1,900 tokens. Loose enough to survive a verb being added,
+    /// tight enough that putting the descriptions back into every branch fails it.
+    #[test]
+    fn the_oneof_branches_cost_about_1900_tokens_and_no_prose() {
+        let flat = head_schema_in(RoomShape::Today).parameters.to_string();
+        let oneof = head_schema_in(RoomShape::OneOf).parameters.to_string();
+        assert!(oneof.len() > flat.len(), "the branches cost something");
+        assert!(oneof.len() <= 12_000, "{} bytes of parameters", oneof.len());
+        // And the flat tool's own budget is untouched by any of this.
+        assert!(flat.len() <= 2450, "{flat} bytes of parameters");
+    }
+
+    /// The narrowings the grammar imposes that the door does not, named rather than discovered by a
+    /// model on such a head.
+    #[test]
+    fn the_words_alias_is_looser_in_the_door_than_in_the_branch() {
+        let got = branches(&head_schema_in(RoomShape::OneOf));
+        let say = got
+            .iter()
+            .find(|b| b["properties"]["verb"]["const"] == json!("say"))
+            .unwrap();
+        // The door takes a `say` whose line is in `body` and a `post` whose line is in `text`; the
+        // branch requires the field it names, so on such a head the alias can no longer stand in.
+        assert_eq!(
+            say["required"],
+            json!(["verb", "text"]),
+            "a `say` branch requires `text`"
+        );
+        let post = got
+            .iter()
+            .find(|b| b["properties"]["verb"]["const"] == json!("post"))
+            .unwrap();
+        assert_eq!(post["required"], json!(["verb", "tag", "body"]));
+        // The alias is still a field the verb reads, so it is in the branch beside the required one.
+        assert!(
+            say["properties"].get("body").is_some(),
+            "`say` still reads `body`"
+        );
+        // `dm` is a verb the door accepts and the enum never offered, so it has no branch: one fewer
+        // invented verb, and no lost way to reach the dm, which is `say` with `room: dm`.
+        assert!(
+            !got.iter()
+                .any(|b| b["properties"]["verb"]["const"] == json!(DM)),
+            "`dm` is not a branch"
+        );
+        let (ok, _) = invoke(
+            Recorder::new(Ok("said")),
+            json!({"verb": DM, "text": "x", "to": "a@b"}),
+        );
+        assert!(ok, "the door still takes `dm`");
     }
 }

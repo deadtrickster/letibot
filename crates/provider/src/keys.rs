@@ -1092,6 +1092,9 @@ pub struct ModelProfile {
     /// chat template, which cannot drift from what the server renders; this is the escape for a
     /// server too old to report one, and an unknown value is refused at the switch.
     pub dialect: Option<String>,
+    /// The `room` tool's parameter shape for this entry, when the block said one. `None` leaves the
+    /// `[provider.NAME]` entry's `room_schema` — and a door that says nothing — to decide.
+    pub room_schema: Option<crate::presets::RoomSchema>,
 }
 
 /// Every key a `[model.*]` block may set beside `effort`, and how to read it. llama.cpp's names
@@ -1167,6 +1170,20 @@ pub fn model_profile(family: &str, alias: &str, file: Option<&Path>) -> ModelPro
                 // name is refused where it is used, which is where the allowed names live.
                 "dialect" => {
                     out.dialect = Some(v.clone());
+                    continue;
+                }
+                // The `room` tool's parameter shape for this entry: the same two words the door key
+                // takes, so a fleet entry (`[model."local.darwin"]`) and a `[provider.NAME]` door
+                // say it one way. The block named for one served model is the per-model half of the
+                // choice; the door entry is the per-door half.
+                "room_schema" => {
+                    match v.trim().trim_matches('"') {
+                        "today" => out.room_schema = Some(crate::presets::RoomSchema::Today),
+                        "oneof" => out.room_schema = Some(crate::presets::RoomSchema::OneOf),
+                        other => out
+                            .unknown
+                            .push(format!("room_schema = {other} (not today or oneof)")),
+                    }
                     continue;
                 }
                 _ => {}
@@ -1328,6 +1345,35 @@ mod tests {
             "a known key with an unreadable value says which it was: {:?}",
             p.unknown
         );
+    }
+
+    /// A block's `room_schema` is the same two words the door key takes, and a third word lands in
+    /// `unknown` rather than being taken as some shape: a typo that silently chose a head is the one
+    /// failure this reader must not repeat.
+    #[test]
+    fn a_model_blocks_room_schema_is_read_and_a_third_word_is_loud() {
+        let f = tmp_providers(
+            "a_model_blocks_room_schema",
+            "[model.\"local.darwin\"]\nroom_schema = \"oneof\"\n\n\
+             [model.\"qwen-3.8-27b\"]\nroom_schema = \"branced\"\n",
+        );
+        let p = model_profile("", "local.darwin", Some(&f));
+        assert_eq!(p.room_schema, Some(crate::presets::RoomSchema::OneOf));
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        let q = model_profile("", "qwen-3.8-27b", Some(&f));
+        assert_eq!(
+            q.room_schema, None,
+            "a word this build does not read decides nothing"
+        );
+        assert!(
+            q.unknown.iter().any(|u| u.starts_with("room_schema = ")),
+            "and says which word it was: {:?}",
+            q.unknown
+        );
+        // A block that says nothing leaves the door's own `room_schema` to answer, which is what
+        // `None` is for.
+        let s = model_profile("", "no-block", Some(&f));
+        assert_eq!(s.room_schema, None);
     }
 
     /// A fleet model is a block with an address, and a block without one is a sampling

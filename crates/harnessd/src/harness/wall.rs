@@ -1444,7 +1444,11 @@ impl Harness {
         let system = self.system_with_live_notes();
         let next = StablePrefix {
             system,
-            tools_json: crate::harness::open::head_tools_json(&self.render, &self.runtime.registry),
+            tools_json: crate::harness::open::head_tools_json(
+                &self.render,
+                &self.runtime.registry,
+                crate::harness::open::room_shape(&self.cfg),
+            ),
         };
         if next == self.prefix {
             self.cfg.system = next.system;
@@ -1470,7 +1474,11 @@ impl Harness {
                 &self.base_system,
                 crate::standing_notes::carried(&self.prefix.system),
             ),
-            tools_json: crate::harness::open::head_tools_json(&self.render, &self.runtime.registry),
+            tools_json: crate::harness::open::head_tools_json(
+                &self.render,
+                &self.runtime.registry,
+                crate::harness::open::room_shape(&self.cfg),
+            ),
         };
         (next != self.prefix).then_some(next)
     }

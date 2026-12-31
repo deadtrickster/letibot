@@ -487,7 +487,17 @@ impl Harness {
         // notes change rides it instead of asking for a re-seat of its own.
         let next = StablePrefix {
             system: self.system_with_live_notes_measured(engine.vocab()),
-            tools_json: crate::harness::open::head_tools_json(&wiring, &self.runtime.registry),
+            tools_json: crate::harness::open::head_tools_json(
+                &wiring,
+                &self.runtime.registry,
+                // The fleet entry's own word if it said one, the door's otherwise: this is the one
+                // switch that moves the session to a model the door entry does not name, and the
+                // shape must follow whatever is about to answer.
+                m.profile
+                    .room_schema
+                    .map(crate::harness::open::tools_room_shape)
+                    .unwrap_or_else(|| crate::harness::open::room_shape(&self.cfg)),
+            ),
         };
         let measured = engine
             .open(&format!("{}#switch-probe", self.cfg.session_id), &next)
@@ -1819,7 +1829,11 @@ impl Harness {
         // message 0, so a notes change rides it rather than asking for a re-seat of its own.
         let next = StablePrefix {
             system: self.system_with_live_notes_measured(engine.vocab()),
-            tools_json: crate::harness::open::head_tools_json(&own.wiring, &self.runtime.registry),
+            tools_json: crate::harness::open::head_tools_json(
+                &own.wiring,
+                &self.runtime.registry,
+                crate::harness::open::room_shape(&self.cfg),
+            ),
         };
         let measured = engine
             .open(&format!("{}#return-probe", self.cfg.session_id), &next)
