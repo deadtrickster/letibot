@@ -18,6 +18,7 @@ pub mod diff;
 pub mod docs;
 pub mod exe_stamp;
 pub mod fleet;
+pub mod gitdiff;
 pub mod guide;
 pub mod head;
 pub mod head_api;
