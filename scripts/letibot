@@ -2607,24 +2607,57 @@ ROOM_SOCKET=""
 ROOM_LEASE=""
 ROOM_LOG=""
 ROOM_RECORD=""
+# `sun_path` caps a filesystem socket path: 104 bytes on macOS, 108 on Linux, the NUL that ends a
+# C string included. `letibot_room::lease::SUN_PATH_MAX`, mirrored for the derivation below.
+room_socket_max() {
+  if [ "$HOST_OS" = Darwin ]; then printf 104; else printf 108; fi
+}
+# `letibot_room::lease::dir_digest` in bash: the first twelve hex of the data dir's SHA-256, cut
+# from the path AS GIVEN so the launcher and the room crate hash one string. Pinned by
+# `the_data_dir_digest_matches_what_the_launcher_cuts` and `launcher_and_daemon_derive_one_short_room_socket`.
+room_dir_digest() { # room_dir_digest DATA_DIR
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | cut -c1-12
+  else
+    printf '%s' "$1" | shasum -a 256 | cut -c1-12
+  fi
+}
+# `letibot_room::lease::room_dir` in bash: the data dir while `room-<host key>.sock` fits in
+# `sun_path`, else a short directory of the room's own - `/tmp/letibot-<uid>/<twelve hex>`, or the
+# door `$LETIBOT_ROOM_SHORT_DIR` names - keyed by the data dir so two rooms never share one. A
+# macOS `$TMPDIR` (`/var/folders/...`) or a deep `$HOME` makes the derived path past the cap, and
+# a socket over it is `AF_UNIX path too long`: the room would not start at all.
+room_dir() { # room_dir DATA_DIR SOCKET_NAME
+  local direct="$1/$2"
+  if [ "$(printf '%s' "$direct" | LC_ALL=C wc -c | tr -d ' ')" -lt "$(room_socket_max)" ]; then
+    printf '%s' "$1"
+  else
+    printf '%s/%s' "${LETIBOT_ROOM_SHORT_DIR:-/tmp/letibot-$(id -u)}" "$(room_dir_digest "$1")"
+  fi
+}
 room_paths() {
   [ -n "$ROOM_SOCKET" ] && return 0
+  local key
+  # The record `--ls`, `--stop N` and `--stop --all` read, kept beside the DATA directory and NOT
+  # in `$RUNDIR`. `$XDG_RUNTIME_DIR` belongs to the uid, so a scratch HOME - a package, a test -
+  # leaves it on the box's real runtime dir while the room's own name, the HOST, is the same in
+  # both: two rooms, one record name. On 2026-12-30 a scratch room under /tmp/qe wrote
+  # `/run/user/1000/letibot/room-lab2x1-....json` naming a /tmp socket, and the live box read its
+  # own room out of that. A room's pointer goes where the room lives; and when the socket itself
+  # is the short one `room_dir` picks (a data dir past `sun_path`), the pointer stays here - a
+  # regular file has no length cap - and its `socket` field names the socket it found.
   if [ -n "${LETIBOT_ROOM_SOCKET:-}" ]; then
     ROOM_SOCKET="$LETIBOT_ROOM_SOCKET"
+    ROOM_RECORD="${ROOM_SOCKET%.sock}.json"
   else
-    ROOM_SOCKET="$ROOM_DATA/room-$(room_host_key "$(room_host_name)").sock"
+    key="$(room_host_key "$(room_host_name)")"
+    ROOM_SOCKET="$(room_dir "$ROOM_DATA" "room-$key.sock")/room-$key.sock"
+    ROOM_RECORD="$ROOM_DATA/room-$key.json"
   fi
   # `harnessd`'s `room::lease_path` puts the lease beside the socket it belongs to, named by the
   # same key, so a box that moves its socket with `LETIBOT_ROOM_SOCKET` moves both.
   ROOM_LEASE="${ROOM_SOCKET%.sock}.lease"
   ROOM_LOG="$HOME/logs/$(basename "$ROOM_SOCKET" .sock).log"
-  # The record `--ls`, `--stop N` and `--stop --all` read, kept beside the socket like the lease
-  # and NOT in `$RUNDIR`. `$XDG_RUNTIME_DIR` belongs to the uid, so a scratch HOME - a package, a
-  # test - leaves it on the box's real runtime dir while the room's own name, the HOST, is the
-  # same in both: two rooms, one record name. On 2026-12-30 a scratch room under /tmp/qe wrote
-  # `/run/user/1000/letibot/room-lab2x1-....json` naming a /tmp socket, and the live box read its
-  # own room out of that. A room's pointer goes where the room lives.
-  ROOM_RECORD="${ROOM_SOCKET%.sock}.json"
   # Where that record lived before, for a room started by an older launcher: removed with the
   # room, never read as this one's.
   ROOM_RECORD_OLD="$RUNDIR/${ROOM_SOCKET##*/}"
@@ -2717,11 +2750,39 @@ room_activated() {
 room_failure() {
   tail -n 20 "$ROOM_LOG" 2>/dev/null | grep -v '^ *starting: ' | grep -v '^$' | tail -1 || true
 }
+# The room's socket directory, made here when the socket had to leave the data dir (`room_dir`):
+# mode 0700 and the user's own. A directory another user put at that name under /tmp would be
+# theirs to swap the socket in, so it is refused by name, with the path and the cap in the words.
+room_dir_owner() { # room_dir_owner PATH -- the uid owning it
+  if [ "$HOST_OS" = Darwin ]; then
+    stat -f '%u' "$1" 2>/dev/null
+  else
+    stat -c '%u' "$1" 2>/dev/null
+  fi
+}
+room_dir_ensure() {
+  local d
+  d="$(dirname "$ROOM_SOCKET")"
+  [ "$d" = "$ROOM_DATA" ] && return 0
+  if [ ! -d "$d" ]; then
+    (umask 077 && mkdir -p "$d") 2>/dev/null || true
+  fi
+  if [ ! -d "$d" ] || [ "$(room_dir_owner "$d")" != "$(id -u)" ]; then
+    echo "letibot: the room's socket directory $d is not a directory of mine." >&2
+    echo "         A socket path is capped by sun_path ($(room_socket_max) bytes here), so a data" >&2
+    echo "         dir too deep for room-<host key>.sock puts the socket under" >&2
+    echo "         ${LETIBOT_ROOM_SHORT_DIR:-/tmp/letibot-$(id -u)}; a socket in another user's directory would be theirs to" >&2
+    echo "         replace. Remove it, or point LETIBOT_ROOM_SHORT_DIR at a directory you own." >&2
+    return 1
+  fi
+  return 0
+}
 # Start one detached, so it outlives this terminal. No model flags: the arbiter is
 # providers.toml's default or deepseek. Another model is `harnessd --room --model ...` by hand.
 room_start() {
   local p i
   mkdir -p "$(dirname "$ROOM_LOG")" "$ROOM_DATA" 2>/dev/null || true
+  room_dir_ensure || return 1
   # A socket file with nothing listening is not removed here: a box whose reader cannot see the
   # listener would unlink a live socket. The bind replaces a dead file itself.
   detach letibot-room "${NOGPU[@]}" "$BIN/harnessd" --room >>"$ROOM_LOG" 2>&1 </dev/null &

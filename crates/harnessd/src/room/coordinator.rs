@@ -36,6 +36,12 @@ pub fn configure(cfg: &mut Config) -> Result<(), String> {
          $XDG_DATA_HOME nor $HOME — set LETIBOT_ROOM_SOCKET to name one"
             .to_string()
     })?;
+    // The directory the socket goes in, before anything binds there: the data dir while
+    // `room-<host key>.sock` fits in `sun_path`, else the short one `letibot_room::room_dir` picks
+    // (0700, the user's own - refused by name otherwise, with the path and the cap in the words).
+    if let Some(dir) = room_socket.parent() {
+        letibot_room::ensure_room_dir(dir)?;
+    }
     // Before anything is bound or loaded: a start by hand while activation holds the socket is
     // refused, and an activated start takes the manager's listener now.
     super::activation::admit(&room_socket)?;

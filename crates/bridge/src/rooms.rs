@@ -930,8 +930,9 @@ fn project_root(cwd: &std::path::Path) -> Option<PathBuf> {
     })
 }
 
-/// This box's coordinator socket: `$LETIBOT_ROOM_SOCKET`, else `room-<host key>.sock` in the
-/// letibot data directory.
+/// This box's coordinator socket: `$LETIBOT_ROOM_SOCKET`, else `room-<host key>.sock` in the room
+/// directory - the letibot data directory, or the short one under `/tmp` that
+/// `letibot_room::room_dir` picks when the data dir is past `sun_path`.
 pub fn socket_path() -> PathBuf {
     if let Some(p) = std::env::var_os("LETIBOT_ROOM_SOCKET").filter(|v| !v.is_empty()) {
         return PathBuf::from(p);
