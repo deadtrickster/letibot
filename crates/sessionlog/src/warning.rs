@@ -449,6 +449,11 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // and the new wording lands at its next fold or an explicit `/reseat`. By design, nothing at
     // risk, and the sentence says which - so the box's own hum is not painted as a fault.
     ("rules_move_deferred", Class::Routine, Action::Nothing),
+    // The prompt this turn sends against the one the turn before sent: wherever the two part, every
+    // row behind the cut re-prefills, and this one line says so - once per turn, whatever moved the
+    // bytes (a re-seat allowed, a late tier re-read, a `/model` switch). Records only; the decision
+    // is `auto_reseat_before_turn`'s, so it is no fault of the reader's.
+    ("prefix_break", Class::Routine, Action::Nothing),
     // The stop the operator asked for did not happen; the sentence carries Claude Code's reason.
     ("claude_task_stop_refused", Class::Refused, Action::Nothing),
     ("provider_timeout", Class::Routine, Action::Nothing),
@@ -2378,14 +2383,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_155_routine_19_refused_and_146_failures() {
+    fn the_table_is_156_routine_19_refused_and_146_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 320, "the table's size");
-        // 155: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 155, "the limits are routine");
+        assert_eq!(TABLE.len(), 321, "the table's size");
+        // 156: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 156, "the limits are routine");
         assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
-        // 146, and 155 + 19 + 146 is the 320 above: every row sits in exactly one register.
+        // 146, and 156 + 19 + 146 is the 321 above: every row sits in exactly one register.
         assert_eq!(count(Class::Failure), 146);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
