@@ -136,13 +136,13 @@ fn room_schema(beat: &str) -> ToolSchema {
     ToolSchema::new(
         TOOL,
         format!(
-            "The rooms. `fleet` is every linked box as one room, default with no project. TAG is a \
+            "The rooms. `fleet`: every linked box as one room, default with no project. TAG is a \
              lock: one claim; `rule` the arbiter's. `say`: `to` dm, `@name` mention (wake); `fyi` \
-             only named. Answer a dm in it. `ask` path/topic; `answer`/`decline` settle. `own` \
-             scope; renew; `hand` waits `accept`. `status` expires. `rooms`; `roster` lists a room; \
-             `who` lists chat targets as `name@box · doing` (`all`: the rest) and each box's owner. \
-             Address `name@box`; nick, title, id, `box/name`, `cc@folder` resolve. `host`: `@name` \
-             or `kind: announce`. {beat} {STANDING_RULE}"
+             only named. `host`: name `@name` or `announce`/`blocker`, else refused; `who` names \
+             each box's owner. Answer a dm in it. `ask` path/topic; `answer`/`decline` settle. \
+             `own` scope; renew; `hand` waits `accept`. `rooms`; `roster` lists a room; `who` lists \
+             chat targets as `name@box · doing`. Address `name@box`; nick, title, id, `box/name`, \
+             `cc@folder` resolve. {beat} {STANDING_RULE}"
         ),
         json!({
             "type": "object",
