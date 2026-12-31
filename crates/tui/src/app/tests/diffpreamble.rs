@@ -59,18 +59,20 @@ fn one_small_change() -> ToolEditExcerpt {
     )
 }
 
-/// One changed line with two short context lines in front of it and three longer ones behind: the
-/// card folds, because the diff runs past eight rows, but every changed row is already inside the
-/// window — what is under the cut is trailing context, in both views at both widths.
+/// One changed line with two short context lines in front of it and three comment lines behind it
+/// long enough to wrap even at a hundred and twenty columns: the card folds, because the diff runs
+/// past eight rows, but every changed row is already inside the window — what is under the cut is
+/// trailing context, in both views at both widths.
 fn one_line_changed_with_the_change_already_on_the_card() -> ToolEditExcerpt {
     let before = concat!(
         "fn sweep(&mut self, now: Instant) -> usize {\n",
         "    let mut dropped = 0;\n",
         "    let ttl = Duration::from_secs(300);\n",
         "    for (id, w) in &self.pending {\n",
-        "        // A waiter inside the window stays: the next sweep looks at it again, and the room\n",
-        "        // keeps its order, because nothing on this path re-sorts the pending map at all.\n",
-        "        if now.duration_since(w.at) > ttl { continue; }\n",
+        "        // A waiter that answers inside the window stays where it is: the next sweep looks at it again, and the room keeps\n",
+        "        // its order, because nothing on this path re-sorts the pending map, and a map that is re-sorted here would move a\n",
+        "        // waiter in front of one that has been waiting longer than it has, which is the one thing a queue may not do.\n",
+        "        keep(id, w);\n",
     );
     let after = before.replace("from_secs(300)", "from_secs(900)");
     excerpt("crates/room/src/server.rs", 204, before, &after)
