@@ -1294,15 +1294,7 @@ fn slash_t_on_an_open_run_unfolds_its_rows_and_keeps_it_open() {
 #[test]
 fn a_click_on_a_cards_header_unfolds_only_that_card() {
     let mut a = an_open_run_of_long_results();
-    // A card's body is text to select, not a door: a click there changes no fold.
-    let (bx, by) = find(&a.screen(200, 60), "CONTENTS-1");
-    a.key(Key::Click { x: bx, y: by });
-    assert!(a.run_is_open(), "the click closed the run");
-    assert!(
-        !a.screen(200, 60).join("\n").contains("LINE-0-5"),
-        "a click on a card body unfolded a card"
-    );
-    // The header is the door, and it moves that card alone.
+    // The header is a door, and it moves that card alone.
     let (x, y) = find(&a.screen(200, 60), "crates/tui/src/app.rs");
     a.key(Key::Click { x: x + 1, y });
     assert!(a.run_is_open(), "the click closed the run");
@@ -1318,10 +1310,31 @@ fn a_click_on_a_cards_header_unfolds_only_that_card() {
     );
 }
 
-/// The hover reads the click's table over an OPEN RUN too: a tool card's header is its own door,
-/// so the light is that header and its body rows - text to select - light nothing.
+/// The 2026-02 phone report: the row under a card's header is part of that card. A click there
+/// unfolds it and no other. Selection is untouched by this - a drag, a double click and a triple
+/// click are answered before the act (`App::release`) - so what is left for a plain click on a
+/// card is the card's own verb.
 #[test]
-fn hovering_an_open_runs_card_lights_its_header_only() {
+fn a_click_on_a_cards_body_row_unfolds_only_that_card() {
+    let mut a = an_open_run_of_long_results();
+    let (bx, by) = find(&a.screen(200, 60), "CONTENTS-1");
+    a.key(Key::Click { x: bx, y: by });
+    assert!(a.run_is_open(), "the click closed the run");
+    let open = a.screen(200, 60).join("\n");
+    assert!(
+        open.contains("LINE-1-5"),
+        "a click on a card's body row unfolded nothing:\n{open}"
+    );
+    assert!(
+        !open.contains("LINE-0-5"),
+        "another card unfolded with it:\n{open}"
+    );
+}
+
+/// The hover reads the click's table over an OPEN RUN too, and the card is one door at every row
+/// it was drawn in: its header, the payload line a folded card shows, and its seam.
+#[test]
+fn hovering_an_open_runs_card_lights_the_whole_card() {
     let mut a = an_open_run_of_long_results();
     let screen = a.screen(200, 60);
     let (x, header) = find(&screen, "crates/tui/src/app.rs");
@@ -1334,16 +1347,16 @@ fn hovering_an_open_runs_card_lights_its_header_only() {
     };
 
     a.hover_at(x + 1, header);
-    assert_eq!(
-        lit(&a),
-        vec![usize::from(header)],
-        "the card's header is the one door"
+    let rows = lit(&a);
+    assert!(
+        rows.contains(&usize::from(header)) && rows.contains(&usize::from(body)),
+        "the card's own rows are not one light: {rows:?}"
     );
     a.hover_at(bx + 1, body);
-    assert!(
-        lit(&a).is_empty(),
-        "a card body is not a door: {:?}",
-        lit(&a)
+    assert_eq!(
+        lit(&a),
+        rows,
+        "pointing at the body is a different door from pointing at the header"
     );
 }
 

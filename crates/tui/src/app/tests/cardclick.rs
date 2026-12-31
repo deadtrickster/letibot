@@ -1,5 +1,6 @@
 //! A click on one tool card in an open run toggles that card alone, and a click is never taken
 //! from a selection gesture: a drag, a double click, or a click that only clears a selection.
+//! Every row of the card is its door, not the header line alone.
 
 use super::*;
 
@@ -164,6 +165,76 @@ fn a_second_click_on_the_header_folds_the_card_again() {
     assert!(
         !after.contains("ROW-0-D") && !after.contains("ROW-2-D"),
         "folding one card moved another:\n{after}"
+    );
+}
+
+/// The phone report of 2026-02: in the unfolded list a card is one object, and only its header
+/// row answered a tap. Measured on the shipped build at 94x22 with the phone's own bytes (a press
+/// and a release at one cell): the payload line, the `… +N lines · /t unfolds it` seam and the
+/// blank under a card left the frame identical. A phone has no hover, so a row that answers
+/// nothing is indistinguishable from one that does, and the seam names a key it cannot press.
+#[test]
+fn a_click_on_a_cards_payload_line_expands_that_card() {
+    let mut a = open_run_of_cards();
+    let screen = a.screen(120, 40);
+    let (x, y) = find(&screen, "WORD-1 alpha");
+    click_lines(&mut a, x + 1, y, 1);
+    let after = a.screen(120, 40).join("\n");
+    assert!(
+        after.contains("ROW-1-D"),
+        "the card whose text row was clicked did not expand:\n{after}"
+    );
+    assert!(
+        !after.contains("ROW-0-D") && !after.contains("ROW-2-D"),
+        "another card expanded with it:\n{after}"
+    );
+}
+
+/// The seam that says `/t unfolds it` is the row that names the verb, and the phone has no `/t`:
+/// the tap has to be the verb there too.
+#[test]
+fn a_click_on_the_fold_note_expands_the_card_it_is_drawn_under() {
+    let mut a = open_run_of_cards();
+    let screen = a.screen(120, 40);
+    let (x, y) = find(&screen, "unfolds it");
+    click_lines(&mut a, x + 1, y, 1);
+    let after = a.screen(120, 40).join("\n");
+    assert!(
+        after.contains("ROW-0-D"),
+        "the card whose fold note was clicked did not expand:\n{after}"
+    );
+    assert!(
+        !after.contains("ROW-1-D") && !after.contains("ROW-2-D"),
+        "another card expanded with it:\n{after}"
+    );
+}
+
+/// The light is what a phone does not have, so on the desktop it must say the whole truth: the
+/// rows that would toggle are the rows that light, and they are every row of the card.
+#[test]
+fn hovering_a_cards_body_lights_the_card_it_would_toggle() {
+    let mut a = open_run_of_cards();
+    let screen = a.screen(120, 40);
+    let (bx, body) = find(&screen, "WORD-1 alpha");
+    let (_, header) = find(&screen, "two.txt");
+    let (_, seam) = find(&screen, "unfolds it");
+    let lit = |a: &App| -> Vec<usize> {
+        a.hovered
+            .as_ref()
+            .map(|h| h.rows.iter().map(|(r, _)| *r).collect())
+            .unwrap_or_default()
+    };
+    a.hover_at(bx + 1, body);
+    let rows = lit(&a);
+    assert!(
+        rows.contains(&usize::from(body)) && rows.contains(&usize::from(header)),
+        "the light stops at the row pointed at, and the body is no door: {rows:?}\n{}",
+        screen.join("\n")
+    );
+    // The first card's seam is not this card's door.
+    assert!(
+        !rows.contains(&usize::from(seam)),
+        "one card's light reached another card's rows: {rows:?}"
     );
 }
 
