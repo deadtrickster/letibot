@@ -386,7 +386,7 @@ fn a_folded_card_never_ends_on_a_hunk_header_with_nothing_under_it() {
         for split in [true, false] {
             // A header that does not name the file keeps the name line, so the window the row
             // draws is the first `SETTLED_DIFF_ROWS` rows of this list.
-            let all = crate::ui::edit_diff(e, width, &plain_cfg(width), split).rows_under("");
+            let all = crate::ui::edit_diff(&e, width, &plain_cfg(width), split).rows_under("");
             let got = rows_under(&e, width, split, "", SETTLED_DIFF_ROWS);
             assert!(
                 all.len() > SETTLED_DIFF_ROWS,
