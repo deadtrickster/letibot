@@ -1149,7 +1149,7 @@ already up, then attaches the TUI head to it.
                               the model, remote hosts, the room, the VM
   letibot session list        what is on disk; also show, rename, archive, unarchive, delete
   letibot <verb> --help       a verb's own page: session, store, stats, boundary, blobs, notes, browser,
-                              rooms, holds, hold, release, gc, where, migrate, fb, attach, schedule, workflow
+                              rooms, holds, hold, release, gc, where, migrate, fb, attach, schedule, workflow, findings
   letibot --help removed      what this release took away, and what replaced it
 
 Every setting that lives in a file stays in a file: ~/.config/letibot/providers.toml for
@@ -1184,7 +1184,7 @@ VERBS
   session list|show|rename|archive|unarchive|delete   the stored sessions
   store forget-import ID                             clear a dead import's marker
   stats, boundary, blobs, notes, browser, rooms, holds, hold, release, gc, where, migrate, fb,
-  attach, doctor, log-level, schedule, workflow
+  attach, doctor, findings, log-level, schedule, workflow
   `letibot <verb> --help` is that verb's own page; a verb with no page prints this list.
 
 Env overrides: LETIBOT_BIN LETIBOT_LAUNCHER LETIBOT_SOCKET LETIBOT_WORKSPACE LETIBOT_STORE
@@ -3621,6 +3621,17 @@ EOF
         [ -x "$BIN/letibot-multi" ] || die "no letibot-multi at $BIN"
         shift
         exec "$BIN/letibot-multi" rooms "$@"
+        ;;
+    esac
+    ;;
+  findings)
+    # Bare or with its verb, so a prompt that starts with the word stays a prompt. The store is
+    # handed over because the verdict is a row in the box's findings table.
+    case "${2:-}" in
+      "" | verify | --help | -h)
+        [ -x "$BIN/letibot-multi" ] || die "no letibot-multi at $BIN"
+        shift
+        LETIBOT_STORE="$STORE" exec "$BIN/letibot-multi" findings "$@"
         ;;
     esac
     ;;
