@@ -117,6 +117,7 @@ pub fn door(frame: &ClientFrame) -> Option<&'static str> {
         // door and not one a connection from inside a tool tree reaches.
         ClientFrame::HeadVisibility { .. } => "saying whether a person is looking at this head",
         ClientFrame::ReadJobOutput { .. } => "a job's output",
+        ClientFrame::ReadSeatJobOutput { .. } => "a seat job's output",
         ClientFrame::TermOpen { .. } => "!term opening a pane",
         ClientFrame::TermInput { .. } => "!term keys",
         ClientFrame::TermResize { .. } => "!term resizing a pane",

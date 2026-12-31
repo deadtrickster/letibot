@@ -111,6 +111,7 @@ fn the_todos_read_carries_the_seats_boards_with_their_edges() {
                 ),
                 row("land the port", TodoStatus::Completed, Vec::new()),
             ],
+            jobs: Vec::new(),
         }],
     );
     let (mut client, _hello, reader) =

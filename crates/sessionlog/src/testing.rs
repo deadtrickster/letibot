@@ -408,6 +408,22 @@ pub fn one_of_each() -> Vec<SessionEvent> {
             lines: vec!["building".into(), "done".into()],
             next: None,
         },
+        // A Claude Code seat's own job window (`PROTOCOL_VERSION` 102): one seat's job, by the seat
+        // key its board is filed under, because a handle is unique only within its seat.
+        SessionEvent::SeatJobOutput {
+            seat: "lab2x1/cc-840cabc0-fdad-406e-9959-0ee09d541fb5".into(),
+            job: "j23".into(),
+            name: "pull-lab1x2-data".into(),
+            command: "env SSH_AUTH_SOCK=*** ssh -A lab1x2".into(),
+            from: 0,
+            to: 23,
+            produced: 23,
+            dropped: 0,
+            state: "exited 0".into(),
+            running: false,
+            lines: vec!["pulling 12 files".into(), "done".into()],
+            next: None,
+        },
         // What the session is waiting on (`PROTOCOL_VERSION` 52) - the value a caller reads
         // instead of inventing a settle window. One of each: the two turn entries, the delivery
         // window, a job and a child by name, a monitor and the card that needs a person.

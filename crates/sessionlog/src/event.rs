@@ -212,12 +212,44 @@ pub const TODO_PRIORITY_LOW: u8 = 3;
 
 /// A Claude Code seat's own board (`docs/seat-todo.md`), as a head reads it: the handle it is kept
 /// under - `cc@<project>` - and its rows. A seat is not a session, so the head only ever draws one:
-/// the seat writes it, and there is no row here the pane can act on.
+/// the seat writes it, and there is no row here the pane can act on. Its jobs ride beside it
+/// (`docs/seat-job-output.md`), so a row's `waits on j23` names the job and opens it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeatBoard {
     pub seat: String,
     #[serde(default)]
     pub todos: Vec<TodoEntry>,
+    /// The seat's own background jobs. Left out of the bytes when empty, so a board with no job is
+    /// the frame it was before the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<SeatJobEntry>,
+}
+
+/// One job a Claude Code seat recorded, as a head draws it on that seat's board: its handle, the
+/// name the seat gave it, its command line with the environment's values masked, and its state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatJobEntry {
+    /// `j…`, the handle `seat_job_start` answered. A handle is unique only within its seat: two
+    /// seats on this box may each have a `j1`.
+    pub handle: String,
+    /// The short name the seat gave it, or nothing.
+    #[serde(default)]
+    pub name: String,
+    /// The command line, `NAME=value` tokens masked to `NAME=***` by the daemon.
+    #[serde(default)]
+    pub command: String,
+    /// The stored word - `running`, `exited 0`, `killed by …`, `lost`.
+    #[serde(default)]
+    pub state: String,
+    /// Whether its process is alive now, which a stored `running` word alone does not say.
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub started_ms: i64,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    #[serde(default)]
+    pub produced: u64,
 }
 
 /// What one row's words may cost: the wire's copy of the store's bound, because a head's doors
@@ -1828,6 +1860,36 @@ pub enum SessionEvent {
         /// how much of the ring survives.
         next: Option<u64>,
     },
+    /// A window of one Claude Code seat's job output, for a pane that draws it
+    /// (`docs/seat-job-output.md`). Not a [`SessionEvent::JobOutput`], because a seat's job is not
+    /// this session's and its handle (`j1`) names a different job in every seat.
+    SeatJobOutput {
+        /// The seat key the job is filed under, as the board named it.
+        seat: String,
+        /// The job's handle within that seat.
+        job: String,
+        /// The short name the seat gave the job, or nothing.
+        name: String,
+        /// The command line, `NAME=value` tokens masked to `NAME=***` by the daemon.
+        command: String,
+        /// The offset this window actually starts at - the request is clamped, not refused.
+        from: u64,
+        /// One past the window's last byte.
+        to: u64,
+        /// Everything the job's log file holds.
+        produced: u64,
+        /// Bytes cut off the head of the window by the daemon's own line budget.
+        dropped: u64,
+        /// The job's own word - `running`, `exited 0`, `lost`.
+        state: String,
+        /// Whether the job is alive now: a pane follows this and stops on `false`.
+        running: bool,
+        /// The window, split into lines by the daemon so two heads cannot disagree about where a
+        /// line ends.
+        lines: Vec<String>,
+        /// Where to ask next when there is more that is still readable, and `None` at the end.
+        next: Option<u64>,
+    },
     /// A named operation the daemon is filling rows for, with its own counter. Four things look
     /// identical from a head, and this is what tells them apart.
     Filling {
@@ -2116,6 +2178,7 @@ impl SessionEvent {
             SessionEvent::OperatorCallAllowed { .. } => "OperatorCallAllowed",
             SessionEvent::OperatorShellStarted { .. } => "OperatorShellStarted",
             SessionEvent::JobOutput { .. } => "JobOutput",
+            SessionEvent::SeatJobOutput { .. } => "SeatJobOutput",
             SessionEvent::Filling { .. } => "Filling",
             SessionEvent::CompactionProgress { .. } => "CompactionProgress",
             SessionEvent::HeldResults { .. } => "HeldResults",

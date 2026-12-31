@@ -2785,6 +2785,30 @@ pub fn serve_conn_on(
                 );
                 writer.lock().unwrap().write(&f)?;
             }
+            Ok(ClientFrame::ReadSeatJobOutput {
+                client_request_id: _,
+                seat: seat_key,
+                handle,
+                offset,
+            }) => {
+                // A Claude Code seat's job is no session's to queue for: its row and its log are
+                // the daemon's own store and run directory, so the read is answered here and now
+                // (`docs/seat-job-output.md`). A refusal is a `Warning` with the code naming the
+                // read, as a refused session job output is.
+                match registry.seat_job_output(&seat_key, &handle, offset) {
+                    Some(event) => {
+                        seat.hub.publish(event);
+                    }
+                    None => {
+                        let why = format!(
+                            "no job {handle} in seat {seat_key}, or its log is not a file under the \
+                             daemon's own run directory"
+                        );
+                        seat.hub.warn("seat_job_refused", why);
+                    }
+                }
+                continue;
+            }
             Ok(ClientFrame::Slash {
                 client_request_id,
                 expected_seq,

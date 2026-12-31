@@ -1060,6 +1060,9 @@ impl SessionView {
             // the view carries no window state. Ephemeral besides, so a late head never replays
             // one.
             SessionEvent::JobOutput { .. } => {}
+            // Nothing to fold, for `JobOutput`'s reason: a seat job's window is drawn by the pane
+            // that asked for it, and the view carries no window state.
+            SessionEvent::SeatJobOutput { .. } => {}
             // Nothing to fold: a fill's progress is drawn by the head from the event itself and
             // the view carries no counter. Ephemeral besides, so a late head never replays a tick.
             SessionEvent::Filling { .. } => {}

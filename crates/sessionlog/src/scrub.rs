@@ -46,6 +46,9 @@ pub fn is_interactive(event: &SessionEvent) -> bool {
         // Ephemeral, like a progress frame: a job-output window is what the job had written when
         // the head asked. The job's durable residue is `JobSettled`.
         SessionEvent::JobOutput { .. } => true,
+        // Ephemeral for `JobOutput`'s reason: a seat job's window is what its log held when the
+        // head asked, and the seat's own `seat_job` row is the durable residue.
+        SessionEvent::SeatJobOutput { .. } => true,
         // Ephemeral: a fill's *progress* walks while it fills. The durable residue is the rows it
         // appended and the note that says it finished.
         SessionEvent::Filling { .. } => true,
@@ -161,6 +164,7 @@ pub struct ScrubReport {
     /// Job-output windows dropped as stale. A window is what the job had written
     /// when a head asked, so a replayed one is a lie about now - the same shape as
     /// the progress frames above, and the pane re-reads rather than replaying.
+    /// A seat's job window counts here too: one counter on the wire, not one per kind.
     #[serde(default)]
     pub job_output: u64,
 }
@@ -243,6 +247,13 @@ impl StoredProjection {
             // A job-output window is what the job had written when the head asked; replayed it
             // shows a state that has moved, so the pane that wants it asks again.
             SessionEvent::JobOutput { .. } => {
+                self.report.job_output += 1;
+                None
+            }
+            // A seat job's window, dropped for `JobOutput`'s reason: replayed, it would show the
+            // seat's log at the byte it had when some other head asked. Counted with `job_output`,
+            // which is one counter on the wire rather than one per kind.
+            SessionEvent::SeatJobOutput { .. } => {
                 self.report.job_output += 1;
                 None
             }
@@ -460,6 +471,7 @@ mod tests {
                     | SessionEvent::ToolProgress { .. }
                     | SessionEvent::DecisionRequested { .. }
                     | SessionEvent::JobOutput { .. }
+                    | SessionEvent::SeatJobOutput { .. }
                     // What the session is waiting on is true NOW: a replayed one would describe a
                     // session that may since have gone quiet, and the hub says the current one
                     // after every snapshot, gap and resync (`Inner::activity_now`).

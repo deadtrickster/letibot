@@ -53,6 +53,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ClientFrame::Prompt { .. }
             | ClientFrame::PromptAnswer { .. }
             | ClientFrame::ReadJobOutput { .. }
+            | ClientFrame::ReadSeatJobOutput { .. }
             | ClientFrame::RenameSession { .. }
             | ClientFrame::ReseatSession { .. }
             | ClientFrame::ResumeSession { .. }
@@ -91,6 +92,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | crate::SessionEvent::HeadAttached { .. }
             | crate::SessionEvent::HeadDetached { .. }
             | crate::SessionEvent::JobOutput { .. }
+            | crate::SessionEvent::SeatJobOutput { .. }
             | crate::SessionEvent::JobSettled { .. }
             | crate::SessionEvent::QueueMoved { .. }
             | crate::SessionEvent::OperatorCallAllowed { .. }
@@ -178,8 +180,14 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 101,
-        "the match above was last reconciled with the frame list at 101. 101 added \
+        PROTOCOL_VERSION, 102,
+        "the match above was last reconciled with the frame list at 102. 102 added \
+             `ClientFrame::ReadSeatJobOutput` and `SessionEvent::SeatJobOutput`, a window of one \
+             Claude Code seat's job log, and `SeatBoard::jobs`, the seat's own job table on its \
+             board frame: a seat's job is not this session's, and a handle `j1` names a different \
+             job in every seat, so the ask carries the seat key the board named. A version-101 \
+             daemon cannot decode the frame and hangs up, and the head reads a session's job \
+             instead of a seat's. 101 added \
              `ClientFrame::SessionBriefs` and `ServerFrame::SessionBriefs`: what a daemon holds, \
              read without seating a head, so a listing of the box's sessions records no \
              `operator.action attach`, builds no snapshot and leaves the session's head count \
@@ -1187,6 +1195,7 @@ fn an_old_heads_todos_frame_drops_the_seats_it_does_not_know() {
                 priority: None,
                 raised_by: None,
             }],
+            jobs: Vec::new(),
         }],
     };
     let json = serde_json::to_string(&f).unwrap();

@@ -11,7 +11,8 @@ use crate::protocol::{
     FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE,
     MODE_WITHDRAW_SINCE, OFFER_NOTICE_SINCE, OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
     OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE,
-    ROOM_MARKS_SINCE, SEARCH_SINCE, SELECTION_SINCE, SESSION_BRIEFS_SINCE, SUMMARY_TAIL_SINCE,
+    ROOM_MARKS_SINCE, SEARCH_SINCE, SEAT_JOB_OUTPUT_SINCE, SELECTION_SINCE, SESSION_BRIEFS_SINCE,
+    SUMMARY_TAIL_SINCE,
     TODO_PRIORITY_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
@@ -35,6 +36,16 @@ pub const TODO_BY_PEER_SINCE: u32 = 77;
 pub const OLD_HEAD_INLINE_MAX: u64 = 64 * 1024 * 1024;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: SEAT_JOB_OUTPUT_SINCE,
+        what: "`ClientFrame::ReadSeatJobOutput`, its answer `SessionEvent::SeatJobOutput`, and \
+               `SeatBoard::jobs`: a Claude Code seat's own job log, asked for by the seat key the \
+               board named because a handle `j1` is a different job in every seat. A version-101 \
+               head never draws a seat's job chip as a link (it reads `SeatBoard` without `jobs`), \
+               and a version-101 daemon cannot decode the frame and hangs up, so there is nothing \
+               here to translate",
+        translated: true,
+    },
     Since {
         version: SESSION_BRIEFS_SINCE,
         what: "`ClientFrame::SessionBriefs` and its answer `ServerFrame::SessionBriefs`: what a \

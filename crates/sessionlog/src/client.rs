@@ -1200,6 +1200,25 @@ impl HeadClient {
         Ok(client_request_id)
     }
 
+    /// Ask for a window of one Claude Code seat's job output. Answered by a
+    /// `SessionEvent::SeatJobOutput` on the session log - or a `Warning` naming why the read was
+    /// refused. The seat comes with the handle because a handle is unique only within its seat.
+    pub fn read_seat_job_output(
+        &mut self,
+        seat: &str,
+        handle: &str,
+        offset: u64,
+    ) -> Result<String, ClientError> {
+        let client_request_id = self.next_id();
+        self.writer.write(&ClientFrame::ReadSeatJobOutput {
+            client_request_id: client_request_id.clone(),
+            seat: seat.to_string(),
+            handle: handle.to_string(),
+            offset,
+        })?;
+        Ok(client_request_id)
+    }
+
     /// Ask for the settings this session runs under; answered with
     /// `ServerFrame::Settings`.
     pub fn settings(&mut self) -> Result<(), ClientError> {

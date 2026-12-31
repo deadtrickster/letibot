@@ -699,6 +699,14 @@ pub trait SessionSource: Send + Sync {
     fn starters(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// One Claude Code seat's job output window, read NOW: the seat's own `seat_job` row and the
+    /// tail of its log file under the daemon's run directory (`docs/seat-job-output.md`). A seat is
+    /// not a session and a handle is unique only within its seat, so the key comes with it. The
+    /// default is `None` - a source with no store and no run directory says so rather than
+    /// inventing a window - and the head's own ask then answers a warning naming the seat.
+    fn seat_job_output(&self, _seat: &str, _handle: &str, _offset: u64) -> Option<crate::SessionEvent> {
+        None
+    }
     /// Make the name durable. An empty title clears it. The default refuses, and refusing is the
     /// point: a registry with no source has nowhere to write it.
     fn set_title(&self, _session_id: &str, _title: &str) -> Result<(), String> {
@@ -3214,6 +3222,14 @@ impl Registry {
     /// and for a store whose rows record no starter (a session this build's daemons did not open).
     pub fn starters(&self) -> Vec<(String, String)> {
         self.source().map(|s| s.starters()).unwrap_or_default()
+    }
+
+    /// One Claude Code seat's job output window, read NOW, off the queue: the seat's own row and
+    /// the tail of its log. `None` for a registry with no store, for a seat it has never heard of
+    /// and for a seat whose log is not under the daemon's own run directory - the head's ask then
+    /// answers a warning naming which. See [`SessionSource::seat_job_output`].
+    pub fn seat_job_output(&self, seat: &str, handle: &str, offset: u64) -> Option<crate::SessionEvent> {
+        self.source()?.seat_job_output(seat, handle, offset)
     }
 
     /// The live entries `keep` accepts (called with the id and the entry's parent), cloned out

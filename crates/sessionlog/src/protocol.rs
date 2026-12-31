@@ -12,8 +12,15 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-/// 100 is the board row's `priority` and `raised_by`; 101 is the seatless session listing.
-pub const PROTOCOL_VERSION: u32 = 101;
+/// 100 is the board row's `priority` and `raised_by`; 101 is the seatless session listing; 102 is a
+/// seat's job output.
+pub const PROTOCOL_VERSION: u32 = 102;
+
+/// The first version whose daemons read [`ClientFrame::ReadSeatJobOutput`] and answer
+/// [`ServerFrame::Event`] with [`crate::event::SessionEvent::SeatJobOutput`], and whose
+/// [`ServerFrame::Todos`] carries a seat board's `jobs`: a new variant on both halves, so a reader
+/// that an older daemon hangs up on falls back instead of reading a seat's job as this session's.
+pub const SEAT_JOB_OUTPUT_SINCE: u32 = 102;
 
 /// The first version whose daemons read [`ClientFrame::SessionBriefs`] as a connection's first
 /// frame and answer [`ServerFrame::SessionBriefs`] without seating a head. New variants on both
@@ -1508,6 +1515,18 @@ pub enum ClientFrame {
     ReadJobOutput {
         client_request_id: String,
         job: String,
+        offset: u64,
+    },
+    /// Ask for a window of one Claude Code seat's job output, for a head's job pane
+    /// (`docs/seat-job-output.md`). Answered with [`ServerFrame::Event`] carrying
+    /// [`crate::event::SessionEvent::SeatJobOutput`], or a [`ServerFrame::Warning`] naming why it is
+    /// refused - a handle is unique only within its seat, so the seat is part of the ask.
+    ReadSeatJobOutput {
+        client_request_id: String,
+        /// The seat key the board named, as [`crate::event::SeatBoard::seat`] carried it.
+        seat: String,
+        /// The job's handle within that seat.
+        handle: String,
         offset: u64,
     },
     /// A clean goodbye. Not required: TCP close is detach too, and detach is never abort.

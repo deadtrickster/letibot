@@ -6466,6 +6466,27 @@ pub struct StoreSessions {
     wiring: SessionWiring,
 }
 
+/// Whether a seat job's process is alive NOW: its stored `running` word alone does not say, and a
+/// row whose `start` was never kept matches on the pid alone (`procs::alive_edge`).
+fn seat_job_alive(job: &letibot_tokencore::store::SeatJob) -> bool {
+    job.state == "running" && letibot_tools::exec::procs::alive_edge(job.pid, job.start)
+}
+
+/// One seat job as the board's `jobs` table spells it: the command line masked to its environment's
+/// names, and the live word beside the stored one.
+fn seat_job_entry(job: &letibot_tokencore::store::SeatJob) -> letibot_sessionlog::event::SeatJobEntry {
+    letibot_sessionlog::event::SeatJobEntry {
+        handle: job.handle.clone(),
+        name: job.name.clone(),
+        command: letibot_tokencore::store::masked_command(&job.command),
+        state: job.state.clone(),
+        running: seat_job_alive(job),
+        started_ms: job.started_ms,
+        elapsed_ms: job.elapsed_ms,
+        produced: job.produced,
+    }
+}
+
 impl StoreSessions {
     /// `None` when the daemon has no store: there is then nothing on disk to list
     /// and a source that answered "no sessions" would be indistinguishable from a
@@ -7111,13 +7132,21 @@ impl SessionSource for StoreSessions {
     }
 
     /// Every Claude Code seat's board in the same store (`docs/seat-todo.md`), through the one
-    /// conversion a session's rows take, so a head draws a seat's row and a session's alike.
+    /// conversion a session's rows take, so a head draws a seat's row and a session's alike. Its
+    /// own jobs ride with it (`docs/seat-job-output.md`): a row's `waits on j23` names the job and
+    /// opens it, so the board has to say which jobs the seat holds.
     fn seat_boards(&self) -> Vec<letibot_sessionlog::event::SeatBoard> {
         let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
         g.seat_boards()
             .unwrap_or_default()
             .into_iter()
             .map(|(seat, rows)| letibot_sessionlog::event::SeatBoard {
+                jobs: g
+                    .seat_jobs(&seat)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(seat_job_entry)
+                    .collect(),
                 seat,
                 todos: rows
                     .into_iter()
@@ -7126,6 +7155,57 @@ impl SessionSource for StoreSessions {
             })
             .collect()
     }
+
+    /// One Claude Code seat's job window, read NOW: its `seat_job` row, its log guarded to the
+    /// seat-jobs rundir, and the tail or forward window of it the pane asked for
+    /// (`docs/seat-job-output.md`). `None` for a seat or handle this store has never heard of, and
+    /// for a log that is not the seat's own file - the daemon answers the head a warning naming
+    /// which.
+    fn seat_job_output(
+        &self,
+        seat: &str,
+        handle: &str,
+        offset: u64,
+    ) -> Option<letibot_sessionlog::SessionEvent> {
+        let job = {
+            let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            g.seat_jobs(seat)
+                .ok()?
+                .into_iter()
+                .find(|j| j.handle == handle)?
+        };
+        let path = letibot_tools::exec::seat_log::seat_job_log(handle, &job.log).ok()?;
+        let window = letibot_tools::exec::seat_log::tail_file(
+            &path.to_string_lossy(),
+            offset,
+            crate::harness::JOB_OUTPUT_WINDOW,
+        );
+        let (from, to, produced, lines, next) = match &window {
+            Some(w) => (
+                w.from,
+                w.to,
+                w.produced,
+                letibot_tools::exec::seat_log::progress_lines(&w.text),
+                (w.to < w.produced).then_some(w.to),
+            ),
+            None => (0, 0, 0, Vec::new(), None),
+        };
+        Some(letibot_sessionlog::SessionEvent::SeatJobOutput {
+            seat: seat.to_string(),
+            job: job.handle.clone(),
+            name: job.name.clone(),
+            command: letibot_tokencore::store::masked_command(&job.command),
+            from,
+            to,
+            produced,
+            dropped: from,
+            state: job.state.clone(),
+            running: seat_job_alive(&job),
+            lines,
+            next,
+        })
+    }
+
 
     /// Both queues, whole, for a head's pane - every row, the leases with their heartbeats, the
     /// targets' health and the last moves, through this source's handle onto the one connection
