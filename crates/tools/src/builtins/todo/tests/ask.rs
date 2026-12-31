@@ -511,8 +511,9 @@ fn one_settle_releases_every_row_that_carries_the_ask() {
     assert_eq!(board.settle_ask(9999, &AskSettle::Down), 0);
 }
 
-/// The row waits on a peer, so it is listed as blocked while the check asks about the rest of the
-/// plan - and the sentence names the peer, the question, and the detach door.
+/// The row waits on a peer, so the check asks about the rest of the plan and COUNTS the
+/// wait: the answer reaches the seat by itself, and the peer's question is not re-quoted
+/// every check.
 #[test]
 fn a_row_waiting_on_a_session_is_blocked_and_the_rest_of_the_plan_continues() {
     let plan = vec![waiting(ROW), item("write the notes", TodoStatus::Pending)];
@@ -522,13 +523,14 @@ fn a_row_waiting_on_a_session_is_blocked_and_the_rest_of_the_plan_continues() {
         !said.contains(&format!("  - {ROW}")),
         "the waiting row is not asked about: {said}"
     );
-    assert!(said.contains("waiting on another session"), "{said}");
     assert!(
-        said.contains("the SESSION `lab2x1/s-seren` — \"which port?\" (ask #4211)"),
-        "{said}"
+        said.contains("1 row waits: 1 waiting on another session."),
+        "the wait is counted, in the words its sentence led with: {said}"
     );
-    assert!(said.contains("Keep going"), "{said}");
-    assert!(said.contains("\"detach\": true"), "{said}");
+    assert!(
+        !said.contains("which port?") && !said.contains("#4211"),
+        "the peer's question and ask id are not re-quoted: {said}"
+    );
 }
 
 /// A plan whose only open work waits on a peer is silent: nothing there is the model's to unblock,

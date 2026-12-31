@@ -877,7 +877,8 @@ fn a_monitor_wait_quiets_the_row_until_the_monitor_ends() {
 }
 
 /// A queue row is the other wait `needs` had and `wait_on` had not: the row waits on the landing,
-/// by the id `queue enqueue` answered, and the check is quiet because nothing here can land it.
+/// by the id `queue enqueue` answered, and the check counts it - nothing here can land it, and
+/// the sweep takes the edge off when the queue does.
 #[test]
 fn a_queue_wait_names_a_merge_queue_row() {
     const ROW: &str = "land the parser fix";
@@ -902,15 +903,18 @@ fn a_queue_wait_names_a_merge_queue_row() {
         vec![("queue `m-rv-1`".to_string(), NeedFate::BoardWaiting)],
         "the row is held by a landing nothing here can make"
     );
-    // A row held by a landing is not "quiet" - nothing here can see one - so the check says so,
-    // and names what holds it: a queue wait is a wait to point at, not a silence.
+    // A row held by a landing is a wait that ends and reports by itself - the sweep takes the
+    // edge off when the branch lands - so the check counts it with the other board waits.
     let said = nag_with(
         &board.snapshot(),
         &ChildSessions::none(),
         &RunningJobs::none(),
     )
-    .expect("the check names the row it cannot move");
-    assert!(said.contains("waits on queue `m-rv-1`"), "{said}");
+    .expect("the check says the plan waits");
+    assert!(
+        said.contains("1 row waits: 1 waiting on another board's row."),
+        "the queue wait counts with the other board waits: {said}"
+    );
 }
 
 /// The two new waits travel the way the others do: an entry may carry its own `wait_on`, so

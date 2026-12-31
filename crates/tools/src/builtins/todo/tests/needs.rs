@@ -36,7 +36,7 @@ fn a_plan_writes_its_edges_and_the_reply_shows_them() {
     let msg = nag_for(&snap).expect("the plan is unfinished");
     assert!(msg.contains("  - run the tests"), "{msg}");
     assert!(
-        msg.contains("`deploy` waits on `run the tests` (still open)"),
+        msg.contains("1 row waits: 1 waiting on another row of this board."),
         "{msg}"
     );
 }
@@ -402,10 +402,11 @@ fn a_row_whose_need_is_open_is_not_asked_about() {
         "and the blocked row is not named as the thing to do: {msg}"
     );
     // And it is SAID rather than skipped, because a blocked row is invisible to the ask and
-    // a plan whose edges went stale would otherwise look like a shorter plan.
+    // a plan whose edges went stale would otherwise look like a shorter plan - counted, since
+    // this wait ends by itself the moment the free row is finished.
     assert!(
-        msg.contains("1 row cannot start yet: `deploy` waits on `run the tests` (still open)."),
-        "what cannot start is said, with what it waits for: {msg}"
+        msg.contains("1 row waits: 1 waiting on another row of this board."),
+        "what cannot start is counted, not listed: {msg}"
     );
 }
 
@@ -618,11 +619,11 @@ fn a_child_that_is_moving_is_not_sent_to_be_checked_on() {
     );
 }
 
-/// No turn in flight and the child still there means it is parked, and the move is `task_message`,
-/// the only door that reaches it. Saying `job_kill` would send the reader to stop a child waiting
-/// to be asked.
+/// No turn in flight and the child still there means it is parked - not stuck, and nothing
+/// the reader is sent to do. Its wait is counted, not listed: the child's ending frees the
+/// row, and `job_kill` would send the reader to stop a child waiting to be asked.
 #[test]
-fn a_child_between_turns_is_told_to_be_asked_and_not_killed() {
+fn a_child_between_turns_is_counted_and_never_told_to_be_killed() {
     let plan = vec![waiting_on_a_child(
         "collect the child's answer",
         "s-1-sub-2",
@@ -630,25 +631,28 @@ fn a_child_between_turns_is_told_to_be_asked_and_not_killed() {
     // Forty-five minutes old, nothing for forty minutes, and no turn in flight: the child
     // finished the turn it was running and is parked, waiting for a word.
     let idle = ChildSessions::none().running("s-1-sub-2", child(45 * 60, Some(40 * 60), false));
-    let msg = nag_with(&plan, &idle, &no_jobs()).expect("an old child is spoken about");
+    let msg = nag_with(&plan, &idle, &no_jobs()).expect("an all-waiting plan is a finding");
     assert!(
-        msg.contains("no turn is in flight") && msg.contains("40 minutes"),
-        "the evidence is printed, because a reader judges by it: {msg}"
+        msg.contains("1 row waits: 1 waiting on a child that is still running."),
+        "the wait is counted, not listed: {msg}"
     );
     assert!(
-        msg.contains("between turns") && msg.contains("`task_message`"),
-        "and the move for a parked child is the one door that reaches it: {msg}"
-    );
-    assert!(
-        !msg.contains("`job_kill`") && !msg.contains("check whether it is stuck"),
-        "a child waiting to be asked is not stuck, and stopping it is not the move: {msg}"
+        !msg.contains("s-1-sub-2")
+            && !msg.contains("`task_message`")
+            && !msg.contains("`job_kill`")
+            && !msg.contains("check whether it is stuck"),
+        "a child waiting to be asked is not stuck, and no act of the reader's is named: {msg}"
     );
 
-    // And the state is the reading's own, so the same child with a turn in flight keeps the
-    // check sentence - the two states cannot be told apart by anything but the fact.
+    // And the state is the reading's own: the same child with a turn in flight that has
+    // published nothing for forty minutes is OVERDUE evidence, and that row is named in full.
     let working = ChildSessions::none().running("s-1-sub-2", child(45 * 60, Some(40 * 60), true));
     let other = nag_with(&plan, &working, &no_jobs()).expect("a stuck plan speaks");
     assert_ne!(msg, other, "idle and wedged must not read the same");
+    assert!(
+        other.contains("check whether it is stuck"),
+        "a quiet turn in flight is the one child wait still said in full: {other}"
+    );
 }
 
 /// A finished child is not in the snapshot, so the need is met and the row is ordinary work. This
@@ -933,8 +937,8 @@ fn the_sticky_choice_moves_on_when_the_named_row_becomes_blocked() {
     );
     assert!(msg.contains("  - later"), "{msg}");
     assert!(
-        msg.contains("`deploy` waits on `later` (still open)"),
-        "and the row it stopped holding is still SAID, as blocked: {msg}"
+        msg.contains("1 row waits: 1 waiting on another row of this board."),
+        "and the row it stopped holding is still counted as waiting: {msg}"
     );
 }
 

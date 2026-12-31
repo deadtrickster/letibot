@@ -3287,9 +3287,14 @@ pub fn older_daemon_said(daemon: u32, here: u32) -> String {
 }
 
 /// What the check says about the rows it cannot ask for, in one line, so the model learns the
-/// plan is not empty but stuck. Three leads, because a row, a child and a job ask different things
-/// of the reader; a row with more than one kind of need goes with the furthest one.
+/// plan is not empty but stuck. The rows that need the MODEL - a broken or unreadable edge, an
+/// ending that has not reached it, a wait past its window, a child gone quiet, a row inside a
+/// cycle of row-to-row waits - keep their full sentences under the leads, because a lead names
+/// the thing the plan is least able to answer. Everything else waits on something that ends by
+/// itself and reports itself, and those become ONE count line: repeating every waiting row with
+/// its steering sentence at every check said the same facts at the plan's whole size.
 fn blocked_said(blocked: &[(&TodoItem, Vec<(String, NeedFate)>)]) -> String {
+    let cycles = rows_in_a_cycle(blocked);
     let mut said: Vec<String> = Vec::new();
     for lead in [
         "cannot start yet",
@@ -3300,7 +3305,7 @@ fn blocked_said(blocked: &[(&TodoItem, Vec<(String, NeedFate)>)]) -> String {
     ] {
         let lines: Vec<String> = blocked
             .iter()
-            .filter(|(_, unmet)| lead_of(unmet) == lead)
+            .filter(|(row, unmet)| names_in_full(row, unmet, &cycles) && lead_of(unmet) == lead)
             .map(|(row, unmet)| blocked_line(row, unmet))
             .collect();
         if !lines.is_empty() {
@@ -3311,7 +3316,153 @@ fn blocked_said(blocked: &[(&TodoItem, Vec<(String, NeedFate)>)]) -> String {
             ));
         }
     }
+    if let Some(line) = waits_counted(&quiet_waits(blocked, &cycles)) {
+        said.push(line);
+    }
     said.join(" ")
+}
+
+/// The blocked rows no sentence is owed: a person still thinking, a job still going, a monitor
+/// still watching. Each is one count on the line [`waits_counted`] builds.
+fn quiet_waits<'a>(
+    blocked: &'a [(&TodoItem, Vec<(String, NeedFate)>)],
+    cycles: &BTreeSet<String>,
+) -> Vec<&'a [(String, NeedFate)]> {
+    blocked
+        .iter()
+        .filter(|(row, unmet)| !names_in_full(row, unmet, cycles))
+        .map(|(_, unmet)| unmet.as_slice())
+        .collect()
+}
+
+/// The rows whose row-to-row waits close a cycle: no ending frees those - every row in the
+/// circle waits on a row in the circle - and the repair, re-wording or dropping an edge, is
+/// the model's act, so the cycle's rows are named even when the rest of the waiting is
+/// counted. Read over the blocked rows only: an edge whose name matches no blocked row
+/// leaves the graph.
+fn rows_in_a_cycle(blocked: &[(&TodoItem, Vec<(String, NeedFate)>)]) -> BTreeSet<String> {
+    let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (row, unmet) in blocked {
+        edges.insert(
+            row.content.trim().to_string(),
+            unmet
+                .iter()
+                .filter(|(_, fate)| matches!(fate, NeedFate::NotDone))
+                .map(|(name, _)| name.trim().to_string())
+                .collect(),
+        );
+    }
+    let mut in_cycle = BTreeSet::new();
+    for start in edges.keys() {
+        let mut seen = BTreeSet::new();
+        let mut stack = edges[start].clone();
+        while let Some(node) = stack.pop() {
+            if node == *start {
+                in_cycle.insert(start.clone());
+                break;
+            }
+            if let Some(next) = edges.get(&node) {
+                stack.extend(next.iter().filter(|n| seen.insert((*n).clone())).cloned());
+            }
+        }
+    }
+    in_cycle
+}
+
+/// Whether the check still says this row in full: something on it is the model's to repair
+/// (an edge naming nothing, said twice, struck off, or of a kind this build cannot read; or a
+/// place in a cycle of row-to-row waits), its wait has just ENDED (an unread completion), or
+/// it is OVERDUE (an outside wait past its window, a child running with nothing published).
+/// A wait that simply holds is counted by [`waits_counted`] instead.
+fn names_in_full(row: &TodoItem, unmet: &[(String, NeedFate)], cycles: &BTreeSet<String>) -> bool {
+    cycles.contains(row.content.trim())
+        || unmet.iter().any(|(_, fate)| match fate {
+            NeedFate::NoSuchRow
+            | NeedFate::Ambiguous
+            | NeedFate::StruckOff
+            | NeedFate::UnknownKind
+            | NeedFate::EndedUnread
+            | NeedFate::ExternalLapsed(_) => true,
+            NeedFate::ChildRunning(child) => {
+                matches!(
+                    child_doing(child),
+                    ChildDoing::Quiet | ChildDoing::NoEvidence
+                )
+            }
+            _ => false,
+        })
+}
+
+/// The counted groups, in [`lead_of`]'s order of who-can-move-it, each named by the phrase its
+/// full sentence leads with - one vocabulary for the line and the sentences it replaces.
+const WAIT_GROUPS: [&str; 11] = [
+    "waiting on the operator",
+    "waiting on another session",
+    "waiting on another board's row",
+    "waiting on a room item",
+    "waiting on a child that is still running",
+    "waiting on a job that is still running",
+    "waiting on a job this board cannot see",
+    "waiting on a monitor still watching",
+    "waiting on a process still running",
+    "outside letibot",
+    "waiting on another row of this board",
+];
+
+/// Which counted group a quiet blocked row belongs to - [`lead_of`]'s priority, split to the
+/// group the row's own sentence would have led with.
+fn wait_group(unmet: &[(String, NeedFate)]) -> &'static str {
+    let any = |fate: fn(&NeedFate) -> bool| unmet.iter().any(|(_, f)| fate(f));
+    if any(|f| matches!(f, NeedFate::OperatorAsked)) {
+        WAIT_GROUPS[0]
+    } else if any(|f| matches!(f, NeedFate::PeerAsked)) {
+        WAIT_GROUPS[1]
+    } else if any(|f| matches!(f, NeedFate::BoardWaiting)) {
+        WAIT_GROUPS[2]
+    } else if any(|f| matches!(f, NeedFate::RoomWorking)) {
+        WAIT_GROUPS[3]
+    } else if any(|f| matches!(f, NeedFate::ChildRunning(_))) {
+        WAIT_GROUPS[4]
+    } else if any(|f| matches!(f, NeedFate::JobRunning)) {
+        WAIT_GROUPS[5]
+    } else if any(|f| matches!(f, NeedFate::JobUnseen)) {
+        WAIT_GROUPS[6]
+    } else if any(|f| matches!(f, NeedFate::MonitorWatching)) {
+        WAIT_GROUPS[7]
+    } else if any(|f| matches!(f, NeedFate::PidRunning)) {
+        WAIT_GROUPS[8]
+    } else if any(|f| matches!(f, NeedFate::External)) {
+        WAIT_GROUPS[9]
+    } else {
+        WAIT_GROUPS[10]
+    }
+}
+
+/// The quiet waits as ONE line: `5 rows wait: 1 waiting on the operator, 4 waiting on a job
+/// that is still running.` The rows are not named - nothing in them is the reader's to act
+/// on while the wait holds - and the sentence never repeats itself per row, which is the
+/// multi-KB notice this replaces.
+fn waits_counted(quiet: &[&[(String, NeedFate)]]) -> Option<String> {
+    if quiet.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for group in WAIT_GROUPS {
+        let n = quiet
+            .iter()
+            .filter(|unmet| wait_group(unmet) == group)
+            .count();
+        if n > 0 {
+            parts.push(format!("{n} {group}"));
+        }
+    }
+    let total = quiet.len();
+    Some(format!(
+        "{total} {} {}: {}.",
+        if total == 1 { "row" } else { "rows" },
+        if total == 1 { "waits" } else { "wait" },
+        parts.join(", ")
+    ))
 }
 
 /// [`blocked_said`]'s classification, split out because a closure cannot be called by name in the
@@ -3358,12 +3509,16 @@ fn rows_count(n: usize) -> String {
     }
 }
 
-/// The sentence for an unfinished plan with an empty ready set: every row left waits on another,
-/// so there is nothing to work on and something to unblock. Saying nothing would read as nothing
-/// to do; each extra clause is added only when such a row is here.
+/// The sentence for an unfinished plan with an empty ready set: every row left waits on
+/// another, so there is nothing to work on and something to unblock. Saying nothing would read
+/// as nothing to do. The rows the model can repair are named, one per line; the waits that end
+/// by themselves are one count line, so the card says the plan's size without reciting it.
+/// Each extra clause is added only when such a row is here.
 fn nothing_can_start(blocked: &[(&TodoItem, Vec<(String, NeedFate)>)]) -> String {
-    let lines: Vec<String> = blocked
+    let cycles = rows_in_a_cycle(blocked);
+    let named: Vec<String> = blocked
         .iter()
+        .filter(|(row, unmet)| names_in_full(row, unmet, &cycles))
         .map(|(row, unmet)| format!("  - {}", blocked_line(row, unmet)))
         .collect();
     let any = |fate: fn(&NeedFate) -> bool| {
@@ -3390,10 +3545,15 @@ fn nothing_can_start(blocked: &[(&TodoItem, Vec<(String, NeedFate)>)]) -> String
         );
     }
     out.push_str(". A plan where nothing can start is a plan to fix, not a plan to work.");
+    let mut body = named.join("\n");
+    if let Some(line) = waits_counted(&quiet_waits(blocked, &cycles)) {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(&line);
+    }
     format!(
-        "[todo check] this turn is finished and NOTHING can start — every item left waits on \
-         another:\n{}\n{out}",
-        lines.join("\n")
+        "[todo check] this turn is finished and NOTHING can start — every item left waits:\n{body}\n{out}",
     )
 }
 

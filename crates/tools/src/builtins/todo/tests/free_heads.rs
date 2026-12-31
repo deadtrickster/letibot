@@ -49,7 +49,10 @@ fn a_row_blocked_by_another_is_not_named() {
     let (text, named) = naming(&plan, &no_jobs()).expect("open work");
     assert_eq!(named, ["port the parser", "write the docs"]);
     assert!(!text.contains("  - release"), "not a free head: {text}");
-    assert!(text.contains("release"), "said on the waiting line: {text}");
+    assert!(
+        text.contains("1 row waits: 1 waiting on another row of this board."),
+        "said on the waiting line, counted rather than listed: {text}"
+    );
 }
 
 #[test]
@@ -60,12 +63,12 @@ fn one_free_row_keeps_the_single_row_check() {
     ];
     let (text, named) = naming(&plan, &no_jobs()).expect("open work");
     assert_eq!(named, ["port the parser"]);
-    // Byte for byte the single-row check.
+    // Byte for byte the single-row check: the free head in full, the quiet wait counted.
     assert_eq!(
         text,
         "[todo check] Not done:\n  - port the parser — yours\nDo it, or mark it done with \
          `todo_write`'s `update` field (quote it exactly).\n\
-         1 row cannot start yet: `release` waits on `port the parser` (still open).",
+         1 row waits: 1 waiting on another row of this board.",
     );
     assert!(!text.contains("subagent"), "{text}");
 }

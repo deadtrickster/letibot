@@ -114,10 +114,10 @@ fn an_operator_question_with_fewer_than_two_options_or_no_words_is_refused() {
 }
 
 /// The check skips the row and keeps asking about the others - *"the other heads of the todo
-/// DAG keep firing"* - and its blocked line quotes the question, says whose answer it is, and
-/// names no act of the model's: a person answers this one.
+/// DAG keep firing"* - and the wait is COUNTED, not quoted: the question was already asked,
+/// the answer arrives by itself, and re-listing it at every check is the chatter this retires.
 #[test]
-fn the_check_asks_about_the_other_rows_and_says_the_operators_answer_is_theirs() {
+fn the_check_asks_about_the_other_rows_and_counts_the_operators_wait() {
     let plan = vec![
         waiting(DEPLOY),
         item("write the release notes", TodoStatus::Pending),
@@ -128,15 +128,13 @@ fn the_check_asks_about_the_other_rows_and_says_the_operators_answer_is_theirs()
         !said.contains(&format!("  - {DEPLOY}")),
         "the waiting row is not asked about: {said}"
     );
-    assert!(said.contains("waiting on the operator"), "{said}");
     assert!(
-        said.contains(&format!("they were asked \"{QUESTION}\"")),
-        "{said}"
+        said.contains("1 row waits: 1 waiting on the operator."),
+        "the wait is counted, in the words its sentence led with: {said}"
     );
-    assert!(said.contains("Keep going"), "{said}");
     assert!(
-        said.contains("The answer is theirs to give"),
-        "the sentence says whose the answer is: {said}"
+        !said.contains(QUESTION),
+        "the question is not re-quoted at every check: {said}"
     );
 }
 

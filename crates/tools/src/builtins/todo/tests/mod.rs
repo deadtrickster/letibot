@@ -344,3 +344,4 @@ mod seat_tasks;
 mod seat_waits;
 mod terse;
 mod wait_on;
+mod waits_counted;

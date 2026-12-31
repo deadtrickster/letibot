@@ -341,7 +341,7 @@ fn the_operators_row_added_last_is_named_ahead_of_the_models() {
 }
 
 /// The first check after an add says who added it, and the next one names it plainly - still
-/// first. A blocked operator row is not named at all: it is said on the waiting line.
+/// first. A blocked operator row is not named at all: its wait is counted on the waiting line.
 #[test]
 fn the_first_check_after_an_operator_add_says_the_operator_added_it() {
     let plan = vec![
@@ -384,7 +384,7 @@ fn the_first_check_after_an_operator_add_says_the_operator_added_it() {
         "{later}"
     );
 
-    // Blocked: the model's row is named, and the operator's is the waiting line.
+    // Blocked: the model's row is named, and the operator's wait is counted beside it.
     let blocked = vec![
         item("model pending", TodoStatus::Pending),
         TodoItem {
@@ -403,8 +403,8 @@ fn the_first_check_after_an_operator_add_says_the_operator_added_it() {
     );
     assert!(!text.contains("the operator added"), "{text}");
     assert!(
-        text.contains("make tier 1 green"),
-        "said as waiting: {text}"
+        text.contains("1 row waits: 1 waiting on another row of this board."),
+        "the operator's blocked row is counted, not named: {text}"
     );
 }
 
