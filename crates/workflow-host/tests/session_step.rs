@@ -144,7 +144,8 @@ fn a_session_step_answers_with_what_the_session_printed() {
     // The answer is the shape the step asked for.
     say(root.path(), "{\"verdict\":\"keep\"}\n");
     let mut run = create(root.path());
-    let picture = FileProgress::new(&run.dir, "progress.json", "box1");
+    // The writer is `Option<FileProgress>`: a run with no picture is a `None`.
+    let picture = Some(FileProgress::new(&run.dir, "progress.json", "box1"));
     let End::Done(result) = ask(&mut run, &picture) else {
         panic!("{:?}", run.state.steps[0]);
     };

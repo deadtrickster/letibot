@@ -324,7 +324,7 @@ fn drawn(id: &str, text: &str, state: &str, why: &str) -> String {
         let took = match (node["started_ms"].as_u64(), where_) {
             (None, _) => "-".to_string(),
             (Some(from), "running") => elapsed(now.saturating_sub(from)),
-            (Some(from)) => elapsed(
+            (Some(from), _) => elapsed(
                 node["updated_ms"]
                     .as_u64()
                     .unwrap_or(from)
