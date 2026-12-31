@@ -106,8 +106,17 @@ impl Drop for Daemon {
 }
 
 fn scratch() -> PathBuf {
-    let d = letibot_sessionlog::testing::scratch_root()
-        .join(format!("lb-reexec-{}", std::process::id()));
+    // One home per TEST, not one per binary. Keying this on the process id alone made every test in
+    // this file share a socket, a store, a log and a `bin/harnessd`, and each one wipes the
+    // directory on entry: run together they deleted each other's tree, the second daemon refused
+    // the socket the first was serving, and a test then read back the OTHER test's log — which is
+    // why these two passed alone and failed in parallel.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let d = letibot_sessionlog::testing::scratch_root().join(format!(
+        "lb-reexec-{}-{n}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&d);
     for sub in ["ws", ".config/letibot", "run", "bin"] {
         std::fs::create_dir_all(d.join(sub)).unwrap();
@@ -401,6 +410,97 @@ fn a_replaced_build_is_taken_up_when_idle_and_the_session_keeps_its_exposure_and
     wait_for("a turn after the re-exec", &home, || {
         fake.seen.load(Ordering::SeqCst) > before
     });
+    let _ = head.detach();
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// How long this test waits for one thing to happen. A gate box running several checks at once
+/// made the two re-exec tests time out at `wait_for`'s two minutes while the same two passed in
+/// ~25 s each alone (lab1x1, load 314, 2026-12-31). What is asserted is WHICH goodbye a head is
+/// given, not how fast it arrives, so the wait is the box's problem rather than the test's.
+const PATIENCE: Duration = Duration::from_secs(300);
+
+fn wait_up_to(what: &str, home: &Path, patience: Duration, mut cond: impl FnMut() -> bool) {
+    let deadline = Instant::now() + patience;
+    while !cond() {
+        assert!(
+            Instant::now() < deadline,
+            "{what} never happened; the daemon said:\n{}",
+            log(home)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The goodbye a re-exec leaves a seated head with is the sentence the session is told in its own
+/// transcript, so a holder reading it can tell a handover onto a build from a daemon that died. The
+/// measured cause of `failed: the daemon closed this connection: daemon shutting down` on every
+/// package a deploy touched (2026-12-31, three sessions in one night): the close carried no reason,
+/// and the socket's fallback was the only sentence there was.
+#[test]
+fn the_goodbye_a_re_exec_leaves_its_head_with_names_the_build() {
+    use letibot_sessionlog::protocol::bye;
+
+    let fake = fake();
+    let home = scratch();
+    let exe = home.join("bin/harnessd");
+    copy_restamped(Path::new(env!("CARGO_BIN_EXE_harnessd")), &exe, None);
+    let socket = home.join("d.sock");
+    let mut daemon = start(&home, &exe, &fake.url);
+    let pid = daemon.0.id();
+
+    // One turn behind the head, so the daemon is idle-and-quiet rather than never-having-run.
+    let (mut head, _hello, mut reader) =
+        HeadClient::attach(&socket, SESSION, 0, "tui", "dead", caps()).expect("a seated head");
+    head.prompt(0, "first").expect("a prompt");
+    wait_up_to("the first turn", &home, PATIENCE, || {
+        fake.seen.load(Ordering::SeqCst) >= 1
+    });
+
+    let build = another_stamp();
+    let next = home.join("bin/harnessd.next");
+    copy_restamped(
+        Path::new(env!("CARGO_BIN_EXE_harnessd")),
+        &next,
+        Some(&build),
+    );
+    std::fs::rename(&next, &exe).unwrap();
+
+    // The head is owed the goodbye before the socket closes, whatever else the session had queued.
+    let deadline = Instant::now() + PATIENCE;
+    let said = loop {
+        assert!(
+            Instant::now() < deadline,
+            "the daemon re-executed without saying goodbye to its head; it said:\n{}",
+            log(&home)
+        );
+        let frame: ServerFrame = reader.read().expect("a frame before the socket closes");
+        if let ServerFrame::Bye { reason } = frame {
+            break reason;
+        }
+    };
+    assert_eq!(
+        said,
+        bye::updated(&build),
+        "a head holding a session through an update is told the build it is being handed to, in \
+         the words a head reads a handover from"
+    );
+    assert_eq!(
+        bye::handover(&said),
+        Some(build.clone()),
+        "and the build comes back out of the sentence, which is the half the bridge acts on"
+    );
+
+    wait_up_to("the re-exec", &home, PATIENCE, || {
+        let now = exe_of(pid);
+        !now.is_empty() && !now.ends_with("(deleted)")
+    });
+    assert!(
+        daemon.0.try_wait().expect("the child").is_none(),
+        "the goodbye was said by a daemon that exited instead of re-executing:\n{}",
+        log(&home)
+    );
     let _ = head.detach();
     drop(daemon);
     let _ = std::fs::remove_dir_all(&home);

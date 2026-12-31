@@ -3466,14 +3466,21 @@ impl Hub {
     /// close, so a head seated a moment later still reads it: a daemon's own start binds the socket
     /// before it opens the session, so the head is there when that open is refused.
     pub fn close_saying(&self, reason: impl Into<String>) {
-        self.lock().closing_reason = Some(reason.into());
-        self.close_within(CLOSE_SAVE_WAIT);
+        self.close_within_saying(CLOSE_SAVE_WAIT, reason)
     }
 
     /// [`Hub::close`] with this hub's share of one deadline a caller covering SEVERAL hubs keeps:
     /// [`Registry::close`] closes them all inside one [`CLOSE_SAVE_WAIT`], because the daemon's
     /// exit grace does not grow with the number of sessions it holds.
     pub fn close_within(&self, within: std::time::Duration) {
+        self.close_within_saying(within, crate::protocol::bye::SHUTTING_DOWN)
+    }
+
+    /// [`Hub::close_within`] carrying WHICH ending this is, in the words of
+    /// [`crate::protocol::bye`]. The reason is written before the close, so a head that attaches in
+    /// the gap between the two still reads it rather than the fallback.
+    pub fn close_within_saying(&self, within: std::time::Duration, reason: impl Into<String>) {
+        self.lock().closing_reason = Some(reason.into());
         // The journal's last save first: the daemon exits right after its hubs close.
         if !self.journal_settled(within) {
             eprintln!(

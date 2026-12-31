@@ -2004,6 +2004,57 @@ pub const REJECT_NOT_IN_STORE: &str = "no such session in the store";
 /// head must not turn the refusal into a wait. See `registry::held_elsewhere`.
 pub const REJECT_HELD_ELSEWHERE: &str = "held by another daemon";
 
+/// What a [`ServerFrame::Bye`] says about why it was said. One place writes these and one place
+/// reads them back, because on the socket the four endings are indistinguishable - a frame and a
+/// closed connection - and a head must do opposite things with them: a daemon going for good ends
+/// the session's wait, and one handing its sessions to the next build is a pause the session
+/// survives. Before this vocabulary existed every one of them said [`SHUTTING_DOWN`], so a bridge
+/// told its holder that an idle package had failed each time its daemon took a new build.
+pub mod bye {
+    /// The daemon is going away and none of its sessions are coming back on its own.
+    pub const SHUTTING_DOWN: &str = "daemon shutting down";
+    /// The daemon is going so that the build installed on disk can take its sessions up. The build
+    /// follows these words; [`updated`] writes them and [`handover`] reads the build back.
+    pub const UPDATED: &str = "daemon updated to ";
+    /// The daemon is restarting itself - a fresh scope, or the launcher's `--restart` - on the build
+    /// it is already running. Said as itself and NOT as a handover: whoever restarts it is the
+    /// holder's next call (`Registry::close_for_restart`), and a head that raced that restart by
+    /// starting a daemon of its own would be the bridge placing a daemon the launcher was about to
+    /// place. The word is still worth having: an idle package's holder reads `daemon restarting`
+    /// where it used to read `daemon shutting down`.
+    pub const RESTARTING: &str = "daemon restarting";
+    /// This one session closed. The daemon stayed up and every other session kept its head.
+    pub const SESSION_CLOSED: &str = "session closed";
+    /// This one session was archived: put out of sight, rows intact, reopenable by id.
+    pub const SESSION_ARCHIVED: &str = "session archived";
+
+    /// The goodbye of a daemon handing its sessions to `build`. The same sentence the reopened
+    /// session is told in its own transcript, so the holder and the package read one fact.
+    pub fn updated(build: &str) -> String {
+        format!("{UPDATED}{build}")
+    }
+
+    /// Whether this goodbye hands the session to another build: the daemon named the build it is
+    /// leaving the sessions to, so a head keeps its seat, sits back in, and says one quiet line
+    /// about that build instead of reporting an ending.
+    ///
+    /// Nothing else is one. A head may not invent a handover that was not said, so an older daemon's
+    /// [`SHUTTING_DOWN`], a [`RESTARTING`] whose daemon the holder restarts itself, a socket that
+    /// died with no goodbye at all, and a refusal that names another daemon are read as the ends
+    /// they have always been read as.
+    pub fn handover(reason: &str) -> Option<String> {
+        let build = reason.strip_prefix(UPDATED)?;
+        (!build.is_empty()).then(|| build.to_string())
+    }
+
+    /// Whether this goodbye is the SESSION ending rather than the daemon failing it: the holder of
+    /// a session that finished, was closed or was archived is told nothing alarming, because
+    /// nothing went wrong.
+    pub fn ends_the_session(reason: &str) -> bool {
+        reason == SESSION_CLOSED || reason == SESSION_ARCHIVED
+    }
+}
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

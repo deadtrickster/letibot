@@ -532,7 +532,10 @@ impl Daemon {
                                     "exit: re-exec onto build {build}"
                                 ));
                                 crate::reexec::ask(plan);
-                                self.registry().close_for_restart();
+                                // The goodbye names the build, so a head holding one of these
+                                // sessions knows this is a handover and not a death.
+                                self.registry()
+                                    .close_for_restart_saying(crate::reexec::notice(&build));
                                 break;
                             }
                             None => eprintln!(

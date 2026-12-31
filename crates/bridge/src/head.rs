@@ -27,7 +27,7 @@ use letibot_sessionlog::event::{
     DeltaTarget, Envelope, PrefixCheck, SessionEvent, TodoEntry, TodoStatus,
 };
 use letibot_sessionlog::protocol::{
-    Ack, Caps, PeekShape, PromptDelivery, REJECT_EXPIRED_DECISION, ServerFrame,
+    Ack, Caps, PeekShape, PromptDelivery, REJECT_EXPIRED_DECISION, ServerFrame, bye,
 };
 use letibot_sessionlog::view::{
     CallState, OpenDecision, Snapshot, SnapshotItem, TurnState as ViewTurnState,
@@ -47,6 +47,15 @@ pub const START_GRACE: Duration = Duration::from_secs(3);
 /// session. A re-seat is a second `Hello` on the same socket - one round trip - so the
 /// wait is for a daemon that is not answering, not for one that is thinking.
 const SEAT_PATIENCE: Duration = Duration::from_secs(5);
+
+/// How long a head waits for the daemon that took its session over to accept it again. A deploy
+/// that re-execs leaves a gap of a couple of seconds (measured on three of them: `down 0s`,
+/// `down 2s`); a link that is not back by this is not coming, and the holder is told so rather
+/// than left parked on a socket that will never answer.
+const RELINK_PATIENCE: Duration = Duration::from_secs(30);
+
+/// How often a relinking head asks for its daemon. A poll of a socket, not of a session.
+const RELINK_RETRY: Duration = Duration::from_millis(250);
 
 /// How many progress entries a head keeps, and the number a `since` older than the
 /// ring is measured against. Past five hundred an orchestrator is reading history, and
@@ -638,6 +647,25 @@ pub struct State {
     /// `Some(reason)` when the daemon closed the connection; every later send says so
     /// rather than failing on a dead socket two frames later.
     pub closed: Option<String>,
+    /// The goodbye the pump took that said this session is being HANDED OVER rather than ended: the
+    /// build the daemon named. The collector takes it to sit the head back in the daemon that holds
+    /// the session now; while one is outstanding the connection is down and the session is not over.
+    pub handover: Option<String>,
+    /// The link is down while the daemon that replaced the one this head sat in comes up. A send in
+    /// this window is refused with that sentence rather than breaking on a socket that is gone, and
+    /// a `wait` draws no conclusion from a last frame read off the old one.
+    pub relinking: bool,
+    /// How many handovers this head has survived: a head that relinked twice has seen two builds
+    /// take the same session up.
+    pub updates: u64,
+    /// The handover survived and not yet reported to a waiter: the build the goodbye named. Taken by
+    /// the first waiter that reports it, so one update is one line however many passes the watcher
+    /// makes.
+    pub pending_update: Option<String>,
+    /// This connection ended because the SESSION ended - closed or archived - and not because the
+    /// daemon failed to keep it. The holder of a session that finished is told it finished; a
+    /// `failed:` line for one of these is a failure that did not happen.
+    pub ends_session: bool,
     /// The daemon's boot failed, and this session will never run anything. A
     /// `Class::Failure` warning published before the hubs close and replayed to every head
     /// that attaches after. Quiet is not an answer when the reason for it is terminal.
@@ -1153,7 +1181,21 @@ impl State {
                     .map(|r| r.value);
                 self.settings_seen += 1;
             }
-            ServerFrame::Bye { reason } => self.closed = Some(reason),
+            ServerFrame::Bye { reason } => {
+                // WHICH goodbye this is decides everything the head does next. A handover is the
+                // session surviving its daemon: the connection ends, the session does not, and the
+                // collector sits back in. A session that closed or was archived ended by design,
+                // which is not the daemon failing it. Only the rest is the death `closed` has
+                // always meant - and a socket that died with no goodbye at all stays that, because
+                // a head may not invent a handover that was not said.
+                match bye::handover(&reason) {
+                    Some(h) => self.handover = Some(h),
+                    None => {
+                        self.ends_session = bye::ends_the_session(&reason);
+                        self.closed = Some(reason);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1850,6 +1892,14 @@ pub enum Attention {
     /// The provider itself is stuck: a rate limit, quota, timeout or stall, as the daemon typed
     /// it. Boxed for [`Attention::Ask`]'s reason. A caller that must wait out a limit reads `reset_ms`.
     Trouble(Box<Trouble>),
+    /// The daemon was replaced under this session and this head is sitting in the one that took it
+    /// over - the build, when the goodbye named one. Not an ending and not a failure: the session
+    /// kept its id, its rows and its place, and the holder is told one line about the build.
+    Updated { build: Option<String> },
+    /// The session itself ended - closed, or archived out of sight - and the daemon said so with its
+    /// own goodbye. Nothing failed, which is the difference between this and [`Attention::Failed`]:
+    /// one line a holder can ignore, and one it cannot.
+    Closed { reason: String },
     /// The caller's deadline passed with nothing to report.
     Timeout,
 }
@@ -1933,14 +1983,7 @@ impl Head {
         identity: &str,
         tap: Option<std::sync::mpsc::Sender<Envelope>>,
     ) -> Result<Head, String> {
-        let caps = Caps {
-            can_decide,
-            row_bodies: true,
-            // This head sends prompts on the queue lane, so it says so: a daemon echoes the name
-            // back only when it reads the field.
-            features: vec![letibot_sessionlog::FEATURE_QUEUE_PROMPT.to_string()],
-            ..Caps::default()
-        };
+        let caps = head_caps(can_decide);
         let (client, hello, reader) =
             HeadClient::attach(&d.socket, session, 0, HEAD_KIND, identity, caps)
                 .map_err(|e| said(&d.socket, e))?;
@@ -1960,7 +2003,15 @@ impl Head {
             g.fold(hello);
             g.jobs_in_flight = true;
         }
-        collect(reader, shared.clone(), client.clone());
+        let seating = Seating {
+            worktree: d.workspace.clone(),
+            session: session.to_string(),
+            watch_only,
+            can_decide,
+            identity: identity.to_string(),
+            placement: d.placement.clone(),
+        };
+        collect(reader, shared.clone(), client.clone(), seating);
         // The todo board is not in the snapshot (`ClientFrame::ListTodos` says why: a head
         // attaching fresh has no `TodosUpdated` to replay), so it is asked for once.
         {
@@ -2090,6 +2141,11 @@ impl Head {
             words: Vec::new(),
             settled_asks: Vec::new(),
             closed: g.closed.clone(),
+            handover: g.handover.clone(),
+            relinking: g.relinking,
+            updates: g.updates,
+            pending_update: g.pending_update.clone(),
+            ends_session: g.ends_session,
             boot_failed: g.boot_failed.clone(),
             rejection: g.rejection.clone(),
             // Not carried whole: a refused request is over by the time anybody reads a snapshot,
@@ -3056,13 +3112,25 @@ impl Head {
     }
 
     fn said_client(&self) -> Result<std::sync::MutexGuard<'_, HeadClient>, String> {
-        let closed = {
-            let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            g.closed.clone()
-        };
-        match closed {
+        let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        // The socket in this window is the old one and the daemon behind it is gone: saying so is
+        // truer than writing into a pipe, and the caller's retry is what the relink needs.
+        if g.relinking {
+            return Err(
+                "the daemon is being replaced and this session's link to it is reopening; try \
+                 again in a moment - the session is still open"
+                    .to_string(),
+            );
+        }
+        match g.closed.clone() {
+            // A session that closed or was archived is not a daemon that went down, and the
+            // sentence a caller of one gets should not say one did.
+            Some(why) if g.ends_session => Err(format!("the session is closed: {why}")),
             Some(why) => Err(format!("the daemon closed this connection: {why}")),
-            None => Ok(self.client.lock().unwrap_or_else(|e| e.into_inner())),
+            None => {
+                drop(g);
+                Ok(self.client.lock().unwrap_or_else(|e| e.into_inner()))
+            }
         }
     }
 
@@ -3115,8 +3183,16 @@ impl Head {
             // ever arrive on it. A wait that ignored `closed` sat on a dead socket until its
             // deadline, which is the hour two packages' orchestrator spent.
             if let Some(why) = &g.closed {
-                return Attention::Failed {
-                    why: format!("the daemon closed this connection: {why}"),
+                return if g.ends_session {
+                    // The session ended by design - closed, or archived. The holder is told it
+                    // ended, which is not the same message as a daemon failing to keep it.
+                    Attention::Closed {
+                        reason: why.clone(),
+                    }
+                } else {
+                    Attention::Failed {
+                        why: format!("the daemon closed this connection: {why}"),
+                    }
                 };
             }
             if let Turn::Failed(why) = &g.turn
@@ -3134,6 +3210,30 @@ impl Head {
                     return Attention::Trouble(Box::new(t.clone()));
                 }
                 troubles = g.troubles;
+            }
+            // The daemon was replaced under this session and the link is down while the one that
+            // took it over comes up. Nothing read off the old socket says what the session is doing
+            // now, and the quiet that follows a goodbye says it least of all: the wait parks, and
+            // the handover is said when the link is back. This is the difference between an update
+            // and a death - a wait that ended here would report every package the deploy touched.
+            if g.relinking {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Attention::Timeout;
+                }
+                g = self
+                    .shared
+                    .bell
+                    .wait_timeout(g, left)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+                continue;
+            }
+            // And a handover that landed is said once, to whoever is waiting for it.
+            if let Some(build) = g.pending_update.take() {
+                return Attention::Updated {
+                    build: Some(build),
+                };
             }
             let now = Instant::now();
             // Quiet alone is not enough for an ARMED wait - [`State::quiet_ends_a_wait`]
@@ -3199,70 +3299,102 @@ impl Drop for Head {
     }
 }
 
-/// Read frames off the socket forever, folding them and acking what was handled. The reader is
-/// `pump`, which hands over a line this build cannot read instead of ending the connection: a
-/// bridge that exited on the first unknown frame would look like a daemon that stopped answering.
+/// Read frames off the socket until the daemon ends the connection, folding them and acking what
+/// was handled - and when the goodbye says the session is being handed over rather than ended, sit
+/// back in the daemon that took it over and keep collecting there. The reader is `pump`, which hands
+/// over a line this build cannot read instead of ending the connection: a bridge that exited on the
+/// first unknown frame would look like a daemon that stopped answering.
 fn collect(
-    reader: letibot_sessionlog::wire::FrameReader<std::os::unix::net::UnixStream>,
+    reader: Frames,
     shared: Arc<Shared>,
     client: Arc<Mutex<HeadClient>>,
+    seating: Seating,
 ) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name(format!("mcp-read-{}", std::process::id()))
-        .spawn(move || pump(reader, tx))
-        .ok();
     std::thread::Builder::new()
         .name(format!("mcp-fold-{}", std::process::id()))
         .spawn(move || {
-            // A failed ack stops the acking, not the folding: a `Bye` may still be queued.
-            let mut acking = true;
-            while let Ok(inbound) = rx.recv() {
-                let ack = match inbound {
-                    Inbound::Frame(frame) => {
-                        let seq = if let ServerFrame::Event(ref env) = frame {
-                            let tap = shared.tap.lock().unwrap_or_else(|e| e.into_inner());
-                            if let Some(tx) = tap.as_ref() {
-                                let _ = tx.send(env.clone());
+            let mut reader = Some(reader);
+            loop {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let socket = reader.take().expect("a socket to pump");
+                std::thread::Builder::new()
+                    .name(format!("mcp-read-{}", std::process::id()))
+                    .spawn(move || pump(socket, tx))
+                    .ok();
+                // A failed ack stops the acking, not the folding: a `Bye` may still be queued.
+                // One per socket: a relinked head is writing to a fresh one.
+                let mut acking = true;
+                while let Ok(inbound) = rx.recv() {
+                    let ack = match inbound {
+                        Inbound::Frame(frame) => {
+                            let seq = if let ServerFrame::Event(ref env) = frame {
+                                let tap = shared.tap.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(tx) = tap.as_ref() {
+                                    let _ = tx.send(env.clone());
+                                }
+                                Some(env.seq)
+                            } else {
+                                None
+                            };
+                            let ask = {
+                                let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                                g.fold(frame);
+                                g.take_jobs_ask()
+                            };
+                            if ask {
+                                let mut c = client.lock().unwrap_or_else(|e| e.into_inner());
+                                let _ = c.list_jobs();
                             }
-                            Some(env.seq)
-                        } else {
-                            None
-                        };
-                        let ask = {
-                            let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-                            g.fold(frame);
-                            g.take_jobs_ask()
-                        };
-                        if ask {
-                            let mut c = client.lock().unwrap_or_else(|e| e.into_inner());
-                            let _ = c.list_jobs();
+                            shared.bell.notify_all();
+                            seq
                         }
-                        shared.bell.notify_all();
-                        seq
+                        // The connection stays up and the next frame is very likely readable, so
+                        // the line is skipped and counted for `leticode_status`.
+                        Inbound::Unreadable(_) => {
+                            let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                            g.unreadable += 1;
+                            None
+                        }
+                    };
+                    if let Some(seq) = ack.filter(|_| acking) {
+                        let mut c = client.lock().unwrap_or_else(|e| e.into_inner());
+                        // Acked after the fold, which is the head's obligation: a crash then
+                        // costs a duplicate frame and never a silence.
+                        acking = c
+                            .ack(Ack {
+                                seq,
+                                rendered: 1,
+                                filtered: 0,
+                            })
+                            .is_ok();
                     }
-                    // The connection stays up and the next frame is very likely readable, so
-                    // the line is skipped and counted for `leticode_status`.
-                    Inbound::Unreadable(_) => {
-                        let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-                        g.unreadable += 1;
-                        None
-                    }
+                }
+                // The pump ended. A handover is the session surviving its daemon, and the head's
+                // job is to survive it with it; anything else is the end of the connection.
+                let handover = shared.state.lock().unwrap_or_else(|e| e.into_inner()).handover.take();
+                let next = match handover {
+                    Some(h) => sit_back_in(&shared, &client, &seating, &h),
+                    None => Err(String::new()),
                 };
-                if let Some(seq) = ack.filter(|_| acking) {
-                    let mut c = client.lock().unwrap_or_else(|e| e.into_inner());
-                    // Acked after the fold, which is the head's obligation: a crash then
-                    // costs a duplicate frame and never a silence.
-                    acking = c
-                        .ack(Ack {
-                            seq,
-                            rendered: 1,
-                            filtered: 0,
-                        })
-                        .is_ok();
+                match next {
+                    Ok(socket) => {
+                        reader = Some(socket);
+                        continue;
+                    }
+                    // `why` is empty for the ordinary ending, which the block below says with
+                    // `WENT_AWAY` when the daemon said nothing. A handover the daemon promised and
+                    // did not deliver is its own sentence: the holder hears that the daemon broke
+                    // the promise, not that a goodbye arrived.
+                    Err(why) => {
+                        if !why.is_empty() {
+                            shared.state.lock().unwrap_or_else(|e| e.into_inner()).closed =
+                                Some(why);
+                        }
+                        break;
+                    }
                 }
             }
-            // The pump ended: after a `Bye`, or at EOF, which nothing else reports.
+            // The connection is over: after a `Bye`, or at EOF, which nothing else reports.
             {
                 let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
                 if g.closed.is_none() {
@@ -3273,6 +3405,126 @@ fn collect(
             run_closed_hook(&shared);
         })
         .ok();
+}
+
+/// The socket a head collects from, decoded. Named because the relink's two helpers spell it.
+type Frames = letibot_sessionlog::wire::FrameReader<std::os::unix::net::UnixStream>;
+
+/// What it takes to seat this head in a daemon again, in the capacity it first sat in: the same
+/// identity, the same caps, the same placement. A head that came back as a watcher after an update
+/// would be unable to answer the cards it was hired to answer; one that came back able to decide
+/// would be deciding when it was told not to.
+struct Seating {
+    worktree: PathBuf,
+    session: String,
+    watch_only: bool,
+    can_decide: bool,
+    identity: String,
+    placement: Option<Placement>,
+}
+
+/// The caps a bridge head asks for. One function because a relinked head must declare exactly what
+/// it declared the first time: `can_decide` decides whether the daemon counts this socket as
+/// somebody who will answer a card, and the queue lane says how its prompts are delivered.
+fn head_caps(can_decide: bool) -> Caps {
+    Caps {
+        can_decide,
+        row_bodies: true,
+        // This head sends prompts on the queue lane, so it says so: a daemon echoes the name
+        // back only when it reads the field.
+        features: vec![letibot_sessionlog::FEATURE_QUEUE_PROMPT.to_string()],
+        ..Caps::default()
+    }
+}
+
+/// The daemon said this session is being handed over to another build. Sit the head back in the
+/// daemon that holds it now, which is the one the re-exec started: the deploy's own gap is a couple
+/// of seconds, and the daemon that binds the socket is the launcher's, not this one's, so this asks
+/// for the link rather than placing a daemon. [`RELINK_PATIENCE`] is the wait; when it runs out the
+/// daemon broke the promise it made, and the holder is told that in those words.
+fn sit_back_in(
+    shared: &Arc<Shared>,
+    client: &Arc<Mutex<HeadClient>>,
+    seating: &Seating,
+    build: &str,
+) -> Result<Frames, String> {
+    {
+        let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.relinking = true;
+    }
+    shared.bell.notify_all();
+    let deadline = Instant::now() + RELINK_PATIENCE;
+    loop {
+        match reopen(seating, shared, client) {
+            Ok(socket) => {
+                {
+                    let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                    g.relinking = false;
+                    g.updates += 1;
+                    g.pending_update = Some(build.to_string());
+                }
+                shared.bell.notify_all();
+                return Ok(socket);
+            }
+            Err(why) => {
+                if Instant::now() >= deadline {
+                    let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                    g.relinking = false;
+                    return Err(format!(
+                        "the daemon said this session was being handed over and did not come back \
+                         within {RELINK_PATIENCE:?}: {why}"
+                    ));
+                }
+                std::thread::sleep(RELINK_RETRY);
+            }
+        }
+    }
+}
+
+/// Attach this head to the daemon holding its session and take over the socket behind `client`. The
+/// seq the head stopped at is asked for, not a fresh snapshot: the store is the same one, so the
+/// numbering is too, and a daemon that cannot serve from there answers with a snapshot anyway
+/// (`Hub::attach`'s RESYNC). The two lists the daemon's frames do not carry - the board and the
+/// running jobs - are asked for again, exactly as a fresh attach asks for them.
+fn reopen(
+    seating: &Seating,
+    shared: &Shared,
+    client: &Arc<Mutex<HeadClient>>,
+) -> Result<Frames, String> {
+    let (d, named) = crate::tools::daemon_for_session(
+        &seating.worktree.to_string_lossy(),
+        &seating.session,
+        seating.placement.as_ref(),
+    )?;
+    let since = shared.state.lock().unwrap_or_else(|e| e.into_inner()).seq;
+    let (next, hello, socket) = HeadClient::attach(
+        &d.socket,
+        &named,
+        since,
+        HEAD_KIND,
+        &seating.identity,
+        head_caps(seating.can_decide),
+    )
+    .map_err(|e| said(&d.socket, e))?;
+    let wrong_seat = {
+        let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.fold(hello);
+        // The daemon behind this socket has been asked nothing about this session's jobs.
+        g.jobs_in_flight = true;
+        g.session != named
+    };
+    *client.lock().unwrap_or_else(|e| e.into_inner()) = next;
+    let mut c = client.lock().unwrap_or_else(|e| e.into_inner());
+    if wrong_seat {
+        // The daemon seated this head somewhere else than the session named, which is what
+        // `Head::seated_on` corrects on a fresh attach; the same move, without the wait, since the
+        // fold thread cannot hold the state while it waits.
+        let _ = c.switch(&seating.session, 0);
+    }
+    let _ = c.list_todos();
+    let _ = c.list_jobs();
+    drop(c);
+    Ok(socket)
 }
 
 fn run_closed_hook(shared: &Shared) {
