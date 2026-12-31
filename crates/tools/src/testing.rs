@@ -1639,7 +1639,7 @@ pub fn write_stub(path: &std::path::Path, body: &str) {
 }
 
 /// Write an executable file so its name never exists half written: the bytes go to a unique name
-/// beside the target, are fsync'd and chmod'd, the descriptor is closed, and only then is it
+/// beside the target, written by a child of this process, are chmod'd, and only then is the name
 /// renamed into place. `fs::write` + `set_permissions` holds the real name open for writing for
 /// the whole write, and every fork of the process keeps that descriptor until its own exec:
 /// exec'ing the name in that window is `ETXTBSY`, and reading it is a truncated script.
@@ -1662,30 +1662,47 @@ pub fn copy_exec(path: &std::path::Path, src: &std::path::Path) {
     install_exec(path, &body, mode);
 }
 
-/// The one place a fixture's executable is written, synced, chmod'd, closed and renamed. A body too
-/// large to hold in memory streams through [`exec_temp_name`] and [`rename_exec`] by the same rule.
+/// The one place a fixture's executable is written and renamed into place.
+///
+/// The bytes go in through a child of this process, never through a descriptor this process holds:
+/// a test binary forks constantly, and every fork keeps an open write descriptor until its own
+/// exec, which a loaded box can put off for a long time. The name would then answer `ETXTBSY` to
+/// every exec of it until that child was scheduled - the hole a temp name and a rename cannot
+/// close, since the temp name's inode is the one the rename publishes. A child that writes the
+/// file and exits leaves no descriptor on that inode in anyone, and the rename is what makes the
+/// name exist, so a reader never sees half a script either.
 #[cfg(unix)]
 fn install_exec(path: &std::path::Path, body: &[u8], mode: u32) {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     let tmp = exec_temp_name(path);
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\"", "sh"])
+        .arg(&tmp)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
     {
-        let mut file =
-            std::fs::File::create(&tmp).unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
-        file.write_all(body)
-            .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
-        // The bytes are on the file before the name appears, so a rename cannot publish a short one.
-        file.sync_all()
-            .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
-        file.set_permissions(std::fs::Permissions::from_mode(mode))
+        let mut pipe = writer.stdin.take().expect("a pipe to the writer");
+        pipe.write_all(body)
             .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
     }
+    let wrote = writer
+        .wait()
+        .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
+    assert!(
+        wrote.success(),
+        "{}: the writer exited {wrote}",
+        tmp.display()
+    );
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))
+        .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
     rename_exec(&tmp, path);
 }
 
 /// The temp name [`write_exec`] installs through: beside the target, so the rename stays inside one
 /// filesystem, unique to this process and call, and hidden. A body streamed rather than written
-/// whole starts here and ends at [`rename_exec`], after it has been synced, chmod'd and closed.
+/// whole starts here and ends at [`rename_exec`], after it has been chmod'd.
 #[cfg(unix)]
 pub fn exec_temp_name(path: &std::path::Path) -> std::path::PathBuf {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1705,10 +1722,9 @@ pub fn exec_temp_name(path: &std::path::Path) -> std::path::PathBuf {
     ))
 }
 
-/// The last step of an install: the descriptor is the caller's to have closed, and the rename is
-/// what makes the name exist. `File::create` sets `O_CLOEXEC`, so the only holder the target name
-/// can gain is a fork made while the temp file was open that reaches its own exec after this rename
-/// — which is what [`spawn_exec`] waits out.
+/// The last step of an install: the new inode is in place and the rename is what makes the name
+/// exist. Nothing in this process holds that inode for writing, so no fork of the caller can keep
+/// the name busy; what [`spawn_exec`] waits out is the holder another process left behind.
 #[cfg(unix)]
 pub fn rename_exec(tmp: &std::path::Path, path: &std::path::Path) {
     std::fs::rename(tmp, path).unwrap_or_else(|e| {
