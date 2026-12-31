@@ -47,7 +47,7 @@ fn at(value: &Value, root: &Value, schema: &Value, what: &str) -> Result<(), Str
     // `type` is a name or a list of them, the way JSON Schema writes it.
     if let Some(types) = schema.get("type") {
         let names: Vec<&str> = match types {
-            Value::String(one) => vec![one.as_str().unwrap_or("")],
+            Value::String(one) => vec![one.as_str()],
             Value::Array(many) => many.iter().map(|t| t.as_str().unwrap_or("")).collect(),
             other => {
                 return Err(format!(
