@@ -935,3 +935,102 @@ fn the_gate_observes_the_shells_environment_and_a_refused_report_drops_it() {
         "a refused report must not leave a stale value to splice into the next reading"
     );
 }
+
+/// What a child of this test binary reads to become "a daemon that has just started": the file it
+/// writes its first request ids to. A file and not stdout, because `--nocapture` puts libtest's
+/// `test <name> ... ` banner in front of whatever a test prints first.
+const ADJ_ID_CHILD: &str = "LETIBOT_TOOLS_ADJ_ID_CHILD";
+const ADJ_ID_CHILD_TEST: &str =
+    "adjudicate::tests::gate::a_restarted_daemon_never_adjudicates_with_an_id_it_already_used";
+
+/// The request id outlives the process that minted it twice over: head-api keys the cards it has
+/// answered by `(session, req_id)` and lives longer than any daemon, and the corpus table holds
+/// every id it was given (`INSERT OR IGNORE` drops a repeat). So two daemon starts may not mint the
+/// same id for one session - and a child of this binary is what a restart is from the inside: a
+/// second process, whose counter starts at 1 again.
+#[test]
+fn a_restarted_daemon_never_adjudicates_with_an_id_it_already_used() {
+    if let Ok(where_to) = std::env::var(ADJ_ID_CHILD) {
+        // The child's whole life, as far as ids go: three requests of one session.
+        let mut gate = AdjudicatedGate::closed().with_identity("s-1", "dead");
+        let ids: Vec<String> = (0..3).map(|_| gate.next_id()).collect();
+        std::fs::write(&where_to, ids.join("\n"))
+            .unwrap_or_else(|e| panic!("the child cannot write its ids to {where_to}: {e}"));
+        return;
+    }
+    let asked_by_one_daemon = |tag: &str| -> Vec<String> {
+        let file =
+            std::env::temp_dir().join(format!("letibot-adj-ids-{}-{tag}", std::process::id()));
+        let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", ADJ_ID_CHILD_TEST, "--test-threads=1"])
+            .env(ADJ_ID_CHILD, &file)
+            .output()
+            .expect("the child daemon runs");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success(),
+            "the child daemon failed: {}",
+            said.replace('\n', " ")
+        );
+        let wrote = std::fs::read_to_string(&file).unwrap_or_else(|e| {
+            panic!(
+                "the child daemon wrote no ids to {}: {e}\nit said: {}",
+                file.display(),
+                said.replace('\n', " ")
+            )
+        });
+        let _ = std::fs::remove_file(&file);
+        wrote.lines().map(str::to_string).collect()
+    };
+    // The first daemon's ids are what head-api and the corpus keep across the restart.
+    let kept = asked_by_one_daemon("first");
+    let after_the_restart = asked_by_one_daemon("second");
+    assert_eq!(kept.len(), 3, "the first daemon minted: {kept:?}");
+    assert_eq!(
+        after_the_restart.len(),
+        3,
+        "the restarted daemon minted: {after_the_restart:?}"
+    );
+    let reused: Vec<&String> = after_the_restart
+        .iter()
+        .filter(|id| kept.contains(id))
+        .collect();
+    assert!(
+        reused.is_empty(),
+        "the restarted daemon minted {reused:?}, ids the daemon before it minted ({kept:?}); \
+         head-api keys its answered set by (session, req_id), so it reads the new card as one \
+         already answered, and the corpus drops its row as a repeat"
+    );
+}
+
+/// Every reader of a request id cuts it at the last `-`: `owner_of` knows this session's own by the
+/// `adj-<session>-` prefix, and `a_siblings_card` reads the asker off everything in front of the
+/// number and requires digits behind it. So the id stays `adj-<session>-` and one run of digits,
+/// and that run is a clock reading rather than a count that restarts at 1.
+#[test]
+fn a_request_id_names_the_asker_and_ends_in_one_run_of_digits() {
+    let session = "s-1794057745451974498";
+    let mut gate = AdjudicatedGate::closed().with_identity(session, "dead");
+    let id = gate.next_id();
+    let number = id
+        .strip_prefix(&format!("adj-{session}-"))
+        .unwrap_or_else(|| panic!("not this session's own request id: {id}"));
+    assert!(
+        !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
+        "everything after the last `-` has to be the number, or a reader takes part of it for \
+         the asker: {id}"
+    );
+    let n: u64 = number
+        .parse()
+        .unwrap_or_else(|e| panic!("{id} does not end in a number: {e}"));
+    assert!(
+        n > 1_000_000_000_000,
+        "{id} ends in a count, not in a start instant: a restarted daemon counts from 1 again and \
+         mints an id head-api and the corpus already hold"
+    );
+    assert_ne!(id, gate.next_id(), "two requests of one gate, one id");
+}
