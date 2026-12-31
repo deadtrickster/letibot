@@ -2537,7 +2537,10 @@ STUB
     sed 's/^/     /' "$box_rec" 2> /dev/null || echo "     (the box's pointer is gone)"
     fails=$((fails + 1))
   fi
-  scratch_rec="${scratch_sock%.sock}.json"
+  # The pointer lives beside the data dir - the spec - whether or not the socket fits there: on a
+  # Mac `$T` is `/var/folders/...`, the scratch socket moves to the short dir and only the basename
+  # is still the host key's. Same path as `${scratch_sock%.sock}.json` whenever the socket fits.
+  scratch_rec="$T/scratch-data/letibot/$(basename "$scratch_sock" .sock).json"
   if grep -q '"role": "room"' "$scratch_rec" 2> /dev/null; then
     echo "ok   ...and keeps its own pointer beside its own socket"
   else
