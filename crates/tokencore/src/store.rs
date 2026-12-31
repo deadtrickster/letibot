@@ -94,7 +94,7 @@ pub use projects::{PROJECTS_SQL, ProjectRepoLink, ProjectRow, RepoCheckout};
 pub use prompts::{PROMPTS_SQL, QueuedPrompt};
 pub use recall::{RECALL_SQL, RecallUnit};
 pub use search::{ConversationHit, Conversations, ScanTarget};
-pub use seat::SeatJob;
+pub use seat::{SeatJob, masked_command};
 pub use told::Told;
 
 /// Why `session.role` is nullable: a role belongs to the SESSION and not to the process, and

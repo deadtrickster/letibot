@@ -61,6 +61,62 @@ pub struct SeatJob {
     pub produced: u64,
 }
 
+/// A seat job's command line as a reader may see it: every `NAME=value` token is masked to
+/// `NAME=***` - the name is shown, the value never is - and nothing else in the line is touched,
+/// because an argument is what was run. `env SSH_AUTH_SOCK=/… ssh -A …` is the case this exists
+/// for: a value printed to a chat, a head and a log is a value given away.
+pub fn masked_command(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut rest = command;
+    while !rest.is_empty() {
+        let ws = rest.len() - rest.trim_start().len();
+        out.push_str(&rest[..ws]);
+        rest = &rest[ws..];
+        if rest.is_empty() {
+            break;
+        }
+        let end = token_end(rest);
+        let (token, tail) = rest.split_at(end);
+        out.push_str(&mask_token(token));
+        rest = tail;
+    }
+    out
+}
+
+/// One whitespace-delimited token's end, a quoted value kept whole so a space inside it does not
+/// split the assignment in two.
+fn token_end(s: &str) -> usize {
+    let mut quote: Option<char> = None;
+    for (i, c) in s.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c.is_whitespace() => return i,
+            None => {}
+        }
+    }
+    s.len()
+}
+
+/// `NAME=value` with an environment-shaped name masked to `NAME=***`; anything else - a bare word,
+/// `--flag=value`, `a=b=c` with a name that is not one - is left as it was written.
+fn mask_token(token: &str) -> String {
+    let Some((name, _)) = token.split_once('=') else {
+        return token.to_string();
+    };
+    let mut chars = name.chars();
+    let named = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if named {
+        format!("{name}=***")
+    } else {
+        token.to_string()
+    }
+}
+
 impl Store {
     /// The seat's board as it was last written - empty for a seat that never wrote one, which is
     /// the same state as a board it left empty.
@@ -206,6 +262,21 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// File every job recorded under `from` under `to`, and only where `to` holds no row for that
+    /// handle: a seat whose key moved keeps the jobs it started before - the one row a reader
+    /// names - and takes no row another seat already wrote under the new key.
+    pub fn move_seat_jobs(&self, from: &str, to: &str) -> Result<usize> {
+        if from == to || from.is_empty() || to.is_empty() {
+            return Ok(0);
+        }
+        Ok(self.exec(
+            "UPDATE seat_job SET seat = ?2
+              WHERE seat = ?1
+                AND NOT EXISTS (SELECT 1 FROM seat_job AS t WHERE t.seat = ?2 AND t.handle = seat_job.handle)",
+            params![from, to],
+        )?)
     }
 }
 
@@ -430,5 +501,67 @@ mod tests {
             vec![job("j9", "running")],
             "a connection of its own - the next bridge - reads what was written"
         );
+    }
+
+    /// The jobs a seat recorded under its handle move to the key it writes under now - its stable
+    /// seat id, the one its board is under - and a handle the new key already holds is not taken.
+    #[test]
+    fn a_seats_jobs_move_to_the_key_its_seat_writes_under_now() {
+        let s = Store::open_in_memory().unwrap();
+        s.put_seat_job("cc@proj", &job("j9", "running")).unwrap();
+        s.put_seat_job("cc@proj", &job("j10", "exited 0")).unwrap();
+        assert_eq!(s.move_seat_jobs("cc@proj", "lab2x1/cc-1").unwrap(), 2);
+        assert!(
+            s.seat_jobs("cc@proj").unwrap().is_empty(),
+            "the old key is gone"
+        );
+        let moved = s.seat_jobs("lab2x1/cc-1").unwrap();
+        let mut handles: Vec<&str> = moved.iter().map(|j| j.handle.as_str()).collect();
+        handles.sort_unstable();
+        assert_eq!(
+            handles,
+            vec!["j10", "j9"],
+            "both jobs came along, under the new key"
+        );
+        // Nothing to move, so nothing happens; and a handle the new key already has is kept as it is.
+        assert_eq!(s.move_seat_jobs("cc@proj", "lab2x1/cc-1").unwrap(), 0);
+        s.put_seat_job("cc@other", &job("j9", "running")).unwrap();
+        s.put_seat_job("lab2x1/cc-2", &job("j9", "exited 0")).unwrap();
+        assert_eq!(s.move_seat_jobs("cc@other", "lab2x1/cc-2").unwrap(), 0);
+        assert_eq!(
+            s.seat_jobs("lab2x1/cc-2").unwrap(),
+            vec![job("j9", "exited 0")],
+            "the row another seat already wrote under the new key stays"
+        );
+        assert_eq!(
+            s.seat_jobs("cc@other").unwrap(),
+            vec![job("j9", "running")],
+            "and the row it did not move is not lost"
+        );
+    }
+
+    /// A command line shows the environment's NAMES and never its values: every `NAME=value` token
+    /// is `NAME=***`, and an argument that is not an assignment is what was run.
+    #[test]
+    fn a_command_line_shows_env_names_and_never_their_values() {
+        assert_eq!(
+            masked_command(
+                "env SSH_AUTH_SOCK=/home/dead/.ssh/agent.sock ssh -A lab1x2 nice -n 10 \
+                 ~/pull-from-lu3.sh"
+            ),
+            "env SSH_AUTH_SOCK=*** ssh -A lab1x2 nice -n 10 ~/pull-from-lu3.sh"
+        );
+        assert_eq!(
+            masked_command("FOO=1 BAR=baz cmd --flag=value --path=/a/b"),
+            "FOO=*** BAR=*** cmd --flag=value --path=/a/b"
+        );
+        assert_eq!(
+            masked_command("FOO=\"two words\" cmd"),
+            "FOO=*** cmd",
+            "a quoted value with a space in it is one assignment"
+        );
+        assert_eq!(masked_command("bash -c sleep 110; exec x.sh"), "bash -c sleep 110; exec x.sh");
+        assert_eq!(masked_command(""), "");
+        assert_eq!(masked_command("  leading  spaces  "), "  leading  spaces  ");
     }
 }

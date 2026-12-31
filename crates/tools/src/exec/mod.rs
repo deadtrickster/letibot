@@ -28,6 +28,7 @@ pub mod procs;
 pub mod pty;
 pub mod scope;
 pub mod seat;
+pub mod seat_log;
 pub mod seatbelt;
 pub mod shell;
 pub mod spawn;

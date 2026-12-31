@@ -412,76 +412,9 @@ pub(crate) fn job_window_for(
     }
 }
 
-/// The tail of a file, as the window a pane draws: the file half of a redirected job. `offset == 0` is
-/// the tail, any other offset a forward window, and `None` when the file cannot be read so the caller
-/// falls back to the sentence naming it. Bytes, lossily decoded, because a log is not text.
-pub(crate) struct FileWindow {
-    pub(crate) from: u64,
-    pub(crate) to: u64,
-    /// The file's whole length, so the pane's `of N` is the file and not the window.
-    pub(crate) produced: u64,
-    pub(crate) text: String,
-}
-
-pub(crate) fn tail_file(path: &str, offset: u64, limit: usize) -> Option<FileWindow> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).ok()?;
-    let produced = f.metadata().ok()?.len();
-    let limit = limit as u64;
-    let from = if offset == 0 {
-        produced.saturating_sub(limit)
-    } else {
-        offset.min(produced)
-    };
-    let end = if offset == 0 {
-        produced
-    } else {
-        produced.min(from.saturating_add(limit))
-    };
-    f.seek(SeekFrom::Start(from)).ok()?;
-    // Read what is actually there, not the length the metadata promised: a running job
-    // appends while this runs, and a file that grew between the two must not fail the read.
-    let mut buf = Vec::new();
-    f.take(end.saturating_sub(from))
-        .read_to_end(&mut buf)
-        .ok()?;
-    Some(FileWindow {
-        from,
-        to: from + buf.len() as u64,
-        produced,
-        text: String::from_utf8_lossy(&buf).into_owned(),
-    })
-}
-
-/// The captured bytes, as lines a person can read, and a progress bar is one line: `\r` returns to
-/// column 0 and what follows OVERWRITES it, so the line is each segment written over the last. The split
-/// is the daemon's, so two heads cannot disagree about where a line ends.
-pub(crate) fn progress_lines(text: &str) -> Vec<String> {
-    text.split('\n')
-        .map(|line| {
-            if !line.contains('\r') {
-                return line.trim_end_matches('\r').to_string();
-            }
-            // Written over the current row, segment by segment, from column 0.
-            let mut row: Vec<char> = Vec::new();
-            for (i, seg) in line.split('\r').enumerate() {
-                let chars: Vec<char> = seg.chars().collect();
-                if i == 0 {
-                    row = chars;
-                } else {
-                    for (col, c) in chars.into_iter().enumerate() {
-                        if col < row.len() {
-                            row[col] = c;
-                        } else {
-                            row.push(c);
-                        }
-                    }
-                }
-            }
-            row.into_iter().collect()
-        })
-        .collect()
-}
+/// The tail of a file, as the window a pane draws, and the bytes as lines: one implementation for
+/// a redirected job's file and a seat's own log, in [`letibot_tools::exec::seat_log`].
+pub(crate) use letibot_tools::exec::seat_log::{progress_lines, tail_file};
 
 /// Where a further read of a job's output would start, or `None` when the window has reached the end of
 /// what the ring holds: `produced == dropped + retained`, so `to < produced` says there is more. A named
