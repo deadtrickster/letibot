@@ -152,9 +152,11 @@ impl Rooms {
     }
 
     /// The live seats on every linked box, as the room's `who` prints them (`name` is `name@box`),
-    /// with who owns each box's hardware and services where the operator declared one.
-    pub fn who(&self) -> Result<Value, RoomError> {
-        match self.ask(&Request::Who { all: false })? {
+    /// with who owns each box's hardware and services where the operator declared one. `all` answers
+    /// the rows the room folds out of its default list - its own machinery, and a seat nobody has
+    /// been heard from for a day - so a reader with its own "show all" has something to show.
+    pub fn who(&self, all: bool) -> Result<Value, RoomError> {
+        match self.ask(&Request::Who { all })? {
             Response::Who { rows, you, boxes } => Ok(json!({
                 "you": you,
                 "seats": rows.iter().map(seat_row).collect::<Vec<Value>>(),
@@ -682,6 +684,11 @@ fn seat_row(seat: &Presence) -> Value {
         "label": seat.label,
         "doing": seat.doing,
         "box": host,
+        // The verdicts the coordinator derived once for every listing, so a chat folds the same rows
+        // the room and the head fold instead of re-deriving an age it has no way to measure.
+        "infra": seat.infra,
+        "gone": seat.gone,
+        "package": seat.package,
     });
     let view = seat
         .seat

@@ -8959,6 +8959,72 @@ fn who_lists_the_live_seats_with_their_box() {
     assert_eq!(status, 403, "{body}");
 }
 
+/// `GET /v1/rooms/who` carries the verdicts a listing folds by - `infra`, `gone`, `package` and
+/// `children_count` on every row, plus `parent` where this box's store names one - and `?all=1`
+/// answers the rows the default list left out, so a chat with its own fold and its own "show all"
+/// has something to show and never has to guess an age or a parent from an id.
+#[test]
+fn the_who_rows_carry_the_fold_keys_and_all_answers_the_folded_ones() {
+    let _env = lock_env();
+    let world = World::start("rmwhofold", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmwhofold");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let session_seat = letibot_room::SeatId::of_session("lab2x1", &world.session).to_string();
+    let _sess = seated(
+        &room.socket(),
+        &world.session,
+        letibot_room::Seat::Session,
+        &session_seat,
+        "sess",
+    );
+    // The room's own machinery: one of the agents the coordinator dials in for a tag. Nobody
+    // started it and nobody chats with it.
+    const INFRA_SEAT: &str = "lab2x1/s-room-lab2x1-hermetic";
+    let _infra = seated(
+        &room.socket(),
+        "s-room-lab2x1-hermetic",
+        letibot_room::Seat::Session,
+        INFRA_SEAT,
+        "hermetic",
+    );
+    // The tree this box's store holds: the live session started one package.
+    stored_subagent(&world, &world.session, "s-package", "hermetic-test-git");
+
+    let (status, body) = call(addr, "GET", "/v1/rooms/who", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let seats = v["seats"].as_array().expect("seats");
+    for row in seats {
+        for key in ["infra", "gone", "package", "children_count"] {
+            assert!(row.get(key).is_some(), "{key}: {body}");
+        }
+        assert_ne!(row["infra"], json!(true), "the default list folds: {body}");
+    }
+    let sess = seats
+        .iter()
+        .find(|s| s["seat_id"] == json!(session_seat))
+        .unwrap_or_else(|| panic!("the live seat is listed: {body}"));
+    assert_eq!(sess["infra"], false, "{body}");
+    assert_eq!(sess["gone"], false, "{body}");
+    assert_eq!(sess["package"], false, "{body}");
+    // The one child this store holds is the badge a listing folds the packages under.
+    assert_eq!(sess["children_count"], 1, "{body}");
+
+    let (status, body) = call(addr, "GET", "/v1/rooms/who?all=1", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let shown = v["seats"].as_array().expect("seats");
+    let infra = shown
+        .iter()
+        .find(|s| s["seat_id"] == json!(INFRA_SEAT))
+        .unwrap_or_else(|| panic!("`all` answers the room's own seat: {body}"));
+    assert_eq!(infra["infra"], true, "{body}");
+    assert_eq!(infra["gone"], false, "{body}");
+    assert_eq!(infra["children_count"], 0, "{body}");
+    // `all` adds rows and removes none.
+    assert!(shown.len() > seats.len(), "{body}");
+}
+
 #[test]
 fn a_dm_said_through_the_api_reaches_the_seat_and_reads_back() {
     let _env = lock_env();

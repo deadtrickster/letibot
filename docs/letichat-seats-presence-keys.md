@@ -54,6 +54,13 @@ the state the coordinator forwards and nowhere a head reads, so a seat that stop
 went on being offered. That is why the verdict rides the row instead of being re-derived by each
 reader.
 
+The head-api route over that `who` spells the same verdicts now, so a chat that reads the HTTP route
+folds what the room folds: every row of `GET /v1/rooms/who` carries `infra`, `gone`, `package` and
+`children_count`, and `parent` where this box's store names one — the keys `GET /v1/seats` spells,
+spelled the same way, so one seat answers alike on both routes. `?all=1` on `who` answers the rows
+the default list folds out, exactly as it does on `seats`; a client with a "show all" of its own has
+something to ask for.
+
 `package` is on the row for the same reason and folds nothing: a package answers a DM, so the seat
 lists stay as they are. It is there for a room whose membership is only the seats a person started
 — it cannot tell a package from an id, and the tree row holding the answer is on another box than
@@ -88,6 +95,9 @@ differs, so the file and this note cannot drift silently.
 
 For `who` and the roster rows: `crates/room/src/seat.rs` (`GONE_AFTER_MS`, `SeatView::is_gone`),
 `crates/room/src/chat.rs` (`Presence`), and `crates/room/src/server.rs` (`roster_of` derives both
-verdicts, `who_rows` folds on them). On the head side: `crates/tui/src/app/rooms.rs`
+verdicts, `who_rows` folds on them). The HTTP `who` route reads them off the same rows
+(`crates/bridge/src/head_api/rooms.rs`, `who` and `seat_row`) and adds the tree's two keys in
+`crates/bridge/src/head_api.rs` (`rooms_who_route`, `add_tree_keys`), from the same store
+`GET /v1/seats` counts children in. On the head side: `crates/tui/src/app/rooms.rs`
 (`Member::chatable`), `crates/tui/src/ui/panes/rooms.rs` (`ordered`, `member_column`) and
 `crates/tui/src/app/chat_input/mod.rs` (`room_completer`).
