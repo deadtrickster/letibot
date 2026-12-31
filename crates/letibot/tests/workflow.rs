@@ -227,6 +227,68 @@ fn a_workflow_is_installed_once_and_then_runs_by_its_name() {
     );
 }
 
+/// `cargo build --target wasm32-unknown-unknown` names the module after the CRATE, which cannot hold
+/// a `-`: a person who built `branch-triage` and copied what cargo left has `branch_triage.wasm` in
+/// the folder. Reading only `branch-triage.wasm` makes the shipped workflow unrunnable everywhere it
+/// was built by hand.
+#[test]
+fn a_module_built_under_the_underscored_name_is_found() {
+    let b = Box_::new("wf-underscore");
+    b.git(&["init", "-q"]);
+    b.git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let workflows = b.home.path().join("workflows");
+    let built = workflows.join("wf-under");
+    std::fs::create_dir_all(&built).unwrap();
+    std::fs::copy(module(), built.join("wf_under.wasm")).unwrap();
+    std::fs::write(
+        built.join("workflow.toml"),
+        "name = \"wf-under\"\n[grant]\nexec = [\"git\"]\n",
+    )
+    .unwrap();
+
+    let by_name = b
+        .command(env!("CARGO_BIN_EXE_letibot-multi"))
+        .arg("workflow")
+        .args(["run", "wf-under"])
+        .env("LETIBOT_WORKFLOWS", &workflows)
+        .output()
+        .unwrap();
+    assert!(by_name.status.success(), "{}", text(&by_name.stderr));
+    let facts: serde_json::Value = serde_json::from_slice(&by_name.stdout).expect("a JSON result");
+    assert_eq!(facts["commits"], serde_json::json!(1));
+
+    // `install` reads the same folder, so it finds the same file and files it under the name the
+    // manifest gives, which is the name `run` looks for.
+    let into = b.store().join("workflows/library/wf-under/wf-under.wasm");
+    let installed = b.workflow(&["install", &built.display().to_string()]);
+    assert!(installed.status.success(), "{}", text(&installed.stderr));
+    assert!(into.is_file(), "{}", text(&installed.stdout));
+}
+
+/// A run that takes an hour is the one a person watches from another window, and to do that they
+/// need the id before the first step, on the channel that is not the result. `run <id>` is the line
+/// `watch` and `resume` take.
+#[test]
+fn a_run_says_which_run_it_is_before_anything_else() {
+    let b = Box_::new("wf-id-first");
+    b.git(&["init", "-q"]);
+    b.git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let wasm = module().display().to_string();
+    let manifest = example().join("workflow.toml").display().to_string();
+
+    let out = b.workflow(&["run", "--manifest", &manifest, &wasm]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let listed: serde_json::Value =
+        serde_json::from_slice(&b.workflow(&["ls", "--json"]).stdout).unwrap();
+    let id = listed["runs"][0]["run"].as_str().unwrap();
+    let first = text(&out.stderr)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(first, format!("run {id}"), "{}", text(&out.stderr));
+}
+
 /// The driver killed with a step running: the step finishes on its own, and `resume` reads its
 /// result instead of running it again.
 #[test]
@@ -502,6 +564,72 @@ fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
         first.as_str(),
         "the second run is a run of its own: {listed}"
     );
+}
+
+/// A watcher reads; it does not drive. The driver holds the run's lock for as long as it drives, so
+/// a `watch` that asked for that lock could only ever read a run that had already stopped — which is
+/// never the one a person is looking at, and the first real run of branch-triage (12-31) could not
+/// be watched at all.
+#[test]
+fn watch_reads_a_run_that_another_process_is_driving() {
+    let b = Box_::new("wf-watch-live");
+    let bin = b.home.path().join("bin");
+    let calls = b.home.path().join("calls");
+    std::fs::create_dir_all(&bin).unwrap();
+    // `git` that writes down each call and is slow at the middle one, so the run is provably in a
+    // step, with its lock held, at the moment the watcher reads it.
+    script(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\necho \"$1\" >> '{}'\ncase $1 in\nrev-parse) echo abc ;;\n\
+             rev-list) sleep 5; echo 7 ;;\nesac\n",
+            calls.display()
+        ),
+    );
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    // `watch` draws the run's progress file, and it is the grant that names that file.
+    let manifest = b.home.path().join("watched.toml");
+    std::fs::write(
+        &manifest,
+        "name = \"repo-facts\"\n[grant]\nexec = [\"git\"]\nprogress = \"progress.json\"\n",
+    )
+    .unwrap();
+    let wasm = module().display().to_string();
+
+    let mut driver = b
+        .command(env!("CARGO_BIN_EXE_letibot-multi"))
+        .env("PATH", &path)
+        .arg("workflow")
+        .args(["run", "--manifest", &manifest.display().to_string(), &wasm])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let began = std::time::Instant::now();
+    while !std::fs::read_to_string(&calls)
+        .unwrap_or_default()
+        .contains("rev-list")
+    {
+        assert!(began.elapsed().as_secs() < 60, "the slow step never began");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let listed: serde_json::Value =
+        serde_json::from_slice(&b.workflow(&["ls", "--json"]).stdout).unwrap();
+    assert_eq!(listed["runs"][0]["state"], "running", "{listed}");
+    let id = listed["runs"][0]["run"].as_str().unwrap().to_string();
+
+    let seen = b.workflow(&["watch", &id, "--once"]);
+    assert!(seen.status.success(), "{}", text(&seen.stderr));
+    let view = text(&seen.stdout);
+    assert!(view.contains("running"), "the run is going: {view}");
+    assert!(view.contains("commits"), "one line per step: {view}");
+
+    // And the watcher left the run alone: the driver drove it to its own end.
+    let end = driver.wait().unwrap();
+    assert!(end.success(), "the driver kept its run");
 }
 
 /// The workflow that ships is not the example, and nothing else builds it: this is where it is
