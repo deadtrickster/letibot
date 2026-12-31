@@ -168,7 +168,7 @@ fn a_second_click_on_the_header_folds_the_card_again() {
     );
 }
 
-/// The phone report of 2026-02: in the unfolded list a card is one object, and only its header
+/// The phone report of 2026-12-31: in the unfolded list a card is one object, and only its header
 /// row answered a tap. Measured on the shipped build at 94x22 with the phone's own bytes (a press
 /// and a release at one cell): the payload line, the `… +N lines · /t unfolds it` seam and the
 /// blank under a card left the frame identical. A phone has no hover, so a row that answers

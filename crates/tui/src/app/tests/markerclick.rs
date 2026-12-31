@@ -1310,7 +1310,7 @@ fn a_click_on_a_cards_header_unfolds_only_that_card() {
     );
 }
 
-/// The 2026-02 phone report: the row under a card's header is part of that card. A click there
+/// The 2026-12-31 phone report: the row under a card's header is part of that card. A click there
 /// unfolds it and no other. Selection is untouched by this - a drag, a double click and a triple
 /// click are answered before the act (`App::release`) - so what is left for a plain click on a
 /// card is the card's own verb.

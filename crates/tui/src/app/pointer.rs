@@ -398,13 +398,16 @@ impl App {
         if let Some(k) = hit.stop_at(usize::from(y)) {
             return Some(ConvAct::File(k));
         }
-        // Inside the open run only a tool card's header is a door: its body rows are text to select
-        // and drag, and the thinking was already the reader's text (`ctrl-r` opens that fold).
+        // Inside the open run a tool card is one door at every row it was drawn in - header, the
+        // payload line a folded card shows, and the seam that says `/t unfolds it`, which a phone
+        // cannot press (the 2026-12-31 report: a tap on one card of the list did nothing). Its body
+        // is still selectable: a drag and a double or triple click are answered before this act
+        // (`App::release`), and the thinking was already the reader's text (`ctrl-r` opens it).
         if self.run_row_at(y) {
-            if self.thought_row_at(y) {
+            if self.thought_row_at(y) || self.blank_row(usize::from(y)) {
                 return None;
             }
-            return self.run_card_header_at(y).map(ConvAct::Card);
+            return self.run_card_at(y).map(ConvAct::Card);
         }
         self.row_window_at(y).map(ConvAct::Row)
     }

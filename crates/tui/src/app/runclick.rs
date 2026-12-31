@@ -183,29 +183,25 @@ impl App {
         true
     }
 
-    /// The tool card whose header is the row at terminal row `y`, in the open run - the one row of
-    /// a card a click toggles. Its body rows are left to selection, and a row that is no card has
-    /// no header either. Read off the last frame's spans and the marker's own rows.
-    pub(crate) fn run_card_header_at(&self, y: u16) -> Option<String> {
+    /// The tool card drawn at terminal row `y`, in the open run - the card a click toggles.
+    /// EVERY row of it is the card's door: the header, the one payload line a folded card shows,
+    /// and its `… +N lines · /t unfolds it` seam, which names the verb a phone has no key for.
+    /// The 2026-12-31 phone report was a tap on one card of the unfolded list doing nothing, because the
+    /// tap landed on one of those rows. Selection is not what the old rule protected and is
+    /// untouched: a drag, a double click and a triple click are answered before this act
+    /// (`App::release`), and a click that only clears a selection clears it.
+    pub(crate) fn run_card_at(&self, y: u16) -> Option<String> {
         let id = self.item_at(y)?;
-        let it = self.items.iter().find(|it| it.item_id == id)?;
-        if !matches!(
-            it.item.as_ref(),
-            Some(letibot_transcript::TranscriptItem::ToolResult { .. })
-        ) {
-            return None;
-        }
-        let line = self.line_at(y)?;
-        let sp = self.span_for(id)?;
-        let offset = line.checked_sub(sp.at)?;
-        // An open run's marker is drawn as the first line of the run's first row's span: when that
-        // first line is a marker the card's header is the line under it.
-        let marker_first = self.marker_rows.iter().any(|m| {
-            self.marker_screen(m)
-                .is_some_and(|(r, _, _)| r + offset == usize::from(y))
-        });
-        let header = sp.at + usize::from(marker_first);
-        (line == header).then(|| id.to_string())
+        self.items
+            .iter()
+            .find(|it| it.item_id == id)
+            .is_some_and(|it| {
+                matches!(
+                    it.item.as_ref(),
+                    Some(letibot_transcript::TranscriptItem::ToolResult { .. })
+                )
+            })
+            .then(|| id.to_string())
     }
 
     /// The pointer's `ctrl-v`: open the payload window on the row drawn at terminal row `y`, or close
