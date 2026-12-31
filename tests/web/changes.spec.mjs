@@ -68,6 +68,8 @@ test('j and k move the ring, and the first card is not ringed until asked', asyn
 
 test('Side by side re-renders the same lines in two panes, and is not offered on a phone', async ({ page }) => {
   const watch = watchConsole(page);
+  // A desk width: at 390 the button is not offered at all, which the end of this test checks.
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/changes.html');
   await page.getByRole('button', { name: 'Side by side' }).click();
   await expect(page.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
@@ -96,15 +98,18 @@ test('Ignore white space changes the counts it claims to', async ({ page }) => {
 
 test('a folded file expands, and a long path ellipsises but stays whole in the title', async ({ page }) => {
   const watch = watchConsole(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/changes.html');
   const folded = page.locator('.diff', { hasText: 'goes-away.rs' }).first();
   await expect(folded).toBeVisible();
-  expect(await folded.locator('.ln').count()).toBe(0);
+  // The rows are in the card so its `+` has something to open, and none of them is shown.
+  expect(await folded.locator('.ln').count()).toBeGreaterThan(0);
+  await expect(folded.locator('.ln').first()).toBeHidden();
   await expect(folded.locator('.none')).toContainText('folded - 214 lines');
   // The note about rows that did not fit is read only once the rows are open.
   await expect(folded).not.toContainText('did not fit');
   await folded.locator('button.fold').click();
-  expect(await folded.locator('.ln').count()).toBeGreaterThan(0);
+  await expect(folded.locator('.ln').first()).toBeVisible();
   await expect(folded).toContainText('did not fit');
 
   // A binary and a rename with no edits have nothing to open, so no button at all.
@@ -118,6 +123,8 @@ test('a folded file expands, and a long path ellipsises but stays whole in the t
 
 test('one commit selected names that commit and its title, not the branch', async ({ page }) => {
   const watch = watchConsole(page);
+  // A desk width, where the commit list is open and its rows are what a reader clicks.
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/changes.html');
   await page.locator('#commit-list a').nth(1).click();
   await expect(page).toHaveURL(/#commit\//);
@@ -132,6 +139,7 @@ test('one commit selected names that commit and its title, not the branch', asyn
 
 test('Side by side carries the marks, the dots and the fold button the one column has', async ({ page }) => {
   const watch = watchConsole(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/changes.html');
   const marks = (root) =>
     page.evaluate((sel) => {
@@ -208,9 +216,12 @@ test('1440 shows the folded line only while the list is folded, and the file lis
 
 test('back restores the scroll place', async ({ page }) => {
   const watch = watchConsole(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/changes.html');
   await page.evaluate(() => window.scrollTo(0, 600));
-  await page.locator('#commit-list a').nth(1).click();
+  // `n` moves the commit without moving the scroll, so the place the reader left is their own;
+  // clicking a row scrolls it into view first, which would remember the top instead.
+  await page.keyboard.press('n');
   await expect(page).toHaveURL(/#commit\//);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.goBack();
