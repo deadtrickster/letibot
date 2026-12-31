@@ -29,8 +29,12 @@ struct Live {
 
 /// A seat's jobs, by handle. One per bridge process, shared with the seat and its watcher.
 pub struct SeatJobs {
-    /// The handle the store keys them under: `cc@<project>`.
-    seat: String,
+    /// The key the store files this seat's jobs under: the seat's stable id, the same key its
+    /// board is under (`docs/seat-job-output.md`), so a reader that holds one holds the other.
+    key: String,
+    /// The handle the seat speaks by - what a channel frame names it by, and what its log
+    /// directory is named for.
+    handle: String,
     store: PathBuf,
     /// Where the logs go - the bridge's rundir, one directory per seat.
     dir: PathBuf,
@@ -42,14 +46,17 @@ pub struct SeatJobs {
 
 impl SeatJobs {
     /// The seat's jobs, with the rows a dead bridge left `running` settled by the process table
-    /// rather than by a guess.
+    /// rather than by a guess. `key` is the store's key for the seat and `handle` the name it
+    /// speaks by; the two are one string for a seat that has never moved its key.
     pub fn new(
-        seat: impl Into<String>,
+        key: impl Into<String>,
+        handle: impl Into<String>,
         store: impl Into<PathBuf>,
         dir: impl Into<PathBuf>,
     ) -> Arc<SeatJobs> {
         let jobs = Arc::new(SeatJobs {
-            seat: seat.into(),
+            key: key.into(),
+            handle: handle.into(),
             store: store.into(),
             dir: dir.into(),
             live: Mutex::new(BTreeMap::new()),
@@ -73,9 +80,15 @@ impl SeatJobs {
             });
     }
 
-    /// The handle the store keys this seat's jobs under: what a `seat_job` dashboard reads by.
+    /// The handle the seat speaks by: what a `seat_job` dashboard is keyed by, and what the
+    /// channel frame naming the seat says.
     pub fn seat(&self) -> &str {
-        &self.seat
+        &self.handle
+    }
+
+    /// The key the store files this seat's jobs under - its stable id, the board's own key.
+    pub fn key(&self) -> &str {
+        &self.key
     }
 
     /// The daemon's store the rows are in.
@@ -96,7 +109,7 @@ impl SeatJobs {
             return Vec::new();
         }
         match crate::store::open(&self.store, "seat_job", None) {
-            Ok(store) => store.seat_jobs(&self.seat).unwrap_or_default(),
+            Ok(store) => store.seat_jobs(&self.key).unwrap_or_default(),
             Err(_) => Vec::new(),
         }
     }
@@ -302,7 +315,7 @@ impl SeatJobs {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         if let Some(outbox) = outbox {
-            let (key, note) = crate::push::seat_job_event(&self.seat, &record);
+            let (key, note) = crate::push::seat_job_event(&self.handle, &record);
             outbox.record(key, note);
         }
     }
@@ -335,7 +348,7 @@ impl SeatJobs {
             );
             return;
         };
-        if let Err(e) = store.put_seat_job(&self.seat, job) {
+        if let Err(e) = store.put_seat_job(&self.key, job) {
             eprintln!(
                 "seat jobs: `{}` could not be written to the store ({e}); it lives in this process \
                  only",
@@ -367,7 +380,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("a scratch dir");
         let store = dir.join("sessions.db");
         Store::open(&store).expect("the store the daemon's first start makes");
-        let jobs = SeatJobs::new("cc@test", &store, dir.join("jobs"));
+        let jobs = SeatJobs::new("cc@test", "cc@test", &store, dir.join("jobs"));
         let started = jobs
             .start(
                 &[serde_json::json!("sleep"), serde_json::json!("60")],
@@ -401,6 +414,47 @@ mod tests {
 
         jobs.kill(&handle).expect("killed");
         // Reap the ending here: no reaper thread runs in this test, and a zombie is not a job.
+        let _ = jobs.open();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A seat is filed under its stable id - the same key its board is under - and speaks by its
+    /// handle: a job it writes is read under the key, not under the name the channel hears.
+    #[test]
+    fn a_seats_jobs_are_filed_under_the_key_its_seat_is_and_named_by_its_handle() {
+        let dir = std::env::temp_dir().join(format!("seat-jobs-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch dir");
+        let store = dir.join("sessions.db");
+        Store::open(&store).expect("the store");
+        let jobs = SeatJobs::new("lab2x1/cc-1", "cc@proj", &store, dir.join("jobs"));
+        assert_eq!(jobs.seat(), "cc@proj", "the handle it speaks by");
+        assert_eq!(jobs.key(), "lab2x1/cc-1", "the key its board is under");
+        let started = jobs
+            .start(
+                &[serde_json::json!("sleep"), serde_json::json!("60")],
+                None,
+                None,
+            )
+            .expect("a job");
+        let handle = started["job"].as_str().expect("a handle").to_string();
+        let read = Store::open(&store).expect("the store");
+        assert_eq!(
+            read.seat_jobs("lab2x1/cc-1")
+                .expect("the key's jobs")
+                .len(),
+            1,
+            "the row is under the seat's own key"
+        );
+        assert!(
+            read.seat_jobs("cc@proj").expect("the handle's jobs").is_empty(),
+            "not under the handle: one seat, one key"
+        );
+        assert_eq!(
+            read.seat_jobs("lab2x1/cc-1").expect("the row")[0].handle,
+            handle
+        );
+        jobs.kill(&handle).expect("killed");
         let _ = jobs.open();
         let _ = std::fs::remove_dir_all(&dir);
     }

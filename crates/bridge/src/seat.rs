@@ -109,8 +109,12 @@ impl Seat {
         let id = id.into();
         let store = store.into();
         moved(&store, &handle, &id);
+        moved_jobs(&store, &handle, &id);
         let board = TodoBoard::new(load(&store, &id));
+        // The jobs are filed under the same key as the board - the seat's stable id - and named
+        // by its handle, which is what its log directory is called (`docs/seat-job-output.md`).
         let jobs = SeatJobs::new(
+            id.clone(),
             handle.clone(),
             store.clone(),
             crate::daemon::rundir().join(format!(
@@ -1413,6 +1417,17 @@ fn moved(store: &std::path::Path, from: &str, to: &str) {
     }
     if let Ok(s) = crate::store::open(store, "seat_todo", None) {
         let _ = s.move_seat_board(from, to);
+    }
+}
+
+/// The jobs a seat recorded under its handle, moved to the key it is filed under now - the same
+/// key as its board - so the jobs it started before are read where the ones it starts next go.
+fn moved_jobs(store: &std::path::Path, from: &str, to: &str) {
+    if from == to || !crate::store::exists(store) {
+        return;
+    }
+    if let Ok(s) = crate::store::open(store, "seat_job", None) {
+        let _ = s.move_seat_jobs(from, to);
     }
 }
 
