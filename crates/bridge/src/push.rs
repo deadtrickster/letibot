@@ -357,6 +357,11 @@ fn run(weak: Weak<Head>, outbox: Arc<Outbox>, rules: Arc<Rules>) {
     // The seat this bridge speaks for. A card asked OF ANOTHER SEAT is not this
     // channel's news - see [`ask_routes_here`].
     let own_seat = crate::rooms::seat();
+    // The last turn-end that was pushed: its words and the open work as it stood then.
+    // The same words over unchanged open work, with nothing else newly recorded between,
+    // is the seat waiting again and not news again.
+    let mut last_end: Option<(String, Vec<String>, usize)> = None;
+    let mut said_since_end = false;
     loop {
         let Some(head) = weak.upgrade() else {
             return;
@@ -391,7 +396,42 @@ fn run(weak: Weak<Head>, outbox: Arc<Outbox>, rules: Arc<Rules>) {
             .filter(|_| limits != last_limit)
             .map(|n| limit_event(&head, &n));
         last_limit = limits;
-        let event = event(&head, &attention);
+        // A turn that only re-armed the same wait is not news again: the same words the
+        // channel already said, the same open work, and nothing else newly recorded since
+        // (the report: three in a row of "still waiting on j113").
+        let event = match &attention {
+            Attention::TurnEnded { message }
+                if rewaits(
+                    last_end.as_ref(),
+                    said_since_end,
+                    &end_words(&cut(message.trim(), MAX_MESSAGE)),
+                    &jobs,
+                    rows,
+                ) =>
+            {
+                None
+            }
+            a => event(&head, a),
+        };
+        match &attention {
+            Attention::TurnEnded { message } => {
+                if event.is_some() {
+                    last_end = Some((
+                        end_words(&cut(message.trim(), MAX_MESSAGE)),
+                        jobs.clone(),
+                        rows,
+                    ));
+                    said_since_end = false;
+                }
+            }
+            // Anything else the channel has to say is a fact the next turn-end sits on:
+            // it is news even when the words come back the same.
+            _ => {
+                if event.is_some() {
+                    said_since_end = true;
+                }
+            }
+        }
         let key = event.as_ref().map(|(key, _)| key.clone());
         // What this session is parked on, read before the head is dropped: a job's end is news to
         // a package sitting on it, and to nobody else (see the ring loop below).
@@ -400,6 +440,8 @@ fn run(weak: Weak<Head>, outbox: Arc<Outbox>, rules: Arc<Rules>) {
         let session = head.session.clone();
         drop(head);
         if let Some(note) = limit.and_then(|note| offer(&rules, &session, note)) {
+            // The provider's clock moved: the next turn-end is news whatever it says.
+            said_since_end = true;
             outbox.record(note.0, note.1);
             continue;
         }
@@ -425,8 +467,12 @@ fn run(weak: Weak<Head>, outbox: Arc<Outbox>, rules: Arc<Rules>) {
                 continue;
             }
             let (key, note) = job_event(&who, &session, e);
-            if let Some((key, note)) = offer(&rules, &session, (key, note)) {
-                news |= outbox.record(key, note);
+            if let Some((key, note)) = offer(&rules, &session, (key, note))
+                // A job settled: the next turn-end is said whatever it says.
+                && outbox.record(key, note)
+            {
+                news = true;
+                said_since_end = true;
             }
         }
         // Between turns with work still open is the state an orchestrator has no other event
@@ -435,7 +481,10 @@ fn run(weak: Weak<Head>, outbox: Arc<Outbox>, rules: Arc<Rules>) {
             && let Some((key, note)) = idle_event(&who, &session, &jobs, rows)
             && let Some((key, note)) = offer(&rules, &session, (key, note))
         {
-            news |= outbox.record(key, note);
+            // Open work changed, and the channel said so: the next turn-end is news.
+            if outbox.record(key, note) {
+                said_since_end = true;
+            }
         }
         // A closed head answers `wait` at once forever, and so does an ask nobody answers: the
         // first ends the watcher, the second rests out the tick instead of re-deciding it.
@@ -638,6 +687,26 @@ pub fn ask_routes_here(a: &Ask, own_seat: &str) -> bool {
         Some(f) if f.contains('/') || f.contains('@') => f == own_seat,
         _ => true,
     }
+}
+
+/// The words a turn ended with, folded for the re-wait comparison: the same sentence typed
+/// twice with different spacing is one sentence, and anything else is news.
+pub fn end_words(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a turn ending with `words` over the open work (`jobs`, `rows`) is the same wait
+/// said again: [`Outbox`]'s turn keys cannot catch it - every turn has its own id - so the
+/// reading is made here, from the last pushed turn-end and whether anything else was
+/// recorded since it.
+pub fn rewaits(
+    last_end: Option<&(String, Vec<String>, usize)>,
+    said_since_end: bool,
+    words: &str,
+    jobs: &[String],
+    rows: usize,
+) -> bool {
+    !said_since_end && last_end.is_some_and(|(last, j, r)| last == words && j == jobs && *r == rows)
 }
 
 /// The event's identity (what makes it news) and its notification. `None` for a timeout.
@@ -1350,5 +1419,57 @@ mod seat_route_tests {
         ));
         assert!(ask_routes_here(&ask_from(Some("s-1798")), "lab2x1/cc-mine"));
         assert!(ask_routes_here(&ask_from(None), "lab2x1/cc-mine"));
+    }
+}
+
+/// The quiet rule of `run`: a turn that only re-armed the same wait is not said twice.
+#[cfg(test)]
+mod rewait_tests {
+    use super::*;
+
+    /// The same sentence typed twice with different spacing is one sentence; a word
+    /// moved is news.
+    #[test]
+    fn the_rewait_folding_keeps_words_and_drops_spacing() {
+        assert_eq!(
+            end_words("Still  waiting\n on j113."),
+            end_words("Still waiting on j113.")
+        );
+        assert_ne!(
+            end_words("Still waiting on j113."),
+            end_words("j113 ended.")
+        );
+    }
+
+    /// The re-wait reading: the same words over the same open work, with nothing said
+    /// between, is the same wait said again. Any of the three changing is news.
+    #[test]
+    fn the_same_turn_end_over_unchanged_work_is_the_same_wait() {
+        let jobs: Vec<String> = Vec::new();
+        let last = (end_words("Still waiting on j113."), jobs.clone(), 0usize);
+        let words = end_words("Still waiting on j113.");
+        assert!(rewaits(Some(&last), false, &words, &jobs, 0));
+        // The first turn-end has nothing to be a repeat of.
+        assert!(!rewaits(None, false, &words, &jobs, 0));
+        // A word changed: news.
+        assert!(!rewaits(
+            Some(&last),
+            false,
+            &end_words("j113 ended."),
+            &jobs,
+            0
+        ));
+        // The open work moved since the last said turn-end: news, in either shape.
+        assert!(!rewaits(
+            Some(&last),
+            false,
+            &words,
+            &["j113".to_string()],
+            0
+        ));
+        assert!(!rewaits(Some(&last), false, &words, &jobs, 3));
+        // And anything else the channel said in between makes the next end news, whatever
+        // it says.
+        assert!(!rewaits(Some(&last), true, &words, &jobs, 0));
     }
 }
