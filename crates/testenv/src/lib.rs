@@ -49,9 +49,18 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     for d in doors() {
         cmd.env_remove(d);
     }
-    // The child is under test too: it gets the parent's scratch runtime dir, the one
-    // `letibot_paths::runtime_base_for_test` resolves for the parent, never the box's live one.
-    cmd.env("XDG_RUNTIME_DIR", runtime_scratch());
+    // The child resolves the runtime dir its parent does: the dir the parent names itself (a test
+    // with a runtime dir of its own, as `seat_nag` has), else the scratch of a run under test -
+    // never the box's live one, which `letibot_paths::runtime_base_for_test` answers for both.
+    let live = letibot_paths::live_runtime_base();
+    let named = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty());
+    let base = letibot_paths::runtime_base_for_test(
+        &named.map_or_else(|| live.clone(), PathBuf::from),
+        &live,
+        letibot_paths::refuses_default_store(),
+        letibot_paths::cargo_is_running_us(),
+    );
+    cmd.env("XDG_RUNTIME_DIR", base);
     cmd
 }
 

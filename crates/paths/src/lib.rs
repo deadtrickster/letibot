@@ -170,6 +170,17 @@ pub fn test_runtime_dir() -> PathBuf {
     std::env::temp_dir().join(format!("letibot-testenv-run-{}", std::process::id()))
 }
 
+/// This box's live per-user runtime dir, `/run/user/<uid>` - what a daemon resolves when nothing
+/// sets `XDG_RUNTIME_DIR`. `getuid` is asked of the C library `std` links anyway, so this crate
+/// keeps its empty dependency list.
+pub fn live_runtime_base() -> PathBuf {
+    unsafe extern "C" {
+        fn getuid() -> u32;
+    }
+    // SAFETY: getuid cannot fail.
+    PathBuf::from(format!("/run/user/{}", unsafe { getuid() }))
+}
+
 /// Is cargo the one running this process - a test binary, or a child a test started? `cargo test`
 /// sets `CARGO_MANIFEST_DIR` for the binary it runs and for everything that binary spawns; an
 /// installed binary has none.
