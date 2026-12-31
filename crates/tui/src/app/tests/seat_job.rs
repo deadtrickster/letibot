@@ -134,7 +134,10 @@ fn a_seat_job_no_table_holds_is_drawn_but_opens_nothing() {
     });
     a.key(Key::CtrlT);
     let lines = a.todos_lines(160);
-    assert!(line_with(&lines, "chase a ghost").ends_with("waits on j404"), "{lines:#?}");
+    assert!(
+        line_with(&lines, "chase a ghost").ends_with("waits on j404"),
+        "{lines:#?}"
+    );
     let frame = a.screen(160, 40);
     let (x, y) = at(&frame, "chase a ghost", "waits on");
     assert_eq!(a.key(Key::Click { x, y }), None);

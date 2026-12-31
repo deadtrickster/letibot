@@ -56,7 +56,11 @@ pub fn list_route(stream: &mut TcpStream, server: &Server, id: &str, path_and_qu
     };
     let mut jobs = seat_job_rows(&store, &seat.key, &seat.handle);
     // Newest first: the job a person opens is the one that just ran.
-    jobs.sort_by(|a, b| b.started_ms.cmp(&a.started_ms).then(a.handle.cmp(&b.handle)));
+    jobs.sort_by(|a, b| {
+        b.started_ms
+            .cmp(&a.started_ms)
+            .then(a.handle.cmp(&b.handle))
+    });
     jobs.truncate(limit);
     let waiting = waiting_on(&seat.rows);
     let now = super::now_ms() as i64;
@@ -236,7 +240,12 @@ fn waiting_on(rows: &[TodoItem]) -> HashMap<String, Vec<String>> {
 
 /// One job as the listing spells it: the command line with its env values masked, the log by its
 /// base name (the path stays on the box), and the live word beside the stored one.
-fn job_json(handle: &str, job: &SeatJob, now: i64, waiting: &HashMap<String, Vec<String>>) -> Value {
+fn job_json(
+    handle: &str,
+    job: &SeatJob,
+    now: i64,
+    waiting: &HashMap<String, Vec<String>>,
+) -> Value {
     let running = job.state == "running" && procs::alive_edge(job.pid, job.start);
     let log = seat_job_log(&job.handle, &job.log).ok();
     let produced = match (running, log.as_deref()) {

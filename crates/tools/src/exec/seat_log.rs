@@ -96,7 +96,10 @@ pub fn seat_job_log(handle: &str, stored: &str) -> Result<PathBuf, String> {
     if parts.iter().any(|p| *p == ".." || *p == ".") {
         return Err(checkout("a path may not walk"));
     }
-    let Some(dir) = parts.get(parts.len().saturating_sub(2)).and_then(|d| d.to_str()) else {
+    let Some(dir) = parts
+        .get(parts.len().saturating_sub(2))
+        .and_then(|d| d.to_str())
+    else {
         return Err(checkout("no directory"));
     };
     let rundir = crate::lifecycle::rundir();
@@ -119,8 +122,10 @@ pub fn seat_job_log(handle: &str, stored: &str) -> Result<PathBuf, String> {
     // A symlink out of the directory is not the log the seat wrote: the parent must still be the
     // one this rundir holds when hard links are resolved, and the file must be a regular file.
     let parent = rundir.join(dir);
-    if let (Ok(real), Ok(rundir)) = (std::fs::canonicalize(&parent), std::fs::canonicalize(&rundir))
-        && real != rundir.join(dir)
+    if let (Ok(real), Ok(rundir)) = (
+        std::fs::canonicalize(&parent),
+        std::fs::canonicalize(&rundir),
+    ) && real != rundir.join(dir)
     {
         return Err(checkout("the directory resolves elsewhere"));
     }
@@ -203,13 +208,7 @@ mod tests {
         );
         // A path outside the rundir, a walk, a not-seat-jobs directory, a bad handle.
         assert!(seat_job_log("j23", "/etc/passwd").is_err());
-        assert!(
-            seat_job_log(
-                "j23",
-                &format!("{}/../{}/j23.log", rundir.display(), "x")
-            )
-            .is_err()
-        );
+        assert!(seat_job_log("j23", &format!("{}/../{}/j23.log", rundir.display(), "x")).is_err());
         let plain = rundir.join("not-seat-jobs");
         std::fs::create_dir_all(&plain).unwrap();
         std::fs::write(plain.join("j23.log"), "x").unwrap();

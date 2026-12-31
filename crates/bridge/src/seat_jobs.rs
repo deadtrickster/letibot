@@ -451,14 +451,14 @@ mod tests {
         let handle = started["job"].as_str().expect("a handle").to_string();
         let read = Store::open(&store).expect("the store");
         assert_eq!(
-            read.seat_jobs("lab2x1/cc-1")
-                .expect("the key's jobs")
-                .len(),
+            read.seat_jobs("lab2x1/cc-1").expect("the key's jobs").len(),
             1,
             "the row is under the seat's own key"
         );
         assert!(
-            read.seat_jobs("cc@proj").expect("the handle's jobs").is_empty(),
+            read.seat_jobs("cc@proj")
+                .expect("the handle's jobs")
+                .is_empty(),
             "not under the handle: one seat, one key"
         );
         assert_eq!(

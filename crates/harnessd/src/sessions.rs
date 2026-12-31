@@ -6474,7 +6474,9 @@ fn seat_job_alive(job: &letibot_tokencore::store::SeatJob) -> bool {
 
 /// One seat job as the board's `jobs` table spells it: the command line masked to its environment's
 /// names, and the live word beside the stored one.
-fn seat_job_entry(job: &letibot_tokencore::store::SeatJob) -> letibot_sessionlog::event::SeatJobEntry {
+fn seat_job_entry(
+    job: &letibot_tokencore::store::SeatJob,
+) -> letibot_sessionlog::event::SeatJobEntry {
     letibot_sessionlog::event::SeatJobEntry {
         handle: job.handle.clone(),
         name: job.name.clone(),
@@ -7205,7 +7207,6 @@ impl SessionSource for StoreSessions {
             next,
         })
     }
-
 
     /// Both queues, whole, for a head's pane - every row, the leases with their heartbeats, the
     /// targets' health and the last moves, through this source's handle onto the one connection

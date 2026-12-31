@@ -500,7 +500,11 @@ impl App {
     /// `you`/`model`, and a seat's row is neither numbered nor the cursor's. Beside the line, what
     /// its wait opens when the seat's own job table names the job: a handle its table does not name
     /// is drawn as the bare word and opens nothing.
-    fn seat_row(&self, t: &TodoEntry, board: &letibot_sessionlog::event::SeatBoard) -> (Line, Option<WaitOn>) {
+    fn seat_row(
+        &self,
+        t: &TodoEntry,
+        board: &letibot_sessionlog::event::SeatBoard,
+    ) -> (Line, Option<WaitOn>) {
         let mark = match t.status {
             TodoStatus::Pending => TodoMark::Open,
             TodoStatus::InProgress => TodoMark::Doing,

@@ -526,7 +526,8 @@ mod tests {
         // Nothing to move, so nothing happens; and a handle the new key already has is kept as it is.
         assert_eq!(s.move_seat_jobs("cc@proj", "lab2x1/cc-1").unwrap(), 0);
         s.put_seat_job("cc@other", &job("j9", "running")).unwrap();
-        s.put_seat_job("lab2x1/cc-2", &job("j9", "exited 0")).unwrap();
+        s.put_seat_job("lab2x1/cc-2", &job("j9", "exited 0"))
+            .unwrap();
         assert_eq!(s.move_seat_jobs("cc@other", "lab2x1/cc-2").unwrap(), 0);
         assert_eq!(
             s.seat_jobs("lab2x1/cc-2").unwrap(),
@@ -560,7 +561,10 @@ mod tests {
             "FOO=*** cmd",
             "a quoted value with a space in it is one assignment"
         );
-        assert_eq!(masked_command("bash -c sleep 110; exec x.sh"), "bash -c sleep 110; exec x.sh");
+        assert_eq!(
+            masked_command("bash -c sleep 110; exec x.sh"),
+            "bash -c sleep 110; exec x.sh"
+        );
         assert_eq!(masked_command(""), "");
         assert_eq!(masked_command("  leading  spaces  "), "  leading  spaces  ");
     }

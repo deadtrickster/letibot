@@ -4118,9 +4118,13 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
             if let Some(handle) = tail.strip_suffix(SEAT_JOB_OUTPUT_TAIL) {
                 let id = decode_segment(id);
                 return match req.method.as_str() {
-                    "GET" => {
-                        seat_jobs::output_route(stream, server, &id, &decode_segment(handle), &req.path)
-                    }
+                    "GET" => seat_jobs::output_route(
+                        stream,
+                        server,
+                        &id,
+                        &decode_segment(handle),
+                        &req.path,
+                    ),
                     _ => openai_error(stream, 405, "wrong method"),
                 };
             }

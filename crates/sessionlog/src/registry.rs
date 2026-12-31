@@ -704,7 +704,12 @@ pub trait SessionSource: Send + Sync {
     /// not a session and a handle is unique only within its seat, so the key comes with it. The
     /// default is `None` - a source with no store and no run directory says so rather than
     /// inventing a window - and the head's own ask then answers a warning naming the seat.
-    fn seat_job_output(&self, _seat: &str, _handle: &str, _offset: u64) -> Option<crate::SessionEvent> {
+    fn seat_job_output(
+        &self,
+        _seat: &str,
+        _handle: &str,
+        _offset: u64,
+    ) -> Option<crate::SessionEvent> {
         None
     }
     /// Make the name durable. An empty title clears it. The default refuses, and refusing is the
@@ -3228,7 +3233,12 @@ impl Registry {
     /// the tail of its log. `None` for a registry with no store, for a seat it has never heard of
     /// and for a seat whose log is not under the daemon's own run directory - the head's ask then
     /// answers a warning naming which. See [`SessionSource::seat_job_output`].
-    pub fn seat_job_output(&self, seat: &str, handle: &str, offset: u64) -> Option<crate::SessionEvent> {
+    pub fn seat_job_output(
+        &self,
+        seat: &str,
+        handle: &str,
+        offset: u64,
+    ) -> Option<crate::SessionEvent> {
         self.source()?.seat_job_output(seat, handle, offset)
     }
 

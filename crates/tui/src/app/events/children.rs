@@ -230,11 +230,7 @@ impl App {
                     v.command = command;
                     // The seat's own word while it is alive is `running`; an ended one's is the
                     // stored ending, which is what the header draws beside the offsets.
-                    v.state = if running {
-                        "running".into()
-                    } else {
-                        state
-                    };
+                    v.state = if running { "running".into() } else { state };
                     v.from = from;
                     v.to = to;
                     v.produced = produced;

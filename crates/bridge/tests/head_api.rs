@@ -10453,7 +10453,12 @@ fn a_seats_jobs_are_listed_with_the_env_masked_and_the_output_tail_is_served() {
     store
         .put_seat_job(
             "cc@wait",
-            &seat_job("j22", "exited 0", "/run/user/1/letibot/x.seat-jobs-cc-wait/j22.log", 0),
+            &seat_job(
+                "j22",
+                "exited 0",
+                "/run/user/1/letibot/x.seat-jobs-cc-wait/j22.log",
+                0,
+            ),
         )
         .expect("j22");
 
@@ -10474,8 +10479,7 @@ fn a_seats_jobs_are_listed_with_the_env_masked_and_the_output_tail_is_served() {
         .find(|j| j["handle"] == "j23")
         .unwrap_or_else(|| panic!("j23: {body}"));
     assert_eq!(
-        j23["command"],
-        "env SSH_AUTH_SOCK=*** ssh -A lab1x2 nice -n 10 ~/pull-from-lu3.sh",
+        j23["command"], "env SSH_AUTH_SOCK=*** ssh -A lab1x2 nice -n 10 ~/pull-from-lu3.sh",
         "the environment's names are shown and its values never: {body}"
     );
     assert_eq!(j23["name"], "pull-lab1x2-data", "{body}");
@@ -10574,7 +10578,15 @@ fn a_seat_jobs_log_is_read_only_from_the_seat_jobs_rundir() {
         .expect("a path outside");
     let absent = dir.join("j10.log");
     store
-        .put_seat_job(SEAT, &seat_job("j10", "running", &absent.to_string_lossy(), std::process::id()))
+        .put_seat_job(
+            SEAT,
+            &seat_job(
+                "j10",
+                "running",
+                &absent.to_string_lossy(),
+                std::process::id(),
+            ),
+        )
         .expect("a log not written yet");
     store
         .put_seat_job(
@@ -10604,7 +10616,11 @@ fn a_seat_jobs_log_is_read_only_from_the_seat_jobs_rundir() {
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
             v["error"]["code"],
-            if handle == "../j10" { "no_job" } else { "log_outside_rundir" },
+            if handle == "../j10" {
+                "no_job"
+            } else {
+                "log_outside_rundir"
+            },
             "{handle}: {body}"
         );
     }
@@ -10720,17 +10736,15 @@ fn a_seat_jobs_output_follows_the_file_to_its_end() {
     });
     assert!(acc.contains("text/event-stream"), "{acc}");
     let first = named_events(&acc, "output");
-    assert_eq!(
-        first[0]["lines"],
-        json!(["first line", ""]),
-        "{first:?}"
-    );
+    assert_eq!(first[0]["lines"], json!(["first line", ""]), "{first:?}");
     assert_eq!(first[0]["job"], "j7", "{first:?}");
     assert_eq!(first[0]["running"], true, "{first:?}");
 
     // What it writes next arrives on its own, starting where the last frame ended.
     std::fs::write(&log, "first line\nsecond line\n").expect("more output");
-    pump_until(&mut stream, &mut acc, |a| named_events(a, "output").len() >= 2);
+    pump_until(&mut stream, &mut acc, |a| {
+        named_events(a, "output").len() >= 2
+    });
     let grown = named_events(&acc, "output");
     assert_eq!(grown[1]["from"], 11, "{grown:?}");
     assert_eq!(grown[1]["lines"], json!(["second line", ""]), "{grown:?}");
