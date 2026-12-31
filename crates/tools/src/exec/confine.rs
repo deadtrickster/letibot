@@ -1367,6 +1367,18 @@ impl ViewSpec {
         at == Path::new("/tmp") || at == Path::new("/var/tmp")
     }
 
+    /// Whether [`pieces_of`] puts this grant in the argv at all. A read grant that lands on or under
+    /// one of the view's OWN fresh filesystems is skipped there — the host's directory at that name
+    /// is not the view's, so the bind would only hide what the view keeps there — and a grant the
+    /// argv never mounts puts nothing in the view. Reading it as though it did makes every path
+    /// under it look present: the mask loop binds `/dev/null` at each path it believes is `Inside`,
+    /// which on a box running rooms was one mount per host room file INSIDE the session's own
+    /// scratch, naming the host's rooms in it. See [`Self::classify`].
+    fn grant_is_mounted(&self, grant: &Grant) -> bool {
+        !matches!(grant, Grant::ReadOnly { .. })
+            || !self.read_only_binds_a_fresh_filesystem(grant.path())
+    }
+
     /// Would a READ-ONLY grant for `path` add any reach? The question the two grant doors ask - the
     /// card, and the runtime that binds an answer - and a different one from the ARGV's, which only
     /// asks whether a bind would take a write away.
@@ -1411,7 +1423,14 @@ impl ViewSpec {
         // mount is a root as well: `/run` is a fresh tmpfs here, so only the mount puts it there.
         let inside = std::iter::once(self.project.as_path())
             .chain(self.system.iter().map(|p| p.as_path()))
-            .chain(self.grants.iter().map(|g| g.path()))
+            // Only a grant the argv actually mounts makes its subtree present: the ones the view
+            // skips (see [`Self::grant_is_mounted`]) name a directory the view replaces.
+            .chain(
+                self.grants
+                    .iter()
+                    .filter(|g| self.grant_is_mounted(g))
+                    .map(|g| g.path()),
+            )
             .chain(self.grants.iter().filter_map(|g| match g {
                 Grant::Stable { at, .. } => Some(at.as_path()),
                 _ => None,
@@ -1440,6 +1459,7 @@ impl ViewSpec {
             && self
                 .grants
                 .iter()
+                .filter(|g| self.grant_is_mounted(g))
                 .any(|g| twin.as_path() == g.path() || twin.starts_with(g.path()))
         {
             return Presence::Inside;
