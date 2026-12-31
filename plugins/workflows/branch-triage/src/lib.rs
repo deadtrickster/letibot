@@ -71,12 +71,14 @@ pub async fn branch_triage(ctx: Ctx, args: Vec<String>) -> Result<Value, Error> 
     if taken.is_empty() {
         return Ok(json!({
             "repo": plan.repo,
-            "unreviewed": 0,
+            "unreviewed": rows.len(),
             "asked": 0,
             "at_once": plan.max,
             "model": plan.model,
             "reviewed": [],
             "skipped": [],
+            // Nothing was rebuilt, so there is no md line to report — the same key either way.
+            "md": null,
         }));
     }
 
@@ -91,7 +93,7 @@ pub async fn branch_triage(ctx: Ctx, args: Vec<String>) -> Result<Value, Error> 
             let mut asked = Session::new(brief(row, &plan.repo))
                 .answer(shape.clone())
                 .deadline_s(SESSION_S);
-            if let Some(model) = &plan.model {
+            if let Some(model) = plan.model.as_deref() {
                 asked = asked.model(model);
             }
             ctx.session(format!("read {}", row.id), asked)
@@ -183,10 +185,7 @@ struct Plan {
 /// The arguments, or why the run cannot start. Every word is checked before anything is asked for,
 /// so a typo costs no session.
 fn plan(args: &[String], run_id: &str) -> Result<Plan, Error> {
-    let wrong = |why: String| Error::Workflow {
-        key: "args".into(),
-        why,
-    };
+    let wrong = |why: String| Error::failed(why);
     let value = |args: &[String], i: usize, flag: &str| -> Result<String, Error> {
         args.get(i)
             .map(|v| v.trim().to_string())
@@ -376,13 +375,13 @@ fn brief(row: &Row, repo: &str) -> String {
     };
     format!(
         "Review one row of the branch ledger for {repo}, and say what should happen to it.\n\n\
-         id: {id}\nkind: {kind}\nref: {ref}\nhead: {sha}\nnewest commit: {newest}\nclass: {class}\n\
+         id: {id}\nkind: {kind}\nref: {branch}\nhead: {sha}\nnewest commit: {newest}\nclass: {class}\n\
          commits not in the trunk: {ahead}\npushed where: {pushed}\ncheckout: {path}\n\n\
          subjects the scan kept:\n{subjects}\n\n\
          Read it in the checkout above rather than from the row alone — the row is a scan's summary \
-         and can be out of date: `git -C {path} log --oneline origin/main..{ref}` for what is not in \
-         the trunk, and the trunk's own log for whether that work landed some other way. Read-only: \
-         change nothing.\n\n\
+         and can be out of date: `git -C {path} log --oneline origin/main..{branch}` for what is not \
+         in the trunk, and the trunk's own log for whether that work landed some other way. \
+         Read-only: change nothing.\n\n\
          Decide one verdict: `landed` (the work is in the trunk), `superseded` (something else \
          replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth \
          taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are \
@@ -393,7 +392,7 @@ fn brief(row: &Row, repo: &str) -> String {
          {{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}}",
         id = row.id,
         kind = row.kind,
-        ref = row.r#ref,
+        branch = row.r#ref,
         sha = row.sha,
         newest = row.newest_date,
         class = row.scan_class,
