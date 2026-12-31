@@ -20,9 +20,14 @@ pub const HEAD_KIND: &str = "remote";
 
 /// The directory the runtime files live in: `$XDG_RUNTIME_DIR/letibot`, else
 /// `/run/user/<uid>/letibot` on Linux and the per-user temp dir on macOS - `launcher::rundir`'s
-/// rule, asked of the system rather than read from `$TMPDIR`.
+/// rule, asked of the system rather than read from `$TMPDIR`. A unit test of this crate gets a
+/// scratch dir of its own ([`letibot_testenv::isolate_runtime`]) and a run under test that would
+/// resolve the box's LIVE one panics ([`letibot_paths::refuse_live_runtime_dir`]).
 pub fn rundir() -> PathBuf {
     let live = fallback_runtime_base();
+    #[cfg(test)]
+    let base = letibot_testenv::isolate_runtime().to_path_buf();
+    #[cfg(not(test))]
     let base = match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => live.clone(),

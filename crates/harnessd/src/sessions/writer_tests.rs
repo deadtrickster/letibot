@@ -16,6 +16,10 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(tag: &str) -> Self {
+        // A runtime dir of the test binary's own: these tests read `lifecycle::rundir()`, which
+        // resolves the box's live one - where a running seat keeps its job logs - when nothing sets
+        // XDG_RUNTIME_DIR, and refuses it outright under test.
+        letibot_testenv::isolate();
         let path =
             std::env::temp_dir().join(format!("letibot-writer-{tag}-{}-{}", std::process::id(), {
                 static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

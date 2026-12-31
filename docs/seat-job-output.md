@@ -325,4 +325,7 @@ Same rule, separate landings, listed here so the contract does not walk away fro
   `lifecycle::tests::a_build_under_test_refuses_the_live_runtime_dir`. The scratch runtime dir
   hides the box's user bus from a `systemd-run --user` (a test's memory-capped scope), so the swap
   sets `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus` when it is unset and that socket
-  exists; the guard refuses only letibot's own rundir resolution, never the bus.
+  exists; the guard refuses only letibot's own rundir resolution, never the bus. A crate's own
+  unit tests get the scratch dir from `letibot_testenv::isolate_runtime()` (the `#[cfg(test)]`
+  branch of each guarded `rundir()`), so the panic is left to an integration test or a binary that
+  resolves the live dir without saying so.

@@ -388,16 +388,29 @@ impl LiveFleet {
     }
 }
 
-/// `$XDG_RUNTIME_DIR/letibot`, where the daemons' sockets are.
+/// `$XDG_RUNTIME_DIR/letibot`, where the daemons' sockets are. A unit test of this crate gets a
+/// scratch dir of its own ([`letibot_testenv::isolate_runtime`]) and a run under test that would
+/// resolve the box's LIVE one panics ([`letibot_paths::refuse_live_runtime_dir`]).
 pub fn rundir() -> PathBuf {
-    // SAFETY: getuid cannot fail.
-    let live = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
-    let base = match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
-        Some(d) => PathBuf::from(d),
-        None => live.clone(),
-    };
-    letibot_paths::refuse_live_runtime_dir(&base, &live, letibot_paths::refuses_default_store());
-    base.join("letibot")
+    #[cfg(test)]
+    {
+        return letibot_testenv::isolate_runtime().join("letibot");
+    }
+    #[cfg(not(test))]
+    {
+        // SAFETY: getuid cannot fail.
+        let live = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
+        let base = match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+            Some(d) => PathBuf::from(d),
+            None => live.clone(),
+        };
+        letibot_paths::refuse_live_runtime_dir(
+            &base,
+            &live,
+            letibot_paths::refuses_default_store(),
+        );
+        base.join("letibot")
+    }
 }
 
 /// This box's short hostname.

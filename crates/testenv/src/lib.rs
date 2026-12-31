@@ -319,6 +319,25 @@ fn runtime_scratch() -> &'static Path {
     })
 }
 
+/// Give this process a runtime dir of its own, once, and answer it - the harness half of
+/// `letibot_paths::refuse_live_runtime_dir` for a crate whose own unit tests reach its `rundir()`:
+/// under `#[cfg(test)]` that resolution asks here first, so a unit test of this tree gets a
+/// scratch dir and never the box's live one, where a running seat keeps its job logs. An
+/// integration test is another crate and says its own `XDG_RUNTIME_DIR`; a binary is not under
+/// test at all.
+pub fn isolate_runtime() -> &'static Path {
+    static DONE: OnceLock<()> = OnceLock::new();
+    DONE.get_or_init(|| {
+        let inherited = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let mut g = EnvGuard::lock();
+        keep_the_user_bus(&mut g, inherited.as_deref());
+        g.set("XDG_RUNTIME_DIR", runtime_scratch());
+        // Kept for the life of the process: the guard would put the inherited dir back.
+        g.saved.clear();
+    });
+    runtime_scratch()
+}
+
 /// Keep the user bus reachable once `$XDG_RUNTIME_DIR` is a scratch dir: with
 /// `DBUS_SESSION_BUS_ADDRESS` unset, a client looks for `$XDG_RUNTIME_DIR/bus`, so the address the
 /// box's own bus answers on is named. Called before the scratch dir is set, with the runtime dir
