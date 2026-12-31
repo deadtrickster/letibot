@@ -2023,7 +2023,8 @@ mod tests {
             let props = branch["properties"].as_object().unwrap();
             let keys: Vec<&str> = props.keys().map(|k| k.as_str()).collect();
             let needs = needs_of(verb);
-            let mut want: Vec<&str> = needs.to_vec();
+            let mut want: Vec<&str> = vec!["verb"];
+            want.extend(needs.iter().copied());
             want.extend(
                 reads
                     .iter()
