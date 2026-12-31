@@ -338,6 +338,24 @@ fn chrome_or_skip() -> bool {
     .is_some()
 }
 
+/// The settle pass is a `python3` program that runs where the browser runs. Without
+/// it the tool falls back to the command-line passes, which cannot wait for a page
+/// that fills itself in after load.
+fn settle_installed() -> bool {
+    std::process::Command::new("sh")
+        .args(["-c", "command -v python3"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn settle_or_skip() -> bool {
+    letibot_tokencore::apparatus::present(
+        "a python3 for the settle pass (screen web)",
+        settle_installed(),
+    )
+    .is_some()
+}
+
 /// A one-off local HTTP server on loopback, no external network: an HTML page, a JS-rendered
 /// page, and an SSE endpoint that never closes until the test ends.
 struct LocalServer {
@@ -400,6 +418,14 @@ impl LocalServer {
                                      <div id=root>loading</div><script>\
                                      setTimeout(function(){document.getElementById('root')\
                                      .textContent='js rendered content';}, 50);</script>\
+                                     </body></html>",
+                                ),
+                                "/stream.html" => html(
+                                    "<html><head><title>Stream Page</title></head><body>\
+                                     <div id=root>open</div><script>\
+                                     const es = new EventSource('/events');\
+                                     es.onmessage = function(e){document.getElementById('root')\
+                                     .textContent='stream said ' + e.data;};</script>\
                                      </body></html>",
                                 ),
                                 _ => html("<html><body>not found</body></html>"),
@@ -484,4 +510,40 @@ fn web_gives_the_visible_text_of_a_js_rendered_page() {
         shot.payload
     );
     assert!(shot.payload.contains(&url), "{}", shot.payload);
+}
+
+/// A page that fills its own text in from a live stream. The command line cannot wait
+/// for this: with a connection still open its settled pass stalls on virtual time and
+/// writes nothing, and its load-time pass paints before the first event has arrived,
+/// so the page came back as the stub it was at load. The settle pass asks the browser
+/// when the document stopped changing instead, inside the same `wait_ms`.
+#[test]
+fn web_gives_the_text_a_live_stream_fills_in() {
+    if !chrome_or_skip() || !settle_or_skip() {
+        return;
+    }
+    let Some(mut h) = seat() else { return };
+    let server = LocalServer::start();
+    let url = format!("http://127.0.0.1:{}/stream.html", server.port);
+    let started = std::time::Instant::now();
+    let shot = call(
+        &mut h,
+        serde_json::json!({"action": "web", "url": url, "width": 320, "height": 200, "wait_ms": 800}),
+    );
+    let took = started.elapsed();
+    assert_eq!(shot.outcome, ToolOutcome::Ok, "{}", shot.payload);
+    assert_eq!(png_size(&shot.media.expect("a picture")), (320, 200));
+    assert!(shot.payload.contains("Stream Page"), "{}", shot.payload);
+    assert!(
+        shot.payload.contains("stream said ping"),
+        "the page was captured before its stream had said anything: {}",
+        shot.payload
+    );
+    // A page that never closes its stream costs the wait plus the browser's own
+    // picture (~3 s measured); what this bounds is a hang, which is what an open
+    // connection used to cause.
+    assert!(
+        took < std::time::Duration::from_secs(12),
+        "the open stream held the capture for {took:?}"
+    );
 }

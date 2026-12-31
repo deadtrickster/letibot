@@ -30,11 +30,359 @@ const DEADLINE: Duration = Duration::from_secs(60);
 const DOM_BYTES: usize = 48 * 1024;
 /// How much of the page's visible text the model is given.
 const MAX_TEXT_CHARS: usize = 4_000;
+/// How long the settle helper gets on top of `wait_ms`: ~0.1 s for the browser to open
+/// its DevTools socket, and ~3 s for one picture of a page that keeps a connection open
+/// (measured; no capture parameter changes it). Past this the CLI passes run, as always.
+const SETTLE_GRACE_MS: u64 = 4_000;
+
+/// The settle pass, as a small `python3` program the script writes into its own
+/// scratch directory. It is a separate program because the browser has to be
+/// *asked* when the page is ready, and the command line cannot be asked: Chrome's
+/// headless switches offer a budget and a timeout and no settle signal, and a
+/// headless page reports itself hidden, which clamps its timers to one-second
+/// buckets, so a page whose content arrives from a script is caught mid-render
+/// more often than the budget suggests. Over the DevTools socket the same Chrome
+/// will say when the document is complete, will run its timers at normal speed
+/// once it is told it has focus, and will paint on request.
+///
+/// It needs nothing but a `python3` and a loopback socket, and the script falls
+/// back to the command-line passes whenever it cannot run or does not settle.
+const SETTLE_PY: &str = r##"
+"""Capture a page once its document has settled, over the DevTools protocol.
+
+The headless command line has no settle signal. `--dump-dom` writes the document
+when its virtual time budget expires, which races whatever the page's own scripts
+still had to do, and a headless page reports itself hidden so its timers are
+clamped to one-second buckets, which makes the race worse than it looks.
+
+This drives the same Chrome over CDP instead: the page is marked focused so its
+timers run at normal speed, and the document is re-read until it has held still
+for a quiet period, with the caller's wait as the bound. Only then is the picture
+taken. Exits non-zero when it could not get there, and the shell falls back to
+the command-line passes.
+"""
+import base64
+import json
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import time
+import http.client
+
+QUIET_MIN_MS = 60      # shorter than this, and an idling page looks settled
+QUIET_MAX_MS = 300     # longer than this, and a live page never settles
+SOCK_TIMEOUT = 25.0
+PORT_TIMEOUT = 8.0     # how long Chrome gets to open its DevTools port
+
+
+class WSError(Exception):
+    pass
+
+
+class WS:
+    """Just enough of RFC 6455 to talk to one DevTools target."""
+
+    def __init__(self, host, port, path, timeout):
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.buf = b""
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((
+            "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
+            "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, port, key)
+        ).encode())
+        while b"\r\n\r\n" not in self.buf:
+            self._more()
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise WSError("handshake refused: %r" % head[:120])
+
+    def _more(self):
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise WSError("closed")
+        self.buf += chunk
+
+    def send(self, data):
+        raw = data.encode()
+        mask = os.urandom(4)
+        head = b"\x81"
+        n = len(raw)
+        if n < 126:
+            head += bytes([0x80 | n])
+        elif n < 65536:
+            head += bytes([0x80 | 126]) + struct.pack(">H", n)
+        else:
+            head += bytes([0x80 | 127]) + struct.pack(">Q", n)
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(raw)))
+
+    def recv(self):
+        while True:
+            frame = self._frame()
+            if frame is not None:
+                return frame
+
+    def _frame(self):
+        while len(self.buf) < 2:
+            self._more()
+        opcode = self.buf[0] & 0x0F
+        marker = self.buf[1] & 0x7F
+        head = 2 + (2 if marker == 126 else 8 if marker == 127 else 0)
+        while True:
+            while len(self.buf) < head:
+                self._more()
+            length = (
+                struct.unpack(">H", self.buf[2:4])[0]
+                if marker == 126
+                else struct.unpack(">Q", self.buf[2:10])[0]
+                if marker == 127
+                else marker
+            )
+            if len(self.buf) >= head + length:
+                break
+            self._more()
+        payload = self.buf[head:head + length]
+        self.buf = self.buf[head + length:]
+        if opcode == 0x8:
+            raise WSError("peer closed")
+        if opcode in (0x9, 0xA):
+            return None
+        return payload.decode("utf-8", "replace")
+
+
+class CDP:
+    def __init__(self, ws, alive):
+        self.ws = ws
+        self.alive = alive
+        self.next_id = 0
+
+    def call(self, method, params=None, timeout=25.0):
+        self.next_id += 1
+        mine = self.next_id
+        self.ws.send(json.dumps({"id": mine, "method": method, "params": params or {}}))
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise WSError("%s timed out" % method)
+            self.ws.sock.settimeout(min(left, 1.0))
+            try:
+                msg = self.ws.recv()
+            except socket.timeout:
+                if not self.alive():
+                    raise WSError("browser exited")
+                continue
+            if not msg:
+                continue
+            obj = json.loads(msg)
+            if obj.get("id") == mine:
+                if "error" in obj:
+                    raise WSError("%s: %s" % (method, obj["error"]))
+                return obj.get("result", {})
+
+
+def page_target(port, alive, deadline):
+    while time.monotonic() < deadline:
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            conn.request("GET", "/json/list")
+            body = conn.getresponse().read()
+            conn.close()
+            for target in json.loads(body):
+                if target.get("type") == "page" and target.get("webSocketDebuggerUrl"):
+                    return target["webSocketDebuggerUrl"]
+        except Exception:
+            pass
+        if not alive():
+            return None
+        time.sleep(0.05)
+    return None
+
+
+# Read together so the state, the address and the markup cannot come from three
+# different documents. about:blank is the page we started, not the one we
+# navigated to, and it is as complete and unchanged as any other.
+PROBE = (
+    "JSON.stringify([document.readyState, location.href,"
+    " document.documentElement ? document.documentElement.outerHTML : ''])"
+)
+
+
+def main():
+    url, out_png, out_html, flags_file, wait_arg, window, mode, browser = sys.argv[1:9]
+    wait_ms = max(1, int(wait_arg))
+    quiet = min(QUIET_MAX_MS, max(QUIET_MIN_MS, wait_ms // 4))
+    budget = max(wait_ms, 500) / 1000.0
+
+    with open(flags_file) as fh:
+        flags = [line.rstrip("\n") for line in fh if line.strip()]
+    prof = out_html + ".profile"
+    subprocess.run(["rm", "-rf", prof], check=False)
+    # The same flags the command-line passes use, plus a DevTools port on
+    # loopback for as long as this capture lasts.
+    args = [browser] + flags + [
+        "--remote-debugging-port=0",
+        "--remote-debugging-address=127.0.0.1",
+        "--user-data-dir=%s" % prof,
+        "--window-size=%s" % window,
+        "about:blank",
+    ]
+    log_path = out_html + ".chrome.log"
+    log = open(log_path, "wb")
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=log)
+    alive = lambda: proc.poll() is None  # noqa: E731
+    t0 = time.monotonic()
+    try:
+        port = None
+        deadline = t0 + PORT_TIMEOUT
+        pat = re.compile(r"DevTools listening on ws://([\d.]+):(\d+)/")
+        while time.monotonic() < deadline:
+            try:
+                seen = open(log_path, "rb").read().decode("utf-8", "replace")
+            except OSError:
+                seen = ""
+            m = pat.search(seen)
+            if m:
+                port = int(m.group(2))
+                break
+            if not alive():
+                sys.stderr.write("browser exited before DevTools opened: %s\n" % seen[-300:])
+                return 4
+            time.sleep(0.03)
+        if port is None:
+            sys.stderr.write("no DevTools port\n")
+            return 4
+        target = page_target(port, alive, time.monotonic() + PORT_TIMEOUT)
+        if not target:
+            sys.stderr.write("no page target\n")
+            return 4
+        m = re.match(r"ws://([\d.]+):(\d+)(/\S+)", target)
+        cdp = CDP(WS(m.group(1), int(m.group(2)), m.group(3), SOCK_TIMEOUT), alive)
+        # A headless page says it is hidden, which clamps its timers to
+        # one-second buckets; claiming focus is what lets its scripts run.
+        cdp.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        # Ask for the viewport as well: a page that has not finished painting
+        # answers a capture with a default surface, so the picture comes back at
+        # some size nobody asked for. The window flag does not pin it down.
+        try:
+            vw, vh = (int(x) for x in window.split(",")[:2])
+            cdp.call("Emulation.setDeviceMetricsOverride",
+                     {"width": vw, "height": vh, "deviceScaleFactor": 1, "mobile": False},
+                     timeout=3.0)
+        except (WSError, ValueError):
+            pass  # best effort: the window size the browser was started with still applies
+        cdp.call("Page.navigate", {"url": url})
+
+        prev = None
+        stable_for = 0.0
+        dom = ""
+        quieted = False
+        deadline = time.monotonic() + budget
+        poll = max(0.02, quiet / 1000.0 / 3.0)
+        while time.monotonic() < deadline:
+            state = None
+            try:
+                res = cdp.call("Runtime.evaluate", {"expression": PROBE, "returnByValue": True}, 5)
+                value = (res.get("result") or {}).get("value")
+                state = json.loads(value) if value else None
+            except (WSError, ValueError):
+                state = None  # mid-navigation: the next read will do
+            if state and len(state) == 3 and state[1] != "about:blank":
+                ready, _, markup = state
+                if markup and markup == prev:
+                    stable_for += poll
+                else:
+                    stable_for = 0.0
+                dom = markup
+                prev = markup
+                if ready == "complete" and stable_for >= quiet / 1000.0:
+                    quieted = True
+                    break
+            elif not alive():
+                sys.stderr.write("browser exited while settling\n")
+                return 4
+            time.sleep(poll)
+        if not dom:
+            sys.stderr.write("the page never gave a document\n")
+            return 5
+
+        if mode != "dom":
+            shot = cdp.call("Page.captureScreenshot", {"format": "png"}, 20)
+            data = shot.get("data")
+            if not data:
+                sys.stderr.write("no screenshot data\n")
+                return 6
+            with open(out_png, "wb") as fh:
+                fh.write(base64.b64decode(data))
+        # Re-read: the text handed back should be the document the picture was
+        # taken of, even if the page moved again in between.
+        try:
+            res = cdp.call("Runtime.evaluate", {"expression": PROBE, "returnByValue": True}, 5)
+            state = json.loads((res.get("result") or {}).get("value") or "[]")
+            if len(state) == 3 and state[2]:
+                dom = state[2]
+        except (WSError, ValueError):
+            pass
+        with open(out_html, "w") as fh:
+            fh.write(dom[: 512 * 1024])
+        if not quieted:
+            with open(out_html + ".moving", "w") as fh:
+                fh.write("1")
+        sys.stderr.write("settled in %.0fms (quiet %dms, dom %d bytes, %s)\n"
+                         % ((time.monotonic() - t0) * 1000, quiet, len(dom),
+                            "quiet" if quieted else "still changing"))
+        return 0
+    except WSError as exc:
+        sys.stderr.write("devtools: %s\n" % exc)
+        return 7
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        log.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+"##;
+
+/// Off when the variable is set to anything but "0": the switch is for a person
+/// who wants no DevTools socket on their loopback, so setting it at all means off.
+fn settle_allowed(disable: Option<&str>) -> bool {
+    match disable {
+        Some(v) => v.trim().is_empty() || v == "0",
+        None => true,
+    }
+}
+
+/// The settle pass is on unless the operator turns it off. It opens a DevTools
+/// socket on loopback for the length of one capture, which the command-line
+/// passes never do, so a box that shares loopback with something untrusted can
+/// have it back off: `LETIBOT_SCREEN_NO_SETTLE=1` and the capture is as it was.
+fn settle_enabled() -> bool {
+    settle_allowed(std::env::var("LETIBOT_SCREEN_NO_SETTLE").ok().as_deref())
+}
+
+/// The script as it runs: the search and the passes, with the settle helper put
+/// into the hole the script leaves for it. One copy of the helper, and the script
+/// that reaches the seat always has it.
+fn script() -> String {
+    SCRIPT.replace("__SETTLE_PY__", SETTLE_PY.trim())
+}
 
 /// The browser search and the run, as one `sh` script reading its inputs from the environment so
-/// no value is ever quoted into it. Two passes: the settled one (virtual time, capped on the
-/// wall clock because a pending stream pauses virtual time forever), then one that captures at
-/// load with Chrome's own load timeout, so a long-lived connection cannot block the picture.
+/// no value is ever quoted into it. Three passes, in order of how much they know about the page:
+/// the settle helper, which asks the browser when the document has stopped changing and paints
+/// then; the settled command-line pass (virtual time, capped on the wall clock because a pending
+/// stream pauses virtual time forever); and one that captures at load with Chrome's own load
+/// timeout, so a long-lived connection cannot block the picture. The helper is skipped when there
+/// is no `python3` or it is turned off, and the command-line passes are the fallback whenever it
+/// does not produce a document. Whatever was painted is returned.
 const SCRIPT: &str = r#"
 unreadable=""
 cands=""
@@ -81,6 +429,19 @@ done
 d=$(mktemp -d "${TMPDIR:-/tmp}/screen-web.XXXXXX") || { echo "---NOTMP---"; exit 0; }
 trap 'rm -rf "$d"' EXIT
 
+# The settle helper, written next to the captures it competes for. It is a program
+# rather than more shell because it has to hold a DevTools socket open, and it is
+# written here rather than run from the tool because this is where the browser is:
+# a confined shell, a firecode VM and a remote seat each run this script, and only
+# this script knows which browser it ended up with.
+settle_py=""
+if [ "${SCREEN_SETTLE:-1}" = 1 ] && command -v python3 >/dev/null 2>&1; then
+  settle_py="$d/settle.py"
+  cat >"$settle_py" <<'PYEOF'
+__SETTLE_PY__
+PYEOF
+fi
+
 run_capped() {
   secs=$1
   shift
@@ -105,10 +466,12 @@ attempt() {
   cap=$3
   ad="$d/$dir"
   mkdir -p "$ad"
-  set -- --headless=new --no-sandbox --disable-gpu --hide-scrollbars --no-first-run \
-    --no-default-browser-check --disable-crash-reporter --disable-breakpad --disable-extensions \
-    --use-mock-keychain --password-store=basic --disable-features=MediaRouter --disable-background-networking \
-    --user-data-dir="$d/profile-$dir" --window-size="$SCREEN_W,$SCREEN_H" \
+  base_flags "$ad/flags"
+  set --
+  while IFS= read -r flag; do
+    [ -n "$flag" ] && set -- "$@" "$flag"
+  done <"$ad/flags"
+  set -- "$@" --user-data-dir="$d/profile-$dir" --window-size="$SCREEN_W,$SCREEN_H" \
     --timeout="$SCREEN_TIMEOUT"
   if [ "$vtb" = 1 ]; then
     set -- "$@" --virtual-time-budget="$SCREEN_WAIT"
@@ -117,6 +480,44 @@ attempt() {
     run_capped "$cap" "$chrome" "$@" --dump-dom "$SCREEN_URL" >"$ad/dom.html" 2>"$ad/log"
   else
     run_capped "$cap" "$chrome" "$@" --dump-dom --screenshot="$ad/out.png" "$SCREEN_URL" >"$ad/dom.html" 2>"$ad/log"
+  fi
+}
+
+# The flags every pass uses, one per line so the settle helper and the command
+# line cannot drift apart: they are the same browser with the same settings, and
+# differ only in whether anything waited for the page.
+base_flags() {
+  cat >"$1" <<EOF
+--headless=new
+--no-sandbox
+--disable-gpu
+--hide-scrollbars
+--no-first-run
+--no-default-browser-check
+--disable-crash-reporter
+--disable-breakpad
+--disable-extensions
+--use-mock-keychain
+--password-store=basic
+--disable-features=MediaRouter
+--disable-background-networking
+EOF
+}
+
+# The settled capture, over DevTools. Its own note file says whether the document
+# went quiet or the wait ran out with the page still moving.
+settle_attempt() {
+  dir=$1
+  ad="$d/$dir"
+  mkdir -p "$ad"
+  base_flags "$ad/flags"
+  run_capped "${SCREEN_SETTLE_CAP:-10}" python3 "$settle_py" "$SCREEN_URL" "$ad/out.png" \
+    "$ad/dom.html" "$ad/flags" "$SCREEN_WAIT" "$SCREEN_W,$SCREEN_H" "$SCREEN_MODE" "$chrome" \
+    >"$ad/log" 2>&1
+  if [ "$SCREEN_MODE" = dom ]; then
+    [ -s "$ad/dom.html" ]
+  else
+    [ -s "$ad/dom.html" ] && [ -s "$ad/out.png" ]
   fi
 }
 
@@ -161,26 +562,35 @@ while IFS= read -r chrome; do
   [ "$idx" -le "$skip" ] && continue
   p="b$idx"
   lastp=$p
+  use=""
   note=""
-  attempt "$p-one" 1 "$SCREEN_CAP_SETTLE"
-  if ready "$p-one"; then
-    use="$p-one"
-    if grep -q "timed out" "$d/$p-one/log" 2>/dev/null; then
-      note="the page did not finish loading; this is what had painted"
+  if [ -n "$settle_py" ] && settle_attempt "$p-settle"; then
+    use="$p-settle"
+    if [ -f "$d/$p-settle/dom.html.moving" ]; then
+      note="the page kept changing; this is what it looked like when the wait ended"
     fi
-  else
-    attempt "$p-two" 0 "$SCREEN_CAP_LOAD"
-    if ready "$p-two"; then
-      use="$p-two"
-      note="the page was still loading or kept a connection open; this is what had painted when it was captured"
-    elif has_png "$p-one" || has_dom "$p-one"; then
+  fi
+  if [ -z "$use" ]; then
+    attempt "$p-one" 1 "$SCREEN_CAP_SETTLE"
+    if ready "$p-one"; then
       use="$p-one"
-      note="the page did not finish; this is what had painted"
-    elif has_png "$p-two" || has_dom "$p-two"; then
-      use="$p-two"
-      note="the page did not finish; this is what had painted"
+      if grep -q "timed out" "$d/$p-one/log" 2>/dev/null; then
+        note="the page did not finish loading; this is what had painted"
+      fi
     else
-      use=""
+      attempt "$p-two" 0 "$SCREEN_CAP_LOAD"
+      if ready "$p-two"; then
+        use="$p-two"
+        note="the page was still loading or kept a connection open; this is what had painted when it was captured"
+      elif has_png "$p-one" || has_dom "$p-one"; then
+        use="$p-one"
+        note="the page did not finish; this is what had painted"
+      elif has_png "$p-two" || has_dom "$p-two"; then
+        use="$p-two"
+        note="the page did not finish; this is what had painted"
+      else
+        use=""
+      fi
     fi
   fi
   nopaint=1
@@ -252,7 +662,7 @@ fi
 if [ -z "$use" ]; then
   echo "---FAILED---"
   [ -n "$failed_browser" ] && echo "$failed_browser: $failed_how"
-  if [ -s "$d/$lastp-two/log" ]; then tail -c 1500 "$d/$lastp-two/log"; elif [ -s "$d/$lastp-one/log" ]; then tail -c 1500 "$d/$lastp-one/log"; fi
+  if [ -s "$d/$lastp-two/log" ]; then tail -c 1500 "$d/$lastp-two/log"; elif [ -s "$d/$lastp-one/log" ]; then tail -c 1500 "$d/$lastp-one/log"; elif [ -s "$d/$lastp-settle/log" ]; then tail -c 1500 "$d/$lastp-settle/log"; fi
   exit 0
 fi
 echo "---OK---"
@@ -360,6 +770,16 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<Captured, Bo
         ("SCREEN_CAP_SETTLE".to_string(), seconds(wait + 1500)),
         ("SCREEN_CAP_LOAD".to_string(), seconds(timeout + 4000)),
         ("SCREEN_DOM_BYTES".to_string(), DOM_BYTES.to_string()),
+        (
+            "SCREEN_SETTLE".to_string(),
+            if settle_enabled() { "1" } else { "0" }.to_string(),
+        ),
+        // The helper bounds itself by `wait`; this is the backstop for a browser
+        // that answers its DevTools port and then does nothing.
+        (
+            "SCREEN_SETTLE_CAP".to_string(),
+            seconds(wait + SETTLE_GRACE_MS),
+        ),
     ];
     // The spawn clears its environment; carry the operator's override through by name.
     if let Ok(browser) = std::env::var("LETIBOT_SCREEN_BROWSER")
@@ -369,7 +789,7 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<Captured, Bo
     }
     let id = host
         .spawn(&SpawnRequest {
-            command: SCRIPT.to_string(),
+            command: script(),
             slug: Some("screen-web".to_string()),
             cwd,
             scope: ScopeKind::Turn,
@@ -599,7 +1019,9 @@ fn visible_text(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_TEXT_CHARS, SCRIPT, clip_chars, page_title, visible_text};
+    use super::{
+        MAX_TEXT_CHARS, SCRIPT, clip_chars, page_title, script, settle_allowed, visible_text,
+    };
 
     /// Chrome on macOS asks the login keychain for its storage key, and a seat that denies it
     /// raises a dialog whose "Reset To Defaults" resets that keychain. Nothing here launches
@@ -657,6 +1079,73 @@ mod tests {
         );
     }
 
+    /// A page that keeps moving must be said so, and the browser must be asked when
+    /// it stopped rather than given a budget and hoped for: the command line has no
+    /// settle signal, and a headless page reports itself hidden so its timers land in
+    /// one-second buckets, which is how a page that renders from a script gets caught
+    /// mid-render. The helper runs first and the command-line passes follow it.
+    #[test]
+    fn the_script_asks_the_browser_when_the_page_has_settled() {
+        let run = script();
+        assert!(
+            !run.contains("__SETTLE_PY__"),
+            "the helper was never put into the script"
+        );
+        assert!(
+            run.contains("Emulation.setFocusEmulationEnabled"),
+            "the page would be left hidden, and its timers clamped"
+        );
+        assert!(run.contains("Page.captureScreenshot"));
+        let asked = run
+            .find("settle_attempt \"$p-settle\"")
+            .expect("no settle pass in the script");
+        let told = run
+            .find("attempt \"$p-one\" 1")
+            .expect("no settled command-line pass");
+        assert!(asked < told, "the command line runs before the helper");
+        // A page that never goes quiet is returned with a note, not as if it settled.
+        assert!(run.contains("dom.html.moving"));
+        assert!(run.contains("the page kept changing"));
+    }
+
+    /// Both kinds of pass drive one browser with one set of flags: the keychain
+    /// flags in particular must not be missing from the DevTools pass, which is the
+    /// one that runs by default now.
+    #[test]
+    fn every_pass_shares_one_browser_and_one_flag_list() {
+        let run = script();
+        assert_eq!(
+            run.matches("base_flags \"$ad/flags\"").count(),
+            2,
+            "only one of the two kinds of pass reads the shared flags"
+        );
+        assert_eq!(
+            run.matches("--use-mock-keychain").count(),
+            1,
+            "the flags are written down twice and can drift"
+        );
+        assert!(
+            run.contains("\"$SCREEN_MODE\" \"$chrome\""),
+            "the helper is not told which browser it is settling"
+        );
+    }
+
+    #[test]
+    fn the_settle_pass_is_on_and_a_person_can_turn_it_off() {
+        assert!(
+            settle_allowed(None),
+            "off by default would leave the bug in place"
+        );
+        assert!(settle_allowed(Some("0")));
+        assert!(settle_allowed(Some("   ")));
+        assert!(!settle_allowed(Some("1")));
+        assert!(!settle_allowed(Some("yes")));
+        assert!(
+            SCRIPT.contains("${SCREEN_SETTLE:-1}"),
+            "the script does not honour the switch"
+        );
+    }
+
     /// A fake chrome that hangs on virtual time for a `*sse*` URL, as Chrome's virtual clock waits
     /// on a pending fetch, and answers the reload pass at once.
     const FAKE_CHROME: &str = r#"#!/bin/sh
@@ -693,7 +1182,7 @@ exit 0
         let run = |url: &str| {
             let out = std::process::Command::new("sh")
                 .arg("-c")
-                .arg(super::SCRIPT)
+                .arg(super::script())
                 .env("SCREEN_CHROME", &fake)
                 .env("SCREEN_URL", url)
                 .env("SCREEN_MODE", "web")
@@ -792,7 +1281,7 @@ exit 0
     fn run_script(home: &std::path::Path, path: &str, envs: &[(&str, &str)]) -> String {
         let mut cmd = std::process::Command::new("sh");
         cmd.arg("-c")
-            .arg(super::SCRIPT)
+            .arg(super::script())
             .env("HOME", home)
             .env("PATH", path)
             .env("SCREEN_URL", "http://127.0.0.1:1/page.html")
