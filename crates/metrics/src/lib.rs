@@ -110,6 +110,23 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// This image's start, in nanoseconds since the epoch, read once per process. What an id counts
+/// from when it has to stay unique for longer than the process that minted it: head-api files the
+/// cards it has answered by `(session, req_id)` and outlives the daemon that raised them, so an id
+/// built off a counter that restarts at 1 reads as one already answered and the person is never
+/// asked. A later daemon reads a later start, so its numbers begin above the earlier one's; a
+/// re-exec is a new image and reads its own. The two families that count from here are the gate's
+/// `adj-` request ids and a question's `q-` ids.
+pub fn start_ns() -> u64 {
+    static START_NS: OnceLock<u64> = OnceLock::new();
+    *START_NS.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0)
+    })
+}
+
 /// One observation, a row of `event` before it is written. `daemon` and `build` are the
 /// writer's, filled once per row from what `store::start` was given; `root_id` may be
 /// `None`, and the writer fills it from the tree `session_parent` taught it.
