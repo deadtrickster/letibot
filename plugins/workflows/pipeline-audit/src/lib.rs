@@ -491,9 +491,13 @@ struct Stage {
     sha: String,
     #[serde(default, deserialize_with = "null_is_empty")]
     scope: String,
-    /// A context node (a client, a store) is in the diagram and is nobody's stage. Absent means
-    /// audited: a stage that does not say is one the audit wants read.
-    #[serde(default, deserialize_with = "audited_unless_false")]
+    /// A context node (a client, a store) is in the diagram and is nobody's stage: it is the one
+    /// that says `"audited": false`. Every other stage leaves the key out, and a key left out is
+    /// `true` here, not `bool::default()`.
+    #[serde(
+        default = "audited_by_default",
+        deserialize_with = "audited_unless_false"
+    )]
     audited: bool,
 }
 
@@ -572,6 +576,12 @@ where
     T: Deserialize<'de> + Default,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// A stage that leaves `audited` out is one the audit wants read: the key is there to exclude a
+/// context node, never to exclude a stage in silence.
+fn audited_by_default() -> bool {
+    true
 }
 
 /// A stage the file does not mark `audited: false` is one the audit wants read.
