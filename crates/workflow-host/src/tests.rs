@@ -864,17 +864,20 @@ fn a_schema_that_points_at_its_own_definitions_is_checked_through_the_point() {
             },
         },
     });
-    let review = &doc["$defs"]["review"];
+    // The shape is the document: a `$ref` names a definition in the same file, so the check starts
+    // at the root that holds `$defs` and walks to the definition through the point. A sub-document
+    // handed over on its own would carry a pointer to somewhere it cannot see.
+    let review = json!({ "$defs": doc["$defs"].clone(), "$ref": "#/$defs/review" });
     assert!(
         check(
             &json!({"verdict": "landed", "reason": "it is on main", "evidence": "git log -1 1a2b3c4"}),
-            review
+            &review
         )
         .is_ok()
     );
     let why = check(
         &json!({"verdict": "merged", "reason": "x", "evidence": "y"}),
-        review,
+        &review,
     )
     .unwrap_err();
     assert!(
@@ -885,7 +888,7 @@ fn a_schema_that_points_at_its_own_definitions_is_checked_through_the_point() {
     // travel into the ledger as a review field nobody defined.
     let why = check(
         &json!({"verdict": "keep", "reason": "x", "evidence": "y", "confidence": 0.9}),
-        review,
+        &review,
     )
     .unwrap_err();
     assert!(why.contains("the answer.confidence"), "{why}");
@@ -897,4 +900,12 @@ fn a_schema_that_points_at_its_own_definitions_is_checked_through_the_point() {
     // A `$ref` to another file would mean fetching, which this host does not do inside a check.
     let why = check(&json!(1), &json!({"$ref": "other.schema.json#/x"})).unwrap_err();
     assert!(why.contains("names nothing"), "{why}");
+    // And a definition the pointer walks to is checked, not skipped: the same verdict list, and
+    // the same refusal of a field nobody declared, seen through the point.
+    let why = check(
+        &json!({"verdict": "landed", "reason": "x", "evidence": "y", "confidence": 0.9}),
+        &review,
+    )
+    .unwrap_err();
+    assert!(why.contains("the answer.confidence"), "{why}");
 }

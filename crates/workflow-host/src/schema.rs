@@ -98,6 +98,17 @@ fn at(value: &Value, root: &Value, schema: &Value, what: &str) -> Result<(), Str
         }
     }
 
+    if let Some(items) = schema.get("items") {
+        let list = value
+            .as_array()
+            .ok_or_else(|| format!("{what}: `items` needs an array, not {}", kind(value)))?;
+        // Each element through the same walk, so a `$ref` in `items` resolves like one in
+        // `properties`. A tuple form (`items` as a list of schemas) is not an object and refuses.
+        for (n, child) in list.iter().enumerate() {
+            at(child, root, items, &format!("{what}[{n}]"))?;
+        }
+    }
+
     if let Some(extra) = schema.get("additionalProperties") {
         let Some(here) = value.as_object() else {
             return Ok(());
