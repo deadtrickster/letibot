@@ -895,20 +895,18 @@ fn no_head_for_a_question() -> String {
 /// other id begins `adj-`, and unique for as long as anything remembers ids - which is longer
 /// than one daemon's life.
 ///
-/// `n` is this process's clock plus its own count, and the clock is in it for a reason: head-api
-/// files the cards it has answered by `(session, req_id)` and outlives the daemon that raised
-/// them, so a count that restarts at 1 hands a resumed session an id the daemon before it asked
-/// with, and the new card is read as one already answered - nobody is asked and the wait hangs.
-/// A later daemon reads a later clock, so its numbers start above the earlier one's: reaching one
-/// would take a question per nanosecond of restart gap, or a clock stepped back by years. One run
-/// of digits, because `a_siblings_card` takes everything before the last `-` for the asker.
+/// `n` is this process's start instant plus its own count - [`letibot_metrics::start_ns`], the same
+/// base the gate's `adj-` ids count from - and the clock is in it for a reason: head-api files the
+/// cards it has answered by `(session, req_id)` and outlives the daemon that raised them, so a
+/// count that restarts at 1 hands a resumed session an id the daemon before it asked with, and the
+/// new card is read as one already answered - nobody is asked and the wait hangs. A later daemon
+/// reads a later clock, so its numbers start above the earlier one's: reaching one would take a
+/// question per nanosecond of restart gap, or a clock stepped back by years. One run of digits,
+/// because `a_siblings_card` takes everything before the last `-` for the asker.
 fn question_id(session_id: &str) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
-    /// This daemon's clock, read once: the first question fixes it, and every one after it is
-    /// above it. A re-exec is a new image, so it reads its own.
-    static START_NS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     static ASKED: AtomicU64 = AtomicU64::new(0);
-    let n = START_NS.get_or_init(unix_nanos) + ASKED.fetch_add(1, Ordering::Relaxed) + 1;
+    let n = letibot_metrics::start_ns() + ASKED.fetch_add(1, Ordering::Relaxed) + 1;
     format!("q-{session_id}-{n}")
 }
 
@@ -1563,15 +1561,6 @@ fn unix_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-/// Nanoseconds since the epoch, which is what a question id's number starts from: only the order
-/// of two daemon starts matters there, and a restart is milliseconds after the daemon it replaces.
-fn unix_nanos() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
         .unwrap_or(0)
 }
 

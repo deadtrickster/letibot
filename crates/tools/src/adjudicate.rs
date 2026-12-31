@@ -1558,9 +1558,11 @@ pub struct AdjudicatedGate {
     /// The rows, in memory: the durable journal is `letibot-sessionlog`'s, and wiring this into
     /// it is not done here.
     pub log: Vec<AdjudicationRow>,
-    /// A monotonic counter so two requests in one turn have different ids. Not a ULID: this
-    /// crate has no clock and no ULID dependency, and an id unique within a session is what the
-    /// log and the refusal text need.
+    /// How many requests this gate has minted ids for. The id is this number added to the
+    /// process's start instant ([`letibot_metrics::start_ns`]), because the number alone is unique
+    /// only inside one process: head-api keys the cards it has answered by `(session, req_id)` and
+    /// outlives the daemon, and the corpus table holds every id it was ever given, so a count that
+    /// restarts at 1 reissues ids the previous daemon used.
     seq: u64,
     /// What layer A needs to know about where it is standing. The default's
     /// [`crate::intent::ShellTrust`] is `Unknown`, so a gate nobody configured refuses bare
@@ -2411,9 +2413,9 @@ impl AdjudicatedGate {
         mut self,
         sink: std::sync::Arc<dyn crate::authorise::CorpusSink>,
     ) -> Self {
-        // Seed the request counter from what the sink already holds: `next_id` runs off an
-        // in-memory `seq` and a resumed session keeps its id, so every restart re-emitted ids
-        // the table had, and `INSERT OR IGNORE` dropped them silently.
+        // Keep the counter where the table left it. It is no longer what makes an id unique -
+        // `next_id` adds the process's start instant, which a restart cannot repeat - but a resumed
+        // session's numbers still begin above the rows its `INSERT OR IGNORE` already holds.
         self.seq = self.seq.max(sink.decisions_recorded(&self.session_id));
         self.corpus_sink = Some(sink);
         self
@@ -2530,9 +2532,18 @@ impl AdjudicatedGate {
         self.denials.is_some()
     }
 
+    /// The request's id: `adj-<session>-<n>`, where `n` is this process's start instant in
+    /// nanoseconds plus the gate's own count. One run of digits, because `a_siblings_card` takes
+    /// everything before the last `-` for the asker and requires digits behind it; the start
+    /// instant in the number, because a restarted daemon reissued `adj-<session>-0001` and head-api,
+    /// which still remembers that id, read the new card as one already answered.
     fn next_id(&mut self) -> String {
         self.seq += 1;
-        format!("adj-{}-{:04}", self.session_id, self.seq)
+        format!(
+            "adj-{}-{}",
+            self.session_id,
+            letibot_metrics::start_ns() + self.seq
+        )
     }
 
     /// The access this call is JUDGED at. A shell call is `Exec` because the tool that carries it
