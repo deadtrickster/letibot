@@ -28,6 +28,7 @@ the library. A folder with no built module says so; the CLI never builds.
 |---|---|
 | `workflow run [--manifest FILE] MODULE\|NAME [ARGS...]` | start a run in this folder |
 | `workflow resume RUN` | take up a run whose process is gone |
+| `workflow watch [RUN] [--once] [--json]` | where a run stands, one line per step, redrawn as it changes |
 | `workflow ls [--json]` | every run on this box, newest first |
 | `workflow install DIR` | put a built workflow in the library, where its name finds it |
 
@@ -79,7 +80,8 @@ export_workflow!(count);
 ```
 
 - Steps asked for before either is awaited run side by side, up to 8 at once. `ctx.all` waits for a
-  list of them.
+  list of them. A bound lower than 8 is the workflow's own: ask `ctx.all` for N, await them, then
+  ask for the next N. The host's 8 is a ceiling, not a promise of concurrency.
 - A step's edges come from the code: it depends on the steps its branch had awaited.
 - `.deadline_s(n)` stops the command and its process group. `.dir(path)` sets the folder.
 - `.idempotent()` says the command may run again when its outcome was lost.
@@ -113,10 +115,11 @@ async fn triage(ctx: Ctx, args: Vec<String>) -> Result<String, Error> {
 - The brief is one turn: what the session needs to know goes in the prompt, because it has no other
   way to hear from the workflow.
 - `.answer(SCHEMA)` is checked by the host before the workflow sees the answer, in this subset of
-  JSON Schema: `type`, `required`, `properties`, `items`, `enum`, and `description` as
-  documentation. Any other keyword refuses the step — a schema whose meaning the host would skip is
-  not a check. An answer that is not JSON, or not that shape, is a `bad_answer` step error, journaled
-  like any other. The session is not asked again.
+  JSON Schema: `type`, `required`, `properties`, `items`, `enum`, `additionalProperties`, and `$ref`
+  to a definition in the same document, with `description` as documentation. Any other keyword
+  refuses the step — a schema whose meaning the host would skip is not a check. An answer that is
+  not JSON, or not that shape, is a `bad_answer` step error, journaled like any other. The session
+  is not asked again.
 - `.model(m)` names the door; absent is the box's default, and `progress.json` says which of the two
   a node used by leaving `model` empty.
 - `.deadline_s(n)` is the only clock a session has: one waiting on a held door is running, not
@@ -127,8 +130,23 @@ async fn triage(ctx: Ctx, args: Vec<String>) -> Result<String, Error> {
 - 64 KiB of the answer reaches the workflow. A longer one is a file the session writes and the step's
   folder keeps.
 - The one that ships is `plugins/workflows/branch-triage`: it reads a repository's unreviewed branch
-  ledger rows in one session each and writes every verdict back with the run's own name as the
-  reviewer, so a row can be traced to the session that decided it.
+  ledger rows, one session each, at most `--max` of them at a time, and writes every verdict back
+  with the run's own name as the reviewer, so a row can be traced to the session that decided it.
+  The shape a reviewer answers in is read out of `ledger.schema.json` beside the ledger, not written
+  into the plugin.
+
+  ```sh
+  letibot workflow run branch-triage \
+    --ledger ~/Projects/hands-off/fleet/branch-ledger/ledger.jsonl \
+    --repo letibot/letibot --max 3 --model deepseek
+  ```
+
+  `--max` is how many reviewers run at once, `--limit M` stops the run at M rows (every unreviewed
+  row, when it is not given), and `--model` has to be a door the manifest's `session` list names.
+  What can still be lost is read first, then the oldest row. After each verdict the ledger's own
+  `md` is rebuilt, so the document a person reads is never behind the record. A row whose session
+  answered the wrong shape is left unreviewed and named in the run's result: the next run puts it to
+  a session again.
 
 ## Watching one
 
@@ -139,18 +157,38 @@ starts and every step that ends:
 {"schema": 1, "run": "branch-triage-20270101-120000-4f2a",
  "workflow": "branch-triage", "box": "lab2x1", "state": "running", "updated_ms": 1767100000000,
  "nodes": [
-   {"key": "ledger", "kind": "command", "state": "done", "session": "", "model": "",
-    "last_line": "exit 0 after 12 ms", "updated_ms": 1767099990000},
-   {"key": "triage 3", "kind": "session", "state": "running", "session": "", "model": "glm",
-    "last_line": "session", "updated_ms": 1767099995000}]}
+   {"key": "list", "kind": "command", "state": "done", "session": "", "model": "",
+    "last_line": "exit 0 after 12 ms", "started_ms": 1767099989000, "updated_ms": 1767099990000},
+   {"key": "read letibot/letibot:branch:pk/foo", "kind": "session", "state": "running",
+    "session": "", "model": "deepseek", "last_line": "session",
+    "started_ms": 1767099995000, "updated_ms": 1767099995000}]}
 ```
 
 The run's `state` is `running`, `done`, `failed` or `parked`, with `why` when it has a reason. A
 node's is `queued`, `running`, `done` or `failed`. A session node carries the id of the session that
 answered and `last_line`, which is its answer as one line; a command's `last_line` is its exit and
-how long it took. `updated_ms` is when the journal said so, or the run's start for a node nothing has
-ended yet. It is a picture, not a record: the journal is the truth, and the run goes on when the
+how long it took. `started_ms` is when the step's own attempt was handed to a runner, and
+`updated_ms` when the journal said the last thing about it — the run's start for a node nothing has
+touched yet. It is a picture, not a record: the journal is the truth, and the run goes on when the
 picture cannot be written.
+
+`letibot workflow watch [RUN]` draws that picture in a window: the run on one line with a
+`done/total` counter, and one line per step — its state, the model that answered it, how long it has
+taken, and the key the workflow gave it, which for a reviewer is the ledger row it read.
+
+```text
+branch-triage-20270101-120000-4f2a  branch-triage  running  2/9 done
+  done     -                           0s  review-shape
+  done     -                           0s  list
+  done     deepseek                    1m04s  read letibot/letibot:branch:pk/foo
+  running  deepseek                    0m41s  read letibot/letibot:branch:pk/bar
+  queued   -                             -  read letibot/letibot:branch:pk/baz
+```
+
+It prints the block again whenever the picture changes and stops when the journal says the run has
+ended — nothing is cleared or moved, so it reads the same in a plain window, in a pipe and in a log.
+`--once` prints it as it stands; `--json` prints the file itself. Exit status is the run's: 0 done,
+1 failed, 3 stopped or interrupted. `ls` is the same truth about every run at once.
 
 ## After a crash
 

@@ -29,6 +29,9 @@ pub struct StepState {
     pub asked: Scheduled,
     /// Attempts handed to a runner. 0 is a step still waiting for a free place.
     pub attempts: u32,
+    /// When the newest attempt was handed over, from the journal's own clock. `None` until the step
+    /// has been taken up: a step that never ran has no time of its own to report.
+    pub dispatched_ms: Option<u64>,
     pub outcome: Option<Outcome>,
 }
 
@@ -84,11 +87,13 @@ impl State {
             Entry::Scheduled(asked) => self.steps.push(StepState {
                 asked: asked.clone(),
                 attempts: 0,
+                dispatched_ms: None,
                 outcome: None,
             }),
             Entry::Dispatched { key, attempt } => {
                 let i = at(self, key)?;
                 self.steps[i].attempts = *attempt;
+                self.steps[i].dispatched_ms = Some(record.at_ms);
             }
             Entry::Outcome { key, outcome } => {
                 let i = at(self, key)?;

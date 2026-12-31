@@ -17,6 +17,8 @@ const USAGE: &str = "\
 letibot workflow run [--manifest FILE] MODULE|NAME [ARGS...]
                               run a workflow; its result is printed as JSON on stdout
 letibot workflow resume RUN   take up a run whose process is gone
+letibot workflow watch [RUN] [--once] [--json]
+                              where a run stands, one line per step, redrawn as it changes
 letibot workflow ls [--json]  every run on this box, newest first
 letibot workflow install DIR  put a built workflow where its NAME finds it
   MODULE is a .wasm file. NAME is a folder holding NAME.wasm and workflow.toml, looked for in
@@ -34,6 +36,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["run", "--manifest", file, module, rest @ ..] => start(module, Some(file), rest),
         ["run", module, rest @ ..] if !module.starts_with('-') => start(module, None, rest),
         ["resume", id] => root().and_then(|root| go(Run::open(&root, id)?)),
+        ["watch", rest @ ..] => watch(rest),
         ["ls"] => ls(false),
         ["ls", "--json"] => ls(true),
         ["install", dir] => install(Path::new(dir)),
@@ -215,6 +218,140 @@ fn go(mut run: Run) -> Result<ExitCode, String> {
             ExitCode::from(3)
         }
     })
+}
+
+/// Where a run stands, one line per step, read from the run's own `progress.json`. The journal
+/// decides whether the run is still going; the picture says what each step is doing. The block is
+/// printed again whenever the picture changes, and nothing is cleared or moved, so it reads the
+/// same in a plain window, in a pipe, and in a log.
+fn watch(args: &[&str]) -> Result<ExitCode, String> {
+    let mut once = false;
+    let mut as_json = false;
+    let mut asked = None;
+    for word in args {
+        match *word {
+            "--once" => once = true,
+            "--json" => as_json = true,
+            other if !other.starts_with('-') && asked.is_none() => asked = Some(other),
+            other => return Err(format!("`{other}` is not a word of `watch`\n{USAGE}")),
+        }
+    }
+    let root = root()?;
+    let id = match asked {
+        Some(id) => id.to_string(),
+        None => list(&root)
+            .first()
+            .map(|r| r.id.clone())
+            .ok_or("no run on this box to watch")?,
+    };
+    let name = Run::open(&root, &id)?
+        .manifest
+        .grant
+        .progress
+        .clone()
+        .ok_or_else(|| {
+            format!(
+                "the workflow of run `{id}` grants no `progress` file, so there is nothing to \
+                 watch; `ls` says how the run stands"
+            )
+        })?;
+    let mut last = String::new();
+    loop {
+        // Re-opened each time: the journal is what says whether the run is still moving, and the
+        // picture is only what the driver wrote about it.
+        let run = Run::open(&root, &id)?;
+        let (state, why) = standing(&run.state);
+        let text = std::fs::read_to_string(run.dir.join(&name)).unwrap_or_default();
+        if once || text != last {
+            if as_json {
+                let doc = serde_json::from_str::<serde_json::Value>(text.trim())
+                    .unwrap_or(serde_json::Value::Null);
+                println!("{doc}");
+            } else if text.trim().is_empty() {
+                println!("{id}  {state}  no picture written yet");
+            } else {
+                print!("{}", drawn(&id, &text, state, &why));
+            }
+            std::io::Write::flush(&mut std::io::stdout())
+                .map_err(|e| format!("writing the view: {e}"))?;
+            last.clone_from(&text);
+        }
+        if once || state != "running" {
+            return Ok(match state {
+                "done" => ExitCode::SUCCESS,
+                "failed" => ExitCode::from(1),
+                _ => ExitCode::from(3),
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// The picture as a block: the run, and one line per step — its state, what answered it, how long
+/// it has taken, and the key the workflow gave it, which for a reviewer is the row it reads.
+fn drawn(id: &str, text: &str, state: &str, why: &str) -> String {
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(text) else {
+        return format!("{id}  {state}  its progress file is not JSON I can read\n");
+    };
+    let nodes = doc["nodes"].as_array().cloned().unwrap_or_default();
+    let counted = |want: &str| {
+        nodes
+            .iter()
+            .filter(|n| n["state"] == serde_json::json!(want))
+            .count()
+    };
+    let (done, failed) = (counted("done"), counted("failed"));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default();
+    let mut out = format!(
+        "{id}  {}  {state}  {done}/{} done{}\n",
+        doc["workflow"].as_str().unwrap_or("?"),
+        nodes.len(),
+        if failed == 0 {
+            String::new()
+        } else {
+            format!(", {failed} failed")
+        },
+    );
+    for node in &nodes {
+        let where_ = node["state"].as_str().unwrap_or("?");
+        let model = node["model"]
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .unwrap_or("-");
+        let took = match (node["started_ms"].as_u64(), where_) {
+            (None, _) => "-".to_string(),
+            (Some(from), "running") => elapsed(now.saturating_sub(from)),
+            (Some(from)) => elapsed(
+                node["updated_ms"]
+                    .as_u64()
+                    .unwrap_or(from)
+                    .saturating_sub(from),
+            ),
+        };
+        out.push_str(&format!(
+            "  {where_:<8} {model:<14} {took:>7}  {}\n",
+            node["key"].as_str().unwrap_or("?")
+        ));
+    }
+    if !why.is_empty() {
+        out.push_str(&format!("  {why}\n"));
+    }
+    out
+}
+
+/// A span in the words a person reads off a screen: `9s`, `4m12s`, `1h02m`.
+fn elapsed(ms: u64) -> String {
+    let s = ms / 1000;
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m{:02}s", s / 60, s % 60)
+    } else {
+        format!("{}h{:02}m", s / 3600, (s % 3600) / 60)
+    }
 }
 
 fn or_nothing(programs: &[String]) -> String {

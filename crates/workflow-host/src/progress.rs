@@ -150,6 +150,9 @@ fn node(step: &crate::run::StepState, at: u64) -> Value {
         "session": session,
         "model": model,
         "last_line": line,
+        // When this step's own attempt was handed to a runner, from the journal. A step still
+        // waiting for a place has no time of its own, and says so rather than the run's.
+        "started_ms": step.dispatched_ms,
         "updated_ms": at,
     })
 }
