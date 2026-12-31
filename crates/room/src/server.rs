@@ -1943,6 +1943,10 @@ impl Server {
                 attachments: Vec::new(),
                 text: String::new(),
                 via: Vec::new(),
+                // A settle frame is one seat's answer to one question, never a fleet line: it is
+                // not numbered by a fleet id and answers no fleet root.
+                fleet_id: None,
+                thread_fleet: None,
             })
         };
         self.ship_ask_frame(&message, kind, word, origin);
