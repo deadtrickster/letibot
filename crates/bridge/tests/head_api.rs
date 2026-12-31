@@ -5616,7 +5616,8 @@ fn a_follow_completion_ends_at_the_next_own_card() {
     wait_until("the follow completion to attach", || {
         hub.attached_heads() == 1
     });
-    let second = format!("q-{}-0002", world.session);
+    // Same id space as the daemon's question counter: keep the hand-raised card out of it (R745).
+    let second = format!("q-{}-hand-0002", world.session);
     hub.publish(own_question(&second, &world.session, &["alpha", "beta"]));
     let (status, body) = read_all(follow);
     assert_eq!(status, 200, "{body}");
@@ -5682,7 +5683,18 @@ fn a_follow_completion_ends_at_an_own_card_raised_before_it_attached() {
     assert_eq!(status, 200, "{answered}");
     assert_eq!(answered["follow"], true, "{answered}");
 
-    let second = format!("q-{}-0002", world.session);
+    // The follow reads the open set at attach: the first card must be folded away before the
+    // second is raised, or the stream ends at the first card's fence.
+    wait_until("the first card to settle", || {
+        hub.snapshot()
+            .open_decisions
+            .iter()
+            .all(|d| d.req_id != req_id)
+    });
+    // The daemon numbers asks `q-<session>-<n:04>` from one process-wide counter: a hand-raised
+    // card wearing such a number reads as answered by card one, and the follow waits its full
+    // 120 s for an event already gone (R745). Stay out of that id space.
+    let second = format!("q-{}-hand-0002", world.session);
     hub.publish(own_question(&second, &world.session, &["alpha", "beta"]));
     let follow = json!({
         "model": model,
