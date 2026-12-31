@@ -160,12 +160,11 @@ impl Run {
     }
 
     /// Take up a run another process left. One that ended is opened as it is.
+    ///
+    /// This is a driver's door: it takes the run's lock and writes `resumed`. Something that only
+    /// means to look - [`View::peek`] - must not come through here.
     pub fn open(root: &Path, id: &str) -> Result<Run, String> {
-        let dir = root.join("runs").join(id);
-        // The id comes from a command line, and it names one directory of `runs`.
-        if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') || !dir.is_dir() {
-            return Err(format!("no run `{id}` in {}", root.join("runs").display()));
-        }
+        let dir = run_dir(root, id)?;
         let lock = lock(&dir)?;
         let (journal, records) = Journal::open(&dir.join(JOURNAL))?;
         let state = State::of(&records).map_err(|e| format!("{id}: {e}"))?;
@@ -213,6 +212,53 @@ impl Run {
     }
 }
 
+/// A run as it stands on disk, read by a process that does not drive it: no lock is asked for, and
+/// nothing is written or cut off. A watcher looks at a run while its driver is in the middle of it,
+/// which is the only time there is anything to see, so the driver's lock is exactly what a reader
+/// may not take and the half line the driver is writing is exactly what a reader may not truncate.
+#[derive(Debug, Clone)]
+pub struct View {
+    pub dir: PathBuf,
+    pub manifest: Manifest,
+    pub state: State,
+}
+
+impl View {
+    /// `id` as it stands right now. The module is not read: a watcher draws the picture the driver
+    /// wrote, and re-hashing the module every second is no part of that.
+    pub fn peek(root: &Path, id: &str) -> Result<View, String> {
+        let dir = run_dir(root, id)?;
+        let state = state_of(&dir).map_err(|e| format!("{id}: {e}"))?;
+        let manifest = std::fs::read_to_string(dir.join(FILE))
+            .map_err(|e| format!("{}: {e}", dir.join(FILE).display()))?;
+        Ok(View {
+            dir,
+            manifest: Manifest::parse(&manifest)?,
+            state,
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.state.started.run
+    }
+}
+
+/// The directory of one run. The id comes from a command line, and it names one directory of `runs`.
+fn run_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
+    let dir = root.join("runs").join(id);
+    if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') || !dir.is_dir() {
+        return Err(format!("no run `{id}` in {}", root.join("runs").display()));
+    }
+    Ok(dir)
+}
+
+/// One run folder's journal, folded. Read with no lock and nothing written: a last line with no end
+/// is left out rather than cut off, because the process writing it may be one write away from
+/// finishing it, and a reader that cut it off would have rewritten a run it does not own.
+fn state_of(dir: &Path) -> Result<State, String> {
+    State::of(&Journal::read(&dir.join(JOURNAL))?)
+}
+
 /// A run in a listing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listed {
@@ -221,7 +267,8 @@ pub struct Listed {
     pub state: Result<State, String>,
 }
 
-/// Every run under `root`, newest first.
+/// Every run under `root`, newest first. A listing reads and drives nothing: each run is folded the
+/// way [`View::peek`] folds one, with no lock asked for and nothing written.
 pub fn list(root: &Path) -> Vec<Listed> {
     let Ok(entries) = std::fs::read_dir(root.join("runs")) else {
         return Vec::new();
@@ -231,7 +278,7 @@ pub fn list(root: &Path) -> Vec<Listed> {
         .filter(|e| e.path().is_dir())
         .map(|e| Listed {
             id: e.file_name().to_string_lossy().into_owned(),
-            state: Journal::read(&e.path().join(JOURNAL)).and_then(|r| State::of(&r)),
+            state: state_of(&e.path()),
         })
         .collect();
     let started = |l: &Listed| l.state.as_ref().map_or(0, |s| s.started_ms);
