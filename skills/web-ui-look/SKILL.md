@@ -23,6 +23,8 @@ The tokens, as CSS (light and dark):
   --add-bg: color-mix(in srgb, var(--good) 12%, var(--code));
   --del-bg: color-mix(in srgb, var(--bad) 12%, var(--code));
   --live-bg: color-mix(in srgb, var(--live) 12%, var(--card));
+  --line-strong: color-mix(in srgb, var(--fg) 24%, var(--line));
+  --sel: color-mix(in srgb, var(--live) 18%, var(--card));
   --font: 14px/1.5 system-ui, sans-serif;
   --mono: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --h1: 20px; --h2: 15px; --radius: 8px;
