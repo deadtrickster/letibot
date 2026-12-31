@@ -2329,7 +2329,7 @@ STUB
                                                                         i=$((i + 1))
       done
     fi
-    rm -f "$T/room/room.sock" "$T/room/room.lease" "$T/room/pid" "$T/run/letibot/room.json"
+    rm -f "$T/room/room.sock" "$T/room/room.lease" "$T/room/pid" "$T/room/room.json"
   }
   room_stub
   room_kill
@@ -2340,17 +2340,18 @@ STUB
   expect "  ...and says which socket it serves" "$out" "socket +$ROOM_SOCK"
   expect "  ...and names the lease the coordinator holds" "$out" "lease  *$T/room/room.lease"
   expect "  ...and is handed --room and nothing else" "$(room_argv)" "^room --room$"
-  # The record, in the launcher's own shape — `role: room` is what tells it from a folder's.
-  if grep -q '"role": "room"' "$T/run/letibot/room.json" 2> /dev/null; then
+  # The record, in the launcher's own shape - `role: room` is what tells it from a folder's - and
+  # beside the socket it points at, not in `$RUNDIR`: a room's pointer goes where the room lives.
+  if grep -q '"role": "room"' "$T/room/room.json" 2> /dev/null; then
     echo "ok   ...and writes the record \`--daemons\` reads, marked role room"
   else
     echo "FAIL ...and writes the record \`--daemons\` reads:"
-    sed 's/^/     /' "$T/run/letibot/room.json" 2> /dev/null || echo "     (no record at all)"
+    sed 's/^/     /' "$T/room/room.json" 2> /dev/null || echo "     (no record at all)"
     fails=$((fails + 1))
   fi
   # And it outlives the run that asked. The launcher has exited by the time this reads the
   # pid — that is the whole of "a coordinator that dies with its asker is worse than none".
-  room_pid="$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$T/run/letibot/room.json" 2> /dev/null | head -1)"
+  room_pid="$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$T/room/room.json" 2> /dev/null | head -1)"
   if [ -n "$room_pid" ] && kill -0 "$room_pid" 2> /dev/null; then
     echo "ok   ...and the coordinator is still alive after the launcher exited (pid $room_pid)"
   else
@@ -2403,10 +2404,10 @@ STUB
   # And `--room --stop` stops it — the record goes with the process it names.
   room_stub
   RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --room > /dev/null 2>&1
-  room_pid="$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$T/run/letibot/room.json" 2> /dev/null | head -1)"
+  room_pid="$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$T/room/room.json" 2> /dev/null | head -1)"
   out="$(RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --room --stop)"
   expect "--room --stop stops the box's room" "$out" "^stopped the room"
-  if [ ! -f "$T/run/letibot/room.json" ]; then echo "ok   ...and its record goes with it"; else
+  if [ ! -f "$T/room/room.json" ]; then echo "ok   ...and its record goes with it"; else
     echo "FAIL ...and its record goes with it"
                                                 fails=$((fails + 1))
   fi
@@ -2421,7 +2422,7 @@ STUB
   RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --room > /dev/null 2>&1
   out="$(RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --stop --all)"
   expect "--stop --all stops the box's room" "$out" "stopped .*room-workspace"
-  if [ ! -f "$T/run/letibot/room.json" ]; then echo "ok   ...and its record goes with it"; else
+  if [ ! -f "$T/room/room.json" ]; then echo "ok   ...and its record goes with it"; else
     echo "FAIL ...and its record goes with it"
                                                 fails=$((fails + 1))
   fi
@@ -2447,11 +2448,127 @@ STUB
   out="$(RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --stop "$n")"
   expect "--stop N stops the box's room by its number" "$out" "^stopped the box's room"
   refuse "  ...without sending it the session protocol's interrupt" "$out" "interrupt did not go through"
-  if [ ! -f "$T/run/letibot/room.json" ]; then echo "ok   ...and its record goes with it"; else
+  if [ ! -f "$T/room/room.json" ]; then echo "ok   ...and its record goes with it"; else
     echo "FAIL ...and its record goes with it"
                                                 fails=$((fails + 1))
   fi
   cp "$T/bin/harnessd" "$T/bin/letibot-tui"
+
+  # A SCRATCH ROOM LEAVES THE BOX'S RUNTIME DIR ALONE. A scratch HOME moves the room's DATA dir -
+  # socket, lease, chat - and does NOT move `$XDG_RUNTIME_DIR`, which belongs to the uid. The room's
+  # name is the HOST, so a scratch room and the box's own room derive the SAME socket name in their
+  # own data dirs, and one pointer name is all a shared runtime dir holds: on 2026-12-30 a
+  # screenshot run with HOME under /tmp/qe wrote `room-lab2x1-h-khaprov-com-3ae2b753.json` into
+  # /run/user/1000/letibot pointing at a /tmp socket, and the live box's `--ls` and `--stop N` read
+  # that. The pointer therefore lives BESIDE THE SOCKET, with everything else the room owns.
+  # `$T/run` is the box's runtime dir here, `$T/scratch-data` the scratch one, and neither room has
+  # a `LETIBOT_ROOM_SOCKET`: the socket is the launcher's own derivation from its data dir.
+  room_stub
+  room_kill
+  # Where each room's socket IS, from the launcher's own words (`--room --stop` with nothing
+  # serving names the socket it looked at) rather than from a second derivation in this suite.
+  box_sock="$(ROOM_SOCK_OVERRIDE='' RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --room --stop |
+    sed -n 's/^no room on this box (\(.*\))$/\1/p')"
+  scratch_sock="$(ROOM_SOCK_OVERRIDE='' RUN_XDG_DATA_HOME="$T/scratch-data" RUN_WS="$T/roomws" \
+    run "$DEFAULT_ONLY" --room --stop | sed -n 's/^no room on this box (\(.*\))$/\1/p')"
+  if [ -n "$box_sock" ] && [ -n "$scratch_sock" ] &&
+    [ "$box_sock" != "$scratch_sock" ] &&
+    [ "$(basename "$box_sock")" = "$(basename "$scratch_sock")" ]; then
+    echo "ok   the box's room and a scratch room share ONE pointer name ($(basename "$scratch_sock"))"
+  else
+    echo "FAIL the box's room and a scratch room share ONE pointer name: box=$box_sock scratch=$scratch_sock"
+    fails=$((fails + 1))
+  fi
+  # The same coordinator stub, binding the socket it is TOLD (`ROOM_SOCK_BIND`) instead of
+  # `$LETIBOT_ROOM_SOCKET`: neither room here has one, so the derived path is the only one there is.
+  cat > "$T/bin/harnessd-room-bind.py" << 'PY'
+import os, socket, sys, time
+p = os.environ["ROOM_SOCK_BIND"]
+with open(os.environ["ROOM_ARGV"], "a") as f:
+    f.write("room " + " ".join(sys.argv[1:]) + "\n")
+os.makedirs(os.path.dirname(p), exist_ok=True)
+try: os.unlink(p)
+except FileNotFoundError: pass
+s = socket.socket(socket.AF_UNIX); s.bind(p); s.listen(4)
+now = int(time.time() * 1000)
+with open(p[:-5] + ".lease", "w") as f:
+    f.write("box/%d/1\t%d\t%d\t%d\n" % (os.getpid(), os.getpid(), now, now))
+import lbt_stub
+lbt_stub.wait()
+PY
+  cat > "$T/bin/harnessd" << 'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "--room" ]; then
+  exec -a harnessd python3 "$(dirname "$0")/harnessd-room-bind.py" --room
+fi
+printf 'harnessd'; printf ' %q' "$@"; printf '\n'
+STUB
+  chmod +x "$T/bin/harnessd"
+  # The box's own room first, so what the scratch run must not touch is a live pointer with a pid.
+  RUN_ENV="ROOM_SOCK_BIND=$box_sock" ROOM_SOCK_OVERRIDE='' RUN_WS="$T/roomws" \
+    run "$DEFAULT_ONLY" --room > /dev/null 2>&1
+  box_rec="${box_sock%.sock}.json"
+  box_pid="$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$box_rec" 2> /dev/null | head -1)"
+  if [ -n "$box_pid" ] && grep -q '"role": "room"' "$box_rec" 2> /dev/null; then
+    echo "ok   the box's room keeps its pointer beside its socket (pid $box_pid)"
+  else
+    echo "FAIL the box's room keeps its pointer beside its socket: $box_rec"
+    find "$T/run/letibot" -maxdepth 1 -name '*.json' 2> /dev/null | sed 's/^/     in the runtime dir: /'
+    fails=$((fails + 1))
+  fi
+  out="$(RUN_ENV="ROOM_SOCK_BIND=$scratch_sock" ROOM_SOCK_OVERRIDE='' \
+    RUN_XDG_DATA_HOME="$T/scratch-data" RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --room)"
+  expect "a scratch room starts its own coordinator" "$out" "^letibot: the room is up"
+  expect "  ...at the socket its own data dir derives" "$out" "socket +$scratch_sock"
+  # THE POISON, named by what it points at: a pointer the live box reads that names a scratch
+  # socket. One pointer name for two rooms is what lets a scratch start write it.
+  if grep -l -- "$scratch_sock" "$T/run/letibot"/*.json > /dev/null 2>&1; then
+    echo "FAIL ...and NOTHING in the box's runtime dir points at the scratch socket:"
+    grep -l -- "$scratch_sock" "$T/run/letibot"/*.json 2> /dev/null | sed 's/^/     poison: /' || true
+    fails=$((fails + 1))
+  else
+    echo "ok   ...and NOTHING in the box's runtime dir points at the scratch socket"
+  fi
+  if [ -n "$box_pid" ] &&
+    [ "$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$box_rec" 2> /dev/null | head -1)" = "$box_pid" ]; then
+    echo "ok   ...and the box's own pointer still names the box's room (pid $box_pid)"
+  else
+    echo "FAIL ...and the box's own pointer still names the box's room:"
+    sed 's/^/     /' "$box_rec" 2> /dev/null || echo "     (the box's pointer is gone)"
+    fails=$((fails + 1))
+  fi
+  scratch_rec="${scratch_sock%.sock}.json"
+  if grep -q '"role": "room"' "$scratch_rec" 2> /dev/null; then
+    echo "ok   ...and keeps its own pointer beside its own socket"
+  else
+    echo "FAIL ...and keeps its own pointer beside its own socket:"
+    printf '     no pointer at %s\n' "$scratch_rec"
+    fails=$((fails + 1))
+  fi
+  # The scratch room is still a room its own run can see and stop: the pointer moved, it did not
+  # go missing.
+  out="$(ROOM_SOCK_OVERRIDE='' RUN_XDG_DATA_HOME="$T/scratch-data" RUN_WS="$T/roomws" \
+    run "$DEFAULT_ONLY" --ls)"
+  expect "  ...so --ls of the scratch run numbers its room" "$out" "the box's room +up"
+  out="$(ROOM_SOCK_OVERRIDE='' RUN_XDG_DATA_HOME="$T/scratch-data" RUN_WS="$T/roomws" \
+    run "$DEFAULT_ONLY" --room --stop)"
+  expect "  ...and --room --stop stops it" "$out" "^stopped the room"
+  if [ ! -f "$scratch_rec" ]; then
+    echo "ok   ...and its pointer goes with it"
+  else
+    echo "FAIL ...and its pointer goes with it"
+    fails=$((fails + 1))
+  fi
+  if [ -f "$box_rec" ]; then
+    echo "ok   ...and the box's own pointer is still there"
+  else
+    echo "FAIL ...and the box's own pointer is still there"
+    fails=$((fails + 1))
+  fi
+  # The box's room back down: this suite's later cases have no use for a derived-socket room.
+  ROOM_SOCK_OVERRIDE='' RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --room --stop > /dev/null 2>&1
+  rm -f "$box_sock" "${box_sock%.sock}.lease" "$box_rec"
+  room_stub
 
   # The host key against the table `letibot_room::lease` pins: a disagreeing key would look for
   # a socket no coordinator binds and start one every run.
