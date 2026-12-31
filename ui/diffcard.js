@@ -60,8 +60,11 @@
   }
 
   // Mark the changed part of a del/add pair on both sides, and nothing when most of the line moved.
+  // A pair that differs only in whitespace is marked as whitespace: both sides, leading and
+  // trailing, so a whitespace-only change reads as one.
   function pairMarks(lines) {
     const marks = new Map();
+    const wsLines = new Set();
     const mark = (line, from, to, cls) => {
       if (to > from) marks.set(line, { from, to, cls });
     };
@@ -91,13 +94,18 @@
         }
       }
       for (const [d, a] of pairs) {
+        if (d.text !== a.text && d.text.replace(/\s+/g, '') === a.text.replace(/\s+/g, '')) {
+          wsLines.add(d);
+          wsLines.add(a);
+          continue;
+        }
         const [p, s] = commonEnds(d.text, a.text);
         if ((p + s) / Math.max(d.text.length, a.text.length, 1) < 0.5) continue;
         mark(d, p, d.text.length - s, 'w-del');
         mark(a, p, a.text.length - s, 'w-add');
       }
     }
-    return marks;
+    return { marks, wsLines };
   }
 
   // Split a line into coloured pieces, cutting at the mark's edges so the mark wraps whole tokens.
@@ -186,16 +194,33 @@
     return row;
   }
 
-  function lineRow(line, m) {
+  function dots(ws) {
+    return `<span class="ws">${[...ws].map((c) => (c === '\t' ? '\u2192' : '\u00b7')).join('')}</span>`;
+  }
+
+  function lineRow(line, m, wsLine) {
     const row = el('div', `ln ${line.op}`);
     row.append(el('span', 'no', line.old === null ? '' : String(line.old)));
     row.append(el('span', 'nn', line.new === null ? '' : String(line.new)));
     row.append(el('span', 'sign', line.op === 'add' ? '+' : line.op === 'del' ? '-' : ''));
     const txt = el('span', 'txt');
-    const [code, ws] = trailing(line.text);
-    const clipped = m && { cls: m.cls, from: Math.min(m.from, code.length), to: Math.min(m.to, code.length) };
-    txt.innerHTML = lineHtml(code, clipped) +
-      (ws ? `<span class="ws">${[...ws].map((c) => (c === '\t' ? '\u2192' : '\u00b7')).join('')}</span>` : '');
+    let [code, ws] = trailing(line.text);
+    // A whitespace-only line marks its leading whitespace too: that is the whole change.
+    let lead = '';
+    if (wsLine) {
+      const at = /^[ \t]+/.exec(code);
+      if (at) {
+        lead = at[0];
+        code = code.slice(lead.length);
+      }
+    }
+    const shift = lead.length;
+    const clipped = m && {
+      cls: m.cls,
+      from: Math.max(0, Math.min(m.from - shift, code.length)),
+      to: Math.max(0, Math.min(m.to - shift, code.length)),
+    };
+    txt.innerHTML = (lead ? dots(lead) : '') + lineHtml(code, clipped) + (ws ? dots(ws) : '');
     row.append(txt);
     return row;
   }
@@ -220,6 +245,9 @@
     const card = el('div', 'diff' + (f.kind === 'deleted' ? ' deleted' : ''));
     card.dataset.path = f.path;
     const head = el('div', 'head');
+    // Only a file with rows to show has something to open: a binary, a folded lockfile and a
+    // rename with no edits carry no button at all.
+    const openable = !f.binary && !f.folded && f.hunks.length > 0;
     const fold = el('button', 'fold', '-');
     fold.type = 'button';
     fold.setAttribute('aria-expanded', 'true');
@@ -228,7 +256,8 @@
     const cut = f.path.lastIndexOf('/');
     const path = el('div', 'path');
     path.title = f.path;
-    path.append(el('span', 'dirs', cut < 0 ? '' : f.path.slice(0, cut + 1)));
+    // The folders give way first and the file name is never cut: it wraps if it must.
+    path.append(el('span', 'dirs', cut < 0 ? '' : middleDirs(f.path.slice(0, cut + 1))));
     path.append(el('b', '', cut < 0 ? f.path : f.path.slice(cut + 1)));
 
     let what = '';
@@ -240,7 +269,9 @@
       what = name ? `renamed from ${name}` : f.kind;
     }
 
-    head.append(fold, path, el('span', 'what', what));
+    if (openable) head.append(fold);
+    head.append(path);
+    if (what) head.append(el('span', 'what', what));
     // A zero side is noise: a deletion shows its count alone, a rename with no edits shows none.
     const rows = counted(f);
     const add = f.added ?? rows.add;
@@ -279,16 +310,20 @@
         if (gap > 0) body.append(foldRow(gap));
       }
       body.append(hunkRow(h));
-      const marks = pairMarks(h.lines);
+      const { marks, wsLines } = pairMarks(h.lines);
       for (const line of h.lines) {
         if (line.op === 'nonl') { body.append(nonlRow()); continue; }
-        body.append(lineRow(line, marks.get(line)));
+        body.append(lineRow(line, marks.get(line), wsLines.has(line)));
         if (line.new !== null) nextNew = line.new + 1;
       }
     });
 
-    // A long file opens folded; the count is git's, so it matches the header.
+    // A long file opens folded; the count is git's, so it matches the header. The note about rows
+    // that did not fit belongs at the end of the rows, so it is only read once they are open.
     const drawn = body.querySelectorAll('.ln').length;
+    if (f.truncated) {
+      body.append(el('div', 'none', `showing ${drawn} of ${(f.added ?? 0) + (f.deleted ?? 0)} rows - the rest did not fit`));
+    }
     if (drawn > 40) {
       const total = (f.added ?? 0) + (f.deleted ?? 0) || drawn;
       const note = el('div', 'none', `folded - ${total} lines`);
@@ -306,8 +341,16 @@
         fold.setAttribute('aria-label', open ? 'fold this file' : 'unfold this file');
       });
     }
-    if (f.truncated) card.append(el('div', 'none', `showing ${drawn} of ${(f.added ?? 0) + (f.deleted ?? 0)} rows - the rest did not fit`));
     return card;
+  }
+
+  /** The folders of a path, cut in the middle; the file name is never touched. */
+  function middleDirs(dirs, max = 22) {
+    if (dirs.length <= max) return dirs;
+    const keep = max - 1;
+    const head = Math.ceil(keep / 2);
+    const tail = keep - head;
+    return dirs.slice(0, head) + '\u2026' + dirs.slice(dirs.length - tail);
   }
 
   /** Draw one card per file into `container`. */

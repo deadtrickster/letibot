@@ -6,7 +6,7 @@
 
 (function () {
   const C = window.LETIBOT_CHANGES || { range: { commits: [], files: [], totals: {} }, commits: {}, commits_w: {}, whitespace: {} };
-  const state = { sha: null, w: false, sbs: false, focus: 0, focused: false };
+  const state = { sha: null, w: false, sbs: false, focus: 0, focused: false, touched: false };
   const $ = (id) => document.getElementById(id);
   const narrow = () => window.matchMedia('(max-width: 700px)').matches;
 
@@ -24,6 +24,16 @@
     return table[state.sha] || C.range;
   }
 
+  /** A branch reads as a story: oldest commit first, so Next walks forward in time. */
+  function commitsInOrder() {
+    return [...C.range.commits].reverse();
+  }
+
+  // The branch is a property of the view, not of a commit's own range: a commit is still on it.
+  function branchOf() {
+    return C.range.head.branch || C.range.head.ref || 'HEAD';
+  }
+
   function counts(add, del) {
     const box = el('span', 'counts');
     if (add) box.append(el('span', 'p', `+${add}`));
@@ -32,12 +42,18 @@
     return box.childNodes.length ? box : null;
   }
 
-  // A path that does not fit loses its middle, never its file name, and stays copyable in full.
-  function middle(text, max = 30) {
-    if (text.length <= max) return text;
-    const head = Math.ceil((max - 1) / 2);
-    const tail = max - 1 - head;
-    return text.slice(0, head) + '…' + text.slice(text.length - tail);
+  // A path that does not fit loses folders, never the file name; a name too long for the column
+  // keeps its head and its extension. The whole path stays in the title either way.
+
+  /** The folders of a path, cut; the file name is returned whole and wraps if it must. */
+  function pathParts(path, maxDirs = 16) {
+    const cut = path.lastIndexOf('/');
+    const name = cut < 0 ? path : path.slice(cut + 1);
+    const dirs = cut < 0 ? '' : path.slice(0, cut + 1);
+    if (dirs.length <= maxDirs) return [dirs, name];
+    const keep = maxDirs - 1;
+    const head = Math.ceil(keep / 2);
+    return [dirs.slice(0, head) + '…' + dirs.slice(dirs.length - (keep - head)), name];
   }
 
   function letterOf(kind) {
@@ -62,7 +78,7 @@
     all.append(allLink);
     list.append(all);
 
-    for (const c of C.range.commits) {
+    for (const c of commitsInOrder()) {
       const li = el('li');
       const a = el('a', '');
       a.href = `#commit/${c.sha}`;
@@ -92,8 +108,10 @@
       a.href = `#file/${encodeURIComponent(f.path)}`;
       const row = el('div', 'row');
       row.append(el('span', `letter ${f.kind}`, letterOf(f.kind)));
-      const path = el('span', 'path', middle(f.path));
+      const path = el('span', 'path');
       path.title = f.path;
+      const [dirs, name] = pathParts(f.path);
+      path.append(el('span', 'dirs', dirs), el('b', '', name));
       row.append(path);
       const box = counts(f.added, f.deleted);
       if (box) row.append(box);
@@ -108,11 +126,13 @@
   // ---- the range header -----------------------------------------------------
   function renderHead() {
     const d = data();
+    const branch = branchOf();
     $('crumb-repo').textContent = d.repo || 'repo';
-    $('crumb-what').textContent = state.sha ? `commit ${state.sha.slice(0, 9)}` : 'changes';
+    $('crumb-what').textContent = state.sha ? `${branch} - ${state.sha.slice(0, 9)}` : branch;
     $('range-base').textContent = d.base.ref;
-    $('range-head-ref').textContent = state.sha ? d.head.sha.slice(0, 9) : d.head.ref;
-    $('range-merge').textContent = `merge base ${d.merge_base.slice(0, 9)}`;
+    $('range-head-ref').textContent = branch;
+    // A single commit's base is its parent, which is the merge base too: one number, not two.
+    $('range-merge').textContent = d.merge_base === d.base.sha ? '' : `merge base ${d.merge_base.slice(0, 9)}`;
     const box = $('range-counts');
     box.replaceChildren();
     box.append(el('span', '', `${d.files_total} ${d.files_total === 1 ? 'file' : 'files'}`));
@@ -120,14 +140,24 @@
     if (c) box.append(c);
     if (d.whitespace) box.append(el('span', '', 'whitespace ignored'));
 
-    const commits = C.range.commits;
+    const commits = commitsInOrder();
     const at = state.sha ? commits.findIndex((x) => x.sha === state.sha) : -1;
+    // The list is oldest first, so Previous walks back in time and Next forward.
     $('prev').disabled = at <= 0;
     $('next').disabled = at === commits.length - 1;
-    $('prev').textContent = state.sha && at > 0 ? `Previous commit (${commits[at - 1].short})` : 'Previous commit';
+    $('prev').textContent = at > 0 ? `Previous commit (${commits[at - 1].short})` : 'Previous commit';
     $('next').textContent = at + 1 < commits.length ? `Next commit (${commits[at + 1].short})` : 'Next commit';
     $('sbs').setAttribute('aria-pressed', String(state.sbs));
     $('ws').setAttribute('aria-pressed', String(state.w));
+
+    // On a phone each list is one line: the selection, and how many files there are.
+    $('commits-note').textContent = state.sha
+      ? (commits.find((x) => x.sha === state.sha) || {}).subject || ''
+      : 'All changes';
+    const total = counts(d.totals.added, d.totals.deleted);
+    $('files-note').textContent = `${d.files_total} ${d.files_total === 1 ? 'file' : 'files'}${
+      total ? ' ' + total.textContent : ''
+    }`;
   }
 
   // ---- side by side ---------------------------------------------------------
@@ -188,7 +218,16 @@
     if (!body || !f.hunks || !f.hunks.length) return card;
     card.classList.add('sbs');
     body.replaceChildren();
-    for (const h of f.hunks) {
+    let nextNew = null;
+    f.hunks.forEach((h, hi) => {
+      if (hi > 0 && nextNew !== null) {
+        const gap = h.new_start - nextNew;
+        if (gap > 0) {
+          const row = el('div', 'fold-row');
+          row.append(el('span', '', `${gap} unchanged lines hidden`));
+          body.append(row);
+        }
+      }
       const at = (h.new_lines ?? h.new_count) > 0 ? h.new_start : h.old_start;
       const head = el('div', 'hunk');
       head.append(el('span', 'lnum', `Line ${at}`), el('span', 'fn', h.heading || ''));
@@ -198,7 +237,10 @@
         r.append(halfOf(row.left), halfOf(row.right));
         body.append(r);
       }
-    }
+      for (const l of h.lines) {
+        if (l.new !== null && l.new !== undefined) nextNew = l.new + 1;
+      }
+    });
     return card;
   }
 
@@ -274,7 +316,22 @@
     }
   }
 
+  // On a phone each list is one line until it is asked for: the selection, and how many files.
+  function syncDetails() {
+    const wide = !narrow();
+    const commits = $('commits-details');
+    const files = $('files-details');
+    if (wide) {
+      commits.open = true;
+      files.open = true;
+    } else if (!state.touched) {
+      commits.open = false;
+      files.open = false;
+    }
+  }
+
   function render() {
+    syncDetails();
     renderCommits();
     renderFiles();
     renderHead();
@@ -292,7 +349,7 @@
   }
 
   function moveCommit(step) {
-    const commits = C.range.commits;
+    const commits = commitsInOrder();
     if (!commits.length) return;
     const at = state.sha ? commits.findIndex((c) => c.sha === state.sha) : -1;
     const next = at + step;
@@ -324,6 +381,14 @@
   fromHash();
   render();
   window.scrollTo(0, remembered()[shown] || 0);
+
+  // A summary the reader opened stays open across a re-render.
+  for (const id of ['commits-details', 'files-details']) {
+    $(id).addEventListener('toggle', () => {
+      state.touched = true;
+    });
+  }
+  window.addEventListener('resize', syncDetails);
 
   // The theme switch, as every page has it.
   const switch_ = $('switch');

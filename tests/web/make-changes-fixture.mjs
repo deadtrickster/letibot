@@ -69,7 +69,7 @@ function kindOf(status) {
 }
 
 /** The same answer `gitdiff.rs` builds, from the same three git commands. */
-function changes(repo, repoName, baseSha, headSha, whitespace) {
+function changes(repo, repoName, baseSha, headSha, whitespace, baseRef = 'main') {
   const w = whitespace ? ['-w'] : [];
   const commits = git(repo, ['--no-pager', 'log', '--shortstat', '-M', ...w, '--format=%x00%H%x00%s%x00%at%x00%an', `${baseSha}..${headSha}`]);
   const rawOut = git(repo, ['--no-pager', 'diff', '--no-color', '-M', ...w, '--raw', '-z', baseSha, headSha]);
@@ -172,11 +172,14 @@ function changes(repo, repoName, baseSha, headSha, whitespace) {
     });
   }
 
+  // `--abbrev-ref` names a branch only for the commit that is its tip, as git itself does.
+  const atHead = headSha === git(repo, ['rev-parse', 'HEAD']).trim();
+  const branch = atHead ? git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() : '';
   return {
     repo: repoName,
     whitespace,
-    base: { ref: 'main', from: 'branch', sha: baseSha },
-    head: { ref: 'HEAD', sha: headSha },
+    base: { ref: baseRef, from: baseRef === 'main' ? 'branch' : 'asked', sha: baseSha },
+    head: { ref: 'HEAD', branch, sha: headSha },
     merge_base: baseSha,
     commits: commitRows,
     totals: { added: addedTotal, deleted: deletedTotal, files: numstat.length },
@@ -224,6 +227,22 @@ function parsePatch(patch) {
       path = line.slice('diff --git '.length).split(' b/').pop();
       continue;
     }
+    // A hunk header ends the hunk before it: the second hunk's numbers are its own.
+    const head = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(line);
+    if (head) {
+      oldAt = Number(head[1]);
+      newAt = Number(head[3]);
+      hunk = {
+        old_start: Number(head[1]),
+        old_lines: head[2] === undefined ? 1 : Number(head[2]),
+        new_start: Number(head[3]),
+        new_lines: head[4] === undefined ? 1 : Number(head[4]),
+        heading: head[5].trim() || null,
+        lines: [],
+      };
+      hunks.push(hunk);
+      continue;
+    }
     if (hunk) {
       const mark = line[0];
       const text = line.slice(1);
@@ -236,21 +255,6 @@ function parsePatch(patch) {
     if (line.startsWith('+++ ')) {
       const name = line.slice(4).split('\t')[0];
       if (name !== '/dev/null') path = name.replace(/^b\//, '');
-      continue;
-    }
-    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(line);
-    if (m) {
-      oldAt = Number(m[1]);
-      newAt = Number(m[3]);
-      hunk = {
-        old_start: Number(m[1]),
-        old_lines: m[2] === undefined ? 1 : Number(m[2]),
-        new_start: Number(m[3]),
-        new_lines: m[4] === undefined ? 1 : Number(m[4]),
-        heading: m[5].trim() || null,
-        lines: [],
-      };
-      hunks.push(hunk);
     }
   }
   flush();
@@ -324,8 +328,8 @@ try {
   for (const c of range.commits) {
     const parent = git(repo, ['rev-parse', '--verify', '--quiet', `${c.sha}^`]).trim();
     const against = parent || EMPTY_TREE;
-    commits[c.sha] = { ...changes(repo, 'letibot', against, c.sha, false), commit: { sha: c.sha } };
-    commitsW[c.sha] = { ...changes(repo, 'letibot', against, c.sha, true), commit: { sha: c.sha } };
+    commits[c.sha] = { ...changes(repo, 'letibot', against, c.sha, false, against === EMPTY_TREE ? 'empty tree' : against.slice(0, 9)), commit: { sha: c.sha } };
+    commitsW[c.sha] = { ...changes(repo, 'letibot', against, c.sha, true, against === EMPTY_TREE ? 'empty tree' : against.slice(0, 9)), commit: { sha: c.sha } };
   }
 
   mkdirSync(dirname(OUT), { recursive: true });

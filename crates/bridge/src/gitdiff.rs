@@ -118,6 +118,8 @@ struct Range {
     base_from: &'static str,
     base_sha: String,
     head_ref: String,
+    /// The branch the head commit is on, or `HEAD` when it is detached: a page says which branch.
+    head_branch: String,
     head_sha: String,
     merge_base: String,
 }
@@ -125,6 +127,11 @@ struct Range {
 fn range(dir: &Path, base: Option<&str>, head: Option<&str>) -> Result<Range, String> {
     let head_ref = head.unwrap_or("HEAD").to_string();
     let head_sha = rev(dir, &head_ref, "head")?;
+    let head_branch = run(dir, &["rev-parse", "--abbrev-ref", head_ref.as_str()])
+        .map(|s| s.trim().to_string())
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| head_ref.clone());
     // A root commit has no parent: the empty tree is its base, and it has no merge base to find.
     if base == Some(EMPTY_TREE) {
         return Ok(Range {
@@ -132,6 +139,7 @@ fn range(dir: &Path, base: Option<&str>, head: Option<&str>) -> Result<Range, St
             base_from: "root",
             base_sha: EMPTY_TREE.to_string(),
             head_ref,
+            head_branch,
             head_sha,
             merge_base: EMPTY_TREE.to_string(),
         });
@@ -156,6 +164,7 @@ fn range(dir: &Path, base: Option<&str>, head: Option<&str>) -> Result<Range, St
         base_from,
         base_sha,
         head_ref,
+        head_branch,
         head_sha,
         merge_base,
     })
@@ -254,7 +263,7 @@ pub fn changes(
         "path": dir.display().to_string(),
         "whitespace": whitespace,
         "base": { "ref": r.base_ref, "from": r.base_from, "sha": r.base_sha },
-        "head": { "ref": r.head_ref, "sha": r.head_sha },
+        "head": { "ref": r.head_ref, "branch": r.head_branch, "sha": r.head_sha },
         "merge_base": r.merge_base,
         "commits": commits,
         "totals": { "added": added_total, "deleted": deleted_total, "files": files_total },
@@ -502,6 +511,40 @@ fn patch_hunks(patch: &str) -> Vec<(String, Vec<Value>)> {
             }
             continue;
         }
+        // A hunk header ends the hunk before it: a file with two hunks has two headers, and the
+        // second one's numbers are its own.
+        if let Some(rest) = line.strip_prefix("@@ ") {
+            if let Some((counts, heading)) = rest.split_once(" @@") {
+                let mut old_start = 0u64;
+                let mut old_lines = 1u64;
+                let mut new_start = 0u64;
+                let mut new_lines = 1u64;
+                for part in counts.split_whitespace() {
+                    if let Some(n) = part.strip_prefix('-') {
+                        let (a, b) = span(n);
+                        old_start = a;
+                        old_lines = b;
+                    } else if let Some(n) = part.strip_prefix('+') {
+                        let (a, b) = span(n);
+                        new_start = a;
+                        new_lines = b;
+                    }
+                }
+                old_at = old_start;
+                new_at = new_start;
+                let heading = heading.trim();
+                hunks.push(json!({
+                    "old_start": old_start,
+                    "old_lines": old_lines,
+                    "new_start": new_start,
+                    "new_lines": new_lines,
+                    "heading": (!heading.is_empty()).then(|| heading.to_string()),
+                    "lines": [],
+                }));
+                in_hunk = true;
+            }
+            continue;
+        }
         if in_hunk {
             let (mark, text) = line.split_at(1.min(line.len()));
             let (op, old, new) = match mark {
@@ -541,38 +584,6 @@ fn patch_hunks(patch: &str) -> Vec<(String, Vec<Value>)> {
             let name = head.split('\t').next().unwrap_or(head);
             if name != "/dev/null" {
                 path = name.strip_prefix("b/").unwrap_or(name).to_string();
-            }
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("@@ ") {
-            if let Some((counts, heading)) = rest.split_once(" @@") {
-                let mut old_start = 0u64;
-                let mut old_lines = 1u64;
-                let mut new_start = 0u64;
-                let mut new_lines = 1u64;
-                for part in counts.split_whitespace() {
-                    if let Some(n) = part.strip_prefix('-') {
-                        let (a, b) = span(n);
-                        old_start = a;
-                        old_lines = b;
-                    } else if let Some(n) = part.strip_prefix('+') {
-                        let (a, b) = span(n);
-                        new_start = a;
-                        new_lines = b;
-                    }
-                }
-                old_at = old_start;
-                new_at = new_start;
-                let heading = heading.trim();
-                hunks.push(json!({
-                    "old_start": old_start,
-                    "old_lines": old_lines,
-                    "new_start": new_start,
-                    "new_lines": new_lines,
-                    "heading": (!heading.is_empty()).then(|| heading.to_string()),
-                    "lines": [],
-                }));
-                in_hunk = true;
             }
         }
     }
@@ -681,6 +692,7 @@ mod tests {
         let text = out.to_string();
         assert_eq!(out["base"]["from"], json!("branch"), "{text}");
         assert_eq!(out["base"]["ref"], json!("main"), "{text}");
+        assert_eq!(out["head"]["branch"], json!("topic"), "{text}");
         // The branch is behind main's own commit, so nothing of main is this range's work.
         assert_eq!(out["totals"]["added"], json!(1), "{text}");
         assert_eq!(out["totals"]["deleted"], json!(0), "{text}");
@@ -881,6 +893,65 @@ mod tests {
             .unwrap_or_else(|| panic!("no del row: {out}"));
         assert_eq!(del["old"], json!(22), "{out}");
         assert_eq!(del["new"], Value::Null, "{out}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn two_hunks_in_one_file_keep_both_headers_and_their_own_numbers() {
+        // A file whose changes are 25 lines apart is two hunks. The second hunk's header is its
+        // own: a parser that swallows it counts the second hunk on from the first, and every
+        // number after it is wrong.
+        let dir = scratch("two-hunks");
+        let mut text = String::new();
+        for i in 1..=60 {
+            text.push_str(&format!("    let v{i} = {i};\n"));
+        }
+        std::fs::write(dir.join("far.rs"), &text).expect("write");
+        let run = |args: &[&str]| {
+            let out = letibot_tools::testing::git(&dir)
+                .args(args)
+                .output()
+                .expect("git runs");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["add", "-A"]);
+        run(&["commit", "-q", "-m", "a file with room for two hunks"]);
+        let changed = text
+            .replace("    let v5 = 5;\n", "    let v5 = 50;\n")
+            .replace("    let v30 = 30;\n", "    let v30 = 300;\n");
+        std::fs::write(dir.join("far.rs"), changed).expect("write");
+        run(&["add", "-A"]);
+        run(&["commit", "-q", "-m", "two changes, far apart"]);
+
+        let out = changes(&dir, "scratch", None, None, false).expect("a range");
+        let file = out["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == json!("far.rs"))
+            .unwrap_or_else(|| panic!("no far.rs: {out}"));
+        let hunks = file["hunks"].as_array().expect("hunks");
+        assert_eq!(
+            hunks.len(),
+            2,
+            "one hunk per change, not one glued pair: {out}"
+        );
+        assert_eq!(hunks[0]["new_start"], json!(2), "{out}");
+        assert_eq!(hunks[1]["new_start"], json!(27), "{out}");
+        let second = hunks[1]["lines"].as_array().expect("lines");
+        // The second hunk's first row is line 27 on both sides, and its change is line 30.
+        assert_eq!(second[0]["op"], json!("context"), "{out}");
+        assert_eq!(second[0]["old"], json!(27), "{out}");
+        assert_eq!(second[0]["new"], json!(27), "{out}");
+        let del = second
+            .iter()
+            .find(|l| l["op"] == json!("del"))
+            .unwrap_or_else(|| panic!("no del row in the second hunk: {out}"));
+        assert_eq!(del["old"], json!(30), "{out}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

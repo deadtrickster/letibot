@@ -25,12 +25,22 @@
 <main class="changes">
   <aside class="side">
     <section class="card list" id="commits">
-      <h2>Commits</h2>
-      <ol id="commit-list"></ol>
+      <details id="commits-details" open>
+        <summary>
+          <span class="sum-title" role="heading" aria-level="2">Commits</span>
+          <span class="sum-note" id="commits-note"></span>
+        </summary>
+        <ol id="commit-list"></ol>
+      </details>
     </section>
     <section class="card list" id="files">
-      <h2>Files</h2>
-      <ol id="file-list"></ol>
+      <details id="files-details" open>
+        <summary>
+          <span class="sum-title" role="heading" aria-level="2">Files</span>
+          <span class="sum-note" id="files-note"></span>
+        </summary>
+        <ol id="file-list"></ol>
+      </details>
     </section>
   </aside>
 

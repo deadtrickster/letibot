@@ -22,5 +22,15 @@ for (const look of LOOKS) {
       await expect(page).toHaveScreenshot(`sheet-${look.width}x${look.height}-${theme}.png`, { fullPage: true });
       watch.assert();
     });
+
+    test(`the changes page at ${look.width}x${look.height} ${theme}`, async ({ page }) => {
+      const watch = watchConsole(page);
+      await page.setViewportSize({ width: look.width, height: look.height });
+      await page.goto(`/changes.html?theme=${theme}`);
+      await expect(page.getByRole('heading', { name: 'Commits' })).toBeVisible();
+      await assertNoSidewaysScroll(page, `the changes page at ${look.width}x${look.height} ${theme}`);
+      await expect(page).toHaveScreenshot(`changes-${look.width}x${look.height}-${theme}.png`, { fullPage: true });
+      watch.assert();
+    });
   }
 }

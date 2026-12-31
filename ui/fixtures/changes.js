@@ -11,6 +11,7 @@ window.LETIBOT_CHANGES = {
   },
   "head": {
    "ref": "HEAD",
+   "branch": "topic",
    "sha": "532457d05972f2e13e78108252f671227075fd7d"
   },
   "merge_base": "737392b4cd9999e087f0af3d5614cd498d41f6e0",
@@ -1037,53 +1038,62 @@ window.LETIBOT_CHANGES = {
         "old": 9,
         "new": 9,
         "text": "fn filler_8(x: u32) -> u32 { x + 8 }"
-       },
+       }
+      ]
+     },
+     {
+      "old_start": 18,
+      "old_lines": 7,
+      "new_start": 18,
+      "new_lines": 7,
+      "heading": "fn filler_16(x: u32) -> u32 { x + 16 }",
+      "lines": [
        {
         "op": "context",
-        "old": 10,
-        "new": 10,
+        "old": 18,
+        "new": 18,
         "text": "fn filler_17(x: u32) -> u32 { x + 17 }"
        },
        {
         "op": "context",
-        "old": 11,
-        "new": 11,
+        "old": 19,
+        "new": 19,
         "text": "fn filler_18(x: u32) -> u32 { x + 18 }"
        },
        {
         "op": "context",
-        "old": 12,
-        "new": 12,
+        "old": 20,
+        "new": 20,
         "text": "fn filler_19(x: u32) -> u32 { x + 19 }"
        },
        {
         "op": "del",
-        "old": 13,
+        "old": 21,
         "new": null,
         "text": "fn filler_20(x: u32) -> u32 { x + 20 }"
        },
        {
         "op": "add",
         "old": null,
-        "new": 13,
+        "new": 21,
         "text": "    let long = \"when a line is longer than the card the code column scrolls on its own, the numbers stay where they are, and the reader needs to know there is more to the right\";"
        },
        {
         "op": "context",
-        "old": 14,
-        "new": 14,
+        "old": 22,
+        "new": 22,
         "text": "fn filler_21(x: u32) -> u32 { x + 21 }"
        },
        {
         "op": "context",
-        "old": 15,
-        "new": 15,
+        "old": 23,
+        "new": 23,
         "text": "fn filler_22(x: u32) -> u32 { x + 22 }"
        },
        {
         "op": "context",
-        "old": 16,
-        "new": 16,
+        "old": 24,
+        "new": 24,
         "text": "fn filler_23(x: u32) -> u32 { x + 23 }"
        }
       ]
@@ -1104,6 +1114,7 @@ window.LETIBOT_CHANGES = {
   },
   "head": {
    "ref": "HEAD",
+   "branch": "topic",
    "sha": "532457d05972f2e13e78108252f671227075fd7d"
   },
   "merge_base": "737392b4cd9999e087f0af3d5614cd498d41f6e0",
@@ -2085,53 +2096,62 @@ window.LETIBOT_CHANGES = {
         "old": 9,
         "new": 9,
         "text": "fn filler_8(x: u32) -> u32 { x + 8 }"
-       },
+       }
+      ]
+     },
+     {
+      "old_start": 18,
+      "old_lines": 7,
+      "new_start": 18,
+      "new_lines": 7,
+      "heading": "fn filler_16(x: u32) -> u32 { x + 16 }",
+      "lines": [
        {
         "op": "context",
-        "old": 10,
-        "new": 10,
+        "old": 18,
+        "new": 18,
         "text": "fn filler_17(x: u32) -> u32 { x + 17 }"
        },
        {
         "op": "context",
-        "old": 11,
-        "new": 11,
+        "old": 19,
+        "new": 19,
         "text": "fn filler_18(x: u32) -> u32 { x + 18 }"
        },
        {
         "op": "context",
-        "old": 12,
-        "new": 12,
+        "old": 20,
+        "new": 20,
         "text": "fn filler_19(x: u32) -> u32 { x + 19 }"
        },
        {
         "op": "del",
-        "old": 13,
+        "old": 21,
         "new": null,
         "text": "fn filler_20(x: u32) -> u32 { x + 20 }"
        },
        {
         "op": "add",
         "old": null,
-        "new": 13,
+        "new": 21,
         "text": "    let long = \"when a line is longer than the card the code column scrolls on its own, the numbers stay where they are, and the reader needs to know there is more to the right\";"
        },
        {
         "op": "context",
-        "old": 14,
-        "new": 14,
+        "old": 22,
+        "new": 22,
         "text": "fn filler_21(x: u32) -> u32 { x + 21 }"
        },
        {
         "op": "context",
-        "old": 15,
-        "new": 15,
+        "old": 23,
+        "new": 23,
         "text": "fn filler_22(x: u32) -> u32 { x + 22 }"
        },
        {
         "op": "context",
-        "old": 16,
-        "new": 16,
+        "old": 24,
+        "new": 24,
         "text": "fn filler_23(x: u32) -> u32 { x + 23 }"
        }
       ]
@@ -2147,12 +2167,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": false,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "37f8bcfa3",
+    "from": "asked",
     "sha": "37f8bcfa32c740bba10feca338285f7a6153188e"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "topic",
     "sha": "532457d05972f2e13e78108252f671227075fd7d"
    },
    "merge_base": "37f8bcfa32c740bba10feca338285f7a6153188e",
@@ -2275,12 +2296,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": false,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "a08d9b40c",
+    "from": "asked",
     "sha": "a08d9b40c49dc52c7ced34735fa50b4f56fb3d5b"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "37f8bcfa32c740bba10feca338285f7a6153188e"
    },
    "merge_base": "a08d9b40c49dc52c7ced34735fa50b4f56fb3d5b",
@@ -3054,12 +3076,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": false,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "7cf9aa9b4",
+    "from": "asked",
     "sha": "7cf9aa9b4f0bb5ab78c637eac1fcaac61a867e28"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "a08d9b40c49dc52c7ced34735fa50b4f56fb3d5b"
    },
    "merge_base": "7cf9aa9b4f0bb5ab78c637eac1fcaac61a867e28",
@@ -3188,12 +3211,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": false,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "3bb843fcb",
+    "from": "asked",
     "sha": "3bb843fcbc592783e9d2eef4e2f5f3e5e42f9451"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "7cf9aa9b4f0bb5ab78c637eac1fcaac61a867e28"
    },
    "merge_base": "3bb843fcbc592783e9d2eef4e2f5f3e5e42f9451",
@@ -3248,12 +3272,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": false,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "bd6cc4eb9",
+    "from": "asked",
     "sha": "bd6cc4eb94ce274ecf6d1920ab68eb0e895d4311"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "3bb843fcbc592783e9d2eef4e2f5f3e5e42f9451"
    },
    "merge_base": "bd6cc4eb94ce274ecf6d1920ab68eb0e895d4311",
@@ -3297,12 +3322,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": false,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "737392b4c",
+    "from": "asked",
     "sha": "737392b4cd9999e087f0af3d5614cd498d41f6e0"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "bd6cc4eb94ce274ecf6d1920ab68eb0e895d4311"
    },
    "merge_base": "737392b4cd9999e087f0af3d5614cd498d41f6e0",
@@ -3406,12 +3432,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": true,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "37f8bcfa3",
+    "from": "asked",
     "sha": "37f8bcfa32c740bba10feca338285f7a6153188e"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "topic",
     "sha": "532457d05972f2e13e78108252f671227075fd7d"
    },
    "merge_base": "37f8bcfa32c740bba10feca338285f7a6153188e",
@@ -3489,12 +3516,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": true,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "a08d9b40c",
+    "from": "asked",
     "sha": "a08d9b40c49dc52c7ced34735fa50b4f56fb3d5b"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "37f8bcfa32c740bba10feca338285f7a6153188e"
    },
    "merge_base": "a08d9b40c49dc52c7ced34735fa50b4f56fb3d5b",
@@ -4268,12 +4296,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": true,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "7cf9aa9b4",
+    "from": "asked",
     "sha": "7cf9aa9b4f0bb5ab78c637eac1fcaac61a867e28"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "a08d9b40c49dc52c7ced34735fa50b4f56fb3d5b"
    },
    "merge_base": "7cf9aa9b4f0bb5ab78c637eac1fcaac61a867e28",
@@ -4402,12 +4431,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": true,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "3bb843fcb",
+    "from": "asked",
     "sha": "3bb843fcbc592783e9d2eef4e2f5f3e5e42f9451"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "7cf9aa9b4f0bb5ab78c637eac1fcaac61a867e28"
    },
    "merge_base": "3bb843fcbc592783e9d2eef4e2f5f3e5e42f9451",
@@ -4462,12 +4492,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": true,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "bd6cc4eb9",
+    "from": "asked",
     "sha": "bd6cc4eb94ce274ecf6d1920ab68eb0e895d4311"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "3bb843fcbc592783e9d2eef4e2f5f3e5e42f9451"
    },
    "merge_base": "bd6cc4eb94ce274ecf6d1920ab68eb0e895d4311",
@@ -4511,12 +4542,13 @@ window.LETIBOT_CHANGES = {
    "repo": "letibot",
    "whitespace": true,
    "base": {
-    "ref": "main",
-    "from": "branch",
+    "ref": "737392b4c",
+    "from": "asked",
     "sha": "737392b4cd9999e087f0af3d5614cd498d41f6e0"
    },
    "head": {
     "ref": "HEAD",
+    "branch": "",
     "sha": "bd6cc4eb94ce274ecf6d1920ab68eb0e895d4311"
    },
    "merge_base": "737392b4cd9999e087f0af3d5614cd498d41f6e0",
