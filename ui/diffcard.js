@@ -338,7 +338,7 @@
         ? `folded - ${(f.added ?? 0) + (f.deleted ?? 0) || drawn} lines`
         : null;
     if (why) {
-      const note = el('div', 'none', why);
+      const note = el('div', 'none fold-note', why);
       wrap.hidden = true;
       fold.textContent = '+';
       fold.setAttribute('aria-expanded', 'false');

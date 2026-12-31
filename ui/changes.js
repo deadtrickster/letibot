@@ -356,7 +356,11 @@
   function moveCommit(step) {
     const commits = commitsInOrder();
     if (!commits.length) return;
-    const at = state.sha ? commits.findIndex((c) => c.sha === state.sha) : -1;
+    // The address is the view: the step is read from it, not from the last render, so two keys in
+    // one tick still walk one commit each.
+    const h = location.hash || '';
+    const now = h.startsWith('#commit/') ? commitSha(decodeURIComponent(h.slice('#commit/'.length))) : null;
+    const at = now ? commits.findIndex((c) => c.sha === now) : -1;
     const next = at + step;
     if (next < 0 || next >= commits.length) return;
     location.hash = `#commit/${commits[next].sha}`;

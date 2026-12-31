@@ -105,12 +105,12 @@ test('a folded file expands, and a long path ellipsises but stays whole in the t
   // The rows are in the card so its `+` has something to open, and none of them is shown.
   expect(await folded.locator('.ln').count()).toBeGreaterThan(0);
   await expect(folded.locator('.ln').first()).toBeHidden();
-  await expect(folded.locator('.none')).toContainText('folded - 214 lines');
+  await expect(folded.locator('.fold-note')).toContainText('folded - 214 lines');
   // The note about rows that did not fit is read only once the rows are open.
-  await expect(folded).not.toContainText('did not fit');
+  await expect(folded.locator('.fold-note')).not.toContainText('did not fit');
   await folded.locator('button.fold').click();
   await expect(folded.locator('.ln').first()).toBeVisible();
-  await expect(folded).toContainText('did not fit');
+  await expect(folded.locator('.body')).toContainText('did not fit');
 
   // A binary and a rename with no edits have nothing to open, so no button at all.
   await expect(page.locator('.diff', { hasText: 'blob.dat' }).first().locator('button.fold')).toHaveCount(0);
@@ -170,7 +170,7 @@ test('a folded lockfile has a button and opens like any other file', async ({ pa
   await page.goto('/changes.html');
   const lock = page.locator('.diff[data-path="Cargo.lock"]');
   await expect(lock.locator('button.fold')).toHaveText('+');
-  await expect(lock.locator('.none')).toContainText('folded - generated');
+  await expect(lock.locator('.fold-note')).toContainText('folded - generated');
   await lock.locator('button.fold').click();
   await expect(lock.locator('button.fold')).toHaveText('-');
   expect(await lock.locator('.ln').count()).toBeGreaterThan(0);
