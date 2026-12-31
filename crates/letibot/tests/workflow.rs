@@ -357,9 +357,11 @@ fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
     std::fs::write(ledger.join("ledger.schema.json"), REVIEW_SCHEMA).unwrap();
     std::fs::write(ledger.join("ledger.jsonl"), ROWS).unwrap();
 
-    // `python3` with the ledger's three commands and the one read of its schema file.
+    // `python3` with the ledger's three commands and the one read of its schema file. Like the real
+    // one it is called as `python3 <script> <command> …`, so the script name is shifted off before
+    // the command is read.
     let python = format!(
-        "#!/bin/sh\nL='{}'\nW='{}'\ncase \"$1\" in\n  -c) cat \"$3\"; exit 0 ;;\nesac\ncmd=$1; shift\ncase \"$cmd\" in\n  list) grep '\"verdict\": null' \"$L\" || true ;;\n  set)\n    sed -i \"\\#$1#s#\\\"verdict\\\": null#\\\"verdict\\\": \\\"$3\\\"#\" \"$L\"\n    echo \"set $1 $3 $9\" >> \"$W\"\n    ;;\n  md) echo \"md $2\" >> \"$W\"; echo \"wrote $2.md\" ;;\n  *) echo \"the fake ledger was asked for `$cmd`\" >&2; exit 2 ;;\nesac\n",
+        "#!/bin/sh\nL='{}'\nW='{}'\ncase \"$1\" in\n  -c) cat \"$3\"; exit 0 ;;\n  *) shift ;;\nesac\ncmd=$1; shift\ncase \"$cmd\" in\n  list) grep '\"verdict\": null' \"$L\" || true ;;\n  set)\n    sed -i \"\\#$1#s#\\\"verdict\\\": null#\\\"verdict\\\": \\\"$3\\\"#\" \"$L\"\n    echo \"set $1 $3 $9\" >> \"$W\"\n    ;;\n  md) echo \"md $2\" >> \"$W\"; echo \"wrote $2.md\" ;;\n  *) echo \"the fake ledger was asked for `$cmd`\" >&2; exit 2 ;;\nesac\n",
         ledger.join("ledger.jsonl").display(),
         writes.display()
     );
@@ -402,6 +404,10 @@ fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
     let out = run();
     assert!(out.status.success(), "{}", text(&out.stderr));
     let done: serde_json::Value = serde_json::from_slice(&out.stdout).expect("a JSON result");
+    // The run the window view is drawn for, taken now: a second run below takes the top of `ls`.
+    let listed: serde_json::Value =
+        serde_json::from_slice(&b.workflow(&["ls", "--json"]).stdout).unwrap();
+    let first = listed["runs"][0]["run"].as_str().unwrap().to_string();
     assert_eq!(done["unreviewed"], serde_json::json!(3), "{done}");
     assert_eq!(done["at_once"], serde_json::json!(2));
     assert_eq!(done["model"], serde_json::json!("deepseek"));
@@ -473,23 +479,28 @@ fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
         "the second run wrote nothing"
     );
 
-    // And the plain-window view says where the run stands, one line per step.
-    let listed: serde_json::Value =
-        serde_json::from_slice(&b.workflow(&["ls", "--json"]).stdout).unwrap();
-    let id = listed["runs"][0]["run"].as_str().unwrap().to_string();
-    let seen = b.workflow(&["watch", &id, "--once"]);
+    // And the plain-window view says where the run stands, one line per step — the run that read
+    // the three rows, not the one that followed it and saw only the refused one.
+    let seen = b.workflow(&["watch", &first, "--once"]);
     assert!(seen.status.success(), "{}", text(&seen.stderr));
     let view = text(&seen.stdout);
     assert!(view.contains("branch-triage"), "{view}");
     assert!(view.contains("r/r:branch:lost"), "one line per row: {view}");
     assert!(view.contains("deepseek"), "which door answered: {view}");
     assert!(view.contains("failed"), "the refused row is said: {view}");
-    let raw = b.workflow(&["watch", &id, "--once", "--json"]);
+    let raw = b.workflow(&["watch", &first, "--once", "--json"]);
     let raw: serde_json::Value = serde_json::from_slice(&raw.stdout).unwrap();
     assert_eq!(raw["state"], serde_json::json!("done"), "{raw}");
     assert!(
         raw["nodes"][0]["started_ms"].is_number(),
         "a node carries the time its own attempt began: {raw}"
+    );
+    let listed: serde_json::Value =
+        serde_json::from_slice(&b.workflow(&["ls", "--json"]).stdout).unwrap();
+    assert_ne!(
+        listed["runs"][0]["run"].as_str().unwrap(),
+        first.as_str(),
+        "the second run is a run of its own: {listed}"
     );
 }
 
