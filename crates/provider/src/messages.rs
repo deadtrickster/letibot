@@ -451,24 +451,34 @@ pub(crate) fn document_pictures(
         letibot_transcript::media::decode_base64(letibot_transcript::media::wire_payload(data_ref));
     let (pages, shots) =
         letibot_transcript::pdf::pages_as_png(&payload, letibot_transcript::pdf::PAGE_DPI)?;
-    if shots.is_empty() {
+    // A page the renderer produced nothing for is not a picture: as an `image_url` it is the
+    // empty chunk a server answers `a media chunk to encode has no data` with, and that costs
+    // the whole request. The header already says how many of the pages are here.
+    let refs = page_refs(shots);
+    if refs.is_empty() {
         return None;
     }
     let said = format!(
         "[document {nth} · {mime} — sent as {} page picture(s) of {pages}: this model takes no PDF, \
          but it sees, so its pages are attached]",
-        shots.len()
+        refs.len()
     );
-    let refs = shots
+    Some((said, refs))
+}
+
+/// A page picture's reference, with the pages that hold nothing dropped: a rendered page of zero
+/// bytes would go out as an empty media part, which is the one thing the server cannot encode.
+pub(crate) fn page_refs(shots: Vec<Vec<u8>>) -> Vec<String> {
+    shots
         .into_iter()
+        .filter(|png| !png.is_empty())
         .map(|png| {
             format!(
                 "data:image/png;base64,{}",
                 letibot_transcript::media::encode_base64(&png)
             )
         })
-        .collect();
-    Some((said, refs))
+        .collect()
 }
 
 /// Whether a document a door cannot take should go as page PICTURES instead of as its text.

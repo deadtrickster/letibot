@@ -224,6 +224,11 @@ impl Policy {
                     // way, so the six calls a 500 normally earns are six identical refusals -
                     // measured at SIX in 32 s over one llama-server with Qwen's template.
                     Class::Refused
+                } else if Self::is_unreadable_media_chunk(e) {
+                    // The same for a picture: a media part with no bytes renders the same empty
+                    // chunk every time, so the six calls a 500 normally earns are six identical
+                    // refusals of a request that can never be answered.
+                    Class::Refused
                 } else if Self::is_draining(e) {
                     // The instance is going away and says so, possibly on an HTTP 200, so this arm
                     // keeps the turn alive: the ladder retries, then `[fallback]` - the router has
@@ -418,6 +423,31 @@ impl Policy {
         ];
         let b = body.to_ascii_lowercase();
         MARKERS.iter().any(|m| b.contains(m))
+    }
+
+    /// The server refused the MEDIA in this request, in words that name the part it could not
+    /// read: llama.cpp's mtmd processor answers `failed to process mtmd chunk: a media chunk to
+    /// encode has no data` for a picture that arrived as zero bytes. That is a fact about the
+    /// bytes, not about the server's mood: the same request encodes the same nothing, so the six
+    /// calls a `500` normally earns are six identical refusals.
+    ///
+    /// Every marker names the media AND its absence, so a `500` that merely says `no data` about
+    /// a slot, a cache or a database stays the retryable server fault it is.
+    pub fn names_an_unreadable_media_chunk(body: &str) -> bool {
+        let b = body.to_ascii_lowercase();
+        (b.contains("media chunk") || b.contains("mtmd")) && b.contains("no data")
+    }
+
+    /// An unreadable media part, and only where the server is stating it rather than judging the
+    /// prompt: a `5xx` (or a `2xx` carrying its prose in band). A `400` saying it is already
+    /// refused by its status, and this keeps the sentence rather than the ladder either way.
+    pub fn is_unreadable_media_chunk(e: &HttpError) -> bool {
+        match e {
+            HttpError::Status { code, body, .. } => {
+                (*code < 400 || *code >= 500) && Self::names_an_unreadable_media_chunk(body)
+            }
+            HttpError::Io(_) | HttpError::Malformed(_) => false,
+        }
     }
 
     /// The server itself is on its way out, and is asking for the call to go somewhere else. The
@@ -631,6 +661,10 @@ impl Policy {
                 } else if Self::names_a_template_exception(body) {
                     // Said as what it is: the conversation's shape, which no second call changes.
                     "the server's own chat template refused the shape of the conversation"
+                } else if Self::is_unreadable_media_chunk(e) {
+                    // Said as the request's own fault, with the server's sentence beside it in the
+                    // ending: a picture with no bytes is the one thing a retry cannot fix.
+                    "a media part of this request holds no data, which the server cannot encode"
                 } else if Self::is_draining(e) {
                     // Not a refusal and not a broken server: this one is leaving, and said so.
                     "the server is draining"
@@ -661,6 +695,10 @@ impl Policy {
                     // Before the status's own words: `200 server error` is what the outage row said
                     // for a drain, and a reader cannot act on a status that is not the news.
                     "the server is draining".to_string()
+                } else if Self::is_unreadable_media_chunk(e) {
+                    // Before the status too: `500 server error` hides the one fact the operator
+                    // can act on, which is that a picture in the conversation is empty.
+                    "media part has no data".to_string()
                 } else if Self::is_peer_closed(e) {
                     "connection closed".to_string()
                 } else if Self::is_out_of_slots(e) {
@@ -1013,6 +1051,57 @@ mod tests {
             assert!(!Policy::names_a_template_exception(body), "{body}");
             assert_eq!(Policy::standard().class(&said(500, body)), Class::TryAgain);
             assert!(Policy::standard().after(&said(500, body), 0).is_some());
+        }
+    }
+
+    /// A `500` whose body names the MEDIA it could not read is the same render every time, for the
+    /// same reason a template exception is: the bytes do not change between calls. One call, the
+    /// server's own words, and no waiting.
+    #[test]
+    fn a_500_that_a_media_chunk_has_no_data_is_a_refusal_and_is_not_retried() {
+        // Measured on a llama.cpp multimodal backend: 34 refusals of ONE request body over 57
+        // minutes on one session, 21 on another, each one retried as "the provider said to try
+        // again".
+        let mtmd = "failed to process mtmd chunk: a media chunk to encode has no data";
+        let e = said(500, mtmd);
+        assert_eq!(Policy::standard().class(&e), Class::Refused);
+        assert_eq!(
+            Policy::standard().after(&e, 0),
+            None,
+            "a media chunk with no data earned a wait"
+        );
+        let mut ladder = Ladder::new(Policy::standard());
+        assert_eq!(ladder.failed(&e), None, "the first refusal was retried");
+        assert_eq!(ladder.attempts(), 1);
+        let ending = ladder.ending(&e);
+        assert!(ending.contains(mtmd), "{ending}");
+        assert!(ending.contains("a refusal is not retried"), "{ending}");
+        assert!(
+            !ending.contains("said to try again"),
+            "an ending that says the server asked for a retry: {ending}"
+        );
+        // The one line says what is wrong with THIS request, not that the server is unwell.
+        assert_eq!(Policy::brief(&e), "media part has no data");
+
+        // Every spelling of the same fact, and only those.
+        for body in [
+            mtmd,
+            "{\"error\":{\"message\":\"failed to process mtmd chunk: a media chunk to encode has no data\",\"code\":500}}",
+            "MTMD: chunk has NO DATA",
+        ] {
+            assert!(Policy::names_an_unreadable_media_chunk(body), "{body}");
+            assert_eq!(Policy::standard().class(&said(500, body)), Class::Refused);
+        }
+        // A 500 that says `no data` about something else is still a server having a bad minute:
+        // a slot, a cache, a database. The ladder is the right answer for those.
+        for body in [
+            "no data",
+            "internal server error",
+            "the model slot has no data",
+            "mtmd is loading",
+        ] {
+            assert!(!Policy::names_an_unreadable_media_chunk(body), "{body}");
+            assert_eq!(Policy::standard().class(&said(500, body)), Class::TryAgain);
         }
     }
 

@@ -1636,8 +1636,8 @@ impl OpenAiProvider {
                     std::mem::replace(resp.body_mut(), ureq::Body::builder().data(Vec::new())),
                     silence_bound(self.stream_silence, self.answer),
                 );
-                if dt::is_resend_full(&text) {
-                    again = Some(miss(Outcome::ResendFull, dt::miss_reason(&text)));
+                if dt::state_cannot_continue(&text) {
+                    again = Some(miss(Outcome::ResendFull, dt::chain_miss_reason(&text)));
                 } else {
                     *resp.body_mut() = ureq::Body::builder().data(text);
                 }
@@ -1861,8 +1861,8 @@ impl OpenAiProvider {
                 // the rest is recorded and refused as a non-2xx answer.
                 let silent =
                     acc.text.is_empty() && acc.reasoning.is_empty() && acc.calls.is_empty();
-                if silent && outcome == Some(Outcome::Hit) && dt::is_resend_full(data) {
-                    let missed = miss(Outcome::ResendFull, dt::miss_reason(data));
+                if silent && outcome == Some(Outcome::Hit) && dt::state_cannot_continue(data) {
+                    let missed = miss(Outcome::ResendFull, dt::chain_miss_reason(data));
                     drop(queue);
                     return self.after_miss(
                         missed, status, full_size, req, on_delta, senses, withheld, budget,

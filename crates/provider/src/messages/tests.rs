@@ -1,6 +1,24 @@
 use super::*;
 use letibot_transcript::{SystemOrigin, ToolCall, ToolOutcome};
 
+/// A page the renderer produced nothing for is not a picture: as an `image_url` its payload is
+/// the empty string, which is the media chunk a server answers `a media chunk to encode has no
+/// data` with. That refusal takes the whole request, not only the page it came from.
+#[test]
+fn a_page_with_no_bytes_is_not_a_picture_on_the_wire() {
+    let png = letibot_transcript::testing::png(4, 4);
+    let refs = page_refs(vec![vec![], png.clone(), Vec::new()]);
+    assert_eq!(refs.len(), 1, "an empty page reached the wire as a picture");
+    assert!(refs[0].starts_with("data:image/png;base64,"), "{}", refs[0]);
+    assert!(
+        !refs[0].ends_with("base64,"),
+        "an empty payload: {}",
+        refs[0]
+    );
+    // And a document whose pages all came out empty has nothing to send at all.
+    assert!(page_refs(Vec::new()).is_empty());
+}
+
 /// [`super::convert`] for a model that SEES, which is what every test here means unless it
 /// says otherwise: the subject is the SHAPE of a request, and a model's eyes are an input to
 /// that shape. The tests about eyes call `super::convert` with their own [`Eyes`].

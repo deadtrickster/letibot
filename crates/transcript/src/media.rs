@@ -175,6 +175,23 @@ impl Media {
         })
     }
 
+    /// Whether this row's picture can be read: a payload with something in it, or a blob the store
+    /// still holds. `false` is the empty part - the row that claims a picture and holds nothing,
+    /// which is what a server answers `a media chunk to encode has no data` for.
+    pub fn has_payload_bytes(&self) -> bool {
+        match self.blob.as_deref() {
+            Some(id) => crate::blob::path_of(id).is_some_and(|p| p.is_file()),
+            None => !wire_payload(&self.data_ref).is_empty(),
+        }
+    }
+
+    /// What a sentence calls this picture: the blob it names when the bytes are not on the row,
+    /// otherwise its mime. A name is the weaker claim, which is why the bytes decide everywhere
+    /// else and this is only for the line a reader is given.
+    pub fn name(&self) -> &str {
+        self.blob.as_deref().unwrap_or(&self.mime)
+    }
+
     /// The base64 a multimodal request carries - the payload WITHOUT the `data:` prefix,
     /// because llama.cpp decodes each element of `multimodal_data` whole and the prefix would
     /// be decoded as image bytes. A reference that is already bare is carried through.
@@ -436,27 +453,48 @@ pub fn wire_payload(data_ref: &str) -> &str {
         .unwrap_or(data_ref)
 }
 
-/// Every image in a transcript, in the order a prompt places them, ready for the wire. A
-/// server substitutes `multimodal_data` at the markers in order, so this list and the
-/// renderer's markers have to be one sequence; base64 with no prefix, as the wire wants it.
-/// A row that names a blob is read from the store here, at request time, and never stored back.
-pub fn media_in_order(items: &[crate::TranscriptItem]) -> Vec<String> {
+/// The line a picture that cannot be sent leaves in its place. `bytes` is what was READ, which
+/// for a missing part is zero: the size the row claimed is the thing that failed, and saying it
+/// back would be the same lie twice.
+pub fn missing_said(name: &str, bytes: usize) -> String {
+    format!("[image missing: {name}, {bytes} bytes]")
+}
+
+/// One picture's place in the sequence a prompt places: its bytes, or the sentence that stands
+/// where the picture is not. Never both: a slot with no bytes and no sentence is an empty
+/// element, and an empty element is what the server refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaSlot {
+    /// Base64 with no `data:` prefix - what `multimodal_data` carries. `None` when nothing here
+    /// can be read: an empty reference, or a blob the store no longer holds.
+    pub payload: Option<String>,
+    /// What goes in the prompt in its place. Empty whenever `payload` is `Some`.
+    pub said: String,
+}
+
+/// Every image in a transcript, in the order a prompt places them, each WITH its bytes or with
+/// the sentence that replaces them: a server substitutes `multimodal_data` at the markers in
+/// order, so this list and the renderer's markers have to be one sequence. A row naming a blob is
+/// read from the store here, at request time, and a blob that is not there is a missing picture.
+pub fn media_slots(items: &[crate::TranscriptItem]) -> Vec<MediaSlot> {
     let mut out = Vec::new();
     for item in items {
         match item {
             crate::TranscriptItem::ToolResult { media: Some(m), .. } => {
-                out.push(match (&m.blob, m.data_ref.is_empty()) {
-                    (Some(id), true) => crate::blob::base64_of(id).unwrap_or_default(),
-                    _ => m.wire_base64().to_string(),
-                })
+                out.push(slot(m.blob.as_deref(), &m.data_ref, m.name()));
             }
             crate::TranscriptItem::User { parts, .. } => {
                 for p in parts {
-                    if let crate::UserPart::Image { data_ref, .. } = p {
-                        out.push(match crate::blob::data_ref_blob(data_ref) {
-                            Some(id) => crate::blob::base64_of(id).unwrap_or_default(),
-                            None => wire_payload(data_ref).to_string(),
-                        });
+                    if let crate::UserPart::Image {
+                        media_type,
+                        data_ref,
+                    } = p
+                    {
+                        out.push(slot(
+                            crate::blob::data_ref_blob(data_ref),
+                            data_ref,
+                            media_type,
+                        ));
                     }
                 }
             }
@@ -466,13 +504,42 @@ pub fn media_in_order(items: &[crate::TranscriptItem]) -> Vec<String> {
     out
 }
 
-/// Mark every picture in these rows as having reached a model. Called by the engine and
-/// nothing else, because it builds the request and so is the only thing that knows. A tool
-/// result's media is marked; a user row's image part has no `Media` to mark yet.
+/// One picture's slot: the bytes it can be read from, or the sentence that replaces them.
+fn slot(blob: Option<&str>, data_ref: &str, name: &str) -> MediaSlot {
+    let bytes = match blob {
+        Some(id) => crate::blob::read(id, u64::MAX),
+        None => Some(decode_base64(wire_payload(data_ref))),
+    };
+    match bytes {
+        Some(b) if !b.is_empty() => MediaSlot {
+            payload: Some(encode_base64(&b)),
+            said: String::new(),
+        },
+        _ => MediaSlot {
+            payload: None,
+            said: missing_said(name, 0),
+        },
+    }
+}
+
+/// Every image in a transcript, in the order a prompt places them, ready for the wire: the
+/// pictures that HAVE bytes. A part with none is not here at all - [`media_slots`] gives it the
+/// sentence instead, and a request that sent `""` in its place earned a refusal no retry lifts.
+pub fn media_in_order(items: &[crate::TranscriptItem]) -> Vec<String> {
+    media_slots(items)
+        .into_iter()
+        .filter_map(|s| s.payload)
+        .collect()
+}
+
+/// Mark every picture in these rows that ACTUALLY WENT OUT as having reached a model. A picture
+/// whose bytes cannot be read is not sent and stays undelivered: a dropped picture and one the
+/// model ignored have to read differently on the row, and only one of them is the operator's.
 pub fn mark_delivered(items: &mut [crate::TranscriptItem]) {
     for item in items {
         if let crate::TranscriptItem::ToolResult { media, .. } = item
             && let Some(m) = media
+            && m.has_payload_bytes()
         {
             m.delivered = true;
         }
@@ -673,6 +740,102 @@ mod tests {
             panic!("the fixture is a tool result")
         };
         assert!(media.is_none());
+    }
+
+    fn media(data_ref: &str, mime: &str) -> Media {
+        Media {
+            mime: mime.into(),
+            bytes: 0,
+            width: None,
+            height: None,
+            data_ref: data_ref.into(),
+            delivered: false,
+            blob: None,
+        }
+    }
+
+    fn tool_result(call_id: &str, m: &Media) -> crate::TranscriptItem {
+        crate::TranscriptItem::ToolResult {
+            call_id: call_id.into(),
+            name: "read".into(),
+            outcome: crate::ToolOutcome::Ok,
+            payload: "shot.png".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: Some(m.clone()),
+            ran_ms: None,
+            decision: None,
+            blobs: Vec::new(),
+        }
+    }
+
+    /// A picture part with no bytes behind it is SAID and never SENT. An empty element in
+    /// `multimodal_data` is a media chunk the server refuses to encode, and the 500 that says so
+    /// reads as "the provider said to try again" - so the same refusal is paid for, forever.
+    #[test]
+    fn a_media_part_with_no_bytes_is_said_and_never_sent_as_a_chunk() {
+        // Two sessions on 2026-12-31: 34 and 21 identical refusals, one per retry of one body.
+        // The empty reference is what a row looks like when the bytes were never placed.
+        let empty = tool_result("c1", &media("", "image/png"));
+        let slots = media_slots(std::slice::from_ref(&empty));
+        assert_eq!(slots.len(), 1, "the part lost its place in the sequence");
+        assert_eq!(
+            slots[0].payload, None,
+            "a part with no bytes was handed out as a chunk to encode"
+        );
+        assert_eq!(slots[0].said, "[image missing: image/png, 0 bytes]");
+        assert!(
+            media_in_order(&[empty]).is_empty(),
+            "an empty part still reached the wire"
+        );
+
+        // The `data:` spelling with nothing after the comma is the same nothing.
+        let prefix = tool_result("c2", &media("data:image/png;base64,", "image/png"));
+        assert_eq!(media_slots(&[prefix])[0].payload, None);
+
+        // A blob the store does not hold is a missing picture, and names itself so the model
+        // can ask for that one back. The name is the blob, as `media_slots` gives it for a row.
+        let gone = "d".repeat(64);
+        let s = slot(Some(gone.as_str()), &format!("blob:{gone}"), &gone);
+        assert_eq!(s.payload, None, "a blob that is not there became a chunk");
+        assert_eq!(s.said, missing_said(&gone, 0));
+
+        // A picture that HAS bytes keeps its chunk and says nothing.
+        let good = media(
+            &format!("data:image/png;base64,{}", encode_base64(&png(8, 8))),
+            "image/png",
+        );
+        let slots = media_slots(&[tool_result("c3", &good)]);
+        assert!(
+            slots[0].payload.is_some(),
+            "a picture with bytes lost its chunk to the new guard"
+        );
+        assert!(slots[0].said.is_empty(), "{}", slots[0].said);
+    }
+
+    /// A slot with no bytes leaves its row UNDELIVERED: a dropped picture and one the model
+    /// ignored have to read differently, and only one of them is the operator's to fix.
+    #[test]
+    fn a_picture_that_did_not_go_out_is_not_marked_delivered() {
+        let mut items = vec![
+            tool_result("c1", &media("", "image/png")),
+            tool_result(
+                "c2",
+                &media(
+                    &format!("data:image/png;base64,{}", encode_base64(&png(4, 4))),
+                    "image/png",
+                ),
+            ),
+        ];
+        mark_delivered(&mut items);
+        let got = |i: usize| {
+            let crate::TranscriptItem::ToolResult { media, .. } = &items[i] else {
+                panic!("the fixture is a tool result")
+            };
+            media.as_ref().is_some_and(|m| m.delivered)
+        };
+        assert!(!got(0), "a dropped picture is recorded as delivered");
+        assert!(got(1), "the picture that went out is not marked");
     }
 
     #[test]
