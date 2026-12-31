@@ -77,8 +77,7 @@ pub async fn pipeline_audit(ctx: Ctx, args: Vec<String>) -> Result<Value, Error>
     let doc: Stages = parse(&stages_text, "stages.json")?;
     if doc.brief_template.trim().is_empty() {
         return Err(Error::failed(
-            "stages.json has no `brief_template`: a stage session would be told nothing of its scope"
-                .into(),
+            "stages.json has no `brief_template`: a stage session would be told nothing of its scope",
         ));
     }
     // The host refuses a keyword it does not check, so both shapes are read here, before a session
