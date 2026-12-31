@@ -1,0 +1,344 @@
+// The Changes page: a branch read against its base, one commit or all of them, one file card per
+// changed file. Every number and hunk comes from `GET /v1/repos/{repo}/changes` (the fixture is the
+// same shape), so the page never invents a count.
+//
+// Addressable: `#all` and `#commit/<sha>`. Keys: n/p move commits, j/k move files.
+
+(function () {
+  const C = window.LETIBOT_CHANGES || { range: { commits: [], files: [], totals: {} }, commits: {}, commits_w: {}, whitespace: {} };
+  const state = { sha: null, w: false, sbs: false, focus: 0, focused: false };
+  const $ = (id) => document.getElementById(id);
+  const narrow = () => window.matchMedia('(max-width: 700px)').matches;
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  /** The range or the commit the address names, with or without whitespace. */
+  function data() {
+    if (!state.sha) return state.w ? C.whitespace : C.range;
+    const table = state.w ? C.commits_w : C.commits;
+    return table[state.sha] || C.range;
+  }
+
+  function counts(add, del) {
+    const box = el('span', 'counts');
+    if (add) box.append(el('span', 'p', `+${add}`));
+    if (add && del) box.append(' ');
+    if (del) box.append(el('span', 'm', `-${del}`));
+    return box.childNodes.length ? box : null;
+  }
+
+  // A path that does not fit loses its middle, never its file name, and stays copyable in full.
+  function middle(text, max = 30) {
+    if (text.length <= max) return text;
+    const head = Math.ceil((max - 1) / 2);
+    const tail = max - 1 - head;
+    return text.slice(0, head) + '…' + text.slice(text.length - tail);
+  }
+
+  function letterOf(kind) {
+    return { new: 'A', deleted: 'D', renamed: 'R', copied: 'C', typechange: 'T' }[kind] || 'M';
+  }
+
+  // ---- the commit list ------------------------------------------------------
+  function renderCommits() {
+    const list = $('commit-list');
+    list.replaceChildren();
+    const all = el('li');
+    const allLink = el('a', '');
+    allLink.href = '#all';
+    allLink.setAttribute('aria-current', String(!state.sha));
+    const allRow = el('div', 'row');
+    allRow.append(el('span', 'subject', 'All changes'));
+    const total = state.w ? C.whitespace.totals : C.range.totals;
+    const box = counts(total.added, total.deleted);
+    if (box) allRow.append(box);
+    allLink.append(allRow);
+    allLink.append(el('div', 'meta', `${(state.w ? C.whitespace : C.range).files_total} ${(state.w ? C.whitespace : C.range).files_total === 1 ? 'file' : 'files'}`));
+    all.append(allLink);
+    list.append(all);
+
+    for (const c of C.range.commits) {
+      const li = el('li');
+      const a = el('a', '');
+      a.href = `#commit/${c.sha}`;
+      a.setAttribute('aria-current', String(state.sha === c.sha));
+      const row = el('div', 'row');
+      row.append(el('span', 'subject', c.subject));
+      const box = counts(c.added, c.deleted);
+      if (box) row.append(box);
+      a.append(row);
+      const meta = el('div', 'meta');
+      meta.append(el('span', 'sha', c.short));
+      meta.append(el('span', '', c.author));
+      meta.append(el('span', '', new Date(c.at * 1000).toISOString().slice(0, 10)));
+      a.append(meta);
+      li.append(a);
+      list.append(li);
+    }
+  }
+
+  // ---- the file list --------------------------------------------------------
+  function renderFiles() {
+    const list = $('file-list');
+    list.replaceChildren();
+    for (const f of data().files || []) {
+      const li = el('li');
+      const a = el('a', '');
+      a.href = `#file/${encodeURIComponent(f.path)}`;
+      const row = el('div', 'row');
+      row.append(el('span', `letter ${f.kind}`, letterOf(f.kind)));
+      const path = el('span', 'path', middle(f.path));
+      path.title = f.path;
+      row.append(path);
+      const box = counts(f.added, f.deleted);
+      if (box) row.append(box);
+      a.append(row);
+      const note = f.folded ? `${f.folded}, folded` : f.binary ? 'binary' : '';
+      if (note) a.append(el('div', 'meta', note));
+      li.append(a);
+      list.append(li);
+    }
+  }
+
+  // ---- the range header -----------------------------------------------------
+  function renderHead() {
+    const d = data();
+    $('crumb-repo').textContent = d.repo || 'repo';
+    $('crumb-what').textContent = state.sha ? `commit ${state.sha.slice(0, 9)}` : 'changes';
+    $('range-base').textContent = d.base.ref;
+    $('range-head-ref').textContent = state.sha ? d.head.sha.slice(0, 9) : d.head.ref;
+    $('range-merge').textContent = `merge base ${d.merge_base.slice(0, 9)}`;
+    const box = $('range-counts');
+    box.replaceChildren();
+    box.append(el('span', '', `${d.files_total} ${d.files_total === 1 ? 'file' : 'files'}`));
+    const c = counts(d.totals.added, d.totals.deleted);
+    if (c) box.append(c);
+    if (d.whitespace) box.append(el('span', '', 'whitespace ignored'));
+
+    const commits = C.range.commits;
+    const at = state.sha ? commits.findIndex((x) => x.sha === state.sha) : -1;
+    $('prev').disabled = at <= 0;
+    $('next').disabled = at === commits.length - 1;
+    $('prev').textContent = state.sha && at > 0 ? `Previous commit (${commits[at - 1].short})` : 'Previous commit';
+    $('next').textContent = at + 1 < commits.length ? `Next commit (${commits[at + 1].short})` : 'Next commit';
+    $('sbs').setAttribute('aria-pressed', String(state.sbs));
+    $('ws').setAttribute('aria-pressed', String(state.w));
+  }
+
+  // ---- side by side ---------------------------------------------------------
+  function sbsRows(lines) {
+    const rows = [];
+    let i = 0;
+    while (i < lines.length) {
+      const l = lines[i];
+      if (l.op === 'context') {
+        rows.push({ left: { no: l.old, text: l.text, cls: '' }, right: { no: l.new, text: l.text, cls: '' } });
+        i++;
+        continue;
+      }
+      if (l.op === 'nonl') {
+        rows.push({ left: { note: 'no newline at end of file' }, right: null });
+        i++;
+        continue;
+      }
+      const dels = [];
+      while (i < lines.length && lines[i].op === 'del') dels.push(lines[i++]);
+      const adds = [];
+      while (i < lines.length && lines[i].op === 'add') adds.push(lines[i++]);
+      const n = Math.max(dels.length, adds.length);
+      for (let k = 0; k < n; k++) {
+        const d = dels[k];
+        const a = adds[k];
+        rows.push({
+          left: d ? { no: d.old, text: d.text, cls: 'del' } : null,
+          right: a ? { no: a.new, text: a.text, cls: 'add' } : null,
+        });
+      }
+    }
+    return rows;
+  }
+
+  function halfOf(h) {
+    if (!h) return el('div', 'half empty');
+    if (h.note) {
+      const half = el('div', 'half');
+      half.append(el('span', 'no', ''), el('span', 'txt', h.note));
+      return half;
+    }
+    const half = el('div', `half ${h.cls}`.trim());
+    half.append(el('span', 'no', h.no === null ? '' : String(h.no)));
+    const txt = el('span', 'txt');
+    // Trailing whitespace is shown here too: it is what `Ignore white space` is about.
+    const tail = /[ \t]+$/.exec(h.text);
+    const code = tail ? h.text.slice(0, tail.index) : h.text;
+    txt.innerHTML = LetibotDiff.colour(code) +
+      (tail ? `<span class="ws">${[...tail[0]].map((c) => (c === '\t' ? '\u2192' : '\u00b7')).join('')}</span>` : '');
+    half.append(txt);
+    return half;
+  }
+
+  /** The same card the range view draws, with its body in two panes. */
+  function sideBySide(card, f) {
+    const body = card.querySelector('.body');
+    if (!body || !f.hunks || !f.hunks.length) return card;
+    card.classList.add('sbs');
+    body.replaceChildren();
+    for (const h of f.hunks) {
+      const at = (h.new_lines ?? h.new_count) > 0 ? h.new_start : h.old_start;
+      const head = el('div', 'hunk');
+      head.append(el('span', 'lnum', `Line ${at}`), el('span', 'fn', h.heading || ''));
+      body.append(head);
+      for (const row of sbsRows(h.lines.map((l) => ({ ...l, op: l.op || l.kind })))) {
+        const r = el('div', 'sbs-row');
+        r.append(halfOf(row.left), halfOf(row.right));
+        body.append(r);
+      }
+    }
+    return card;
+  }
+
+  // ---- the file cards -------------------------------------------------------
+  function renderDiffs() {
+    const box = $('diffs');
+    box.replaceChildren();
+    const files = data().files || [];
+    for (const f of files) {
+      const card = LetibotDiff.renderFile(f);
+      if (state.sbs && !narrow()) sideBySide(card, f);
+      box.append(card);
+    }
+    LetibotDiff.watchFade(box);
+    focusCard();
+  }
+
+  function cards() {
+    return [...document.querySelectorAll('#diffs > .diff')];
+  }
+
+  function focusCard() {
+    const list = cards();
+    if (!list.length) return;
+    state.focus = Math.max(0, Math.min(state.focus, list.length - 1));
+    // A ring on load would read as a selection the reader never made.
+    list.forEach((c, i) => c.classList.toggle('focused', state.focused && i === state.focus));
+  }
+
+  function moveFile(step) {
+    const list = cards();
+    if (!list.length) return;
+    state.focused = true;
+    state.focus = Math.max(0, Math.min(state.focus + step, list.length - 1));
+    focusCard();
+    list[state.focus].scrollIntoView({ block: 'start' });
+  }
+
+  // ---- the address ----------------------------------------------------------
+  function fromHash() {
+    const h = location.hash || '#all';
+    const commit = /^#commit\/(.+)$/.exec(h);
+    if (commit) {
+      state.sha = decodeURIComponent(commit[1]);
+      return;
+    }
+    state.sha = null;
+    const file = /^#file\/(.+)$/.exec(h);
+    if (file) {
+      const path = decodeURIComponent(file[1]);
+      const at = (data().files || []).findIndex((f) => f.path === path);
+      if (at >= 0) state.focus = at;
+    }
+  }
+
+  // The scroll place per address, remembered in `window.name`: the artifactd frame forbids
+  // `sessionStorage`, and back must put the reader where they were.
+  function remembered() {
+    try {
+      return JSON.parse(window.name || '{}').scroll || {};
+    } catch {
+      return {};
+    }
+  }
+
+  function remember(key, y) {
+    try {
+      const all = JSON.parse(window.name || '{}');
+      all.scroll = { ...(all.scroll || {}), [key]: y };
+      window.name = JSON.stringify(all);
+    } catch {
+      /* a name that is not ours is left alone */
+    }
+  }
+
+  function render() {
+    renderCommits();
+    renderFiles();
+    renderHead();
+    renderDiffs();
+    $('prev').onclick = () => moveCommit(-1);
+    $('next').onclick = () => moveCommit(1);
+    $('sbs').onclick = () => {
+      state.sbs = !state.sbs;
+      render();
+    };
+    $('ws').onclick = () => {
+      state.w = !state.w;
+      render();
+    };
+  }
+
+  function moveCommit(step) {
+    const commits = C.range.commits;
+    if (!commits.length) return;
+    const at = state.sha ? commits.findIndex((c) => c.sha === state.sha) : -1;
+    const next = at + step;
+    if (next < 0 || next >= commits.length) return;
+    location.hash = `#commit/${commits[next].sha}`;
+  }
+
+  let shown = location.hash || '#all';
+  window.addEventListener('hashchange', () => {
+    remember(shown, window.scrollY);
+    shown = location.hash || '#all';
+    fromHash();
+    state.focus = 0;
+    render();
+    const y = remembered()[shown];
+    window.scrollTo(0, y || 0);
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.target && /input|textarea|select/i.test(event.target.tagName)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const key = event.key;
+    if (key === 'n') { moveCommit(1); event.preventDefault(); }
+    else if (key === 'p') { moveCommit(-1); event.preventDefault(); }
+    else if (key === 'j') { moveFile(1); event.preventDefault(); }
+    else if (key === 'k') { moveFile(-1); event.preventDefault(); }
+  });
+
+  fromHash();
+  render();
+  window.scrollTo(0, remembered()[shown] || 0);
+
+  // The theme switch, as every page has it.
+  const switch_ = $('switch');
+  function paintSwitch() {
+    const now = LetibotTheme.current() || '';
+    for (const button of switch_.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.themeChoice === now));
+    }
+  }
+  switch_.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    LetibotTheme.set(button.dataset.themeChoice || null);
+    paintSwitch();
+  });
+  LetibotTheme.start();
+  paintSwitch();
+})();

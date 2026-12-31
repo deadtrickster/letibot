@@ -202,7 +202,7 @@ if (colourSel) {
 }
 if (jsArg) {
   const r = await send("Runtime.evaluate", {
-    expression: `JSON.stringify((() => (${jsArg}))())`,
+    expression: `Promise.resolve((() => (${jsArg}))()).then((v) => JSON.stringify(v))`,
     returnByValue: true,
     awaitPromise: true,
   });

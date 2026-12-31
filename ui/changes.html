@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>changes - a branch</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="diffcard.css">
+<link rel="stylesheet" href="changes.css">
+</head>
+<body>
+<header class="topbar">
+  <nav class="crumbs" aria-label="where this is">
+    <a href="#all" id="crumb-repo">letibot</a>
+    <span class="sep">/</span>
+    <span id="crumb-what">changes</span>
+  </nav>
+  <div class="switch" id="switch" role="group" aria-label="theme">
+    <button type="button" data-theme-choice="">OS</button>
+    <button type="button" data-theme-choice="light">light</button>
+    <button type="button" data-theme-choice="dark">dark</button>
+  </div>
+</header>
+
+<main class="changes">
+  <aside class="side">
+    <section class="card list" id="commits">
+      <h2>Commits</h2>
+      <ol id="commit-list"></ol>
+    </section>
+    <section class="card list" id="files">
+      <h2>Files</h2>
+      <ol id="file-list"></ol>
+    </section>
+  </aside>
+
+  <section class="main-col">
+    <div class="card range" id="range-head">
+      <div class="range-line">
+        <span class="base" id="range-base">main</span>
+        <span class="arrow">→</span>
+        <span class="head" id="range-head-ref">HEAD</span>
+        <span class="merge" id="range-merge"></span>
+      </div>
+      <div class="range-counts" id="range-counts"></div>
+      <div class="controls">
+        <button type="button" id="prev">Previous commit</button>
+        <button type="button" id="next">Next commit</button>
+        <button type="button" id="sbs" aria-pressed="false">Side by side</button>
+        <button type="button" id="ws" aria-pressed="false">Ignore white space</button>
+      </div>
+      <p class="keys"><kbd>n</kbd>/<kbd>p</kbd> commits <kbd>j</kbd>/<kbd>k</kbd> files</p>
+    </div>
+    <div id="diffs"></div>
+  </section>
+</main>
+
+<script src="theme.js"></script>
+<script src="diffcard.js"></script>
+<script src="fixtures/changes.js"></script>
+<script src="changes.js"></script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+/* The card shell and the diff card, shared by every page: the token sheet and the changes view.
+   One palette (`tokens.css`) and one card style; the numbers in a card are git's. */
+
+/* A grid item keeps `min-width: auto`, so one long code line inside a card would set the minimum
+   width of the page. Cards take `min-width: 0` and code columns `minmax(0, 1fr)`. */
+.card { min-width: 0; background: var(--card); border: 1px solid var(--line);
+        border-radius: var(--radius); padding: 12px; }
+/* A card that is only a title over full-bleed cards of its own. */
+.card.bare { padding: 0; border: 0; border-radius: 0; background: none; }
+.card.bare > h2 { padding: 0 2px 8px; }
+
+.diff { font: var(--mono); background: var(--code); border: 1px solid var(--line);
+        border-radius: var(--radius); overflow: hidden; }
+.diff + .diff { margin-top: 12px; }
+.diff .head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-width: 0;
+              background: var(--card); border-bottom: 1px solid var(--line); }
+.diff .fold { flex: none; width: 20px; height: 20px; padding: 0; color: var(--dim);
+              background: var(--card); border: 1px solid var(--line); border-radius: 4px;
+              line-height: 1; }
+/* A long path loses folders, never the file name; a name too long for the card ellipsises, and the
+   whole path stays in the title. */
+.diff .path { display: flex; align-items: baseline; min-width: 0; font-weight: 700; }
+.diff .path .dirs { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                    font-weight: 400; color: var(--dim); }
+.diff .path b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff .what { flex: none; font: var(--font); font-size: 12px; color: var(--dim); }
+.diff .counts { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
+.diff .counts .p { color: var(--good); } .diff .counts .m { color: var(--bad); }
+/* The body scrolls inside the card. The page never scrolls sideways. */
+.diff .body { overflow-x: auto; }
+/* The fade says there is more to the right, so it is drawn only while there is. */
+.fade-wrap { position: relative; }
+.fade { position: absolute; top: 0; right: 0; bottom: 0; width: 32px; pointer-events: none;
+        opacity: 0; transition: opacity 0.12s; }
+.fade-wrap[data-more] > .fade { opacity: 1; }
+.card .fade { background: linear-gradient(to right, transparent, var(--card)); }
+.diff .fade { background: linear-gradient(to right, transparent, var(--code)); }
+.diff .hunk { display: flex; gap: 10px; align-items: baseline; padding: 3px 8px;
+              background: var(--card); border-bottom: 1px solid var(--line); }
+.diff .hunk .lnum { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+.diff .hunk .fn { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Four columns: old number, new number, sign, text. `minmax(0, 1fr)` keeps a 200 character line
+   inside the card. Rows stretch: a baseline-aligned empty cell collapses to no height and its
+   border draws as a dot after the number. */
+.diff .ln { display: grid; grid-template-columns: 4.5ch 4.5ch 1.5ch minmax(0, 1fr);
+            align-items: stretch; }
+.diff .ln > .no, .diff .ln > .nn { padding: 1px 5px; color: var(--dim); text-align: right;
+                                   font-variant-numeric: tabular-nums; user-select: none; }
+/* The edge between the numbers and the code, and the sign in the change's own colour: a band
+   that starts at the sign, so the numbers never read as part of the diff. */
+.diff .ln > .sign { padding: 1px 4px; text-align: center; user-select: none;
+                    border-left: 1px solid var(--line); }
+.diff .ln .txt { white-space: pre; tab-size: 8; padding: 1px 10px 1px 8px; min-width: 0; }
+.diff .ln.add .sign, .diff .ln.add .txt { background: var(--add-bg); }
+.diff .ln.del .sign, .diff .ln.del .txt { background: var(--del-bg); }
+.diff .ln.add .sign { color: var(--good); } .diff .ln.del .sign { color: var(--bad); }
+/* A changed word inside a changed line, marked on both sides. The ceiling on these grounds is set
+   by `--comment` (23% light / 28% dark), so the underline carries the rest of the strength. */
+.diff .w-add { background: var(--add-word); text-decoration: underline;
+               text-decoration-color: var(--good); text-underline-offset: 2px; }
+.diff .w-del { background: var(--del-word); text-decoration: underline;
+               text-decoration-color: var(--bad); text-underline-offset: 2px; }
+/* Trailing whitespace and the missing final newline are shown, never silently kept. */
+.diff .ws { color: var(--dim); }
+/* The missing final newline is its own row, so it never reads as a line of code. */
+.diff .nonl-row { color: var(--dim); }
+.diff .fold-row { display: flex; gap: 8px; align-items: center; padding: 4px 8px;
+                  background: var(--card); border-top: 1px solid var(--line); color: var(--dim); }
+.diff .fold-row button { font: var(--mono); color: var(--fg); background: var(--card);
+                         border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
+.diff .none { padding: 6px 10px; color: var(--dim); }
+/* A line's own colour roles, on whatever ground the card draws it on. */
+.keyword { color: var(--keyword); } .string { color: var(--string); } .number { color: var(--number); }
+.type-name { color: var(--type); } .comment { color: var(--comment); }
+
+@media (max-width: 430px) {
+  /* One number column: the new side's line. A deleted row is blank and the minus says it. */
+  .diff .ln { grid-template-columns: 4.5ch 1.5ch minmax(0, 1fr); }
+  .diff .ln > .no { display: none; }
+  .diff.deleted .ln > .no { display: block; }
+  .diff.deleted .ln > .nn { display: none; }
+  .diff .ln > .no, .diff .ln > .nn { padding: 1px 3px; }
+  .diff .ln .txt { padding-left: 6px; }
+  /* Counts stay on the first line at the right; what happened to the file takes the second. */
+  .diff .head { flex-wrap: wrap; }
+  .diff .what { order: 3; flex-basis: 100%; }
+  .diff .counts { order: 2; }
+}
