@@ -69,6 +69,7 @@ fn fuzzing_board() -> SeatBoard {
     SeatBoard {
         seat: "cc@etcd-a36".into(),
         todos,
+        jobs: Vec::new(),
     }
 }
 

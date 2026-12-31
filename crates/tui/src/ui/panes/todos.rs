@@ -161,14 +161,15 @@ impl App {
         let group_row = done_group_line(&mut full, group_after, group_done, self.todos_fold_done);
         // The seats' boards go between the session's plan and the repo's file: a reader passes the
         // plan, then what the seats' own heads are doing, then what the project intends.
-        let seats = self.seat_board_lines();
+        let (seats, seat_waits) = self.seat_board_lines();
+        let mut seat_at = full.lines.len();
         if !seats.is_empty() {
-            let at = full
+            seat_at = full
                 .lines
                 .iter()
                 .position(|l| l.plain().trim_start().starts_with(SEAT_BEFORE))
                 .unwrap_or(full.lines.len());
-            splice_rows(&mut full, at, seats);
+            splice_rows(&mut full, seat_at, seats);
         }
         let content = full.clone().trimmed(w);
         // The pane row each drawn board row landed on - the block under the add control, with the
@@ -186,6 +187,17 @@ impl App {
         // the record is completed here; see [`session_stop_rows`].
         self.todos_stop_rows = session_stop_rows(&content, &placed, drawn_mine);
         self.todos_wait_links = self.wait_links(&full, &content, w, &drawn, &placed);
+        // A seat row's `waits on j23` is the same link a session row's is, over the row the seat's
+        // block landed on: the seat's own table said the job is real, and the link carries the seat.
+        if !seat_waits.is_empty() {
+            self.todos_wait_links.extend(self.seat_wait_links(
+                &full,
+                &content,
+                w,
+                seat_at,
+                &seat_waits,
+            ));
+        }
         // The window follows the cursor on the frame that MOVED it without a row number to move it
         // by - the switch that folded or opened the done rows under it. Which pane row it is on is
         // what the line above just recorded.
@@ -248,6 +260,53 @@ impl App {
                     // not its index on the board.
                     todo: pos,
                     target,
+                    cursor: true,
+                });
+            }
+        }
+        out
+    }
+
+    /// Where each seat row's `waits on …` words landed, as the same link a session row's is: the
+    /// block's own index carried beside the words it was built with, and the row it landed on after
+    /// the splice. The cursor never moves to one - a seat's row is no stop.
+    fn seat_wait_links(
+        &self,
+        full: &rano::agent::pane::PaneLines,
+        cut: &rano::agent::pane::PaneLines,
+        w: usize,
+        at: usize,
+        waits: &[(usize, WaitOn)],
+    ) -> Vec<WaitLink> {
+        let mut out = Vec::new();
+        for (off, target) in waits {
+            let row = at + off;
+            let (Some(line), Some(shown)) = (full.lines.get(row), cut.lines.get(row)) else {
+                continue;
+            };
+            let Some(last) = line.spans.last() else {
+                continue;
+            };
+            let drawn_row = format!(" · waits on {}", clean_line(&self.wait_label(target)));
+            if last.content != drawn_row {
+                continue;
+            }
+            let end = line.width();
+            let from = end - last.width() + " · ".chars().count();
+            let visible = if end > w {
+                shown.width().saturating_sub(1)
+            } else {
+                end
+            };
+            let to = end.min(visible);
+            if to > from {
+                out.push(WaitLink {
+                    row,
+                    from,
+                    to,
+                    todo: 0,
+                    target: target.clone(),
+                    cursor: false,
                 });
             }
         }
@@ -374,9 +433,12 @@ impl App {
 
     /// The seats' boards, as the pane splices them in: one block per seat - its handle, then its rows
     /// drawn in the session rows' own shape. There is no stop, no number and no cursor in it, because
-    /// the seat in another process writes this board and nothing here can act on a row of it.
-    pub(crate) fn seat_board_lines(&self) -> Vec<Line> {
+    /// the seat in another process writes this board and nothing here can act on a row of it. The
+    /// second half is the link of every row whose job the seat's own table names: the block index
+    /// the row was built at and what it opens, which the caller places after the splice.
+    pub(crate) fn seat_board_lines(&self) -> (Vec<Line>, Vec<(usize, WaitOn)>) {
         let mut out: Vec<Line> = Vec::new();
+        let mut waits: Vec<(usize, WaitOn)> = Vec::new();
         // One fold for the whole pane: the same `d` that folds this session's rows folds a seat's.
         let folded = self.todos_fold_done;
         // Only a `Todos` reply refreshes these, so a board read a while ago says so.
@@ -412,7 +474,11 @@ impl App {
                 if folded && matches!(t.status, TodoStatus::Completed | TodoStatus::Cancelled) {
                     continue;
                 }
-                out.push(self.seat_row(t));
+                let (line, link) = self.seat_row(t, board);
+                if let Some(w) = link {
+                    waits.push((out.len(), w));
+                }
+                out.push(line);
             }
             // The seat's finished rows are counted, not listed, while folded - and said, so the
             // block does not read as a board with nothing in it.
@@ -426,13 +492,15 @@ impl App {
         if !out.is_empty() {
             out.push(Line::default());
         }
-        out
+        (out, waits)
     }
 
     /// One seat's row in the shape rano draws a session's: the same margin, mark, author and wait.
     /// Built here from rano's pieces because `TodoLine` has no fifth state, no author but
-    /// `you`/`model`, and a seat's row is neither numbered nor the cursor's.
-    fn seat_row(&self, t: &TodoEntry) -> Line {
+    /// `you`/`model`, and a seat's row is neither numbered nor the cursor's. Beside the line, what
+    /// its wait opens when the seat's own job table names the job: a handle its table does not name
+    /// is drawn as the bare word and opens nothing.
+    fn seat_row(&self, t: &TodoEntry, board: &letibot_sessionlog::event::SeatBoard) -> (Line, Option<WaitOn>) {
         let mark = match t.status {
             TodoStatus::Pending => TodoMark::Open,
             TodoStatus::InProgress => TodoMark::Doing,
@@ -448,16 +516,35 @@ impl App {
         } else {
             "model"
         };
-        let waits = if asks_operator(t) {
-            Some("you".into())
+        let (waits, link): (Option<String>, Option<WaitOn>) = if asks_operator(t) {
+            (Some("you".into()), None)
+        } else if let Some(w) = waits_words(t) {
+            (Some(w), None)
         } else {
-            waits_words(t).or_else(|| wait_of(t).map(|w| self.wait_label(&w)))
+            match wait_of(t) {
+                // The seat's own job, when the seat's table holds it: the row names it by handle,
+                // and the name the seat gave it rides the chip beside it. A handle the table does
+                // not hold is the bare word - nothing is opened for a job the seat never recorded.
+                Some(WaitOn::Job(handle)) => match board.jobs.iter().find(|j| j.handle == handle) {
+                    Some(job) => {
+                        let w = WaitOn::SeatJob {
+                            seat: board.seat.clone(),
+                            handle,
+                            name: job.name.clone(),
+                        };
+                        (Some(self.wait_label(&w)), Some(w))
+                    }
+                    None => (Some(clean_line(&handle)), None),
+                },
+                Some(other) => (Some(self.wait_label(&other)), None),
+                None => (None, None),
+            }
         };
         let waiting = match waits {
             Some(w) => format!(" · waits on {}", clean_line(&w)),
             None => String::new(),
         };
-        Line::new(vec![
+        let line = Line::new(vec![
             // The session rows' own margin: two for the row, two for the cursor this row never takes,
             // and the four the number would stand in - so a seat's row and a session's line up.
             Span::raw("         "),
@@ -465,7 +552,8 @@ impl App {
             Span::raw(format!(" {}  ", clean_line(&words))),
             Span::role(format!("— {who}"), Role::Faint),
             Span::role(waiting, Role::Faint),
-        ])
+        ]);
+        (line, link)
     }
 }
 

@@ -50,7 +50,17 @@ impl App {
             return None;
         }
         let id = match s {
-            Surface::JobOut => self.job_out.as_ref()?.job.clone(),
+            Surface::JobOut => {
+                let v = self.job_out.as_ref()?;
+                // A Claude Code seat's job belongs to its seat, not to this session: `/job kill`
+                // is this session's verb and would name a different job of its own (`j1`) or
+                // nothing, so the refusal is said rather than the line posted.
+                if v.seat.is_some() {
+                    self.say("that is a Claude Code seat's job — not this session's to kill");
+                    return None;
+                }
+                v.job.clone()
+            }
             Surface::Subagents => return self.stop_selected_subagent(),
             _ => {
                 let stops = self.job_stops();

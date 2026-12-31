@@ -646,7 +646,8 @@ impl App {
             }
             e @ (SessionEvent::Subagent { .. }
             | SessionEvent::JobSettled { .. }
-            | SessionEvent::JobOutput { .. }) => self.on_child_event(e, ts),
+            | SessionEvent::JobOutput { .. }
+            | SessionEvent::SeatJobOutput { .. }) => self.on_child_event(e, ts),
             e @ (SessionEvent::Filling { .. }
             | SessionEvent::CompactionProgress { .. }
             | SessionEvent::HeldResults { .. }

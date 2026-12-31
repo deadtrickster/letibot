@@ -256,10 +256,7 @@ impl App {
         };
         v.loading = true;
         v.asked_ms = self.now_ms;
-        Some(Action::ReadJobOutput {
-            job: v.job.clone(),
-            offset,
-        })
+        Some(v.ask(offset))
     }
 
     /// A running job's open window follows what it writes, so a `docker pull` shows its bytes as they arrive:
@@ -284,10 +281,8 @@ impl App {
         }
         v.polling = true;
         v.asked_ms = now;
-        self.queued.push(Action::ReadJobOutput {
-            job: v.job.clone(),
-            offset: v.from,
-        });
+        let act = v.ask(v.from);
+        self.queued.push(act);
     }
 }
 
@@ -454,6 +449,10 @@ pub(crate) const JOB_OUT_FOLLOW_MS: u64 = 1_000;
 #[derive(Debug, Clone)]
 pub(crate) struct JobOut {
     pub(crate) job: String,
+    /// The seat key, when the job is a Claude Code seat's own rather than this session's: a handle
+    /// names a different job in every seat, so the ask carries this too. `None` for a job of this
+    /// session's, which is [`Action::ReadJobOutput`]'s.
+    pub(crate) seat: Option<String>,
     /// The command, whole: the list row shortens it to fit.
     pub(crate) command: String,
     /// The daemon's word for where the job is - `running`, `exited 0`, … Empty
@@ -497,6 +496,25 @@ pub(crate) struct JobOut {
     /// out of the host's table between the listing and Enter. Shown in place of the
     /// window so the pane does not sit at `reading…` forever.
     pub(crate) error: Option<String>,
+}
+
+impl JobOut {
+    /// The ask for the window starting at `offset`: a seat's job by its seat and handle, this
+    /// session's by the bare handle. The three callers - the pane's own programmatic open, its
+    /// paging and its follow poll - go through here so none of them asks the wrong table.
+    pub(crate) fn ask(&self, offset: u64) -> Action {
+        match &self.seat {
+            Some(seat) => Action::ReadSeatJobOutput {
+                seat: seat.clone(),
+                handle: self.job.clone(),
+                offset,
+            },
+            None => Action::ReadJobOutput {
+                job: self.job.clone(),
+                offset,
+            },
+        }
+    }
 }
 
 /// The whole view, spilled: the pane caps like a terminal and the file does not, one name per subagent so the path

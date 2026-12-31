@@ -201,6 +201,54 @@ impl App {
                 }
                 Disposition::Filtered
             }
+            // A Claude Code seat's own job window, the answer to the pane's ask by seat and handle
+            // (`docs/seat-job-output.md`). No completion notice, no job tail and no job table here:
+            // the seat's job is not this session's, and the pane is the only place it is drawn.
+            SessionEvent::SeatJobOutput {
+                seat,
+                job,
+                command,
+                from,
+                to,
+                produced,
+                dropped,
+                state,
+                running,
+                lines,
+                next,
+                ..
+            } => {
+                let now = self.now_ms;
+                // Taken only when a window is open for THIS seat's job: a handle names a job in
+                // every seat, so the seat is half of the identity. A head that closed the pane
+                // with Esc keeps nothing.
+                if let Some(v) = self.job_out.as_mut()
+                    && v.job == job
+                    && v.seat.as_deref() == Some(seat.as_str())
+                {
+                    v.asked_ms = now;
+                    v.command = command;
+                    // The seat's own word while it is alive is `running`; an ended one's is the
+                    // stored ending, which is what the header draws beside the offsets.
+                    v.state = if running {
+                        "running".into()
+                    } else {
+                        state
+                    };
+                    v.from = from;
+                    v.to = to;
+                    v.produced = produced;
+                    v.dropped = dropped;
+                    v.lines = lines;
+                    v.next = next;
+                    v.loading = false;
+                    v.polling = false;
+                    v.error = None;
+                    v.scroll = 0;
+                    return Disposition::Rendered;
+                }
+                Disposition::Filtered
+            }
             _ => unreachable!("on_child_event was handed an event it does not handle"),
         }
     }

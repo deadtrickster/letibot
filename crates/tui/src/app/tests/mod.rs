@@ -1616,6 +1616,8 @@ mod same_presentation;
 mod screen;
 mod scroll;
 mod seat_board;
+mod seat_job;
+mod seat_job_shots;
 mod session;
 mod session_search;
 mod sessions_feed;

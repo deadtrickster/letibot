@@ -895,6 +895,15 @@ impl Link {
                     Action::ReadJobOutput { job, offset } => {
                         self.client.read_job_output(&job, offset)?;
                     }
+                    // A seat's job, by its seat: the answer is a `SeatJobOutput` event or a warning
+                    // naming why the daemon would not read the file.
+                    Action::ReadSeatJobOutput {
+                        seat,
+                        handle,
+                        offset,
+                    } => {
+                        self.client.read_seat_job_output(&seat, &handle, offset)?;
+                    }
                     // Same shape as `NewSession`: the daemon answers with `Sessions` naming it as `created`,
                     // and `App::apply` turns that into the switch. One path for going to a session that was not
                     // here a moment ago, minted or restored.

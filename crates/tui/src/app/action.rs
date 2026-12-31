@@ -246,6 +246,14 @@ pub enum Action {
         /// at the offset the previous answer named.
         offset: u64,
     },
+    /// Read one Claude Code seat's job output into the same pane, by the seat key its board is
+    /// filed under and the handle the row names. A seat's `j1` is not this session's `j1`, so the
+    /// seat travels with the ask (`docs/seat-job-output.md`).
+    ReadSeatJobOutput {
+        seat: String,
+        handle: String,
+        offset: u64,
+    },
     /// Open a plugin's pane: the daemon runs the look now and answers with `PluginPane`, because
     /// a view this head holds may be an hour old. `w`/`h` can only be guessed here - the room a
     /// pane gets depends on chrome a key handler does not know - so `0, 0` means the default.

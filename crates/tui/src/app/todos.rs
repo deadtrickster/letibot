@@ -998,6 +998,14 @@ impl App {
 pub(crate) enum WaitOn {
     /// A job handle, `j97`.
     Job(String),
+    /// A Claude Code seat's own job: the seat key its board is filed under, the handle the row
+    /// names, and the name the seat gave it - a handle is unique only within its seat, so this is a
+    /// different thing from [`WaitOn::Job`] with the same words (`docs/seat-job-output.md`).
+    SeatJob {
+        seat: String,
+        handle: String,
+        name: String,
+    },
     /// A child's session id, `s-…-sub-…`.
     Child(String),
 }
@@ -1049,6 +1057,10 @@ pub(crate) struct WaitLink {
     pub(crate) to: usize,
     pub(crate) todo: usize,
     pub(crate) target: WaitOn,
+    /// Whether a click moves the todos cursor to `todo`. True for a session row's link - the
+    /// cursor names a stop, and a seat's row is no stop, so its link leaves the cursor where it
+    /// was rather than landing it on a row nobody can act on.
+    pub(crate) cursor: bool,
 }
 
 impl App {
@@ -1056,6 +1068,13 @@ impl App {
     /// the subagents pane names it rather than the whole id, which the pane could not fit.
     pub(crate) fn wait_label(&self, w: &WaitOn) -> String {
         match w {
+            // A seat's job: the handle the seat holds it under, then the name the seat gave it -
+            // the seat's own table is the only place those words come from, so nothing is invented
+            // for a job its table does not name.
+            WaitOn::SeatJob { handle, name, .. } => match name.is_empty() {
+                true => handle.clone(),
+                false => format!("{handle} · {}", rano::agent::text::clean_line(name)),
+            },
             WaitOn::Job(h) => match self.job_slug(h) {
                 Some(slug) => format!("{h} · {slug}"),
                 None => h.clone(),
@@ -1120,6 +1139,16 @@ impl App {
             return None;
         }
         match w {
+            WaitOn::SeatJob { seat, handle, .. } => {
+                if let Some(a) = self.open_seat_job_out(seat, handle) {
+                    return Some(a);
+                }
+                self.say(&format!(
+                    "job {} is not on that seat's board — nothing to open",
+                    rano::agent::text::clean_line(handle)
+                ));
+                None
+            }
             WaitOn::Job(h) => {
                 if let Some(i) = self.jobs.iter().position(|j| j.id == *h) {
                     return self.open_job_out(i);
@@ -1155,8 +1184,11 @@ impl App {
     pub(crate) fn open_wait_link(&mut self, k: usize) -> Option<Action> {
         let link = self.todos_wait_links.get(k)?.clone();
         // The stops are the add control, then every session row the pane DREW, in its order  -
-        // which is what `WaitLink::todo` counts.
-        self.todos_sel = 1 + link.todo;
+        // which is what `WaitLink::todo` counts. A seat's row is no stop, so its link leaves the
+        // cursor where it stood.
+        if link.cursor {
+            self.todos_sel = 1 + link.todo;
+        }
         self.open_wait(&link.target)
     }
 

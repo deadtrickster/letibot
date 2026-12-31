@@ -24,6 +24,7 @@ fn seat(handle: &str, todos: Vec<TodoEntry>) -> SeatBoard {
     SeatBoard {
         seat: handle.into(),
         todos,
+        jobs: Vec::new(),
     }
 }
 

@@ -802,6 +802,7 @@ impl App {
         let command = row.command.clone();
         self.job_out = Some(JobOut {
             job: job.clone(),
+            seat: None,
             command,
             state: String::new(),
             never_ran: false,
@@ -821,6 +822,47 @@ impl App {
         });
         self.push_surface(Surface::JobOut);
         Some(Action::ReadJobOutput { job, offset: 0 })
+    }
+
+    /// One Claude Code seat's job in the same pane, on top of whatever is drawn: the chip on a seat
+    /// row (`todos_wait_links`), `w` on it, and `/job j23` all open it here. The seat key goes into
+    /// the pane, because the follow and the paging ask again and a handle names a different job in
+    /// every seat (`docs/seat-job-output.md`). `None` when no seat board the head holds names it.
+    pub(crate) fn open_seat_job_out(&mut self, seat: &str, handle: &str) -> Option<Action> {
+        let job = self
+            .seat_boards
+            .iter()
+            .find(|b| b.seat == seat)?
+            .jobs
+            .iter()
+            .find(|j| j.handle == handle)?
+            .clone();
+        self.job_out = Some(JobOut {
+            job: handle.to_string(),
+            seat: Some(seat.to_string()),
+            command: job.command.clone(),
+            state: job.state.clone(),
+            never_ran: false,
+            redirect: None,
+            from: 0,
+            to: 0,
+            produced: job.produced,
+            dropped: 0,
+            lines: Vec::new(),
+            next: None,
+            back: Vec::new(),
+            scroll: 0,
+            loading: true,
+            polling: false,
+            asked_ms: self.now_ms,
+            error: None,
+        });
+        self.push_surface(Surface::JobOut);
+        Some(Action::ReadSeatJobOutput {
+            seat: seat.to_string(),
+            handle: handle.to_string(),
+            offset: 0,
+        })
     }
 }
 

@@ -992,6 +992,7 @@ impl App {
             // row it would do nothing on.
             (Surface::Todos, Act::WaitsOn) => self.selected_wait().map(|w| match w {
                 WaitOn::Job(_) => "opens the job it waits on".to_string(),
+                WaitOn::SeatJob { .. } => "opens the seat's job it waits on".to_string(),
                 WaitOn::Child(_) => "reads the child it waits on".to_string(),
             }),
             (Surface::Todos, act) => {

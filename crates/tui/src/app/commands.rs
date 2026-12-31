@@ -771,6 +771,12 @@ impl App {
             // One list on the screen at a time, and the settings asked for on the way in - both
             // in `open_surface`'s arm for `Config`.
             "config" | "settings" => self.toggle_surface(Surface::Config),
+            // `/job j23`: a job's output window by its handle - this session's job, or a Claude
+            // Code seat's own when a seat's board names it. Bare `/job` is the daemon's listing.
+            _ if verb_arg(cmd, "job").is_some() => {
+                let rest = verb_arg(cmd, "job").unwrap_or("").to_string();
+                self.job_command(&rest)
+            }
             // `/jobs` is `ctrl-q`'s other spelling - the same function the chord and a click
             // on the count label run, so the three cannot drift.
             "jobs" => self.toggle_surface(Surface::Jobs),
@@ -1149,6 +1155,59 @@ impl App {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// `/job j23`: one job's output window in the pane the jobs pane's Enter and a wait chip open,
+    /// as a word rather than a click. This session's job when its table names the handle, else a
+    /// Claude Code seat's own job when exactly one seat board names it - and a handle two seats
+    /// both hold is refused by name rather than guessed, because `j1` is a different job in each.
+    /// Anything else - bare `/job`, `/job kill j23`, `/job list` - is the daemon's, as typed.
+    pub(crate) fn job_command(&mut self, rest: &str) -> Option<Action> {
+        let arg = rest.trim();
+        if arg.is_empty() || arg.contains(char::is_whitespace) {
+            return Some(Action::Slash {
+                line: format!("job {arg}").trim().to_string(),
+            });
+        }
+        if self.session_id.is_empty() {
+            self.say("not attached to a session yet");
+            return None;
+        }
+        if let Some(i) = self.jobs.iter().position(|j| j.id == arg) {
+            return self.open_job_out(i);
+        }
+        let seats: Vec<String> = self
+            .seat_boards
+            .iter()
+            .filter(|b| b.jobs.iter().any(|j| j.handle == arg))
+            .map(|b| b.seat.clone())
+            .collect();
+        match seats.as_slice() {
+            [seat] => match self.open_seat_job_out(seat, arg) {
+                Some(a) => Some(a),
+                None => {
+                    self.say(&format!(
+                        "job {} is not on that seat's board — nothing to open",
+                        rano::agent::text::clean_line(arg)
+                    ));
+                    None
+                }
+            },
+            [] => Some(Action::Slash {
+                line: format!("job {arg}"),
+            }),
+            many => {
+                let who: Vec<String> = many.iter().map(|s| self.seat_handle(s)).collect();
+                self.say(&format!(
+                    "`{}` is on {} seats' boards ({}) — click its chip on the row, which names \
+                     the seat",
+                    rano::agent::text::clean_line(arg),
+                    many.len(),
+                    who.join(", ")
+                ));
+                None
+            }
+        }
     }
 
     pub(crate) fn todo_command(&mut self, rest: &str) -> Option<Action> {
