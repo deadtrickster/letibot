@@ -137,11 +137,12 @@ fn locate(asked: &str) -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// The module of a named workflow: `NAME.wasm`, then the same name with `_` for the `-` a crate's
-/// name cannot hold, then `module.wasm` when the folder keeps that name.
+/// name cannot hold - which is what `cargo build` leaves behind, so it is what a folder of built
+/// bytes holds - then `module.wasm` when the folder keeps that name.
 fn module_in(dir: &Path, name: &str) -> Option<PathBuf> {
     [
         format!("{name}.wasm"),
-        name.replace('-', "_"),
+        format!("{}.wasm", name.replace('-', "_")),
         "module.wasm".into(),
     ]
     .iter()
