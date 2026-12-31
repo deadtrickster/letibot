@@ -444,8 +444,10 @@ fn exec_class_calls_ask_and_the_ladder_offers_both_standing_options() {
     );
 }
 
-/// Without this, `next_id` restarts at 1 on every daemon and `INSERT OR IGNORE` drops every
-/// colliding row, so a resumed session loses its corpus.
+/// A resumed session may not reissue ids the corpus table already holds - `INSERT OR IGNORE` drops
+/// the row, so the decision is lost - nor ids head-api still remembers as answered. The number
+/// carries the process's start instant for that; the sink's count keeps it above the rows the
+/// resumed session's table holds.
 #[test]
 fn a_resumed_gate_does_not_reissue_request_ids() {
     /// A sink that reports a history, the way a store-backed one does.
@@ -481,11 +483,27 @@ fn a_resumed_gate_does_not_reissue_request_ids() {
         g.log[0].request.id.clone()
     };
 
-    // A fresh session starts at one.
-    assert_eq!(gate(None), "adj-s-42-0001");
+    /// The number an id ends with, cut where `a_siblings_card` cuts it.
+    fn number(id: &str) -> u64 {
+        id.rsplit_once('-')
+            .and_then(|(_, n)| n.parse().ok())
+            .unwrap_or_else(|| panic!("a request id ends in its number: {id}"))
+    }
+
+    // A fresh session's number is its daemon's start instant, not a count that restarts at 1: a
+    // second process minting the same session's first id mints a different one, which is what both
+    // the answered set and the corpus table need.
+    let fresh = gate(None);
+    assert!(
+        number(&fresh) > 1_000_000_000_000,
+        "a fresh gate minted a count, which every restart reissues: {fresh}"
+    );
     // A session with 646 rows behind it does not reissue any of them.
-    let id = gate(Some(std::sync::Arc::new(Resumed(646))));
-    assert_eq!(id, "adj-s-42-0647", "a restart re-emitted a stored id");
+    let resumed = gate(Some(std::sync::Arc::new(Resumed(646))));
+    assert!(
+        number(&resumed) > 646,
+        "a restart re-emitted a stored id: {resumed}"
+    );
 }
 
 /// The point a consenting move lands on stops asking about `bash`: the move itself is tested
