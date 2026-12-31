@@ -2874,6 +2874,74 @@ fn a_read_grant_at_or_under_the_views_own_filesystems_adds_no_mount() {
     );
 }
 
+/// A read grant AT `/tmp` is not bound — the view's own tmpfs replaces that name — so nothing under
+/// it is in the view. That includes the host's room files, which `room_files` finds by walking
+/// `/tmp/letibot-<uid>/*/room-*`: the grant made `classify` answer `Inside` for their whole subtree,
+/// and the mask loop bound `/dev/null` at every one of their names INSIDE the session's own scratch.
+/// One mount per room the box has ever run — measured 28 at 18:30 and 52 at 19:38 on a check box,
+/// growing with it — and the host's room names, which the mask exists to keep out, appeared
+/// in the session as empty files. The count comes from the room's own door
+/// (`LETIBOT_ROOM_SHORT_DIR`), so it is the fixture's and never the host's.
+#[test]
+fn a_read_grant_at_tmp_leaves_the_hosts_room_directories_outside_the_view() {
+    // The view's own tmpfs is at `/tmp` by definition, so the fixture lives there too: a grant of
+    // that name is what this measures, and a fixture beside it would test nothing.
+    let root = Path::new("/tmp").join(format!("letibot-tmp-room-grant-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let data = root.join("data");
+    // `room_files` walks the short root's SUBDIRECTORIES, which is how a data dir too deep for
+    // `sun_path` keeps its room files at `/tmp/letibot-<uid>/<digest>/room-<host key>.*`.
+    let short = root.join("short");
+    let room = short.join("0123456789ab");
+    for d in [&data, &short, &room] {
+        std::fs::create_dir_all(d).expect("a fixture directory");
+    }
+    let names = ["room-box.sock", "room-box.lease", "room-box.token"];
+    for n in &names {
+        std::fs::write(room.join(n), "").expect("a room file's name");
+    }
+    // The project is outside `/tmp`, so nothing but the grant could put a mount under it.
+    let project = Path::new("/proj");
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_DATA_HOME", &data);
+    env.set("LETIBOT_ROOM_SHORT_DIR", &short);
+    let view = ViewSpec::project_only(project)
+        .with_tmp(TmpView::PerCommand)
+        .granting(Grant::ReadOnly {
+            path: PathBuf::from("/tmp"),
+            why: "a card named the whole temp directory".into(),
+        });
+    let argv = argv_of(&view, project);
+    let joined = argv.join(" ");
+    // The fixture as given and as `room_files` also lists it canonically (`/tmp` is a symlink to
+    // `/private/tmp` on macOS), so neither spelling slips past the assertion.
+    let canon = room.canonicalize().unwrap_or_else(|_| room.clone());
+    for dir in [&short, &canon] {
+        assert!(
+            mounts_under(&argv, dir).is_empty(),
+            "the host's room directory {} lands inside the view's `/tmp` because of a grant the \
+             argv never mounts: {joined}",
+            dir.display()
+        );
+    }
+    for n in &names {
+        for base in [&room, &canon] {
+            let at = base.join(n).display().to_string();
+            assert!(
+                !joined.contains(&format!("--ro-bind /dev/null {at}")),
+                "the host's room file {at} is named by a mask in the session's scratch: {joined}"
+            );
+        }
+    }
+    // And the view's `/tmp` holds exactly its own mount.
+    assert_eq!(
+        mounts_under(&argv, Path::new("/tmp")).len(),
+        1,
+        "the view's own --tmpfs and nothing a granted subtree dragged in: {joined}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// THE REPORT'S OWN TEST, run for real: a boundary over a view that holds the workspace read-write
 /// AND a read grant for the workspace, and a write in the workspace still lands.
 ///
