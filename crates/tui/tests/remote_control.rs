@@ -37,16 +37,43 @@ fn step(link: &mut Link, a: &mut App, keys: &[Key]) {
 }
 
 /// Tick until `poll` answers, or fail: the head drains the daemon's frames in a `tick`.
+///
+/// The wait is on the daemon's answer, not on the clock. A pass with nothing new to read composes
+/// the same 200-column screen again and buys nothing, and the daemon this head is waiting for is a
+/// thread of this same process: a spinner takes the share of a loaded box's cores that the daemon
+/// needs to open its session, so the wait fed itself the delay it was measured by. Every pass
+/// after the first blocks on the frames the pump puts on [`Link::frames`] instead, ticks once for
+/// what arrived, and asks again; a wait the screen already answers costs one pass.
 fn until<T>(
     link: &mut Link,
     a: &mut App,
     what: &str,
     mut poll: impl FnMut(&mut App) -> Option<T>,
 ) -> T {
-    letibot_sessionlog::testing::wait_for(what, || {
+    // The bound is the tree's own (a minute of a daemon that says nothing at all), spent blocked
+    // rather than composing: the head has nothing to draw while the daemon is silent.
+    let mut waited = std::time::Duration::ZERO;
+    let bound = letibot_sessionlog::testing::PATIENCE;
+    loop {
         step(link, a, &[]);
-        poll(a)
-    })
+        if let Some(got) = poll(a) {
+            return got;
+        }
+        assert!(
+            waited < bound,
+            "waited {bound:?} for {what}, which never happened"
+        );
+        let slice = (bound - waited).min(std::time::Duration::from_millis(200));
+        let began = std::time::Instant::now();
+        match link.frames().recv_timeout(slice) {
+            Ok(_) => {}
+            // A silent daemon: one more pass after the slice, drawing what the clock moved.
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => waited += began.elapsed(),
+            // The pump is gone, so no frame is coming: the pass that follows sees the link down and
+            // says so, and this wait spends no minute of the bound spinning at a closed channel.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => waited = bound,
+        }
+    }
 }
 
 /// The keys of one typed line and its Enter, as the driver hands them to `App::key`.
