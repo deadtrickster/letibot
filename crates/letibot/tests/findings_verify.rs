@@ -286,11 +286,16 @@ fn the_repro_runs_in_the_vm_on_that_sha_and_never_on_the_host() {
         return;
     }
     let f = Fixture::new("vm-not-host");
-    // The script marks the tree it runs in, so where the marker is IS the answer.
-    let sha = f.commit_repro("R1", "#!/bin/sh\ntouch RAN-HERE\nexit 0\n");
+    // Where the repro ran is what is claimed, and the tree it ran in is gone before this is read:
+    // the script marks a file OUTSIDE the tree, and the `cwd=` the fake left says the run was in it.
+    let marker = f.root.join("RAN-HERE");
+    let sha = f.commit_repro("R1", "#!/bin/sh\ntouch \"$MARKER\"\nexit 0\n");
     f.put_finding("R1", FindingStatus::Open);
     let store = f.store().display().to_string();
-    let (code, out) = f.verify(&["verify", "R1", "--sha", &sha, "--store", &store]);
+    let (code, out) = f.verify_env(
+        &[("MARKER", &marker.display().to_string())],
+        &["verify", "R1", "--sha", &sha, "--store", &store],
+    );
     assert_eq!(code, 0, "the runner said: {out}");
     let tree = PathBuf::from(f.vm_cwd());
     assert!(!f.vm_cwd().is_empty(), "the fake said where it ran: {out}");
@@ -305,8 +310,9 @@ fn the_repro_runs_in_the_vm_on_that_sha_and_never_on_the_host() {
         f.vm_cwd()
     );
     assert!(
-        tree.join("RAN-HERE").is_file(),
-        "the repro ran in the tree the VM was given"
+        marker.is_file(),
+        "the repro ran, and the fake said where: {}",
+        f.vm_cwd()
     );
     assert!(
         !f.repo().join("RAN-HERE").is_file(),

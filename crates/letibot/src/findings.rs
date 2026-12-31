@@ -312,7 +312,7 @@ fn verify(v: Verify) -> Result<Ran, String> {
             bytes.extend_from_slice(&o.stderr);
             let text = String::from_utf8_lossy(&bytes).into_owned();
             match repro_exit(&text) {
-                Some(rc) if rc == 0 => (
+                Some(0) => (
                     EvidenceVerdict::NotReproduced,
                     "the repro exited 0: the bug is not in this version".into(),
                     String::new(),
@@ -520,13 +520,13 @@ impl Drop for Tree {
             return;
         }
         let _ = git::git(&self.repo, &["worktree", "prune"]);
-        if let Err(e) = std::fs::remove_dir_all(&self.scratch) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!(
-                    "letibot findings: {} was left behind: {e}",
-                    self.scratch.display()
-                );
-            }
+        // A scratch directory that is already gone is the same answer as one this removed.
+        match std::fs::remove_dir_all(&self.scratch) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!(
+                "letibot findings: {} was left behind: {e}",
+                self.scratch.display()
+            ),
+            _ => {}
         }
     }
 }
