@@ -176,13 +176,14 @@ fn a_range_is_read_from_the_merge_base_and_its_numbers_are_gits() {
     assert_eq!(blob["binary"], json!(true), "{v}");
     assert_eq!(blob["hunks"].as_array().map(|h| h.len()), Some(0), "{v}");
 
-    // A generated file is folded with the reason, and still carries its counts.
+    // A generated file is folded with the reason, and still carries its counts and its rows: the
+    // fold is why the card starts closed, and its `+` opens it.
     let lock = files
         .iter()
         .find(|f| f["path"] == json!("Cargo.lock"))
         .unwrap_or_else(|| panic!("no lockfile row: {v}"));
     assert_eq!(lock["folded"], json!("generated"), "{v}");
-    assert_eq!(lock["hunks"].as_array().map(|h| h.len()), Some(0), "{v}");
+    assert_eq!(lock["hunks"].as_array().map(|h| h.len()), Some(1), "{v}");
     assert_eq!(lock["added"], json!(1), "{v}");
 
     // The hunk's rows are the counts the file claims.

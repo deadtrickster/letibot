@@ -24,10 +24,12 @@ pub const MAX_LINE_CHARS: usize = 400;
 pub const MAX_DIFF_CHARS: usize = 20_000;
 /// Files listed at all. Past this the list is cut and the answer says so.
 pub const MAX_FILES: usize = 200;
-/// Changed rows past which a file's hunks are folded with `large`.
+/// Changed rows past which a file's card starts folded, with `large`. It still carries its hunks.
+/// The reason is why it starts closed, not a promise there is nothing to show: the card's `+`
+/// opens it, so a folded lockfile is as openable as any other file.
 pub const LARGE_FILE_ROWS: usize = 400;
 
-/// Paths nobody reads line by line: their hunks are folded with `generated`.
+/// Paths nobody reads line by line: their card starts folded with `generated`, and opens the same way.
 const GENERATED: &[&str] = &[
     "Cargo.lock",
     "package-lock.json",
@@ -232,9 +234,7 @@ pub fn changes(
         } else {
             None
         };
-        let (file_hunks, truncated) = if folded.is_some() {
-            (Vec::new(), false)
-        } else if files_left == 0 || chars_left == 0 {
+        let (file_hunks, truncated) = if files_left == 0 || chars_left == 0 {
             (Vec::new(), true)
         } else {
             files_left -= 1;
@@ -834,14 +834,17 @@ mod tests {
             .iter()
             .find(|f| f["path"] == json!("Cargo.lock"))
             .unwrap_or_else(|| panic!("no lockfile row: {out}"));
+        // Folded is why the card starts closed, not that there is nothing to open: both files
+        // still carry their hunks, so the card's `+` has rows to show.
         assert_eq!(lock["folded"], json!("generated"), "{out}");
-        assert_eq!(lock["hunks"].as_array().map(|h| h.len()), Some(0), "{out}");
+        assert_eq!(lock["hunks"].as_array().map(|h| h.len()), Some(1), "{out}");
         let big = files
             .iter()
             .find(|f| f["path"] == json!("big.txt"))
             .unwrap_or_else(|| panic!("no big row: {out}"));
         assert_eq!(big["folded"], json!("large"), "{out}");
-        assert_eq!(big["hunks"].as_array().map(|h| h.len()), Some(0), "{out}");
+        assert_eq!(big["hunks"].as_array().map(|h| h.len()), Some(1), "{out}");
+        assert_eq!(big["truncated"], json!(true), "{out}");
         assert_eq!(big["added"], json!((LARGE_FILE_ROWS + 20) as u64), "{out}");
         std::fs::remove_dir_all(&dir).ok();
     }
