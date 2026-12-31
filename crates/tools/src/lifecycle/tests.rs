@@ -654,7 +654,7 @@ fn a_hand_started_build_under_test_refuses_the_live_runtime_dir() {
 
 /// Cargo is the one running a test binary and every child it starts, and a run under test may not
 /// reach the live dir: it resolves a scratch dir of its own instead, the same one
-/// `letibot_testenv::isolate_runtime()` names. A scratch dir the test names itself resolves under
+/// `letibot_testenv::runtime_scratch()` names. A scratch dir the test names itself resolves under
 /// it, and a build that is not under test keeps the live one - the rule is the run's, not the
 /// resolution's.
 #[test]

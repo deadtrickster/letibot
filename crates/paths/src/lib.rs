@@ -163,7 +163,7 @@ fn refuses_default_store_given(flag: Option<&str>) -> bool {
 }
 
 /// A runtime directory a run under test may resolve instead of the box's live one: a scratch of
-/// this process's own, under the temp directory - the directory `letibot_testenv::isolate_runtime`
+/// this process's own, under the temp directory - the directory `letibot_testenv::runtime_scratch`
 /// names and hands to every child it starts, so a daemon a test spawned and the test agree on one
 /// path.
 pub fn test_runtime_dir() -> PathBuf {

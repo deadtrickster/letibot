@@ -49,10 +49,9 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     for d in doors() {
         cmd.env_remove(d);
     }
-    // The child is under test too: it resolves the runtime dir its parent uses, a scratch of the
-    // harness's own and never the box's live one, which a debug binary refuses outright
-    // (`letibot_paths::refuse_live_runtime_dir`).
-    cmd.env("XDG_RUNTIME_DIR", isolate_runtime());
+    // The child is under test too: it gets the parent's scratch runtime dir, the one
+    // `letibot_paths::runtime_base_for_test` resolves for the parent, never the box's live one.
+    cmd.env("XDG_RUNTIME_DIR", runtime_scratch());
     cmd
 }
 
@@ -305,41 +304,26 @@ pub fn isolate() -> &'static Path {
     })
 }
 
-/// `$XDG_RUNTIME_DIR` at a scratch of this binary's own, once per process, shared by [`isolate`] and
-/// [`isolate_data`] so a socket written under one is found under the other. A test that resolves
-/// the box's LIVE `/run/user/<uid>` - where a running daemon keeps its sockets and a seat its jobs'
-/// logs - is refused by `letibot_paths::refuse_live_runtime_dir`, and one test of this tree that did
-/// resolve it there wrote into and deleted a running seat's job log directory.
+/// `$XDG_RUNTIME_DIR` at a scratch of this binary's own, once per process, shared by [`isolate`],
+/// [`isolate_data`] and [`command`] so a socket written under one is found under the others. It is
+/// the one name `letibot_paths::test_runtime_dir` gives a run under test, so a crate's `rundir()`
+/// and this directory are the same path, and a test that says nothing about its runtime directory
+/// still never names the box's LIVE `/run/user/<uid>` - where a running daemon keeps its sockets
+/// and a seat its job logs, and where one test of this tree once wrote into and deleted a running
+/// seat's job log directory.
+///
+/// Takes no [`EnvGuard`] lock: [`command`] hands it to a child while its caller may hold one.
 ///
 /// The box's own runtime dir holds the user bus, which `XDG_RUNTIME_DIR` is how a `systemd-run
 /// --user` (a test's memory-capped scope) finds: [`keep_the_user_bus`] names it before the scratch
 /// dir hides it.
-fn runtime_scratch() -> &'static Path {
+pub fn runtime_scratch() -> &'static Path {
     static RUN: OnceLock<PathBuf> = OnceLock::new();
     RUN.get_or_init(|| {
-        // The one name `letibot_paths::test_runtime_dir` gives a run under test, so a crate's
-        // `rundir()` and this scratch dir are the same directory.
         let p = letibot_paths::test_runtime_dir();
         std::fs::create_dir_all(&p).expect("the scratch runtime dir");
         p
     })
-}
-
-/// Give this process a runtime dir of its own, once, and answer it: the directory
-/// `letibot_paths::runtime_base_for_test` resolves for a run cargo started, so a test and every
-/// daemon it spawns through [`command`] agree on one scratch path and never name the box's live
-/// runtime dir, where a running seat keeps its job logs.
-pub fn isolate_runtime() -> &'static Path {
-    static DONE: OnceLock<()> = OnceLock::new();
-    DONE.get_or_init(|| {
-        let inherited = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-        let mut g = EnvGuard::lock();
-        keep_the_user_bus(&mut g, inherited.as_deref());
-        g.set("XDG_RUNTIME_DIR", runtime_scratch());
-        // Kept for the life of the process: the guard would put the inherited dir back.
-        g.saved.clear();
-    });
-    runtime_scratch()
 }
 
 /// Keep the user bus reachable once `$XDG_RUNTIME_DIR` is a scratch dir: with

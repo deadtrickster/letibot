@@ -320,7 +320,7 @@ Same rule, separate landings, listed here so the contract does not walk away fro
   `/run/user/<uid>` — where a running seat keeps its job logs — the answer is:
   - **cargo is running us** (`CARGO_MANIFEST_DIR` is set, so a test binary or a child it started):
     the scratch `letibot_paths::test_runtime_dir()`, `$TMPDIR/letibot-testenv-run-<pid>`, made — the
-    same directory `letibot_testenv::isolate_runtime()` names and `letibot_testenv::command()` hands
+    same directory `letibot_testenv::runtime_scratch()` names and `letibot_testenv::command()` hands
     to a child, so a test that says nothing about its runtime directory still never names the live
     one, and a daemon it spawned resolves the same path;
   - **a person started a debug binary by hand**: a panic naming the variable, because that reader
