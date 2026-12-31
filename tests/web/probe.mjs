@@ -1,10 +1,10 @@
 // Measure a page in a real browser WITHOUT docker, for a seat that has chromium but no container:
 // drives chrome-headless-shell over CDP with node's own WebSocket.
 //
-//   node tests/web/probe.mjs <url> [width] [height] [css-selector-for-colours] [out.png]
+//   node tests/web/probe.mjs <url> [width] [height] [css-selector-for-colours] [out.png] [js]
 //
 // With `out.png` it also saves a full-page picture at that width, which is what a vetting triptych
-// is made of.
+// is made of. With `js` it evaluates that expression after the page has settled and prints it.
 //
 // Prints the document's sideways overflow with the elements causing it, the computed colours of the
 // selector, and any console error. Exit 0 means nothing sideways and nothing in the console. The
@@ -34,7 +34,7 @@ function localChromium() {
 
 const BIN = process.env.CHROME || localChromium();
 
-const [url, wStr = "1280", hStr = "800", selArg = "", outPath = ""] = process.argv.slice(2);
+const [url, wStr = "1280", hStr = "800", selArg = "", outPath = "", jsArg = ""] = process.argv.slice(2);
 // `-` is the shell's way of saying "no colour selector, but I do want a picture".
 const colourSel = selArg === "-" ? "" : selArg;
 const width = Number(wStr);
@@ -168,15 +168,46 @@ if (m.wide.length) {
 }
 if (colourSel) {
   const r = await send("Runtime.evaluate", {
-    expression: `(() => [...document.querySelectorAll(${JSON.stringify(colourSel)})].map(el => {
-      const cs = getComputedStyle(el);
-      return {t: el.textContent.trim().slice(0,24), fg: cs.color, bg: cs.backgroundColor};
-    }))()`,
+    expression: `(() => {
+      const lin = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+      const lum = (rgb) => {
+        const [r, g, b] = rgb.map((v) => lin(v / 255));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const parse = (s) => {
+        const v = (s.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
+        // color-mix() computes to color(srgb 0..1 ...), everything else to rgb() 0..255.
+        const unit = /^color\\(/.test(s) ? 255 : 1;
+        return v.map((x) => x * unit);
+      };
+      const ratio = (a, b) => {
+        const [x, y] = [lum(parse(a)), lum(parse(b))].sort((p, q) => q - p);
+        return (x + 0.05) / (y + 0.05);
+      };
+      return [...document.querySelectorAll(${JSON.stringify(colourSel)})].map((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          t: el.textContent.trim().slice(0, 24),
+          fg: cs.color,
+          bg: cs.backgroundColor,
+          ratio: ratio(cs.color, cs.backgroundColor).toFixed(2),
+        };
+      });
+    })()`,
     returnByValue: true,
   });
   const found = r.result?.value;
   if (!Array.isArray(found)) throw new Error(`the selector matched nothing to read: ${colourSel}`);
-  for (const c of found) console.log(`  ${c.t}  fg=${c.fg} bg=${c.bg}`);
+  for (const c of found) console.log(`  ${c.t}  fg=${c.fg} bg=${c.bg} ratio=${c.ratio}`);
+}
+if (jsArg) {
+  const r = await send("Runtime.evaluate", {
+    expression: `JSON.stringify((() => (${jsArg}))())`,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (r.exceptionDetails) console.log(`  js threw: ${JSON.stringify(r.exceptionDetails).slice(0, 200)}`);
+  else console.log(`  js: ${r.result?.value}`);
 }
 if (outPath) {
   const shot = await send("Page.captureScreenshot", {

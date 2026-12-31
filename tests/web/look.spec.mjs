@@ -40,6 +40,44 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
+// The card's numbers are git's, its word marks are on both sides, and the fade is only drawn while
+// there is more to the right. These are the three things a picture review cannot check.
+test('the diff card adds up, marks both sides, and fades only when there is more', async ({ page }) => {
+  const watch = watchConsole(page);
+  await page.goto('/?theme=dark');
+
+  const resolve = page.locator('#diffs > .diff', { hasText: 'resolve.rs' }).first();
+  // The header's counts are the rows the card draws, so they cannot drift from the diff.
+  const head = await resolve.locator('.counts').innerText();
+  const adds = await resolve.locator('.ln.add').count();
+  const dels = await resolve.locator('.ln.del').count();
+  expect(head.replace(/\s+/g, ' ')).toBe(`+${adds} -${dels}`);
+  expect(await resolve.locator('.w-add').count(), 'no word mark on the added side').toBeGreaterThan(0);
+  expect(await resolve.locator('.w-del').count(), 'no word mark on the deleted side').toBeGreaterThan(0);
+
+  // The missing final newline is its own row: no number, no backslash, not the code's text.
+  const nonl = page.locator('#diffs .nonl-row');
+  await expect(nonl.first()).toBeVisible();
+  expect(await nonl.first().innerText()).not.toContain('\\');
+  expect(await nonl.first().locator('.no, .nn').allInnerTexts()).toEqual(['', '']);
+
+  // A zero side is dropped from the counts.
+  const deleted = page.locator('#diffs > .diff', { hasText: 'goes-away.rs' }).first();
+  expect(await deleted.locator('.counts').innerText()).toBe('-214');
+  const renamed = page.locator('#diffs > .diff', { hasText: 'new-name.rs' }).first();
+  expect(await renamed.locator('.counts').count()).toBe(0);
+
+  // The fade is drawn while there is more to the right, and gone at the end of the scroll.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const wrap = resolve.locator('.fade-wrap');
+  await expect(wrap).toHaveAttribute('data-more', '');
+  await resolve.locator('.scroller').evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  await expect(wrap).not.toHaveAttribute('data-more', '');
+  watch.assert();
+});
+
 // The switch: the OS until it is flipped, and the flip survives a reload. `sessionStorage` throws
 // in the artifactd viewer frame, so this also proves the page remembers when storage is refused.
 test('the theme choice follows the OS until it is flipped, and a reload keeps the flip', async ({ page }) => {

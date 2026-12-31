@@ -33,8 +33,10 @@
   .scroll { overflow-x: auto; }
   th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; font-weight: 400; }
   th { color: var(--dim); }
+  /* The ground class names are the token names: `g-add-bg` is the cell's ground, so a cell
+     painted with `--add-bg` cannot silently sit on `--card` and pass a contrast test. */
   .g-code { background: var(--code); }
-  .g-add { background: var(--add-bg); } .g-del { background: var(--del-bg); }
+  .g-add-bg { background: var(--add-bg); } .g-del-bg { background: var(--del-bg); }
   .g-add-word { background: var(--add-word); } .g-del-word { background: var(--del-word); }
   .switch { display: flex; gap: 6px; }
   .switch button { font: var(--font); color: var(--fg); background: var(--card);
@@ -50,6 +52,7 @@
   /* ---- the diff card ------------------------------------------------------- */
   .diff { font: var(--mono); background: var(--code); border: 1px solid var(--line);
           border-radius: var(--radius); overflow: hidden; }
+  .diff + .diff { margin-top: 12px; }
   .diff .head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-width: 0;
                 background: var(--card); border-bottom: 1px solid var(--line); }
   .diff .fold { flex: none; width: 20px; height: 20px; padding: 0; color: var(--dim);
@@ -64,14 +67,22 @@
   .diff .counts .p { color: var(--good); } .diff .counts .m { color: var(--bad); }
   /* The body scrolls inside the card. The page never scrolls sideways. */
   .diff .body { overflow-x: auto; }
+  /* The fade says there is more to the right, so it is drawn only while there is. */
+  .fade-wrap { position: relative; }
+  .fade { position: absolute; top: 0; right: 0; bottom: 0; width: 32px; pointer-events: none;
+          opacity: 0; transition: opacity 0.12s; }
+  .fade-wrap[data-more] > .fade { opacity: 1; }
+  .card .fade { background: linear-gradient(to right, transparent, var(--card)); }
+  .diff .fade { background: linear-gradient(to right, transparent, var(--code)); }
   .diff .hunk { display: flex; gap: 10px; align-items: baseline; padding: 3px 8px;
                 background: var(--card); border-bottom: 1px solid var(--line); }
   .diff .hunk .lnum { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
   .diff .hunk .fn { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Four columns: old number, new number, sign, text. `minmax(0, 1fr)` is what keeps a 200
-     character line inside the card instead of widening the page. */
+  /* Four columns: old number, new number, sign, text. `minmax(0, 1fr)` keeps a 200 character
+     line inside the card. Rows stretch: a baseline-aligned empty cell collapses to no height
+     and its border draws as a dot after the number. */
   .diff .ln { display: grid; grid-template-columns: 4.5ch 4.5ch 1.5ch minmax(0, 1fr);
-              align-items: baseline; }
+              align-items: stretch; }
   .diff .ln > .no, .diff .ln > .nn { padding: 1px 5px; color: var(--dim); text-align: right;
                                      font-variant-numeric: tabular-nums; user-select: none; }
   /* The edge between the numbers and the code, and the sign in the change's own colour: a band
@@ -82,31 +93,33 @@
   .diff .ln.add .sign, .diff .ln.add .txt { background: var(--add-bg); }
   .diff .ln.del .sign, .diff .ln.del .txt { background: var(--del-bg); }
   .diff .ln.add .sign { color: var(--good); } .diff .ln.del .sign { color: var(--bad); }
-  /* A changed word inside a changed line. The ceiling on these grounds is set by `--comment`
-     (23% light / 28% dark), so the underline carries the rest of the strength. */
+  /* A changed word inside a changed line, marked on both sides. The ceiling on these grounds is
+     set by `--comment` (23% light / 28% dark), so the underline carries the rest of the strength. */
   .diff .w-add { background: var(--add-word); text-decoration: underline;
                  text-decoration-color: var(--good); text-underline-offset: 2px; }
   .diff .w-del { background: var(--del-word); text-decoration: underline;
                  text-decoration-color: var(--bad); text-underline-offset: 2px; }
   /* Trailing whitespace and the missing final newline are shown, never silently kept. */
   .diff .ws { color: var(--dim); }
-  .diff .nonl { color: var(--dim); }
+  /* The missing final newline is its own row, so it never reads as a line of code. */
+  .diff .nonl-row { color: var(--dim); }
   .diff .fold-row { display: flex; gap: 8px; align-items: center; padding: 4px 8px;
                     background: var(--card); border-top: 1px solid var(--line); color: var(--dim); }
   .diff .fold-row button { font: var(--mono); color: var(--fg); background: var(--card);
                            border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
   .diff .none { padding: 6px 10px; color: var(--dim); }
   @media (max-width: 430px) {
-    /* One number column on a phone: the new side's line, or the old one where the line is gone. */
+    /* One number column: the new side's line. A deleted row is blank and the minus says it. */
     .diff .ln { grid-template-columns: 4.5ch 1.5ch minmax(0, 1fr); }
     .diff .ln > .no { display: none; }
-    .diff .ln.del > .no { display: block; }
-    .diff .ln.del > .nn { display: none; }
+    .diff.deleted .ln > .no { display: block; }
+    .diff.deleted .ln > .nn { display: none; }
     .diff .ln > .no, .diff .ln > .nn { padding: 1px 3px; }
     .diff .ln .txt { padding-left: 6px; }
-    /* What happened to the file is not decoration, so the head wraps rather than dropping it. */
+    /* Counts stay on the first line at the right; what happened to the file takes the second. */
     .diff .head { flex-wrap: wrap; }
-    .diff .counts { margin-left: 0; }
+    .diff .what { order: 3; flex-basis: 100%; }
+    .diff .counts { order: 2; }
   }
 </style>
 </head>
@@ -140,11 +153,14 @@
 
   <div class="card">
     <h2>syntax on every ground code is drawn on - the page measures these cells</h2>
-    <div class="scroll">
-      <table id="syntax">
-        <thead><tr><th>role</th><th>code</th><th>add-bg</th><th>del-bg</th><th>add-word</th><th>del-word</th></tr></thead>
-        <tbody></tbody>
-      </table>
+    <div class="fade-wrap">
+      <div class="scroll scroller">
+        <table id="syntax">
+          <thead><tr><th>role</th><th>code</th><th>add-bg</th><th>del-bg</th><th>add-word</th><th>del-word</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="fade"></div>
     </div>
   </div>
 
@@ -159,95 +175,12 @@
   </div>
 
   <div class="card bare">
-    <h2>a diff card</h2>
-    <div class="diff">
-      <div class="head">
-        <button class="fold" type="button" aria-label="fold this file">-</button>
-        <div class="path"><span class="dirs">crates/bridge/src/</span><b>gitdiff.rs</b></div>
-        <span class="counts"><span class="p">+2</span> <span class="m">-1</span></span>
-      </div>
-      <div class="body">
-        <div class="hunk"><span class="lnum">Line 41</span><span class="fn">fn resolve_base(worktree: &amp;Path) -&gt; Option&lt;Base&gt; {</span></div>
-        <div class="ln ctx"><span class="no">41</span><span class="nn">41</span><span class="sign"></span><span class="txt"><span class="comment">// the branch's own base, never the tip of main</span></span></div>
-        <div class="ln del"><span class="no">42</span><span class="nn"></span><span class="sign">-</span><span class="txt"><span class="keyword">let</span> merge_base = git(worktree, &[<span class="string">"merge-base"</span>]);</span></div>
-        <div class="ln add"><span class="no"></span><span class="nn">42</span><span class="sign">+</span><span class="txt"><span class="keyword">let</span> merge_base = git(worktree, &[<span class="string">"merge-base"</span>, <span class="w-add">"--end-of-options"</span>]);</span></div>
-        <div class="ln add"><span class="no"></span><span class="nn">43</span><span class="sign">+</span><span class="txt"><span class="type-name">Base</span>::from(merge_base, <span class="number">3</span>)</span></div>
-        <div class="ln ctx"><span class="no">43</span><span class="nn">44</span><span class="sign"></span><span class="txt">}</span></div>
-        <div class="fold-row"><button type="button">Show 12 lines</button><span>12 unchanged lines hidden</span></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="card bare">
-    <h2>the hard cases, in one card</h2>
-    <div class="diff">
-      <div class="head">
-        <button class="fold" type="button" aria-label="fold this file">-</button>
-        <div class="path"><span class="dirs">crates/bridge/src/head_api/</span><b>repos.rs</b></div>
-        <span class="what">renamed from diff.rs</span>
-        <span class="counts"><span class="p">+3</span> <span class="m">-2</span></span>
-      </div>
-      <div class="body">
-        <div class="hunk"><span class="lnum">Line 10</span><span class="fn">pub const PATH_REPOS: &amp;str = "/v1/repos";</span></div>
-        <!-- A line of 200 characters: the card scrolls, the page does not. -->
-        <div class="ln add"><span class="no"></span><span class="nn">11</span><span class="sign">+</span><span class="txt"><span class="comment">// a very long comment that goes on until the card has to scroll inside itself, which it does at 1440 and at 390 alike, because the text column is minmax(0, 1fr) and the body is overflow-x auto, so the page never moves sideways</span></span></div>
-        <!-- Tabs, kept as tabs. -->
-        <div class="ln ctx"><span class="no">12</span><span class="nn">12</span><span class="sign"></span><span class="txt">	tab-indented	case	value</span></div>
-        <!-- A trailing space, shown rather than kept quiet. -->
-        <div class="ln del"><span class="no">13</span><span class="nn"></span><span class="sign">-</span><span class="txt">let path = resolve(repo);<span class="ws">&#183;&#183;</span></span></div>
-        <div class="ln add"><span class="no"></span><span class="nn">13</span><span class="sign">+</span><span class="txt">let path = <span class="w-add">checkout</span>(repo);</span></div>
-        <div class="fold-row"><button type="button">Show 12 lines</button><span>12 unchanged lines hidden</span></div>
-        <div class="hunk"><span class="lnum">Line 88</span><span class="fn">fn route(stream: &amp;mut TcpStream, server: &amp;Server) {</span></div>
-        <div class="ln ctx"><span class="no">88</span><span class="nn">128</span><span class="sign"></span><span class="txt">    <span class="keyword">match</span> route_of(path) {</span></div>
-        <!-- The whole line changed: no word marks, because almost nothing survived it. -->
-        <div class="ln del"><span class="no">89</span><span class="nn"></span><span class="sign">-</span><span class="txt">    let base = upstream(worktree).unwrap_or_else(|| String::from("main"));</span></div>
-        <div class="ln add"><span class="no"></span><span class="nn">129</span><span class="sign">+</span><span class="txt">    let base = base_of(worktree, requested).map_err(|e| api_error(e))?;</span></div>
-        <div class="ln add"><span class="no"></span><span class="nn">130</span><span class="sign">+</span><span class="txt">    let head = rev(worktree, <span class="string">"HEAD"</span>)?<span class="nonl">\ No newline at end of file</span></span></div>
-      </div>
-    </div>
-    <div class="diff">
-      <div class="head">
-        <button class="fold" type="button" aria-label="fold this file">-</button>
-        <div class="path"><span class="dirs">tests/web/</span><b>look.spec.mjs</b></div>
-        <span class="what">renamed from tokens.spec.mjs</span>
-        <span class="counts"><span class="p">+0</span> <span class="m">-0</span></span>
-      </div>
-      <div class="none">no changes to the content</div>
-    </div>
-    <div class="diff">
-      <div class="head">
-        <button class="fold" type="button" aria-label="unfold this file">+</button>
-        <div class="path"><span class="dirs">crates/bridge/src/</span><b>old_diff.rs</b></div>
-        <span class="what">deleted</span>
-        <span class="counts"><span class="p">+0</span> <span class="m">-214</span></span>
-      </div>
-      <div class="none">folded - 214 lines removed</div>
-    </div>
-    <div class="diff">
-      <div class="head">
-        <button class="fold" type="button" aria-label="fold this file">-</button>
-        <div class="path"><span class="dirs">assets/</span><b>mark.png</b></div>
-        <span class="what">binary</span>
-        <span class="counts"><span class="p">+0</span> <span class="m">-0</span></span>
-      </div>
-      <div class="none">binary file, 8 412 bytes</div>
-    </div>
-    <div class="diff">
-      <div class="head">
-        <button class="fold" type="button" aria-label="fold this file">-</button>
-        <div class="path"><span class="dirs">scripts/</span><b>run-check</b></div>
-        <span class="what">new, mode 100755</span>
-        <span class="counts"><span class="p">+12</span> <span class="m">-0</span></span>
-      </div>
-      <div class="body">
-        <div class="hunk"><span class="lnum">Line 1</span><span class="fn"></span></div>
-        <div class="ln add"><span class="no"></span><span class="nn">1</span><span class="sign">+</span><span class="txt"><span class="comment">#!/bin/sh</span></span></div>
-        <div class="ln add"><span class="no"></span><span class="nn">2</span><span class="sign">+</span><span class="txt"><span class="keyword">set</span> -eu</span></div>
-      </div>
-    </div>
+    <h2>the hard cases, from a real git diff</h2>
+    <div id="diffs"></div>
   </div>
 </main>
 <script src="theme.js"></script>
+<script src="fixtures/diff-card.js"></script>
 <script>
   const NEUTRAL_NAMES = ['bg', 'card', 'fg', 'dim', 'line', 'code', 'add-bg', 'del-bg', 'add-word', 'del-word', 'live-bg', 'sel', 'line-strong'];
   const row = document.getElementById('neutrals');
@@ -284,6 +217,276 @@
       tr.append(td);
     }
     body.append(tr);
+  }
+
+  // ---- the diff card, rendered from the fixture git wrote ---------------------
+  // The fixture is tests/web/make-diff-fixture.mjs's output: every number on a card is git's.
+  const KEYWORDS = new Set(['let', 'fn', 'mut', 'pub', 'const', 'use', 'if', 'else', 'match', 'return',
+    'impl', 'struct', 'enum', 'true', 'false', 'exec', 'set', 'str', 'self', 'as']);
+  const TOKEN = /(\/\/.*$|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b\d[\d_]*\b|\b[A-Z][A-Za-z0-9_]*\b|\b[a-z_][A-Za-z0-9_]*\b)/g;
+
+  function span(cls, text) {
+    const e = document.createElement('span');
+    if (cls) e.className = cls;
+    e.textContent = text;
+    return e.outerHTML;
+  }
+
+  // Rust-ish tokens, enough to colour a line; a diff card is not a parser.
+  function tokens(text) {
+    const out = [];
+    let at = 0;
+    let m;
+    TOKEN.lastIndex = 0;
+    while ((m = TOKEN.exec(text))) {
+      if (m.index > at) out.push({ cls: '', text: text.slice(at, m.index) });
+      const t = m[0];
+      let cls = '';
+      if (t.startsWith('//')) cls = 'comment';
+      else if (t[0] === '"' || t[0] === "'") cls = 'string';
+      else if (/^\d/.test(t)) cls = 'number';
+      else if (KEYWORDS.has(t)) cls = 'keyword';
+      else if (/^[A-Z]/.test(t)) cls = 'type-name';
+      out.push({ cls, text: t });
+      at = m.index + t.length;
+    }
+    if (at < text.length) out.push({ cls: '', text: text.slice(at) });
+    return out;
+  }
+
+  function commonEnds(a, b) {
+    let p = 0;
+    while (p < a.length && p < b.length && a[p] === b[p]) p++;
+    let s = 0;
+    while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    return [p, s];
+  }
+
+  // Mark the changed part of a del/add pair on both sides, and nothing when most of the line moved.
+  function pairMarks(lines) {
+    const marks = new Map();
+    const mark = (line, from, to, cls) => {
+      if (to > from) marks.set(line, { from, to, cls });
+    };
+    let i = 0;
+    while (i < lines.length) {
+      if (lines[i].kind !== 'del') { i++; continue; }
+      const dels = [];
+      while (i < lines.length && lines[i].kind === 'del') dels.push(lines[i++]);
+      const adds = [];
+      while (i < lines.length && lines[i].kind === 'add') adds.push(lines[i++]);
+      if (!adds.length) continue;
+      const pairs = [];
+      if (dels.length === adds.length) {
+        dels.forEach((d, k) => pairs.push([d, adds[k]]));
+      } else {
+        const used = new Set();
+        for (const d of dels) {
+          let best = -1;
+          let score = 0.6;
+          adds.forEach((a, k) => {
+            if (used.has(k)) return;
+            const [p, s] = commonEnds(d.text, a.text);
+            const sc = (p + s) / Math.max(d.text.length, a.text.length, 1);
+            if (sc > score) { score = sc; best = k; }
+          });
+          if (best >= 0) { used.add(best); pairs.push([d, adds[best]]); }
+        }
+      }
+      for (const [d, a] of pairs) {
+        const [p, s] = commonEnds(d.text, a.text);
+        if ((p + s) / Math.max(d.text.length, a.text.length, 1) < 0.5) continue;
+        mark(d, p, d.text.length - s, 'w-del');
+        mark(a, p, a.text.length - s, 'w-add');
+      }
+    }
+    return marks;
+  }
+
+  // Split a line into coloured pieces, cutting at the mark's edges so the mark wraps whole tokens.
+  function pieces(text, m) {
+    const out = [];
+    let at = 0;
+    for (const s of tokens(text)) {
+      const a = at;
+      const b = at + s.text.length;
+      at = b;
+      const bounds = [a];
+      if (m) for (const x of [m.from, m.to]) if (x > a && x < b) bounds.push(x);
+      bounds.push(b);
+      bounds.sort((x, y) => x - y);
+      for (let k = 0; k + 1 < bounds.length; k++) {
+        const lo = bounds[k];
+        const hi = bounds[k + 1];
+        out.push({ cls: s.cls, text: text.slice(lo, hi), marked: !!m && lo >= m.from && hi <= m.to });
+      }
+    }
+    return out;
+  }
+
+  function lineHtml(text, m) {
+    const list = pieces(text, m);
+    let html = '';
+    let i = 0;
+    while (i < list.length) {
+      if (!list[i].marked) { html += span(list[i].cls, list[i].text); i++; continue; }
+      const inner = [];
+      while (i < list.length && list[i].marked) { inner.push(span(list[i].cls, list[i].text)); i++; }
+      html += `<span class="${m.cls}">${inner.join('')}</span>`;
+    }
+    return html;
+  }
+
+  function trailing(text) {
+    const m = /[ \t]+$/.exec(text);
+    if (!m) return [text, ''];
+    return [text.slice(0, m.index), m[0]];
+  }
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function hunkRow(h) {
+    const row = el('div', 'hunk');
+    // The hunk header carries the new side's number, the one the card's column shows.
+    const at = h.new_count > 0 ? h.new_start : h.old_start;
+    row.append(el('span', 'lnum', `Line ${at}`));
+    const fn = el('span', 'fn', h.heading || '');
+    row.append(fn);
+    return row;
+  }
+
+  function foldRow(hidden) {
+    const row = el('div', 'fold-row');
+    row.append(el('button', '', `Show ${hidden} lines`), el('span', '', `${hidden} unchanged lines hidden`));
+    row.firstChild.type = 'button';
+    return row;
+  }
+
+  function lineRow(line, m) {
+    const row = el('div', `ln ${line.kind}`);
+    row.append(el('span', 'no', line.old === null ? '' : String(line.old)));
+    row.append(el('span', 'nn', line.new === null ? '' : String(line.new)));
+    row.append(el('span', 'sign', line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ''));
+    const txt = el('span', 'txt');
+    const [code, ws] = trailing(line.text);
+    const clipped = m && { cls: m.cls, from: Math.min(m.from, code.length), to: Math.min(m.to, code.length) };
+    txt.innerHTML = lineHtml(code, clipped) +
+      (ws ? `<span class="ws">${[...ws].map((c) => (c === '\t' ? '\u2192' : '\u00b7')).join('')}</span>` : '');
+    row.append(txt);
+    return row;
+  }
+
+  function nonlRow() {
+    const row = el('div', 'ln nonl-row');
+    row.append(el('span', 'no', ''), el('span', 'nn', ''), el('span', 'sign', ''));
+    row.append(el('span', 'txt', 'no newline at end of file'));
+    return row;
+  }
+
+  function counts(f) {
+    let add = 0;
+    let del = 0;
+    for (const h of f.hunks) for (const l of h.lines) { if (l.kind === 'add') add++; else if (l.kind === 'del') del++; }
+    return { add, del };
+  }
+
+  function renderFile(f) {
+    const card = el('div', 'diff' + (f.kind === 'deleted' ? ' deleted' : ''));
+    const head = el('div', 'head');
+    const fold = el('button', 'fold', '-');
+    fold.type = 'button';
+    fold.setAttribute('aria-expanded', 'true');
+    fold.setAttribute('aria-label', 'fold this file');
+
+    const cut = f.path.lastIndexOf('/');
+    const path = el('div', 'path');
+    path.append(el('span', 'dirs', cut < 0 ? '' : f.path.slice(0, cut + 1)));
+    path.append(el('b', '', cut < 0 ? f.path : f.path.slice(cut + 1)));
+
+    let what = '';
+    if (f.kind === 'new') what = f.mode && f.mode !== '100644' ? `new, mode ${f.mode.replace(/^100/, '')}` : 'new';
+    else if (f.kind === 'deleted') what = 'deleted';
+    else if (f.binary) what = 'binary';
+    else if (f.renamed_from) what = `renamed from ${f.renamed_from.slice(f.renamed_from.lastIndexOf('/') + 1)}`;
+
+    head.append(fold, path, el('span', 'what', what));
+    // A zero side is noise: a deletion shows its count alone, a rename with no edits shows none.
+    const { add, del } = counts(f);
+    if (add || del) {
+      const box = el('span', 'counts');
+      if (add) box.append(el('span', 'p', `+${add}`));
+      if (add && del) box.append(' ');
+      if (del) box.append(el('span', 'm', `-${del}`));
+      head.append(box);
+    }
+    card.append(head);
+
+    const wrap = el('div', 'fade-wrap');
+    const body = el('div', 'body scroller');
+    wrap.append(body, el('div', 'fade'));
+    card.append(wrap);
+
+    if (f.binary) {
+      card.append(el('div', 'none', 'binary file, no text to show'));
+      return card;
+    }
+    if (!f.hunks.length) {
+      card.append(el('div', 'none', 'renamed, no changes to the content'));
+      return card;
+    }
+
+    let nextNew = null;
+    f.hunks.forEach((h, hi) => {
+      if (hi > 0 && nextNew !== null) {
+        const gap = h.new_start - nextNew;
+        if (gap > 0) body.append(foldRow(gap));
+      }
+      body.append(hunkRow(h));
+      const marks = pairMarks(h.lines);
+      for (const line of h.lines) {
+        if (line.kind === 'nonl') { body.append(nonlRow()); continue; }
+        body.append(lineRow(line, marks.get(line)));
+        if (line.new !== null) nextNew = line.new + 1;
+      }
+    });
+
+    // A long file opens folded; the count is git's, so it matches the header.
+    const rows = body.querySelectorAll('.ln').length;
+    if (rows > 40) {
+      const note = el('div', 'none', `folded - ${rows} lines`);
+      wrap.hidden = true;
+      fold.textContent = '+';
+      fold.setAttribute('aria-expanded', 'false');
+      fold.setAttribute('aria-label', 'unfold this file');
+      card.append(note);
+      fold.addEventListener('click', () => {
+        const open = wrap.hidden;
+        wrap.hidden = !open;
+        note.hidden = open;
+        fold.textContent = open ? '-' : '+';
+        fold.setAttribute('aria-expanded', String(open));
+        fold.setAttribute('aria-label', open ? 'fold this file' : 'unfold this file');
+      });
+    }
+    return card;
+  }
+
+  const diffs = document.getElementById('diffs');
+  for (const f of (window.LETIBOT_DIFF_FIXTURE || { files: [] }).files) diffs.append(renderFile(f));
+
+  // The fade is drawn only while there is more to the right, and gone at the end.
+  for (const wrap of document.querySelectorAll('.fade-wrap')) {
+    const scroller = wrap.querySelector('.scroller');
+    const update = () => wrap.toggleAttribute('data-more',
+      scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > 1);
+    scroller.addEventListener('scroll', update, { passive: true });
+    new ResizeObserver(update).observe(scroller);
+    update();
   }
 
   const switch_ = document.getElementById('switch');

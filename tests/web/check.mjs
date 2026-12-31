@@ -68,7 +68,14 @@ export function contrastRatio(foreground, background) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// `color-mix()` computes to `color(srgb 0..1 ...)`, which is a colour and not a bug.
 function parseColor(text) {
+  const srgb = /^color\(srgb ([^)]+)\)$/.exec(text);
+  if (srgb) {
+    const rgb = srgb[1].split(/[\s/]+/).filter((s) => s !== '').slice(0, 3).map((n) => Number(n) * 255);
+    if (rgb.length !== 3 || rgb.some((n) => Number.isNaN(n))) throw new Error(`not a colour: ${text}`);
+    return { rgb, a: 1 };
+  }
   const m = /rgba?\(([^)]+)\)/.exec(text);
   if (!m) throw new Error(`not an rgb colour: ${text}`);
   const parts = m[1].split(/[\s,/]+/).filter((s) => s !== '').map(Number);
