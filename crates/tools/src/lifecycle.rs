@@ -468,18 +468,28 @@ pub fn data_dir() -> PathBuf {
 /// `$XDG_RUNTIME_DIR/letibot`, else `/run/user/<uid>/letibot`, else the temp directory - the same
 /// rule the launcher and the bridge resolve, so a plan run by hand finds the daemon it is about.
 pub fn rundir() -> PathBuf {
-    let base = match std::env::var_os("XDG_RUNTIME_DIR") {
+    rundir_given(
+        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        letibot_paths::refuses_default_store(),
+    )
+}
+
+/// [`rundir`] with both readings handed in - the runtime base and whether this process is the one
+/// under test - so a test states its own directory and the unit test of the rule sets no variable.
+fn rundir_given(xdg_runtime_dir: Option<&std::ffi::OsStr>, refuses_default: bool) -> PathBuf {
+    let uid = unsafe { libc::getuid() };
+    let live = PathBuf::from(format!("/run/user/{uid}"));
+    let base = match xdg_runtime_dir {
         Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => {
-            let uid = unsafe { libc::getuid() };
-            let run = PathBuf::from(format!("/run/user/{uid}"));
-            if run.is_dir() {
-                run
+            if live.is_dir() {
+                live.clone()
             } else {
                 std::env::temp_dir()
             }
         }
     };
+    let _ = refuses_default;
     base.join("letibot")
 }
 

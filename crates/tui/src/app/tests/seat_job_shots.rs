@@ -128,6 +128,12 @@ fn write_the_seat_job_frames() {
     let Some(dir) = std::env::var_os("TUI_SEAT_JOB_SHOTS").map(std::path::PathBuf::from) else {
         return;
     };
+    // The driver's own runtime dir: nothing this head draws may resolve the box's live one
+    // (`/run/user/<uid>/letibot`), where real seats keep their job logs.
+    let scratch = letibot_testenv::TempDir::new("seat-job-shots");
+    let run = scratch.path().join("run");
+    std::fs::create_dir_all(&run).expect("the driver's own runtime dir");
+    let _env = letibot_testenv::EnvGuard::lock().set("XDG_RUNTIME_DIR", &run);
     std::fs::create_dir_all(&dir).unwrap();
     let mut before = board(false);
     shot(&dir, "chip-before", &mut before, 120, 40);

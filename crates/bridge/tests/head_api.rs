@@ -10389,10 +10389,24 @@ fn a_seats_job_wait_is_read_under_the_seats_handle() {
     assert_eq!(need["detail"], "exited 7", "{body}");
 }
 
+/// A runtime dir of this test's own for the seat-jobs routes, and the env guard that points the
+/// read at it. `rundir()` is what a seat's stored log is checked against, and the box's live one
+/// (`/run/user/<uid>/letibot`) holds real seats' job logs: a test that resolved it there would
+/// write into, and on cleanup delete, a live seat's logs. The guard puts `XDG_RUNTIME_DIR` back
+/// when the test ends; keep it alive for the whole test.
+fn seat_rundir(tag: &str) -> (letibot_testenv::TempDir, letibot_testenv::EnvGuard) {
+    let dir = letibot_testenv::TempDir::new(tag);
+    let run = dir.path().join("run");
+    std::fs::create_dir_all(&run).expect("the test's own runtime dir");
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_RUNTIME_DIR", &run);
+    (dir, env)
+}
+
 /// A log directory under the runtime dir the way a bridge makes one, and the log inside it.
-fn seat_log_dir(key: &str, seat: &str) -> std::path::PathBuf {
-    let dir = letibot_tools::lifecycle::rundir().join(format!("{key}.seat-jobs-{seat}"));
-    std::fs::create_dir_all(&dir).expect("a seat-jobs dir under the runtime dir");
+fn seat_log_dir(rundir: &Path, key: &str, seat: &str) -> std::path::PathBuf {
+    let dir = rundir.join(format!("{key}.seat-jobs-{seat}"));
+    std::fs::create_dir_all(&dir).expect("a seat-jobs dir under the test's own runtime dir");
     dir
 }
 
@@ -10433,7 +10447,12 @@ fn a_seats_jobs_are_listed_with_the_env_masked_and_the_output_tail_is_served() {
         "cc-seat",
     );
     let store = Store::open(&world.store_path).expect("the store");
-    let dir = seat_log_dir("aaaaaaaaaaaa", "cc-dead");
+    let (_rundir, _rundir_env) = seat_rundir("seat-jobs-list");
+    let dir = seat_log_dir(
+        &letibot_tools::lifecycle::rundir(),
+        "aaaaaaaaaaaa",
+        "cc-dead",
+    );
     let log = dir.join("j23.log");
     let text = "pulling 12 files\n";
     std::fs::write(&log, text).expect("the log");
@@ -10571,7 +10590,12 @@ fn a_seat_jobs_log_is_read_only_from_the_seat_jobs_rundir() {
         "cc-seat",
     );
     let store = Store::open(&world.store_path).expect("the store");
-    let dir = seat_log_dir("bbbbbbbbbbbb", "cc-dead");
+    let (_rundir, _rundir_env) = seat_rundir("seat-jobs-guard");
+    let dir = seat_log_dir(
+        &letibot_tools::lifecycle::rundir(),
+        "bbbbbbbbbbbb",
+        "cc-dead",
+    );
     // A file that exists but is not under the rundir, and one inside the rundir that is not written.
     store
         .put_seat_job(SEAT, &seat_job("j9", "exited 0", "/etc/passwd", 0))
@@ -10712,7 +10736,12 @@ fn a_seat_jobs_output_follows_the_file_to_its_end() {
         "cc-seat",
     );
     let store = Store::open(&world.store_path).expect("the store");
-    let dir = seat_log_dir("cccccccccccc", "cc-dead");
+    let (_rundir, _rundir_env) = seat_rundir("seat-jobs-follow");
+    let dir = seat_log_dir(
+        &letibot_tools::lifecycle::rundir(),
+        "cccccccccccc",
+        "cc-dead",
+    );
     let log = dir.join("j7.log");
     std::fs::write(&log, "first line\n").expect("the log");
     // A job that really runs: this test's own pid, so `running` is the truth and not the row's word.

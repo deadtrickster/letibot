@@ -82,6 +82,13 @@ pub fn progress_lines(text: &str) -> Vec<String> {
 /// store's own path is what is read, after this check, and nothing else: an absolute path the row
 /// carries is never followed out of the directory the bridge writes its logs in.
 pub fn seat_job_log(handle: &str, stored: &str) -> Result<PathBuf, String> {
+    seat_job_log_under(&crate::lifecycle::rundir(), handle, stored)
+}
+
+/// [`seat_job_log`] against the rundir handed in: the one rule, with the box's runtime directory
+/// as an argument rather than resolved here, so a test states its own directory and a unit test
+/// cannot touch the live one by accident - the mistake that cost cc@dead a seat's job logs.
+pub fn seat_job_log_under(rundir: &Path, handle: &str, stored: &str) -> Result<PathBuf, String> {
     let checkout = |why: &str| format!("the job's log `{stored}` is not this seat's own: {why}");
     if !is_handle(handle) {
         return Err(checkout("not a job handle"));
@@ -102,7 +109,7 @@ pub fn seat_job_log(handle: &str, stored: &str) -> Result<PathBuf, String> {
     else {
         return Err(checkout("no directory"));
     };
-    let rundir = crate::lifecycle::rundir();
+    let rundir = rundir.to_path_buf();
     let want = rundir.join(dir).join(&file);
     if path != want {
         return Err(checkout(
@@ -188,50 +195,65 @@ mod tests {
     }
 
     /// The stored path names the seat's own log or it is refused: another directory, another file
-    /// name, a walk out of the rundir, a symlink, a handle that is not one.
+    /// name, a walk out of the rundir, a symlink, a handle that is not one. Under a scratch rundir
+    /// of this test's own - never `lifecycle::rundir()`, which is the box's live one: reading that
+    /// one here once deleted cc@dead's seat-job logs.
     #[test]
     fn a_log_is_the_seats_own_file_and_nothing_else() {
-        let rundir = crate::lifecycle::rundir();
+        let rundir = scratch("guard");
         let dir = rundir.join("3284fc7bf629.seat-jobs-cc-dead");
-        std::fs::create_dir_all(&dir).expect("a seat-jobs dir under the runtime dir");
+        std::fs::create_dir_all(&dir).expect("a seat-jobs dir under the test's own rundir");
         let log = dir.join("j23.log");
         std::fs::write(&log, "out").unwrap();
         let stored = log.to_string_lossy().into_owned();
-        assert_eq!(seat_job_log("j23", &stored).ok(), Some(log.clone()));
+        assert_eq!(
+            seat_job_log_under(&rundir, "j23", &stored).ok(),
+            Some(log.clone())
+        );
 
         // Another file name in the seat's own directory is not this job's log.
         let other = dir.join("j24.log");
         std::fs::write(&other, "x").unwrap();
         assert!(
-            seat_job_log("j23", &other.to_string_lossy()).is_err(),
+            seat_job_log_under(&rundir, "j23", &other.to_string_lossy()).is_err(),
             "the file is named for the handle"
         );
         // A path outside the rundir, a walk, a not-seat-jobs directory, a bad handle.
-        assert!(seat_job_log("j23", "/etc/passwd").is_err());
-        assert!(seat_job_log("j23", &format!("{}/../{}/j23.log", rundir.display(), "x")).is_err());
+        assert!(seat_job_log_under(&rundir, "j23", "/etc/passwd").is_err());
+        assert!(
+            seat_job_log_under(
+                &rundir,
+                "j23",
+                &format!("{}/../{}/j23.log", rundir.display(), "x")
+            )
+            .is_err()
+        );
         let plain = rundir.join("not-seat-jobs");
         std::fs::create_dir_all(&plain).unwrap();
         std::fs::write(plain.join("j23.log"), "x").unwrap();
         assert!(
-            seat_job_log("j23", &plain.join("j23.log").to_string_lossy()).is_err(),
+            seat_job_log_under(&rundir, "j23", &plain.join("j23.log").to_string_lossy()).is_err(),
             "a directory that is not a seat-jobs one"
         );
-        assert!(seat_job_log("../j23", &stored).is_err(), "a handle is jN");
         assert!(
-            seat_job_log("j23", &format!("{}/j23.log", dir.display())).is_ok(),
+            seat_job_log_under(&rundir, "../j23", &stored).is_err(),
+            "a handle is jN"
+        );
+        assert!(
+            seat_job_log_under(&rundir, "j23", &format!("{}/j23.log", dir.display())).is_ok(),
             "the seat's own file"
         );
         // A symlink to somewhere else is not the log the seat wrote.
         let linked = dir.join("j25.log");
         let _ = std::fs::remove_file(&linked);
         std::os::unix::fs::symlink("/etc/hosts", &linked).unwrap();
-        assert!(seat_job_log("j25", &linked.to_string_lossy()).is_err());
+        assert!(seat_job_log_under(&rundir, "j25", &linked.to_string_lossy()).is_err());
         // A file that is not there yet is not a refusal: the path is the seat's, the read is empty.
         let absent = dir.join("j26.log");
         assert_eq!(
-            seat_job_log("j26", &absent.to_string_lossy()).ok(),
+            seat_job_log_under(&rundir, "j26", &absent.to_string_lossy()).ok(),
             Some(absent)
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&rundir);
     }
 }

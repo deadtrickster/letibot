@@ -639,3 +639,33 @@ fn logs_journals_and_captures_are_held_in_the_plan() {
     assert!(rendered.contains("shared.db-wal"), "{rendered}");
     assert_eq!(plan.to_json()["bounded"][2]["kind"], "captures");
 }
+
+/// A process under test may not resolve the box's LIVE runtime dir: that is where running seats
+/// keep their job logs, and a test that read it there once wrote into and deleted a seat's own
+/// directory. Both readings are handed in, so the rule is proved without a variable set.
+#[test]
+#[should_panic(expected = "LIVE runtime dir")]
+fn a_build_under_test_refuses_the_live_runtime_dir() {
+    let uid = unsafe { libc::getuid() };
+    let live = PathBuf::from(format!("/run/user/{uid}"));
+    let _ = rundir_given(Some(live.as_os_str()), true);
+}
+
+/// A scratch dir of the test's own resolves under it, and a release build (the one a person drives
+/// the live daemon with) still reads the live one - the guard is on the test process, not on the
+/// rule.
+#[test]
+fn a_scratch_runtime_dir_resolves_under_it_and_a_release_build_keeps_the_live_one() {
+    let scratch = Path::new("/tmp/letibot-scratch/run");
+    assert_eq!(
+        rundir_given(Some(scratch.as_os_str()), true),
+        scratch.join("letibot")
+    );
+    let uid = unsafe { libc::getuid() };
+    let live = PathBuf::from(format!("/run/user/{uid}"));
+    assert_eq!(
+        rundir_given(Some(live.as_os_str()), false),
+        live.join("letibot"),
+        "a build that is not under test reads the live runtime dir"
+    );
+}
