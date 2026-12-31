@@ -313,3 +313,13 @@ Same rule, separate landings, listed here so the contract does not walk away fro
 - **Checks**: `~/letibot-build/bin/rcheck-iso.sh <worktree> 192.168.1.145 lab1x1
   "letibot-bridge letibot-tui letibot-sessionlog letibot-harnessd letibot-tokencore"`, nothing after
   it on the line; the TUI compiles; no test is deleted or weakened.
+- **A run under test refuses the box's live runtime dir** (`letibot_paths::refuse_live_runtime_dir`):
+  `letibot_tools::lifecycle::rundir()`, `bridge::daemon::rundir()` and the daemon's
+  `placement_service::readers::rundir()` panic when, in a process under test (a debug build, or
+  `LETIBOT_REFUSE_DEFAULT_STORE` set), the runtime base resolves to `/run/user/<uid>` — the
+  directory a running seat keeps its job logs in. `LETIBOT_REFUSE_DEFAULT_STORE=0` is the way out
+  for a debug run that drives the live daemon on purpose. `letibot_testenv::isolate()` and
+  `isolate_data()` set `XDG_RUNTIME_DIR` to a scratch dir of the process's own, so a test that
+  isolates its data is not refused and a daemon it starts cannot reach a live seat's logs. The rule
+  has the seam `rundir_given(xdg, refuses_default)`; the red test is
+  `lifecycle::tests::a_build_under_test_refuses_the_live_runtime_dir`.
