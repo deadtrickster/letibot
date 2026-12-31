@@ -505,8 +505,9 @@ fn triage_src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/workflows/branch-triage")
 }
 
-/// The shipped reviewer, built once per test binary for the module's target. Its `Cargo.lock` is
-/// not committed, so the resolution happens offline against this box's cache.
+/// The shipped reviewer, built once per test binary for the module's target. Like every package
+/// under `plugins/` it carries its own lock, so the build is `--locked` and resolves from this
+/// box's registry cache with nothing written into the checkout.
 fn triage_module() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| {
@@ -516,6 +517,7 @@ fn triage_module() -> &'static Path {
             .args([
                 "build",
                 "--offline",
+                "--locked",
                 "--release",
                 "--target",
                 "wasm32-unknown-unknown",
