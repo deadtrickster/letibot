@@ -1,0 +1,15 @@
+/* Frozen for pictures: nothing moves, nothing blinks, and the caret is not a black pixel that
+   differs between two runs. Applied by playwright.config.mjs as `stylePath`. */
+*,
+*::before,
+*::after {
+  animation: none !important;
+  transition: none !important;
+  transition-duration: 0s !important;
+  caret-color: transparent !important;
+}
+
+/* A focus ring is where the pointer happened to be, not part of the page. */
+:focus:not(:focus-visible) {
+  outline: none !important;
+}

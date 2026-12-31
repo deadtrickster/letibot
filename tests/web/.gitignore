@@ -1,0 +1,6 @@
+# node_modules is installed by the container, from the image's node, into the tests folder.
+node_modules/
+# what a run leaves behind; the reference pictures in shots/ are committed, these are not.
+results/
+test-results/
+playwright-report/
