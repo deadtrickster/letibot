@@ -296,41 +296,245 @@ fn a_killed_driver_loses_no_step_and_repeats_none() {
     }
 }
 
+/// A script, written by a process of its own: a child another test forks would hold this one's
+/// write descriptor, and the exec of the file would answer `ETXTBSY`.
+fn script(at: &Path, body: &str) {
+    let wrote = Command::new("sh")
+        .args(["-c", "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh"])
+        .arg(body)
+        .arg(at)
+        .status()
+        .unwrap();
+    assert!(wrote.success(), "writing {}", at.display());
+}
+
+/// Three rows as the ledger prints them: what can still be lost, the oldest, and one the fake
+/// engine answers wrongly on purpose. `"verdict": null` is what the fake ledger greps for.
+const ROWS: &str = concat!(
+    "{\"id\": \"r/r:branch:lost\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"branch\", \"ref\": \"pk/lost\", \"sha\": \"aaa1111\", \"scan_class\": \"LOST RISK\", \"newest_date\": \"2026-11-02\", \"unlanded_by_subject\": 3, \"subjects\": [\"a thing nobody saved\"], \"pushed_where\": [], \"verdict\": null}\n",
+    "{\"id\": \"r/r:branch:old\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"branch\", \"ref\": \"pk/old\", \"sha\": \"bbb2222\", \"scan_class\": \"STALE\", \"newest_date\": \"2026-09-01\", \"unlanded_by_subject\": 1, \"subjects\": [\"an old branch\"], \"pushed_where\": [\"origin\"], \"verdict\": null}\n",
+    "{\"id\": \"r/r:branch:bad\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"branch\", \"ref\": \"pk/bad\", \"sha\": \"ccc3333\", \"scan_class\": \"PUSHED NOT MERGED\", \"newest_date\": \"2026-12-01\", \"unlanded_by_subject\": 2, \"subjects\": [\"answered wrongly\"], \"pushed_where\": [\"origin\"], \"verdict\": null}\n",
+);
+
+/// The ledger's review shape, as the real file writes it: a `$ref` to the verdict list in the same
+/// document, and `additionalProperties: false`. The reviewer is not asked for `reviewed_by` or
+/// `reviewed_at`: `set --by` names who decided, and the ledger's own clock says when.
+const REVIEW_SCHEMA: &str = r##"{
+  "$defs": {
+    "verdict": { "enum": ["landed", "superseded", "keep", "salvage", "drop"] },
+    "review": {
+      "type": "object",
+      "required": ["verdict", "reason", "evidence", "reviewed_by", "reviewed_at"],
+      "properties": {
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "reason": { "type": "string" },
+        "evidence": { "type": "string" },
+        "reviewed_by": { "type": "string" },
+        "reviewed_at": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}
+"##;
+
+/// The shipped reviewer against a ledger that is a script and an engine that is a script: the
+/// flags, the order, the bound of two reviewers at a time, one verdict refused for its shape, the
+/// md rewritten after every write, and a second run that asks only what is left. No model is asked
+/// anything here.
+#[test]
+fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
+    let b = Box_::new("wf-triage");
+    let ledger = b.home.path().join("ledger");
+    let bin = b.home.path().join("bin");
+    std::fs::create_dir_all(&ledger).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let writes = b.home.path().join("writes");
+    let sessions = b.home.path().join("sessions");
+    std::fs::write(ledger.join("ledger.schema.json"), REVIEW_SCHEMA).unwrap();
+    std::fs::write(ledger.join("ledger.jsonl"), ROWS).unwrap();
+
+    // `python3` with the ledger's three commands and the one read of its schema file.
+    let python = format!(
+        "#!/bin/sh\nL='{}'\nW='{}'\ncase \"$1\" in\n  -c) cat \"$3\"; exit 0 ;;\nesac\ncmd=$1; shift\ncase \"$cmd\" in\n  list) grep '\"verdict\": null' \"$L\" || true ;;\n  set)\n    sed -i \"\\#$1#s#\\\"verdict\\\": null#\\\"verdict\\\": \\\"$3\\\"#\" \"$L\"\n    echo \"set $1 $3 $9\" >> \"$W\"\n    ;;\n  md) echo \"md $2\" >> \"$W\"; echo \"wrote $2.md\" ;;\n  *) echo \"the fake ledger was asked for `$cmd`\" >&2; exit 2 ;;\nesac\n",
+        ledger.join("ledger.jsonl").display(),
+        writes.display()
+    );
+    // A session that answers a review and writes down the time it was running. The row whose ref is
+    // `bad` is answered with a verdict the schema does not allow.
+    let reviewer = format!(
+        "#!/bin/sh\nS='{}'\necho \"start $$\" >> \"$S\"\nbad=\ncase \"$*\" in *':branch:bad'*) bad=1 ;; esac\nsum=\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = --summary-json ]; then sum=$2; shift 2; else shift; fi\ndone\nprintf '{{\"session\":\"s-fake-%s\",\"status\":0}}\n' \"$$\" > \"$sum\"\nsleep 1\necho \"end $$\" >> \"$S\"\nif [ -n \"$bad\" ]; then\n  printf '{{\"verdict\":\"stale\",\"reason\":\"no longer relevant\",\"evidence\":\"none\"}}\n'\nelse\n  printf '{{\"verdict\":\"landed\",\"reason\":\"the work is on main\",\"evidence\":\"git log -1 aaa1111\"}}\n'\nfi\n",
+        sessions.display()
+    );
+    script(&bin.join("python3"), &python);
+    script(&bin.join("reviewer"), &reviewer);
+    let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+
+    // The module and its grant, where a person would leave them after building.
+    let built = b.home.path().join("built");
+    std::fs::create_dir_all(&built).unwrap();
+    std::fs::copy(triage_module(), built.join("branch-triage.wasm")).unwrap();
+    std::fs::copy(
+        triage_src().join("workflow.toml"),
+        built.join("workflow.toml"),
+    )
+    .unwrap();
+    let wasm = built.join("branch-triage.wasm").display().to_string();
+    let file = ledger.join("ledger.jsonl").display().to_string();
+    let run = || {
+        b.command(env!("CARGO_BIN_EXE_letibot-multi"))
+            .env("PATH", &path)
+            .env("LETIBOT_LAUNCHER", bin.join("reviewer"))
+            .arg("workflow")
+            .args(["run", &wasm])
+            .args(["--ledger", &file])
+            .args(["--repo", "r/r", "--max", "2", "--model", "deepseek"])
+            .output()
+            .unwrap()
+    };
+
+    let out = run();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let done: serde_json::Value = serde_json::from_slice(&out.stdout).expect("a JSON result");
+    assert_eq!(done["unreviewed"], serde_json::json!(3), "{done}");
+    assert_eq!(done["at_once"], serde_json::json!(2));
+    assert_eq!(done["model"], serde_json::json!("deepseek"));
+    let reviewed = done["reviewed"].as_array().unwrap();
+    assert_eq!(reviewed.len(), 2, "{done}");
+    assert_eq!(
+        reviewed[0]["id"],
+        serde_json::json!("r/r:branch:lost"),
+        "what can still be lost is read first"
+    );
+    assert_eq!(reviewed[1]["id"], serde_json::json!("r/r:branch:old"));
+    assert!(
+        reviewed[0]["session"]
+            .as_str()
+            .unwrap()
+            .starts_with("s-fake-"),
+        "the row says which session decided it: {done}"
+    );
+    let skipped = done["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1, "{done}");
+    assert_eq!(skipped[0]["id"], serde_json::json!("r/r:branch:bad"));
+    let why = skipped[0]["why"].as_str().unwrap();
+    assert!(
+        why.contains("answered the wrong shape") && why.contains("the answer.verdict"),
+        "the ledger's own shape refused it: {why}"
+    );
+
+    // One write and one md per reviewed row, alternating: the document a person reads is never a
+    // batch behind the record. The refused row is not written at all, and every write says which
+    // run wrote it.
+    let writes_now = std::fs::read_to_string(&writes).unwrap();
+    let lines: Vec<&str> = writes_now.lines().collect();
+    assert_eq!(lines.len(), 4, "{writes_now}");
+    assert!(
+        lines[0].starts_with("set r/r:branch:lost landed workflow:"),
+        "{lines[0]}"
+    );
+    assert_eq!(lines[1], "md r/r");
+    assert!(
+        lines[2].starts_with("set r/r:branch:old landed workflow:"),
+        "{lines[2]}"
+    );
+    assert_eq!(lines[3], "md r/r");
+
+    // At most `--max` reviewers ran at a time, and two really did run beside each other.
+    let log = std::fs::read_to_string(&sessions).unwrap();
+    let (mut live, mut peak) = (0usize, 0usize);
+    for line in log.lines() {
+        live += usize::from(line.starts_with("start"));
+        live -= usize::from(line.starts_with("end"));
+        peak = peak.max(live);
+    }
+    assert_eq!(live, 0, "every reviewer ended: {log}");
+    assert_eq!(log.matches("start").count(), 3, "{log}");
+    assert_eq!(peak, 2, "two at a time, never three: {log}");
+
+    // A second run reads the ledger again. What is reviewed is not asked about again; only the row
+    // that was refused is put to a session, and nothing is written twice.
+    let again = run();
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    let again: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(again["unreviewed"], serde_json::json!(1), "{again}");
+    assert!(again["reviewed"].as_array().unwrap().is_empty(), "{again}");
+    assert_eq!(
+        std::fs::read_to_string(&writes).unwrap(),
+        writes_now,
+        "the second run wrote nothing"
+    );
+
+    // And the plain-window view says where the run stands, one line per step.
+    let listed: serde_json::Value =
+        serde_json::from_slice(&b.workflow(&["ls", "--json"]).stdout).unwrap();
+    let id = listed["runs"][0]["run"].as_str().unwrap().to_string();
+    let seen = b.workflow(&["watch", &id, "--once"]);
+    assert!(seen.status.success(), "{}", text(&seen.stderr));
+    let view = text(&seen.stdout);
+    assert!(view.contains("branch-triage"), "{view}");
+    assert!(view.contains("r/r:branch:lost"), "one line per row: {view}");
+    assert!(view.contains("deepseek"), "which door answered: {view}");
+    assert!(view.contains("failed"), "the refused row is said: {view}");
+    let raw = b.workflow(&["watch", &id, "--once", "--json"]);
+    let raw: serde_json::Value = serde_json::from_slice(&raw.stdout).unwrap();
+    assert_eq!(raw["state"], serde_json::json!("done"), "{raw}");
+    assert!(
+        raw["nodes"][0]["started_ms"].is_number(),
+        "a node carries the time its own attempt began: {raw}"
+    );
+}
+
 /// The workflow that ships is not the example, and nothing else builds it: this is where it is
-/// checked that its source compiles for the module's target. Its `Cargo.lock` is not committed, so
-/// the resolution happens offline against this box's cache.
+/// checked that its source compiles for the module's target.
 #[test]
 fn the_shipped_workflow_builds_for_the_modules_target() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/workflows/branch-triage");
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("branch-triage");
-    let out = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-        .current_dir(&dir)
-        .args([
-            "build",
-            "--offline",
-            "--release",
-            "--target",
-            "wasm32-unknown-unknown",
-        ])
-        .arg("--target-dir")
-        .arg(&target)
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("MAKEFLAGS")
-        .env_remove("CARGO_MAKEFLAGS")
-        .output()
-        .expect("cargo runs");
+    let built = triage_module();
     assert!(
-        out.status.success(),
-        "{} did not build: {}",
-        dir.display(),
-        String::from_utf8_lossy(&out.stderr)
+        built.is_file(),
+        "the module the name `branch-triage` finds: {}",
+        built.display()
     );
-    assert!(
-        target
-            .join("wasm32-unknown-unknown/release/branch_triage.wasm")
-            .is_file(),
-        "the module the name `branch-triage` finds"
-    );
+}
+
+/// branch-triage's folder in this checkout.
+fn triage_src() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/workflows/branch-triage")
+}
+
+/// The shipped reviewer, built once per test binary for the module's target. Its `Cargo.lock` is
+/// not committed, so the resolution happens offline against this box's cache.
+fn triage_module() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("branch-triage");
+        let out = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(triage_src())
+            .args([
+                "build",
+                "--offline",
+                "--release",
+                "--target",
+                "wasm32-unknown-unknown",
+            ])
+            .arg("--target-dir")
+            .arg(&target)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("MAKEFLAGS")
+            .env_remove("CARGO_MAKEFLAGS")
+            .output()
+            .expect("cargo runs");
+        assert!(
+            out.status.success(),
+            "{} did not build: {}",
+            triage_src().display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        target.join("wasm32-unknown-unknown/release/branch_triage.wasm")
+    })
 }
