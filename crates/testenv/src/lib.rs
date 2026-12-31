@@ -49,6 +49,10 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     for d in doors() {
         cmd.env_remove(d);
     }
+    // The child is under test too: it resolves the runtime dir its parent uses, a scratch of the
+    // harness's own and never the box's live one, which a debug binary refuses outright
+    // (`letibot_paths::refuse_live_runtime_dir`).
+    cmd.env("XDG_RUNTIME_DIR", isolate_runtime());
     cmd
 }
 

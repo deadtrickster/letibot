@@ -1295,6 +1295,14 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Refused,
         Action::Do("`job_list` names the live handles"),
     ),
+    // A head asked for a Claude Code seat's job output and the seat had none under that handle, or
+    // a stored log outside the seat's own directory: the reader's own line, answered by the row
+    // `/v1/seats/{id}/jobs` lists.
+    (
+        "seat_job_refused",
+        Class::Refused,
+        Action::Do("the handles and the runs `/v1/seats/{id}/jobs` lists"),
+    ),
     (
         "slash_refused",
         Class::Refused,
@@ -2378,19 +2386,22 @@ mod the_register_census {
         "todo_move_unresolved",
         // A driving head's rows the session refused: the head's own write, answered.
         "driver_todos_refused",
+        // A seat's job output read by a handle the seat has not got: the reader's own line (a
+        // chip or `/job`), well formed, and the sentence lists what the seat does have.
+        "seat_job_refused",
     ];
 
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_156_routine_19_refused_and_146_failures() {
+    fn the_table_is_156_routine_20_refused_and_146_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 321, "the table's size");
+        assert_eq!(TABLE.len(), 322, "the table's size");
         // 156: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 156, "the limits are routine");
-        assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
-        // 146, and 156 + 19 + 146 is the 321 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Refused), 20, "the twenty in READER_INPUT");
+        // 146, and 156 + 20 + 146 is the 322 above: every row sits in exactly one register.
         assert_eq!(count(Class::Failure), 146);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
