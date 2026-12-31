@@ -516,6 +516,359 @@ fn the_shipped_workflow_builds_for_the_modules_target() {
     );
 }
 
+/// The contract files of an audit folder, as `new-audit.sh` scaffolds them: a stage schema and a
+/// fix schema that carry `$schema` and `title` at the root (which the host's checker does not
+/// know), a context node nobody audits, one stage answered in the wrong shape, a cluster that
+/// names no stage and one whose stage never answered. `publish.sh` and the engine both write the
+/// one log, so the last line of it says what ran last.
+const AUDIT_STAGES: &str = r#"{
+  "brief_template": "Read the spec first. Your stage-id: {id}. Scope ({repo} at {sha}): {scope}.",
+  "publish": {"id": "fake-audit"},
+  "stages": [
+    {"id": "client", "title": "Client", "audited": false},
+    {"id": "s01-router", "title": "Router", "repo": "r/r", "sha": "abc1234", "scope": "src/router.rs"},
+    {"id": "s02-ingest", "title": "Ingest", "repo": "r/r", "sha": "abc1234", "scope": "src/http.rs"},
+    {"id": "s03-bad", "title": "Bad", "repo": "r/r", "sha": "abc1234", "scope": "src/bad.rs"}
+  ]
+}
+"#;
+
+const AUDIT_STAGE_SCHEMA: &str = r##"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pipeline-audit stage report",
+  "type": "object",
+  "required": ["stage", "title", "summary", "blocks", "suspects"],
+  "properties": {
+    "stage": { "type": "string" },
+    "title": { "type": "string" },
+    "summary": { "type": "string" },
+    "blocks": {
+      "type": "array",
+      "items": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } }
+    },
+    "suspects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "site", "severity"],
+        "properties": {
+          "title": { "type": "string" },
+          "site": { "type": "string" },
+          "severity": { "enum": ["high", "medium", "low"] }
+        }
+      }
+    }
+  }
+}
+"##;
+
+const AUDIT_FIX_SCHEMA: &str = r##"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pipeline-audit fix report",
+  "type": "object",
+  "required": ["cluster", "branch", "items"],
+  "properties": {
+    "cluster": { "type": "string" },
+    "branch": { "type": "string" },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["suspect", "stage", "status"],
+        "properties": {
+          "suspect": { "type": "string" },
+          "stage": { "type": "string" },
+          "status": { "enum": ["fixed", "not-real", "deferred", "needs-gpu"] }
+        }
+      }
+    }
+  }
+}
+"##;
+
+const AUDIT_CLUSTERS: &str = r#"{
+  "rule": "one cluster per code area",
+  "clusters": [
+    {"id": "fix-router", "stages": ["s01-router"], "files": ["src/router.rs"], "owner": "cc@dead", "ports": "29980-29989"},
+    {"id": "fix-bad", "stages": ["s03-bad"], "files": ["src/bad.rs"], "owner": "cc@dead", "ports": "29990-29999"},
+    {"id": "fix-merge", "stages": [], "files": ["src/all.rs"], "owner": "cc@dead", "ports": "none"}
+  ]
+}
+"#;
+
+/// The shipped audit workflow against a folder that is four JSON files and a `publish.sh`, and an
+/// engine that is a script: the context node is not asked, one session per audited stage at most
+/// `--max` at a time, the clusters gathered from the answers, one fix session per cluster that has
+/// suspects and a plain word for the ones that do not, `publish.sh` last, and a finished run taken
+/// up again that repeats nothing. No model is asked anything here.
+#[test]
+fn pipeline_audit_runs_the_stages_the_clusters_and_the_publish_against_a_fake_engine() {
+    let b = Box_::new("wf-audit");
+    let audit = b.home.path().join("audit");
+    let bin = b.home.path().join("bin");
+    std::fs::create_dir_all(&audit).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = b.home.path().join("log");
+    std::fs::write(audit.join("stages.json"), AUDIT_STAGES).unwrap();
+    std::fs::write(audit.join("stage.schema.json"), AUDIT_STAGE_SCHEMA).unwrap();
+    std::fs::write(audit.join("clusters.json"), AUDIT_CLUSTERS).unwrap();
+    std::fs::write(audit.join("fix.schema.json"), AUDIT_FIX_SCHEMA).unwrap();
+    script(
+        &audit.join("publish.sh"),
+        &r#"#!/bin/sh
+echo "publish $*" >> '@LOG@'
+echo "published $2"
+"#
+        .replace("@LOG@", &log.display().to_string()),
+    );
+    // The engine: one line per start and one per end, so the bound is measured and not assumed.
+    // The stage a cluster names is told which suspects it reported; a stage answered in the
+    // wrong shape, and a fix session that mirrors its cluster's suspects back as fixed.
+    let engine = r#"#!/bin/sh
+L='@LOG@'
+echo "start $$" >> "$L"
+prompt="$*"
+sum=
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --summary-json ]; then sum=$2; shift 2; else shift; fi
+done
+printf '{"session":"s-fake-%s","status":0}\n' "$$" > "$sum"
+sleep 1
+echo "end $$" >> "$L"
+case "$prompt" in
+  *fix-router*)
+    printf '{"cluster":"fix-router","branch":"pk/fake","items":[{"suspect":"grows","stage":"s01-router","status":"fixed"}]}\n'
+    ;;
+  *s03-bad*)
+    printf '{"stage":"s03-bad","title":"Bad","summary":"s","blocks":[],"suspects":[{"title":"x","site":"src/bad.rs:1","severity":"stale"}]}\n'
+    ;;
+  *s01-router*)
+    printf '{"stage":"s01-router","title":"Router","summary":"s","blocks":[],"suspects":[{"title":"grows","site":"src/router.rs:10","severity":"high"},{"title":"leaks","site":"src/router.rs:20","severity":"low"}]}\n'
+    ;;
+  *s02-ingest*)
+    printf '{"stage":"s02-ingest","title":"Ingest","summary":"s","blocks":[],"suspects":[{"title":"drifts","site":"src/http.rs:5","severity":"medium"}]}\n'
+    ;;
+  *)
+    echo "the fake engine got a brief it does not know: $prompt" >&2
+    exit 3
+    ;;
+esac
+"#
+    .replace("@LOG@", &log.display().to_string());
+    script(&bin.join("engine"), &engine);
+
+    // The module and its grant, where a person would leave them after building.
+    let built = b.home.path().join("built");
+    std::fs::create_dir_all(&built).unwrap();
+    std::fs::copy(audit_module(), built.join("pipeline-audit.wasm")).unwrap();
+    std::fs::copy(
+        audit_src().join("workflow.toml"),
+        built.join("workflow.toml"),
+    )
+    .unwrap();
+    let wasm = built.join("pipeline-audit.wasm").display().to_string();
+    let dir = audit.display().to_string();
+    let run = |extra: &[&str]| {
+        b.command(env!("CARGO_BIN_EXE_letibot-multi"))
+            .env("LETIBOT_LAUNCHER", bin.join("engine"))
+            .arg("workflow")
+            .args([
+                "run",
+                wasm.as_str(),
+                "--audit",
+                dir.as_str(),
+                "--max",
+                "2",
+                "--model",
+                "deepseek",
+            ])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+
+    // A word the workflow does not know is said before a file is read or a session asked for.
+    let typo = run(&["--no-such-flag"]);
+    assert_eq!(typo.status.code(), Some(1), "{}", text(&typo.stderr));
+    let said = text(&typo.stderr);
+    assert!(said.contains("--no-such-flag"), "{said}");
+    assert!(said.contains("--no-fix"), "it says what it takes: {said}");
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap_or_default(),
+        "",
+        "a typo asked for nothing"
+    );
+
+    let out = run(&[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let done: serde_json::Value = serde_json::from_slice(&out.stdout).expect("a JSON result");
+    let listed: serde_json::Value =
+        serde_json::from_slice(&b.workflow(&["ls", "--json"]).stdout).unwrap();
+    let first = listed["runs"][0]["run"].as_str().unwrap().to_string();
+
+    // One session per audited stage: the context node is not one of them, and the stage answered
+    // in the wrong shape is named rather than buried.
+    assert_eq!(done["asked"], serde_json::json!(3), "{done}");
+    let asked: Vec<&str> = done["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["stage"].as_str().unwrap())
+        .collect();
+    assert_eq!(asked, ["s01-router", "s02-ingest"], "{done}");
+    assert!(
+        done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["session"].as_str().unwrap().starts_with("s-fake-")),
+        "every stage says which session answered it: {done}"
+    );
+    let skipped = done["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1, "{done}");
+    assert_eq!(skipped[0]["stage"], serde_json::json!("s03-bad"));
+    let why = skipped[0]["why"].as_str().unwrap();
+    assert!(
+        why.contains("answered the wrong shape") && why.contains("the answer.suspects[0].severity"),
+        "the folder's own schema refused it, `$schema` and `title` read as documentation: {why}"
+    );
+
+    // The clusters, gathered from the answers: `fix-router` gets the two suspects s01 reported;
+    // the cluster naming no stage and the one whose stage never answered are said, not run.
+    let clusters = done["clusters"].as_array().unwrap();
+    assert_eq!(clusters.len(), 1, "{done}");
+    assert_eq!(clusters[0]["cluster"], serde_json::json!("fix-router"));
+    assert_eq!(clusters[0]["suspects"], serde_json::json!(2), "{done}");
+    assert!(
+        clusters[0]["session"]
+            .as_str()
+            .unwrap()
+            .starts_with("s-fake-"),
+        "{done}"
+    );
+    assert_eq!(
+        clusters[0]["items"][0]["status"],
+        serde_json::json!("fixed"),
+        "{done}"
+    );
+    let fix_skipped = done["fix_skipped"].as_array().unwrap();
+    let reason = |name: &str| {
+        fix_skipped
+            .iter()
+            .find(|s| s["cluster"] == name)
+            .and_then(|s| s["why"].as_str())
+            .map(String::from)
+    };
+    assert!(
+        reason("fix-bad").unwrap_or_default().contains("no suspect"),
+        "{done}"
+    );
+    assert!(
+        reason("fix-merge").unwrap_or_default().contains("no stage"),
+        "{done}"
+    );
+    // What no cluster claims is a person's to place, so it is named with what it reported.
+    let unclustered = done["unclustered"].as_array().unwrap();
+    assert_eq!(unclustered.len(), 1, "{done}");
+    assert_eq!(unclustered[0]["stage"], serde_json::json!("s02-ingest"));
+    assert_eq!(unclustered[0]["suspects"], serde_json::json!(1));
+    assert_eq!(done["at_once"], serde_json::json!(2));
+    assert_eq!(done["model"], serde_json::json!("deepseek"));
+    assert_eq!(done["artifact"], serde_json::json!("fake-audit"));
+
+    // `publish.sh` ran once, with the folder and the artifact id, and after every session.
+    let now = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = now.lines().collect();
+    let published = format!("publish {dir} fake-audit");
+    assert_eq!(
+        lines.last().copied(),
+        Some(published.as_str()),
+        "publish is the last step: {now}"
+    );
+    assert_eq!(now.matches("publish ").count(), 1, "{now}");
+
+    // At most `--max` sessions ran at a time, and two really did run beside each other.
+    let (mut live, mut peak) = (0usize, 0usize);
+    for line in &lines {
+        live += usize::from(line.starts_with("start"));
+        live -= usize::from(line.starts_with("end"));
+        peak = peak.max(live);
+    }
+    assert_eq!(live, 0, "every session ended: {now}");
+    assert_eq!(now.matches("start").count(), 4, "3 stages and a fix: {now}");
+    assert_eq!(peak, 2, "two at a time, never three: {now}");
+
+    // Taken up again, a finished run answers from its journal and asks for nothing: no session,
+    // no read, no publish.
+    let id = first.as_str();
+    let again = b.workflow(&["resume", id]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert_eq!(text(&again.stdout), text(&out.stdout));
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        now,
+        "nothing ran again"
+    );
+
+    // And the plain-window view says where the run stands, one line per step.
+    let seen = b.workflow(&["watch", id, "--once"]);
+    assert!(seen.status.success(), "{}", text(&seen.stderr));
+    let view = text(&seen.stdout);
+    assert!(view.contains("pipeline-audit"), "{view}");
+    assert!(view.contains("s01-router"), "one line per stage: {view}");
+    assert!(view.contains("fix-router"), "one line per cluster: {view}");
+    assert!(view.contains("deepseek"), "which door answered: {view}");
+    assert!(view.contains("failed"), "the refused stage is said: {view}");
+    let raw = b.workflow(&["watch", id, "--once", "--json"]);
+    let raw: serde_json::Value = serde_json::from_slice(&raw.stdout).unwrap();
+    assert_eq!(raw["state"], serde_json::json!("done"), "{raw}");
+    assert!(
+        raw["nodes"][0]["started_ms"].is_number(),
+        "a node carries the time its own attempt began: {raw}"
+    );
+}
+
+/// pipeline-audit's folder in this checkout.
+fn audit_src() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/workflows/pipeline-audit")
+}
+
+/// The shipped audit workflow, built once per test binary for the module's target. Nothing else
+/// in the workspace compiles a guest (`plugins` is excluded from it), so this is where the source
+/// is known to compile at all.
+fn audit_module() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pipeline-audit");
+        let out = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(audit_src())
+            .args([
+                "build",
+                "--offline",
+                "--locked",
+                "--release",
+                "--target",
+                "wasm32-unknown-unknown",
+            ])
+            .arg("--target-dir")
+            .arg(&target)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("MAKEFLAGS")
+            .env_remove("CARGO_MAKEFLAGS")
+            .output()
+            .expect("cargo runs");
+        assert!(
+            out.status.success(),
+            "{} did not build: {}",
+            audit_src().display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        target.join("wasm32-unknown-unknown/release/pipeline_audit.wasm")
+    })
+}
+
 /// branch-triage's folder in this checkout.
 fn triage_src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/workflows/branch-triage")
