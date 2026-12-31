@@ -10,7 +10,7 @@ IS.
 | axis | now | floor | where |
 |---|---|---|---|
 | head protocol (L1) | 93 | `OLDEST_HEAD` = 66 | `crates/sessionlog/src/protocol.rs:15`; floor computed at `crates/sessionlog/src/compat.rs:176`, asserted 66 at `compat.rs:443` |
-| room coordinator (L2) | 17 | `OLDEST_CLIENT` = 11 | `docs/room.md:972-978` |
+| room coordinator (L2) | 20 | `OLDEST_CLIENT` = 11 | `crates/room/src/wire.rs:31` and `:35`; the series is in `docs/room.md`, **Versions** |
 | head-api (L3) | 1 (`X-Letibot-Protocol`) | `HEAD_API_OLDEST_CLIENT` = 1 | `head_api.rs:254-255`, answered by `GET /v1/info` |
 | fences (inside L3) | `letibot-tool`, `letibot-card`, `letibot-files`, `letibot-notice`, `letibot-media`, `letibot-delivery` all 1 | - | `head_api.rs:1781-1785`, `:7964`; `head_api/notices.rs:18`; `head_api/media.rs:211` |
 | token file grammar | `<label> <token> [YYYY-MM-DD] [owner]` | the two-word form | `crates/bridge/src/head_api.rs:626-653` |
@@ -86,8 +86,13 @@ correctly or not at all, never plausibly.
 
 ## L2: the room coordinator
 
-IS. `ROOM_PROTOCOL_VERSION` is 17 and the coordinator serves clients from `OLDEST_CLIENT` (11) up;
-anything else gets `Bye` with `protocol_refusal`'s sentence (`docs/room.md:972-978`).
+IS. `ROOM_PROTOCOL_VERSION` is 20 and the coordinator serves clients from `OLDEST_CLIENT` (11) up;
+anything else gets `Bye` with `protocol_refusal`'s sentence (`crates/room/src/wire.rs:31`, `:35`).
+20 is the fleet room, and it moved the number for fields rather than a frame: `fleet_id` and
+`thread_fleet` on a line, and the `note` a `who` answers. A reader at 19 names none of them, so it
+decodes the line and drops them; a coordinator at 19 answers `unknown room` to a frame that names
+`fleet`, which is a refusal and not a lost socket. `crates/room/tests/fleet_wire.rs` holds the bytes
+a line crosses a link as, and decodes them at 19.
 
 The room's rule about mid-series frames is the one a client must respect: "the number moves at
 release points: a frame added mid-series rides the current number, so an older coordinator of the
@@ -96,9 +101,11 @@ a client asks `wire::frame_refusal` before it sends one, and a coordinator that 
 answers `Bye` naming it (`unreadable_sentence`) instead of closing the socket in silence"
 (`docs/room.md:983-990`).
 
-Neither number moved for a `serde(default)` addition: `evidence` on a say is a `refs` entry of a new
-kind, and the `note` a `said` carries is defaulted and empty for every post the room has nothing to
-add to (`docs/room.md:992-995`).
+Neither number moved for a `serde(default)` addition whose meaning an old reader keeps: `evidence` on
+a say is a `refs` entry of a new kind, and the `note` a `said` carries is defaulted and empty for
+every post the room has nothing to add to (`docs/room.md:992-995`). 20 is the exception, and what
+makes it one is the room rather than the field: a box at 19 has no `fleet` to file a line in, so a
+line that crosses the link would be refused there, and the bump is what says so out loud.
 
 ## L3: head-api has a version
 

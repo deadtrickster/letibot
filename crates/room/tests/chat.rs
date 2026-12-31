@@ -9,8 +9,8 @@ use std::time::Duration;
 use letibot_room::client::Client;
 use letibot_room::server::Server;
 use letibot_room::{
-    Attention, Event, HOST_ROOM, Message, OPERATOR, RING, Refused, Request, Response, Room, Seat,
-    Speaker, project_room, room_name,
+    Attention, Event, FLEET_ROOM, HOST_ROOM, Message, OPERATOR, RING, Refused, Request, Response,
+    Room, Seat, Speaker, project_room, room_name,
 };
 
 mod support;
@@ -139,15 +139,28 @@ fn two_projects_and_the_host_room_on_one_coordinator() {
     let b1 = seat(&server, "s-b1", B, Seat::Session);
     let op = seat(&server, OPERATOR, "", Seat::Operator);
 
-    // Each session lists the host room and its own project's, and never the other's.
-    assert_eq!(a1.rooms(), vec![HOST_ROOM.to_string(), project_room(A)]);
-    assert_eq!(b1.rooms(), vec![HOST_ROOM.to_string(), project_room(B)]);
-    // The operator lists all three.
+    // Each session lists the host room and its own project's, and never the other's - and the
+    // fleet room after its own, which is the one room on every box it reads.
+    assert_eq!(
+        a1.rooms(),
+        vec![HOST_ROOM.to_string(), project_room(A), FLEET_ROOM.to_string()]
+    );
+    assert_eq!(
+        b1.rooms(),
+        vec![HOST_ROOM.to_string(), project_room(B), FLEET_ROOM.to_string()]
+    );
+    // The operator lists all four: their own box, every project on it, and the room that reaches
+    // the other boxes.
     let mut all = op.rooms();
     all.sort();
     assert_eq!(
         all,
-        vec![HOST_ROOM.to_string(), project_room(A), project_room(B)]
+        vec![
+            FLEET_ROOM.to_string(),
+            HOST_ROOM.to_string(),
+            project_room(A),
+            project_room(B)
+        ]
     );
 
     // Unnamed room means the project's own: B never hears A's, the operator does.

@@ -6049,11 +6049,15 @@ impl Server {
         match frame {
             Request::Rooms => {
                 let mut ids = Vec::new();
-                // The fleet room first, and only for the seats whose own room it is: it is the one
-                // room wider than this box, and the answer to "which rooms am I in" is first
-                // "where are the others". The operator reads it as they read every room but is not
-                // one of them, and their list stays box-shaped - `host` stands first for them.
-                if self.fleet_default(name, seat, project) {
+                // The fleet room leads where it is the caller's OWN room: it is the one room wider
+                // than this box, and the answer to "which rooms am I in" is first "where are the
+                // others". A seat that reads it without living there - the operator's head, a seat
+                // with a project of its own - is shown it after its own rooms: a room it can read
+                // belongs in the list it picks one from, and hiding the one fleet-wide room from
+                // the person who owns the fleet is the 10:57 failure again. Reading it is not
+                // speaking it by default: only a member with no project of its own gets that.
+                let own_fleet = self.fleet_default(name, seat, project);
+                if own_fleet {
                     ids.push(chat::FLEET_ROOM.to_string());
                 }
                 ids.push(chat::HOST_ROOM.to_string());
@@ -6066,6 +6070,9 @@ impl Server {
                     );
                 } else if !project.is_empty() {
                     ids.push(chat::project_room(project));
+                }
+                if !own_fleet && self.may_see(name, seat, project, chat::FLEET_ROOM) {
+                    ids.push(chat::FLEET_ROOM.to_string());
                 }
                 // And the rooms this session was invited into.
                 for (room, names) in self.inner.guests.lock().expect("the guests lock").iter() {

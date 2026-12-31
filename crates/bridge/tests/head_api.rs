@@ -8649,9 +8649,12 @@ fn the_room_routes_list_read_and_say_as_the_operator() {
     let (status, body) = call(addr, "GET", "/v1/rooms", Some(TOKEN_A), None);
     assert_eq!(status, 200, "{body}");
     let v: Value = serde_json::from_str(&body).unwrap();
+    // Their own box leads and the fleet room is the row after it: the operator reads every room,
+    // and the one that reaches the other boxes belongs in the list a head draws.
+    assert_eq!(v["rooms"].as_array().unwrap().len(), 2, "{body}");
     assert_eq!(
-        v["rooms"],
-        json!([{
+        v["rooms"][0],
+        json!({
             "room": "host",
             "members": 1,
             "last_seq": seq,
@@ -8660,9 +8663,15 @@ fn the_room_routes_list_read_and_say_as_the_operator() {
             "project": "",
             "label": "",
             "last_ts": v["rooms"][0]["last_ts"],
-        }]),
+        }),
         "{body}"
     );
+    assert_eq!(
+        v["rooms"][1]["room"], "fleet",
+        "the room across the boxes is listed for the operator: {body}"
+    );
+    assert_eq!(v["rooms"][1]["kind"], "fleet", "{body}");
+    assert_eq!(v["rooms"][1]["project"], "", "{body}");
     assert!(
         v["rooms"][0]["last_ts"].as_u64().unwrap_or(0) > 0,
         "the newest line's time: {body}"

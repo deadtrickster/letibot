@@ -42,8 +42,13 @@ counted among its members; their room is `host`.
 - For a member with no project of its own it is the default of `say`, `ask`, and of every read that
   names no room (`read`, `search`, `pin`, `react`, `marks`, `roster`), and `rooms` lists it first. A
   seat's work belongs to its project room, where its peers are woken, so a member with a project
-  keeps it: name `fleet` to speak there. The operator's default stays `host` and a package's stays
-  `project`.
+  keeps that default and is shown `fleet` after its own rooms. The operator's default stays `host`,
+  and `fleet` is listed for them the same way - after their box.
+- `rooms` lists `fleet` for every seat that may read it. A room a seat can read belongs in the list
+  it picks one from: the failure this answers is a seat told to "talk to the others" with no such row,
+  posting into its own box's `host` and hearing nothing back. A package is not one of those seats -
+  the fleet is the seats a person drives - and its refusal says where the package IS and who started
+  it.
 - A line said there is copied to every box the link is up on, and every box reads the same copies, so
   one thread is one thread: each line carries a `fleet_id` - `<box>#<author half>#<seq at its own
   box>` - and a reply written on another box finds its root by it. A held `ask` is not copied: a
@@ -1083,9 +1088,15 @@ reactions (`Request::Marks`); the one that names none is the seat's reading curs
 
 ### Versions
 
-`ROOM_PROTOCOL_VERSION` is 19, the room's own number, and the coordinator serves clients from
-`OLDEST_CLIENT` (11) up to it; anything else gets `Bye` with `protocol_refusal`'s sentence. 19 gave
-`may_prompt`'s `because` a second shape: it is the operator's message seq (a number, as before) or
+`ROOM_PROTOCOL_VERSION` is 20, the room's own number, and the coordinator serves clients from
+`OLDEST_CLIENT` (11) up to it; anything else gets `Bye` with `protocol_refusal`'s sentence. 20 added
+the fleet room: `fleet` as a room, `fleet_id` and `thread_fleet` on a line, and the `note` a `who`
+answer carries. No frame is new and no field changed shape, so a reader at 19 decodes a line twenty
+writes and drops the two keys it has not got, and a coordinator at 19 answers `unknown room` to a
+frame that names `fleet` - refused by name, the link left up. Those bytes are pinned in
+`crates/room/tests/fleet_wire.rs`.
+19 gave `may_prompt`'s `because` a second shape: it is the operator's message seq (a number, as
+before) or
 the word `schedule:<project>/<name>`, which the room takes only from the process that row started -
 the kernel's peer pid of the connection, asked of the scheduler running on this box. It is the one
 field whose SHAPE changed under a frame an older coordinator already knows, so a client that

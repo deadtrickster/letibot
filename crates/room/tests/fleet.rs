@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use letibot_room::chat::{FLEET_ROOM, parse_fleet_id, project_room};
+use letibot_room::chat::{FLEET_ROOM, HOST_ROOM, parse_fleet_id, project_room};
 use letibot_room::client::Client;
 use letibot_room::server::Server;
 use letibot_room::{Group, Member, Refused, Request, Response, Room, Seat, Speaker, room_name};
@@ -321,7 +321,9 @@ fn the_fleet_roster_holds_the_seats_a_person_drives_and_not_the_machinery() {
 }
 
 /// The list a seat picks a room from leads with the one room that reaches the others - for the seat
-/// whose room it is. A seat with a project is listed as it was: its own room is where its talk goes.
+/// whose room it is. A seat with a project of its own keeps its own rooms first and is shown the
+/// fleet after them: it reads that room, and a room a seat can read belongs in the list it picks
+/// one from.
 #[test]
 fn rooms_lists_fleet_first_for_a_seat_whose_room_it_is() {
     let dir = Scratch::new();
@@ -341,10 +343,35 @@ fn rooms_lists_fleet_first_for_a_seat_whose_room_it_is() {
         Response::Rooms { rows } => rows,
         other => panic!("rooms: {other:?}"),
     };
-    assert!(
-        !mine.iter().any(|r| r.id == FLEET_ROOM),
-        "a project's seat is listed as box-shaped as before: {mine:?}"
+    let ids: Vec<&str> = mine.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![HOST_ROOM, project_room(A).as_str(), FLEET_ROOM],
+        "its own box and project, then the room it reads across the boxes: {mine:?}"
     );
+}
+
+/// The operator's head lists `fleet` as well. The failure this is written against is a seat told to
+/// talk to the others with no `fleet` anywhere in its own listing: the person who owns the fleet is
+/// the last reader who should have to know its name by heart. Their box still leads - a wide seat is
+/// in every room, none of the others - and the row says what it is.
+#[test]
+fn rooms_lists_fleet_for_the_operator_too() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let op = seat(&server, letibot_room::OPERATOR, "", Seat::Operator);
+
+    let rows = match op.call(Request::Rooms) {
+        Response::Rooms { rows } => rows,
+        other => panic!("rooms: {other:?}"),
+    };
+    let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, vec![HOST_ROOM, FLEET_ROOM], "their box first: {rows:?}");
+    let fleet = rows
+        .iter()
+        .find(|r| r.id == FLEET_ROOM)
+        .expect("the fleet row");
+    assert_eq!(fleet.kind, "fleet", "and it says what it is: {fleet:?}");
 }
 
 /// A seat the fleet holds nobody else for is told exactly that, rather than shown a list of one
