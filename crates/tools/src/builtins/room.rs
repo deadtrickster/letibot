@@ -103,12 +103,13 @@ pub const PACKAGE_RULE: &str = "You are a package. Do not post plans, progress o
     project room: every package of the project reads it. Report by dm to the seat that started \
     you; post in the room only what another seat must act on, naming that seat.";
 
-/// What an interactive seat is told of the room it is a member of: `fleet` is its default, and the
-/// one thing a seat on one box cannot guess is that the others are in the same room. Said here
-/// rather than in the tool description because it is true of THIS seat: a package keeps `project`.
-pub const FLEET_RULE: &str = "Your default room is `fleet`: the interactive seats of every linked \
-    box, reading one room. `who` counts them and says which boxes are linked; `say @name@box <text>` \
-    reaches any one of them from here. `host` still names this box alone.";
+/// What an interactive seat is told of the fleet: the one thing a seat on one box cannot guess is
+/// that the others are in the same room, and where its own room-less line lands. Said here rather
+/// than in the tool description because it is true of THIS seat and of no package.
+pub const FLEET_RULE: &str = "`fleet` is the interactive seats of every linked box, reading one \
+    room; a `say` that names no room lands there when you have no project of your own. `who` counts \
+    them and says which boxes are linked; `say @name@box <text>` reaches any one of them from here. \
+    `host` still names this box alone.";
 
 /// The session's room link state, for the late tier: the fixed head schema names no beat.
 pub fn head_context(beats: bool, package: bool) -> String {
@@ -211,7 +212,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 },
                 "room": {
                     "type": "string",
-                    "description": "`fleet` (default: the interactive seats of every linked box, one room; a package's default is `project`), `host` (this box alone), `project`, `dm`, `project/<key>`."
+                    "description": "`fleet`, `host`, `dm`, `project`, `project/<key>`."
                 },
                 "since": {
                     "type": "integer",

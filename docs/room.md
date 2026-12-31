@@ -13,9 +13,10 @@ MCP bridge build on. The rest is the long form of `crates/room`.
 
 ### Talking
 
-A session's `room` tool has `say` and `read`. For a seat a person drives the room defaults to
-`fleet`, the one room the linked boxes share; `project` names the project room and `host` this box
-alone. A package keeps `project` as its default and is refused in `fleet` by name. `room: dm` is the
+A session's `room` tool has `say` and `read`. For a seat a person drives that has no project of its
+own the room defaults to `fleet`, the one room the linked boxes share; a seat with a project keeps
+`project` as its default, the operator keeps `host`, and a package keeps `project` and is refused in
+`fleet` by name. `project` names the project room and `host` this box alone. `room: dm` is the
 channel between two seats and takes `to`; `dm` is a verb for the same line, which is what the MCP
 door is called.
 
@@ -38,9 +39,11 @@ started - its room is its project's), the room's own machinery (`s-room-<box>`, 
 seat the room has folded away as gone. The operator reads it as they read every room and is not
 counted among its members; their room is `host`.
 
-- For a member it is the default of `say`, `ask`, and of every read that names no room (`read`,
-  `search`, `pin`, `react`, `marks`, `roster`). `rooms` lists it first. The operator's default stays
-  `host` and a package's stays `project`.
+- For a member with no project of its own it is the default of `say`, `ask`, and of every read that
+  names no room (`read`, `search`, `pin`, `react`, `marks`, `roster`), and `rooms` lists it first. A
+  seat's work belongs to its project room, where its peers are woken, so a member with a project
+  keeps it: name `fleet` to speak there. The operator's default stays `host` and a package's stays
+  `project`.
 - A line said there is copied to every box the link is up on, and every box reads the same copies, so
   one thread is one thread: each line carries a `fleet_id` - `<box>#<author half>#<seq at its own
   box>` - and a reply written on another box finds its root by it. A held `ask` is not copied: a
@@ -801,7 +804,7 @@ The whole text of a message filed as a record is kept beside the ring, up to **1
 | `hello {protocol, speaker, room, seat, token}` | `welcome` | `room` is `<host key>/<project key>` for a session; `token` is the operator's |
 | `rooms` | `rooms {rows}` | the rooms this connection may see, each carrying `archived_ms` when it was put away |
 | `archive_room {room}`, `unarchive_room {room}` | `archived {room, archived_ms}` | out of sight and back: the room leaves every list a person picks one from and its log still reads back whole (see **Rooms**). `room` empty is the caller's own project room; `host` is refused, and so is another project's room |
-| `say {id, room, text, to?, thread?, refs?, attachments?, kind?}` | `said {id, message}` or `asked {id, ask}` | `room` empty is the fleet room for a seat a person drives, the project room for a package, and `host` for the operator (see **The fleet room**). A `to` makes it a dm (see **Messages**), except with `kind: ask`, which makes it the room's ask. `attachments` are blob ids, at most 4. `kind` is `post` (the default, and every frame written before it), `fyi`, `ask`, `blocker`, `decision` or `announce` (see **Kinds**). Every kind but `post`, an announcement and an unknown word is kept as a `refs` entry `{"kind": "say", "id": "<word>"}`, so the message says after the fact what it asked |
+| `say {id, room, text, to?, thread?, refs?, attachments?, kind?}` | `said {id, message}` or `asked {id, ask}` | `room` empty is the fleet room for a seat a person drives with no project, the project room for a seat that has one, and `host` for the operator (see **The fleet room**). A `to` makes it a dm (see **Messages**), except with `kind: ask`, which makes it the room's ask. `attachments` are blob ids, at most 4. `kind` is `post` (the default, and every frame written before it), `fyi`, `ask`, `blocker`, `decision` or `announce` (see **Kinds**). Every kind but `post`, an announcement and an unknown word is kept as a `refs` entry `{"kind": "say", "id": "<word>"}`, so the message says after the fact what it asked |
 | `dm {id, to, text, thread?, attachments?}` | `said` | the private message a `say` with `to` becomes |
 | `notify {id, room, source, text, refs?}` | `said` | daemons only, kind `system` |
 | `read {room, since?, last?, thread?, before?}` | `history {room, rows, last_seq, trimmed}` | moves no cursor. `last` defaults to 200, the most one read returns. `thread` returns the root and replies. `before` is a seq: the newest `last` messages older than it, one page back |

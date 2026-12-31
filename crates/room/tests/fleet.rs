@@ -133,23 +133,31 @@ fn coordinator(s: &Scratch) -> Server {
     server
 }
 
-/// The default for a seat a person drives is the fleet room; a package keeps its project room.
-/// A seat told to "talk to others" that lands in its project room has found nobody, which is the
-/// incident this room exists for.
+/// The default for a seat a person drives with no project of its own is the fleet room: a seat told
+/// to "talk to others" that lands in a room of one box has found nobody, which is the incident this
+/// room exists for. A seat that HAS a project keeps it - its work is read there and its peers are
+/// woken there - and so does a package.
 #[test]
-fn the_default_room_is_fleet_for_a_persons_seat_and_project_for_a_package() {
+fn the_default_room_is_fleet_for_a_seat_with_no_project_and_project_for_the_rest() {
     let dir = Scratch::new();
     let server = coordinator(&dir);
-    let me = seat(&server, "s-asker", A, Seat::Session);
+    let bridge = seat(&server, "cc@mac", "", Seat::External);
+    let mine = seat(&server, "s-asker", A, Seat::Session);
     let pkg = seat(&server, "s-pkg", A, Seat::Session);
     tell(
-        &me,
+        &mine,
         vec![top("s-asker", "asker"), started("s-pkg", "pkg")],
     );
 
-    let mine = said(me.announce("1", "", "the 4080 is back on the bus"));
-    assert_eq!(mine.room, FLEET_ROOM, "an empty room is `fleet`: {mine:?}");
-    let theirs = said(pkg.announce("2", "", "build is green"));
+    let out = said(bridge.announce("1", "", "the 4080 is back on the bus"));
+    assert_eq!(out.room, FLEET_ROOM, "an empty room is `fleet`: {out:?}");
+    let work = said(mine.announce("2", "", "the crate builds again"));
+    assert_eq!(
+        work.room,
+        project_room(A),
+        "a seat with a project keeps it: {work:?}"
+    );
+    let theirs = said(pkg.announce("3", "", "build is green"));
     assert_eq!(
         theirs.room,
         project_room(A),
@@ -302,20 +310,31 @@ fn the_fleet_roster_holds_the_seats_a_person_drives_and_not_the_machinery() {
     );
 }
 
-/// The list a seat picks a room from leads with the one room that reaches the others.
+/// The list a seat picks a room from leads with the one room that reaches the others - for the seat
+/// whose room it is. A seat with a project is listed as it was: its own room is where its talk goes.
 #[test]
-fn rooms_lists_fleet_first_for_a_member() {
+fn rooms_lists_fleet_first_for_a_seat_whose_room_it_is() {
     let dir = Scratch::new();
     let server = coordinator(&dir);
-    let me = seat(&server, "s-asker", A, Seat::Session);
+    let bridge = seat(&server, "cc@mac", "", Seat::External);
+    let mine = seat(&server, "s-asker", A, Seat::Session);
 
-    let rows = match me.call(Request::Rooms) {
+    let rows = match bridge.call(Request::Rooms) {
         Response::Rooms { rows } => rows,
         other => panic!("rooms: {other:?}"),
     };
     let first = rows.first().expect("at least one room");
     assert_eq!(first.id, FLEET_ROOM, "the fleet room leads: {rows:?}");
     assert_eq!(first.kind, "fleet", "and says what it is: {first:?}");
+
+    let mine = match mine.call(Request::Rooms) {
+        Response::Rooms { rows } => rows,
+        other => panic!("rooms: {other:?}"),
+    };
+    assert!(
+        !mine.iter().any(|r| r.id == FLEET_ROOM),
+        "a project's seat is listed as box-shaped as before: {mine:?}"
+    );
 }
 
 /// A seat the fleet holds nobody else for is told exactly that, rather than shown a list of one

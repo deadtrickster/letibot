@@ -5108,16 +5108,24 @@ impl Server {
         }
     }
 
-    /// The room a SEAT's own lines go to when it names none: for one of the others - a
-    /// bridge, or a person's top-level session - the fleet, because fleet is where the
-    /// others are and `host` stays addressable by word. Everything else - the operator,
-    /// whose box is the point of their line, a package, a seat with no project, a
-    /// harness fact - keeps the old answer.
+    /// The room a SEAT's own lines go to when it names none. A seat with a project of its own
+    /// keeps it: that is where its work is read and where its peers are woken, and the fleet
+    /// would carry a project's line to every box that links. A seat with no project - the bridge
+    /// on a laptop, the session started without a repo - has no room of its own, and `fleet` is
+    /// where the others are. Everything else keeps the old answer: the operator, whose box is the
+    /// point of their line, and a package, whose project is the reason it exists.
     fn chat_room_for(&self, name: &str, seat: Seat, project: &str) -> String {
-        if self.fleet_member(name, seat) {
+        if self.fleet_default(name, seat, project) {
             return chat::FLEET_ROOM.to_string();
         }
         Self::default_chat_room(seat, project)
+    }
+
+    /// Is `fleet` this caller's own room - one of the others, and with no project to call its
+    /// own? It is the default of a room-less line and of `rooms`, and the answer is the same in
+    /// both: a room is listed for a seat when its talk goes there.
+    fn fleet_default(&self, name: &str, seat: Seat, project: &str) -> bool {
+        project.is_empty() && self.fleet_member(name, seat)
     }
 
     /// Every project room's label, told apart from its namesakes.
@@ -5528,7 +5536,7 @@ impl Server {
         let more = others.len().saturating_sub(8);
         format!(
             "fleet: {} of them on {box_word} - {listed}{}; `say @<name> <text>` reaches \
-             any one from here, and `fleet` is your default room (`host` still names this box)",
+             any one from here (`host` is this box alone, `project/<key>` your project's room)",
             members.len(),
             if more > 0 {
                 format!(", +{more} more")
@@ -6032,11 +6040,11 @@ impl Server {
         match frame {
             Request::Rooms => {
                 let mut ids = Vec::new();
-                // The fleet room first, and only for one of its members: it is the one room
-                // wider than this box, and the answer to "which rooms am I in" is first "where
-                // are the others". The operator reads it as they read every room but is not one
-                // of them, and their list stays box-shaped - `host` stands first for them.
-                if self.fleet_member(name, seat) {
+                // The fleet room first, and only for the seats whose own room it is: it is the one
+                // room wider than this box, and the answer to "which rooms am I in" is first
+                // "where are the others". The operator reads it as they read every room but is not
+                // one of them, and their list stays box-shaped - `host` stands first for them.
+                if self.fleet_default(name, seat, project) {
                     ids.push(chat::FLEET_ROOM.to_string());
                 }
                 ids.push(chat::HOST_ROOM.to_string());
