@@ -290,7 +290,8 @@ fn the_operators_word_carries_a_flagged_test_and_says_so() {
     assert_eq!(r.code, Some(0), "{}", r.out);
     assert!(r.out.contains("GREEN"), "{}", r.out);
     assert!(
-        r.out.contains("APPROVED by the operator"),
+        r.out
+            .contains("test changes: APPROVED on the word in LETIBOT_TEST_CHANGES_OK"),
         "the approval is on the record: {}",
         r.out
     );
