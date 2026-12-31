@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use letibot_plugin::push::{self, Decision, Input, Native};
 use letibot_plugins::{Refusal, Stack};
 
-use crate::head::{Attention, Entry, Head, LimitNews};
+use crate::head::{Ask, Attention, Entry, Head, LimitNews};
 use crate::refusals::refuse as refused;
 
 /// How long one `wait` blocks before the watcher looks again. It must outlast
@@ -354,6 +354,9 @@ fn run(weak: Weak<Head>, outbox: Arc<Outbox>, rules: Arc<Rules>) {
     let mut last_limit = 0u64;
     let mut last_key: Option<String> = None;
     let mut unchanged = 0u32;
+    // The seat this bridge speaks for. A card asked OF ANOTHER SEAT is not this
+    // channel's news - see [`ask_routes_here`].
+    let own_seat = crate::rooms::seat();
     loop {
         let Some(head) = weak.upgrade() else {
             return;
@@ -362,6 +365,20 @@ fn run(weak: Weak<Head>, outbox: Arc<Outbox>, rules: Arc<Rules>) {
         let began = Instant::now();
         let deadline = began + TICK;
         let attention = head.wait(deadline);
+        // A relayed seat ask rides the hub of the session hosting its asker, so every
+        // bridge holding that session folds it: a card asked of another seat is not this
+        // channel's news, and it must not starve this seat's own cards either - when the
+        // first open card is somebody else's, the first card addressed HERE is the one
+        // this channel has to report.
+        let attention = match attention {
+            Attention::Ask(ref a) if !ask_routes_here(a, &own_seat) => head
+                .asks()
+                .into_iter()
+                .find(|a| ask_routes_here(a, &own_seat))
+                .map(|a| Attention::Ask(Box::new(a)))
+                .unwrap_or(Attention::Timeout),
+            a => a,
+        };
         let over = head.is_over();
         let word = head.word();
         let (jobs, rows) = head.open_work();
@@ -607,6 +624,19 @@ fn span(ms: u64) -> String {
         format!("{m}m {s}s")
     } else {
         format!("{s}s")
+    }
+}
+
+/// Whether an open card is this seat's channel's business. A relayed seat ask carries the
+/// addressee's seat in `from` - `host/cc-<claude session>`, one of the two shapes a seat id
+/// takes (`/`, and a person's `name@box`); a subagent's, a queue's or the session's own card
+/// never does (child handles are `s-…-agent-…`, session ids `s-…`), and those are pushed as
+/// ever. A card with no `from` is the session's own: everybody holding it may answer it.
+pub fn ask_routes_here(a: &Ask, own_seat: &str) -> bool {
+    match a.from.as_deref() {
+        // A seat-shaped `from` names ONE seat: only that seat's bridge speaks of the card.
+        Some(f) if f.contains('/') || f.contains('@') => f == own_seat,
+        _ => true,
     }
 }
 
@@ -1266,5 +1296,59 @@ mod tests {
         let (_, done) = job_event("leticode `s` (/w)", "s", &with("exited 0"));
         let content = done["params"]["content"].as_str().unwrap_or("");
         assert!(!content.contains("its output is partial"), "{content}");
+    }
+}
+
+/// The routing rule of `run`: a card asked of another seat is not this channel's news.
+#[cfg(test)]
+mod seat_route_tests {
+    use super::*;
+
+    fn ask_from(from: Option<&str>) -> Ask {
+        Ask {
+            req_id: "seat-ask:lab2x1/cc-x:1".into(),
+            kind: "question".into(),
+            call_id: None,
+            tool: String::new(),
+            summary: "which name for the pane?".into(),
+            target: String::new(),
+            access: String::new(),
+            options: Vec::new(),
+            options_note: String::new(),
+            choices: vec!["pane".into()],
+            deadline: None,
+            from: from.map(str::to_string),
+        }
+    }
+
+    /// The relayed seat ask names its addressee: it reaches that seat's bridge and no
+    /// other. A person-shaped `from` is one seat too.
+    #[test]
+    fn a_seat_ask_reaches_only_the_seat_it_was_asked_of() {
+        assert!(ask_routes_here(
+            &ask_from(Some("lab2x1/cc-mine")),
+            "lab2x1/cc-mine"
+        ));
+        assert!(!ask_routes_here(
+            &ask_from(Some("lab2x1/cc-someone-else")),
+            "lab2x1/cc-mine"
+        ));
+        assert!(!ask_routes_here(
+            &ask_from(Some("pk@lab2x1")),
+            "lab2x1/cc-mine"
+        ));
+    }
+
+    /// A child's card, a session id, and a card with no `from` at all: none of them names
+    /// a seat, so every head holding the session is still told - the shape of every ask
+    /// that worked before the relay existed, and the shape the report was not about.
+    #[test]
+    fn a_card_that_names_no_seat_still_reaches_every_seat_holding_it() {
+        assert!(ask_routes_here(
+            &ask_from(Some("s-1798-agent-3")),
+            "lab2x1/cc-mine"
+        ));
+        assert!(ask_routes_here(&ask_from(Some("s-1798")), "lab2x1/cc-mine"));
+        assert!(ask_routes_here(&ask_from(None), "lab2x1/cc-mine"));
     }
 }
