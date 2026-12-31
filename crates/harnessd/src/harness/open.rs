@@ -222,8 +222,16 @@ pub(crate) fn room_shape(cfg: &Config) -> letibot_tools::builtins::room::RoomSha
     let Some(pc) = cfg.provider.as_ref() else {
         return letibot_tools::builtins::room::RoomShape::Today;
     };
+    room_shape_for(cfg, &pc.name)
+}
+
+/// The same question for a named entry rather than for the door the session was seated on: the
+/// `[model."NAME"]` block's word when it said one, the `[provider.NAME]` door's otherwise, `today`
+/// when neither did. This is the half a `/models` switch to a fleet entry uses, because the entry it
+/// is about to answer on is not the door the session opened with.
+pub(crate) fn room_shape_for(cfg: &Config, name: &str) -> letibot_tools::builtins::room::RoomShape {
     tools_room_shape(letibot_provider::registry::room_schema(
-        &pc.name,
+        name,
         cfg.providers_file.as_deref(),
     ))
 }

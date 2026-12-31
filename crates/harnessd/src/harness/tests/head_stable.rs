@@ -762,7 +762,7 @@ fn the_room_shape_follows_the_door_and_nothing_else() {
     use letibot_tools::builtins::room::RoomShape;
     let dir = Dir::new("room-shape");
     let providers = dir.path().join("providers.toml");
-    let own = "protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\n";
+    let own = "protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\nhosting = \"self\"\n";
     std::fs::write(
         &providers,
         format!(
