@@ -21,6 +21,7 @@ pub(crate) fn push_turn_pane<'a>(
     lifted: Option<Show>,
     ahead: &str,
     behind: bool,
+    note: Option<&str>,
 ) -> Vec<(usize, String)> {
     // Every row of every call card this pane draws, and the call it belongs to - the record a click
     // is answered from (`App::call_rows`). A card is drawn here and nowhere else, so this is the one
@@ -146,6 +147,13 @@ pub(crate) fn push_turn_pane<'a>(
                     cards.push((before + owned.len() + i, c.call_id.clone()));
                 }
                 owned.extend(lines);
+                // The line a tap on this card left behind because its output has not landed: one
+                // dim row under the card it is about, not a status row a reader on a phone is not
+                // looking at. It is not a card row, so it goes into no `cards` entry, and the next
+                // card's rows still number from `owned.len()`.
+                if note == Some(c.call_id.as_str()) {
+                    owned.extend(step_in(vec![call_output_note_row(cfg)], ind));
+                }
             }
             owned.push(String::new());
             segs.push(Seg::Owned(owned));
@@ -278,4 +286,20 @@ pub(crate) fn count_at_the_foot(
     }
     // Nothing above it: the count is the pane's whole content, and it is content.
     segs.push(Seg::Owned(step_in(vec![painted], ind)));
+}
+
+/// The dim line a tap leaves under a call card whose output has not landed: the answer where the
+/// tap was made, since the status row is not where a reader on a phone is looking. Dim because it
+/// is a fact about the card and not a line of the conversation; it goes with the card, which the
+/// pane stops drawing once the transcript takes the call over.
+pub(crate) fn call_output_note_row(cfg: &RenderConfig) -> String {
+    use rano::render::{Line, Span, Style};
+    use rano::style::Role;
+    crate::ui::rows::text_row(
+        &Line::new(vec![Span::styled(
+            "running — its output opens when the round ends".to_string(),
+            Style::of(Role::Faint),
+        )]),
+        cfg.palette(),
+    )
 }

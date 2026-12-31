@@ -146,6 +146,11 @@ pub struct App {
     /// Per-card tool folds inside the open run, by item id: a click on a card's header flips its
     /// own card and leaves [`App::run_tools`] and the other cards alone.
     pub(crate) tool_folds: std::collections::HashMap<String, Fold>,
+    /// The call whose card was tapped while its output had not landed. One dim line goes under that
+    /// card (see [`crate::ui::transcript::live::call_output_note_row`]) instead of into the status
+    /// row, which a reader on a phone is not looking at. It needs no clearing: the live pane stops
+    /// drawing the card once the transcript takes the call over, and the line goes with it.
+    pub(crate) call_note: Option<String>,
     /// The background runs of the transcript as this frame finds them (`app::background`): the
     /// stretches of harness notices between two turns, built once a frame for the walks, the click
     /// tables and the cache's check.
@@ -1730,6 +1735,7 @@ impl App {
             lift: None,
             run_tools: Fold::Folded,
             tool_folds: std::collections::HashMap::new(),
+            call_note: None,
             background: Default::default(),
             background_open: Default::default(),
             background_drawn: Vec::new(),

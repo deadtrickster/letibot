@@ -630,6 +630,9 @@ impl App {
                 lifted,
                 &think_ahead,
                 think_behind,
+                // The card a tap found with no output to open, if there is one: the pane puts one
+                // dim line under it. Read through `self` - a field no borrow above holds.
+                self.call_note.as_deref(),
             );
         }
 

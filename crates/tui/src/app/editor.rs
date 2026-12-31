@@ -619,9 +619,11 @@ impl App {
 
     /// Open what a call the turn is still drawing has behind it: deliberately the same act the
     /// call's own row performs once it lands, because a click that answers nothing reads as a head
-    /// that stopped listening. A call that has not returned has no body, so the running case says
-    /// so - except a running `digest`, whose part readers are children of this session: the click
-    /// opens the one reading now, the door the hand over its card already promises.
+    /// that stopped listening. A call that has not returned has no body, so the running case answers
+    /// under the card it was tapped on - one dim line ([`App::call_note`]), not a status-row
+    /// sentence a reader on a phone is not looking at - except a running `digest`, whose part readers
+    /// are children of this session: the click opens the one reading now, the door the hand over its
+    /// card already promises.
     pub(crate) fn open_call(&mut self, call_id: &str) -> Option<Action> {
         // The call, copied out - the frame's record names it by id, and everything below
         // writes to the head.
@@ -668,24 +670,29 @@ impl App {
                          opens as soon as it starts",
                     );
                 } else {
-                    self.say(&format!(
-                        "nothing to open yet — `{drawn}` is still running, and a call's body \
-                         arrives when it returns"
-                    ));
+                    self.note_call_output(call_id);
                 }
                 None
             }
             CallState::Finished { .. } => {
-                self.say(&format!("nothing to open — `{drawn}` changed no file"));
+                self.note_call_output(call_id);
                 None
             }
         }
     }
 
+    /// Leave the answer under the card instead of in the status row: one dim line naming the wait,
+    /// which the live pane draws under that card and drops when the transcript takes the call over
+    /// (see [`crate::ui::transcript::live::call_output_note_row`]). A tap is answered where it was
+    /// made - on a phone the status row is off the screen half the time, and the card is not.
+    fn note_call_output(&mut self, call_id: &str) {
+        self.call_note = Some(call_id.to_string());
+    }
+
     /// Would a click on this live card ACT? The hover's own question, read from the same arms
     /// [`App::open_call`] has, so the hand cannot promise what the click will not deliver: a card
     /// with a change to look at, and a `digest` whose part reader is up, are doors; a call that is
-    /// merely running answers with a sentence, and a sentence keeps no hand.
+    /// merely running answers with a line under the card, and an explanation keeps no hand.
     pub(crate) fn live_call_acts(&self, call_id: &str) -> bool {
         let Some(c) = self
             .turn

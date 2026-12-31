@@ -221,11 +221,12 @@ fn the_counters_columns_are_the_cells_it_was_drawn_in() {
     );
 }
 
-/// The card is a target, and it says what it cannot open: the head had no rectangle for a card,
-/// and a call that has not returned has no body to open (`ToolFinished` carries digests and byte
-/// counts, never a payload), so the head says that instead of doing nothing.
+/// The card is a target, and a call that has not returned has no body to open (`ToolFinished`
+/// carries digests and byte counts, never a payload). The answer goes under the card that was
+/// tapped, as one dim line: a reader on a phone taps the card and looks at the card, and the
+/// status row is the one part of the screen that tap has no reason to be aimed at.
 #[test]
-fn a_running_calls_card_is_a_target_and_says_there_is_nothing_yet() {
+fn a_running_calls_card_answers_under_itself() {
     let mut a = a_call_in_flight("bash");
     a.visibility = Visibility::of(Profile::NORMAL);
     a.invalidate_history();
@@ -245,13 +246,26 @@ fn a_running_calls_card_is_a_target_and_says_there_is_nothing_yet() {
     );
     a.key(Key::Click { x: x + 1, y });
     assert!(a.diff_popup.is_none(), "there is nothing to open yet");
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(
+        !said.contains("nothing to open"),
+        "the answer is under the card now, not in the status row: {said}"
+    );
+    let after = a.screen(120, 30);
+    let (_, ny) = find(&after, "its output opens when the round ends");
     assert_eq!(
-        a.notice.as_deref(),
-        Some(
-            "nothing to open yet — `bash` is still running, and a call's body arrives when it \
-             returns"
-        ),
-        "the row does not say why the click opened nothing"
+        ny,
+        y + 1,
+        "the line belongs under the card it is about, not anywhere on the screen"
+    );
+    assert_eq!(
+        after
+            .join("\n")
+            .match_indices("its output opens when the round ends")
+            .count(),
+        1,
+        "ONE line, whatever else the frame says: {:?}",
+        after
     );
 }
 
@@ -295,10 +309,10 @@ fn a_click_on_a_running_digests_card_opens_its_part_reader() {
 }
 
 /// The hand over a live card is a promise that the click acts.
-/// A call that is merely running answers a click with one sentence - its body arrives when it
-/// returns - so its card keeps no hand, while a running `digest` with a part reader reading now
-/// opens that reader and keeps the hand. The wall's sentence is unchanged either way: the card is
-/// still a target, and still says why it opened nothing (`a_running_calls_card_is_a_target_and_says_there_is_nothing_yet`).
+/// A call that is merely running answers a click with one dim line under its own card - its body
+/// arrives when it returns - so its card keeps no hand, while a running `digest` with a part reader
+/// reading now opens that reader and keeps the hand. The card is still a target either way
+/// (`a_running_calls_card_answers_under_itself`).
 #[test]
 fn the_hand_over_a_live_card_is_where_the_click_acts() {
     let mut a = a_call_in_flight("bash");
@@ -311,7 +325,7 @@ fn the_hand_over_a_live_card_is_where_the_click_acts() {
     assert_ne!(
         a.take_pointer(),
         Some(true),
-        "a card whose click only says a sentence keeps no hand"
+        "a card whose click leaves only a line under it keeps no hand"
     );
     // The digest is the other case: the part reader reading now is a door.
     let mut d = a_call_in_flight("digest");
@@ -415,7 +429,7 @@ fn the_target_follows_the_call_and_not_its_words() {
     a.visibility = Visibility::of(Profile::NORMAL);
     a.invalidate_history();
     let screen = a.screen(120, 30);
-    let (x, y) = find(&screen, "Running");
+    let (_, y) = find(&screen, "Running");
     assert!(a.call_rows.iter().any(|(r, _)| *r == y as usize));
     // The call finishes and the card now says `Ran` - a different string on the same row.
     a.apply(ServerFrame::Event(env_at(
@@ -443,12 +457,73 @@ fn the_target_follows_the_call_and_not_its_words() {
         "the record follows the call to its new words: {:?}",
         a.call_rows
     );
-    // And the click answers about the call, not about a row that no longer says `Running`.
+    // And the click answers about the call, on the card itself - not about a row that no longer
+    // says `Running`, and not in the status row.
     a.key(Key::Click { x: x2 + 1, y: y2 });
+    let after = a.screen(120, 30);
+    let (_, ny) = find(&after, "its output opens when the round ends");
     assert_eq!(
-        a.notice.as_deref(),
-        Some("nothing to open — `bash` changed no file"),
-        "a click on the finished card says nothing"
+        ny,
+        y2 + 1,
+        "a tap on the finished card leaves its line under the card"
     );
-    let _ = (x, y);
+}
+
+/// The line is a fact about a call whose output has not landed, so it lasts exactly that long: the
+/// live pane stops drawing the card once the transcript's own row holds the call, and the line is
+/// drawn under the card.
+#[test]
+fn the_line_under_a_card_goes_when_its_row_lands() {
+    let mut a = a_call_in_flight("bash");
+    a.visibility = Visibility::of(Profile::NORMAL);
+    a.invalidate_history();
+    let screen = a.screen(120, 30);
+    let (x, y) = find(&screen, "Running");
+    a.key(Key::Click { x: x + 1, y });
+    find(&a.screen(120, 30), "its output opens when the round ends");
+    // The call returns, and then its ROW lands with its body: the transcript has the call now.
+    a.apply(ServerFrame::Event(env_at(
+        8,
+        2_000,
+        SessionEvent::ToolFinished {
+            turn_id: "t1".into(),
+            call_id: "c0".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload_digest: "fnv1a:1".into(),
+            inline_bytes: 25,
+            full_bytes: 25,
+            spill: None,
+            repairs: 0,
+            edits: Vec::new(),
+        },
+    )));
+    a.apply(ServerFrame::Event(env(
+        9,
+        testing::appended("s.2", "tool_result"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        10,
+        SessionEvent::TranscriptContent {
+            item_id: "s.2".into(),
+            item: Box::new(TranscriptItem::ToolResult {
+                call_id: "c0".into(),
+                name: "bash".into(),
+                outcome: letibot_transcript::ToolOutcome::Ok,
+                payload: "test result: ok. 1 passed".into(),
+                edits: Vec::new(),
+                origin: None,
+                media: None,
+                ran_ms: None,
+                decision: None,
+                blobs: Vec::new(),
+            }),
+        },
+    )));
+    a.invalidate_history();
+    let after = a.screen(120, 30).join("\n");
+    assert!(after.contains("test result: ok"), "the row landed: {after}");
+    assert!(
+        !after.contains("its output opens when the round ends"),
+        "the line outlived the wait it was about: {after}"
+    );
 }
