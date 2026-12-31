@@ -513,9 +513,12 @@ impl Rooms {
     /// owner of each box that has one.
     pub fn who_rows(&self, all: bool) -> Result<Value, RoomError> {
         match self.ask(&Request::Who { all })? {
-            Response::Who { rows, you, boxes, note } => {
-                Ok(json!({ "rows": rows, "you": you, "boxes": boxes, "note": note }))
-            }
+            Response::Who {
+                rows,
+                you,
+                boxes,
+                note,
+            } => Ok(json!({ "rows": rows, "you": you, "boxes": boxes, "note": note })),
             other => Err(wrong_answer("the who list", &other)),
         }
     }
