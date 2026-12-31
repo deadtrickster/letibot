@@ -84,7 +84,7 @@ side already parses it in bash. `sha256sum` already falls back to `shasum -a 256
 | `~/logs/harnessd.log` | one line per start, naming where that daemon logs |
 | `$XDG_RUNTIME_DIR/letibot/` | `mkdir -p "$RUNDIR"` (`:358`) |
 | `$XDG_RUNTIME_DIR/letibot/<sha256(workspace)[0..12]>.{sock,json}` | the daemon binds the socket; the launcher writes the record |
-| `$XDG_RUNTIME_DIR/letibot/room-<host key>.{sock,lease,json}` | `room_ensure`, before any session opens |
+| `$XDG_DATA_HOME/letibot/room-<host key>.{sock,lease,json}` | `room_ensure`, before any session opens. All three sit in the room's own directory: `$XDG_RUNTIME_DIR` is the uid's, so a room started with a scratch HOME would otherwise write the box's pointer there |
 | `~/logs/room-<host key>.log` | the room coordinator |
 | `$XDG_RUNTIME_DIR/leticode-state.json` | the daemon's task journal (`crates/harnessd/src/tasks.rs`) |
 | `~/.config/letibot/permission.json` | the daemon, installed from the repository's seed the first time no file is there |

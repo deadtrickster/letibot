@@ -44,11 +44,16 @@ own tree is a tool call, is served the password ask and nothing else, and every 
 refused by name. [socket.md](socket.md) is the rule, the refusal and the three things it does not
 close.
 
-The runtime directory holds **three kinds** of record, and only one is named by a workspace key:
-`<12 hex>.json` is a folder's daemon, `room-<host key>.json` is the box's room, and
-`migrated-<session>.json` is a forward. A record says which it is by its fields - `role: "room"` for
-the room, a non-empty `session` for a forward - so `Kind::{Daemon, Room, Forward}` is derived rather
-than stored as a field a second writer could spell differently. Two things follow: a test asserting
+The runtime directory holds **two kinds** of record, and only one is named by a workspace key:
+`<12 hex>.json` is a folder's daemon and `migrated-<session>.json` is a forward. The box's room's
+record, `room-<host key>.json`, is not in the runtime dir: it sits beside the room's socket and
+lease in letibot's data directory, because `$XDG_RUNTIME_DIR` belongs to the uid rather than to the
+run - a room started with a scratch HOME is still named by the host, and wrote the box's own pointer
+there (`launcher.sh`: the box's room and a scratch room share ONE pointer name). A record says which
+it is by its fields - `role: "room"` for the room, a non-empty `session` for a forward - so
+`Kind::{Daemon, Room, Forward}` is derived rather than stored as a field a second writer could spell
+differently, and `letibot --ls`, `--stop N` and `--stop --all` read both places as one list, so the
+number a person reads is the one the verb acts on. Two things follow: a test asserting
 that every record's filename is a workspace key asserts what it cannot know, and a retarget that
 re-derives a socket from a workspace addresses a path nothing binds, so it must take the record's own
 `socket` and path.
