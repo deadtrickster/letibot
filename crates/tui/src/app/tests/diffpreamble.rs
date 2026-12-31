@@ -40,6 +40,22 @@ fn a_multi_hunk_code_edit() -> ToolEditExcerpt {
     excerpt("src/app.rs", 1, &join(&before), &join(&after))
 }
 
+/// Three hunks of short lines with four short context lines in front, at lines 5, 14 and 18, so
+/// nothing wraps at 80 columns and the eighth row of a settled card's window lands on the SECOND
+/// hunk's header — the card the lead pointed at on `code-80x30`: `@@ -11,10 +11,10 @@` as the last
+/// row of the window, the rows it heads under the fold, the seam under that.
+fn three_hunks_of_short_lines() -> ToolEditExcerpt {
+    let before: Vec<String> = (1..=24)
+        .map(|i| match i {
+            5 | 14 | 18 => format!("old {i}"),
+            _ => format!("keep {i}"),
+        })
+        .collect();
+    let after: Vec<String> = before.iter().map(|l| l.replace("old ", "new ")).collect();
+    let join = |v: &[String]| v.join("\n");
+    excerpt("scripts/deploy.sh", 1, &join(&before), &join(&after))
+}
+
 /// A long edit that starts on the excerpt's first line: the fold has plenty to cut, but there is
 /// no preamble in front of the change to take off.
 fn every_line_rewritten_from_the_first() -> ToolEditExcerpt {
@@ -309,7 +325,10 @@ fn a_change_that_opens_the_excerpt_keeps_its_card() {
 }
 
 /// A multi-hunk edit: the first hunk's context goes, its header stays, and the later hunks are
-/// still in the list the card was handed — the seam counts them and `/t` reaches them.
+/// still in the list the card was handed — the seam counts them and `/t` reaches them. One row of
+/// context comes back when the cut would otherwise land on a later hunk's header (see
+/// [`a_folded_card_never_ends_on_a_hunk_header_with_nothing_under_it`]), which is why the preamble
+/// is proved gone with its FIRST row rather than its last.
 #[test]
 fn a_multi_hunk_edit_opens_on_its_first_change_and_keeps_the_later_hunks() {
     let e = a_multi_hunk_code_edit();
@@ -343,8 +362,8 @@ fn a_multi_hunk_edit_opens_on_its_first_change_and_keeps_the_later_hunks() {
         let screen = settled_card(&e, 80, split);
         assert!(screen.contains("new 5"), "{screen}");
         assert!(
-            !screen.contains("keep 4"),
-            "the preamble is still on the card, split={split}:\n{screen}"
+            !screen.contains("keep 2 "),
+            "the front of the preamble is still on the card, split={split}:\n{screen}"
         );
         // The seam is the row's own: `+N diff rows · /t unfolds it`, from rano's fold.
         let seam = screen
@@ -352,6 +371,66 @@ fn a_multi_hunk_edit_opens_on_its_first_change_and_keeps_the_later_hunks() {
             .find(|l| l.contains("diff rows · /t unfolds it"))
             .unwrap_or_else(|| panic!("no seam under the folded card, split={split}:\n{screen}"));
         assert!(seam.contains("+"), "the seam lost its count: {seam}");
+    }
+}
+
+/// A folded card never ends on a hunk header with nothing under it. That header is the row saying
+/// which lines of the file the rows below it are; alone at the bottom of the window it says
+/// nothing, and the rows it heads are behind the fold either way. The trim pays for it with one row
+/// of context, which takes the header down behind the fold with the rows it belongs to. Red
+/// before: `code-80x30` ran `@@ -11,10 +11,10 @@` and then the seam.
+#[test]
+fn a_folded_card_never_ends_on_a_hunk_header_with_nothing_under_it() {
+    let e = three_hunks_of_short_lines();
+    for width in [80usize, 120] {
+        for split in [true, false] {
+            // A header that does not name the file keeps the name line, so the window the row
+            // draws is the first `SETTLED_DIFF_ROWS` rows of this list.
+            let all = crate::ui::edit_diff(e, width, &plain_cfg(width), split).rows_under("");
+            let got = rows_under(&e, width, split, "", SETTLED_DIFF_ROWS);
+            assert!(
+                all.len() > SETTLED_DIFF_ROWS,
+                "this fixture is meant to fold: {} rows",
+                all.len()
+            );
+            assert!(
+                got.len() < all.len(),
+                "the trim did not fire at {width} columns, split={split}:\n{}",
+                plain(&all)
+            );
+            let last = got.get(SETTLED_DIFF_ROWS - 1).unwrap_or_else(|| {
+                panic!(
+                    "the card hands over fewer rows than the window keeps:\n{}",
+                    plain(&got)
+                )
+            });
+            assert!(
+                !last.plain().starts_with("@@"),
+                "the window ends on a hunk header with nothing under it at {width} columns, \
+                 split={split}:\n{}",
+                plain(&got)
+            );
+            assert!(
+                got[..SETTLED_DIFF_ROWS]
+                    .iter()
+                    .any(|l| l.plain().contains("new 5")),
+                "the first change is not in the window at {width} columns, split={split}:\n{}",
+                plain(&got)
+            );
+
+            // On the drawn card: no hunk header sits immediately above the fold's own row.
+            let screen = settled_card(&e, width, split);
+            let lines: Vec<&str> = screen.lines().collect();
+            for (i, l) in lines.iter().enumerate() {
+                if let Some(next) = lines.get(i + 1) {
+                    assert!(
+                        !(l.trim_start().starts_with("@@") && next.contains("unfolds it")),
+                        "the card ends on a bare hunk header at {width} columns, \
+                         split={split}:\n{screen}"
+                    );
+                }
+            }
+        }
     }
 }
 

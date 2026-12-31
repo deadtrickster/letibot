@@ -371,11 +371,32 @@ fn without_preamble(
     // The context goes first. The hunk header goes after it only on a card with a row or two left
     // for its diff, where keeping it would leave the window no room for the change at all. The name
     // line stays either way: it is the row that says which file this is.
-    let mut kept = vec![full[0].clone()];
-    if with_header > 0 {
-        kept.push(full[1].clone());
+    let kept_with = |give: usize| {
+        let mut kept = vec![full[0].clone()];
+        if with_header > 0 {
+            kept.push(full[1].clone());
+        }
+        kept.extend_from_slice(&full[change_at - give..]);
+        kept
+    };
+    // The widget keeps the first `budget` rows of this list and cuts there, so a hunk header that
+    // lands as the last row of the window hangs: it heads nothing on screen, and the rows it heads
+    // are under the fold either way. One row of context goes back, which moves that header down
+    // with the rows it belongs to — the lead's `code-80x30`, where the card ended on
+    // `@@ -11,10 +11,10 @@` and then the seam. As few rows go back as it takes, and if the change
+    // would have to go back with them the trim is worth nothing and is declined.
+    let mut kept = kept_with(0);
+    let mut give = 0;
+    while give < preamble
+        && kept.len() > off + budget
+        && kept.get(off + budget - 1).is_some_and(is_hunk_header)
+    {
+        give += 1;
+        kept = kept_with(give);
     }
-    kept.extend_from_slice(&full[change_at..]);
+    if budget.saturating_sub(change_at - give - off) == 0 {
+        return None;
+    }
     Some(kept)
 }
 
