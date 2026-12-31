@@ -1446,9 +1446,12 @@ another seat does not see it, because `Registry::resolve_role` keeps only the to
 `scripts/letibot`'s `room_ensure` starts a coordinator before any session opens, because the tool is
 seated at `Harness::open` from the socket that exists then. A daemon that forked another daemon would be
 a second `harnessd` under a lease it does not hold. Two runs at the same instant start two coordinators
-and exactly one wins. It is started detached with `idle_exit_after = None` and writes the record a
-folder's daemon writes with `role: room`, so `--ls` and `--stop --all` see it. No model flags are
-passed, so the arbiter is `providers.toml`'s default.
+and exactly one wins. It is started detached with `idle_exit_after = None` and writes, beside its
+socket, the record a folder's daemon writes with `role: room`, so `--ls` and `--stop --all` see it.
+Beside the socket rather than in `$XDG_RUNTIME_DIR`: that directory is the uid's and the room's name
+is the host's, so a room started with a scratch HOME wrote the box's own pointer and the live box
+read a `/tmp` socket as its room. No model flags are passed, so the arbiter is `providers.toml`'s
+default.
 
 ### Projects
 

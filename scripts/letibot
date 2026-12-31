@@ -2155,8 +2155,7 @@ retarget() {
          pass one that is there, or the number \`letibot --ls\` prints beside a daemon"
       ;;
     *)
-      for r in "$RUNDIR"/*.json; do
-        [ -f "$r" ] || continue
+      while IFS= read -r r; do
         n=$((n + 1))
         [ "$n" = "$want" ] || continue
         ws="$(record_field_of "$r" workspace)"
@@ -2165,10 +2164,10 @@ retarget() {
         # for the box's room, whose socket is named by the host, so `--stop N` reaches the room too.
         sock="$(record_field_of "$r" socket)"
         # And the record the number printed is the one the verb reads: the room's is
-        # `room-<host key>.json`, not the key-named file.
+        # `room-<host key>.json`, beside its socket, not the key-named file.
         rec="$r"
         break
-      done
+      done < <(record_files)
       [ "$n" -ge "$want" ] || die "there is no daemon $want — \`letibot --ls\` numbers them"
       ;;
   esac
@@ -2610,7 +2609,33 @@ room_paths() {
   # same key, so a box that moves its socket with `LETIBOT_ROOM_SOCKET` moves both.
   ROOM_LEASE="${ROOM_SOCKET%.sock}.lease"
   ROOM_LOG="$HOME/logs/$(basename "$ROOM_SOCKET" .sock).log"
-  ROOM_RECORD="$RUNDIR/$(basename "$ROOM_SOCKET" .sock).json"
+  # The record `--ls`, `--stop N` and `--stop --all` read, kept beside the socket like the lease
+  # and NOT in `$RUNDIR`. `$XDG_RUNTIME_DIR` belongs to the uid, so a scratch HOME - a package, a
+  # test - leaves it on the box's real runtime dir while the room's own name, the HOST, is the
+  # same in both: two rooms, one record name. On 2026-12-30 a scratch room under /tmp/qe wrote
+  # `/run/user/1000/letibot/room-lab2x1-....json` naming a /tmp socket, and the live box read its
+  # own room out of that. A room's pointer goes where the room lives.
+  ROOM_RECORD="${ROOM_SOCKET%.sock}.json"
+  # Where that record lived before, for a room started by an older launcher: removed with the
+  # room, never read as this one's.
+  ROOM_RECORD_OLD="$RUNDIR/${ROOM_SOCKET##*/}"
+  ROOM_RECORD_OLD="${ROOM_RECORD_OLD%.sock}.json"
+}
+# Every daemon record a person can act on, in the order `--ls` numbers them: the folder daemons'
+# in the runtime dir, then the box's room's beside its socket. `--ls`, `--stop N` and
+# `--stop --all` read THIS list, so the number a person reads is the one a stop acts on.
+record_files() {
+  local r
+  for r in "$RUNDIR"/*.json; do
+    [ -f "$r" ] && printf '%s\n' "$r"
+  done
+  room_paths
+  case "$ROOM_RECORD" in
+    # A room whose socket is in the runtime dir is already in the loop above.
+    "$RUNDIR"/*) : ;;
+    *) [ -f "$ROOM_RECORD" ] && printf '%s\n' "$ROOM_RECORD" ;;
+  esac
+  return 0
 }
 # `letibot_room::lease::host_key_of` in bash: the name made filename-safe, cut to 24, plus the
 # low 32 bits of FNV-1a, exact with the 64-bit prime's low half (435). Pinned by
@@ -2706,13 +2731,18 @@ room_start() {
 # The record `--ls` and `--stop` read: the folder daemons' flat JSON with `role: room`,
 # which tells the two apart.
 room_record_write() { # room_record_write PID
-  rundir
+  # The record's directory is the room's own, beside its socket; make that, not the runtime dir,
+  # which this record no longer touches.
+  mkdir -p "$(dirname "$ROOM_RECORD")" 2>/dev/null || return 0
   python3 - "$ROOM_RECORD" "$(dirname "$ROOM_SOCKET")/room-workspace" "$ROOM_SOCKET" "$1" <<'PY'
 import json, sys, time
 rec, ws, sock, pid = sys.argv[1:5]
 json.dump({"workspace": ws, "socket": sock, "pid": int(pid), "role": "room",
            "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, open(rec, "w"))
 PY
+  # An older launcher's record of this room, still in the runtime dir, would keep a row in `--ls`
+  # after this room stopped: the room's own record is the live one, so that one goes now.
+  [ "$ROOM_RECORD" = "$ROOM_RECORD_OLD" ] || rm -f "$ROOM_RECORD_OLD"
 }
 # Make sure the box has a coordinator — the one call the run paths make. A start that fails is
 # SAID, from the coordinator's own words, and is never fatal: the session's `room` tool still
@@ -3006,8 +3036,7 @@ case "${1:-}" in
     # what `--stop N` and `--attach N` take. Live sessions only, plus a count of the rest.
     i=0
     found=0
-    for r in "$RUNDIR"/*.json; do
-      [ -f "$r" ] || continue
+    while IFS= read -r r; do
       ws="$(record_field_of "$r" workspace)"
       sock="$(record_field_of "$r" socket)"
       pid="$(record_field_of "$r" pid)"
@@ -3039,7 +3068,7 @@ SESSIONS_EOF
       total=$(printf '%s\n' "$all" | grep -c . || true)
       rest=$((total - live_n))
       [ "$rest" -gt 0 ] && printf '     %s\n' "($rest more on disk — --sessions lists them, --continue reopens the newest)"
-    done
+    done < <(record_files)
     if [ "$found" = 1 ]; then
       echo ""
       echo "  letibot --attach N    letibot --stop N    (N is the number above)"
@@ -3077,7 +3106,7 @@ SESSIONS_EOF
     if [ "$ROOM_STOP" = 1 ]; then
       if ! p="$(room_pid)"; then
         echo "no room on this box ($ROOM_SOCKET)"
-        rm -f "$ROOM_RECORD"
+        rm -f "$ROOM_RECORD" "$ROOM_RECORD_OLD"
         exit 0
       fi
       # The coordinator's own orderly stop, waited for the way a folder daemon's is: it joins its
@@ -3099,8 +3128,9 @@ SESSIONS_EOF
         exit 1
       fi
       # The record is this launcher's note, and it is removed with the process it names — the
-      # lease went with the coordinator's own drop, so nothing here has to guess.
-      rm -f "$ROOM_RECORD"
+      # lease went with the coordinator's own drop, so nothing here has to guess. `ROOM_RECORD_OLD`
+      # is the same note where an older launcher wrote it, in the runtime dir.
+      rm -f "$ROOM_RECORD" "$ROOM_RECORD_OLD"
       echo "stopped the room (pid $p)"
       exit 0
     fi
@@ -3448,8 +3478,7 @@ EOF
       # does: a run that said `NOT stopped` and exited 0 would be a script a caller
       # cannot branch on, which is the same defect one layer out.
       all_failed=0
-      for r in "$RUNDIR"/*.json; do
-        [ -f "$r" ] || continue
+      while IFS= read -r r; do
         pid="$(json_num pid "$r")"
         ws="$(json_str workspace "$r")"
         sock="$(json_str socket "$r")"
@@ -3491,7 +3520,7 @@ EOF
           echo "stale record for $ws (pid $pid gone)"
           rm -f "$r"
         fi
-      done
+      done < <(record_files)
       exit "$all_failed"
     fi
     need_where
