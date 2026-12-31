@@ -404,6 +404,11 @@ fn brief(row: &Row, repo: &str) -> String {
 }
 
 /// One row, as far as this workflow reads it. The rest is the ledger's and goes back untouched.
+///
+/// Three of these the ledger writes as `null` for some kinds of row — a worktree has no ref and no
+/// newest date, a stash no subject count — and `#[serde(default)]` alone does not cover a null that
+/// is there. It reads as the empty value: the null is the scan's honest answer, and the row is still
+/// a row that wants a review.
 #[derive(Debug, Deserialize)]
 struct Row {
     id: String,
@@ -411,20 +416,30 @@ struct Row {
     repo_path: String,
     #[serde(default)]
     kind: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_is_empty")]
     r#ref: String,
     #[serde(default)]
     sha: String,
     #[serde(default)]
     scan_class: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_is_empty")]
     newest_date: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_is_empty")]
     unlanded_by_subject: u32,
     #[serde(default)]
     subjects: Vec<String>,
     #[serde(default)]
     pushed_where: Vec<String>,
+}
+
+/// A field the ledger may print as `null`, read as its empty value rather than failing the whole
+/// list: one worktree row with no ref would otherwise stop a run before it reviewed anything.
+fn null_is_empty<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// What a session answered. The ledger's own shape already refused anything else, and
