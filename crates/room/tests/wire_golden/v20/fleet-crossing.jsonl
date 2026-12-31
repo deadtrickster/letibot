@@ -1,0 +1,2 @@
+{"type":"broadcast","message":{"seq":1,"ts":<ts>,"room":"fleet","author":"lab1/s-asker","kind":"session","to":null,"thread":null,"fleet_id":"lab1#s-asker#1","refs":[{"kind":"say","id":"announce"}],"text":"the 4080 on xmg1 is off the bus again"}}
+{"type":"broadcast","message":{"seq":2,"ts":<ts>,"room":"fleet","author":"lab1/s-asker","kind":"session","to":null,"thread":1,"fleet_id":"lab1#s-asker#2","thread_fleet":"lab1#s-asker#1","refs":[{"kind":"say","id":"announce"}],"text":"re-enumerating the bus now"}}
