@@ -1082,6 +1082,14 @@ impl App {
             if s == Surface::Queue && !self.queue_key_moves(b.act) {
                 continue;
             }
+            // A Claude Code seat's job is not this session's to kill: `del` refuses on its pane
+            // (see `kill_selected_job`), so the bar does not offer it.
+            if s == Surface::JobOut
+                && b.act == Act::KillJob
+                && self.job_out.as_ref().is_some_and(|v| v.seat.is_some())
+            {
+                continue;
+            }
             let label = self.keys_label(s, b.on);
             // Navigation keys that do the same thing read as one run (`↑↓ pgup/pgdn scroll`);
             // two keys for one act read as a choice (`enter or tab opens the card`).

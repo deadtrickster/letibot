@@ -4114,20 +4114,20 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
         // A seat's jobs and their output: the handle is one segment after `/jobs/`, and the seat
         // id before it may hold slashes of its own (`lab2x1/cc-<uuid>`), so the split is the last
         // `/jobs/` in the path.
-        if let Some((id, tail)) = rest.rsplit_once("/jobs/") {
-            if let Some(handle) = tail.strip_suffix(SEAT_JOB_OUTPUT_TAIL) {
-                let id = decode_segment(id);
-                return match req.method.as_str() {
-                    "GET" => seat_jobs::output_route(
-                        stream,
-                        server,
-                        &id,
-                        &decode_segment(handle),
-                        &req.path,
-                    ),
-                    _ => openai_error(stream, 405, "wrong method"),
-                };
-            }
+        if let Some((id, tail)) = rest.rsplit_once("/jobs/")
+            && let Some(handle) = tail.strip_suffix(SEAT_JOB_OUTPUT_TAIL)
+        {
+            let id = decode_segment(id);
+            return match req.method.as_str() {
+                "GET" => seat_jobs::output_route(
+                    stream,
+                    server,
+                    &id,
+                    &decode_segment(handle),
+                    &req.path,
+                ),
+                _ => openai_error(stream, 405, "wrong method"),
+            };
         }
         if let Some(id) = rest.strip_suffix(SEAT_JOBS_TAIL) {
             let id = decode_segment(id);

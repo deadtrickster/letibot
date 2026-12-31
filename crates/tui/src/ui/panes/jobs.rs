@@ -33,7 +33,17 @@ impl App {
         // The whole command first, wrapped: the list row shortened it, and a reader deciding
         // whether to kill a job needs to see what it runs. At most half the room.
         let head = wrap_command(&v.command, w.max(8), (room / 2).max(1));
-        let (lines, scroll) = view.lines(room.saturating_sub(head.len()));
+        let (mut lines, scroll) = view.lines(room.saturating_sub(head.len()));
+        // rano draws its own hint row on this pane, ending `Esc to jobs` - which is not what Esc
+        // does here when the pane was opened from a seat's board row or a subagent. The head's bar
+        // already says what Esc does and names the surface it goes back to, so the pane's line is
+        // a second answer to the same question: dropped by its own words.
+        if let Some(at) = lines
+            .iter()
+            .position(|l| l.plain().trim_start().starts_with("arrows scroll"))
+        {
+            lines.remove(at);
+        }
         // The scroll clamped against what was drawn, stored back: the arrows move it, and
         // only the draw knows how much of the window fits.
         if v.error.is_none() {

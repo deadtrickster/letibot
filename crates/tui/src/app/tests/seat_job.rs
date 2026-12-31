@@ -289,4 +289,51 @@ fn a_seat_jobs_pane_refuses_the_kill() {
             .any(|x| matches!(x, Action::Slash { .. })),
         "no kill line was sent"
     );
+    // And the bar does not offer what it refuses: no `del kills it` on a seat's job, where the
+    // key is a refusal. The line the bar does end on is the one Esc obeys.
+    let bar = a.surface_hint(Surface::JobOut);
+    assert!(!bar.contains("kills it"), "{bar}");
+    assert!(bar.contains("esc back to the todos"), "{bar}");
+    // One hint line, not two: rano's own row on the pane (`… Esc to jobs`) is dropped, so nothing
+    // on the glass says Esc goes to the jobs list.
+    let drawn = a.screen(160, 40).join("\n");
+    assert!(!drawn.contains("Esc to jobs"), "{drawn}");
+}
+
+/// This session's own job still offers the kill on its pane: the refusal is the seat's job alone.
+#[test]
+fn a_sessions_own_job_pane_still_says_del_kills_it() {
+    let mut a = board();
+    a.apply(ServerFrame::Jobs {
+        seq: 0,
+        monitors: Vec::new(),
+        session_id: "s1".into(),
+        jobs: vec![letibot_sessionlog::protocol::JobEntry {
+            id: "j97".into(),
+            command: "cargo test".into(),
+            slug: "pg-timing".into(),
+            child: String::new(),
+            how: "asked".into(),
+            state: "running".into(),
+            running: true,
+            never_ran: false,
+            redirect: None,
+            produced: 0,
+            cgroup: String::new(),
+            elapsed_ms: 10,
+        }],
+    });
+    a.key(Key::CtrlQ);
+    let drawn = a.screen(160, 40).join("\n");
+    assert!(drawn.contains("j97"), "{drawn}");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::ReadJobOutput {
+            job: "j97".into(),
+            offset: 0
+        }),
+        "the jobs pane's enter opens this session's job"
+    );
+    let bar = a.surface_hint(Surface::JobOut);
+    assert!(bar.contains("kills it"), "this session's job: {bar}");
 }
