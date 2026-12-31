@@ -20,7 +20,7 @@ use crate::fleet::{FleetRow, FleetState};
 use crate::hub::{CommandKind, DAEMON_SUBMITTER, Hub, QueuedCommand, SessionStatus};
 use crate::log::LogBounds;
 use crate::origin::SessionOrigin;
-use crate::protocol::REJECT_HELD_ELSEWHERE;
+use crate::protocol::{REJECT_HELD_ELSEWHERE, bye};
 use crate::stop::StopCause;
 use crate::view::ViewBounds;
 
@@ -1269,9 +1269,6 @@ pub struct Registry {
     stop_begun_ms: std::sync::atomic::AtomicU64,
     /// See [`Registry::is_restarting`].
     restarting: std::sync::atomic::AtomicBool,
-    /// The sentence every head hears when this daemon closes its sessions for a reason of its own
-    /// ([`Registry::close_for_restart_saying`]); `None` leaves the ordinary goodbye.
-    bye: Mutex<Option<String>>,
     /// Why this daemon is leaving soon enough that a turn should end at its own round boundary
     /// rather than under the stop ([`Registry::ask_to_break_at_the_boundary`]); `None` while it is
     /// not leaving.
@@ -1454,7 +1451,6 @@ impl Registry {
             stopping: std::sync::atomic::AtomicBool::new(false),
             stop_begun_ms: std::sync::atomic::AtomicU64::new(0),
             restarting: std::sync::atomic::AtomicBool::new(false),
-            bye: Mutex::new(None),
             boundary_break: Mutex::new(None),
             slugs: Mutex::new(std::collections::HashMap::new()),
             foreign_children: Mutex::new(std::collections::HashSet::new()),
@@ -2422,10 +2418,17 @@ impl Registry {
     /// Forget a session: its entry, its run ender, its prompt driver and its notes source, and
     /// close its hub. The hub is closed first, so no reader sees a half-forgotten session.
     pub fn remove(&self, session_id: &str) -> Option<Arc<Hub>> {
+        self.remove_saying(session_id, bye::SESSION_CLOSED)
+    }
+
+    /// [`Registry::remove`] with the sentence the heads of this session are given: which ending
+    /// this is. A forgotten session is not the daemon going away, and a holder told otherwise
+    /// reports a death that happened to nobody.
+    pub fn remove_saying(&self, session_id: &str, reason: &str) -> Option<Arc<Hub>> {
         // The hub is CLOSED before the session stops being visible: `take` is the instant `get`
         // starts answering `None`, and everything that races it must already be closed.
         let hub = self.get(session_id)?;
-        hub.close();
+        hub.close_saying(reason);
         let entry = {
             let mut g = self.lock();
             // A session removed before its open finished is not *still opening*: the spawn that
@@ -3070,7 +3073,7 @@ impl Registry {
                     }
                 ),
             );
-            self.close_session(session_id, by);
+            self.close_session_saying(session_id, by, bye::SESSION_ARCHIVED);
         }
         Ok(())
     }
@@ -3414,7 +3417,12 @@ impl Registry {
     /// person closing a planner ends the work under it, while the idle reaper closing the same
     /// session for its own reasons leaves every child resumable.
     pub fn close_session(&self, session_id: &str, by: StopCause) -> bool {
-        let held = self.remove(session_id).is_some();
+        self.close_session_saying(session_id, by, bye::SESSION_CLOSED)
+    }
+
+    /// [`Registry::close_session`] saying what the heads of this session are to read.
+    pub fn close_session_saying(&self, session_id: &str, by: StopCause, reason: &str) -> bool {
+        let held = self.remove_saying(session_id, reason).is_some();
         self.bell.ring_close(session_id, by);
         held
     }
@@ -3535,13 +3543,22 @@ impl Registry {
     /// Close every session and the bell: every head wakes with `Bye`, every worker falls out of
     /// `next_command`. Every run still in flight is interrupted first, and named.
     pub fn close(&self) {
+        self.close_saying(bye::SHUTTING_DOWN)
+    }
+
+    /// [`Registry::close`] saying WHICH ending this is, in the words of [`bye`]. The sentence is
+    /// what a head branches on: a daemon going for good and one handing its sessions to the next
+    /// build are opposite facts to a holder, and the socket cannot tell them apart.
+    pub fn close_saying(&self, reason: impl Into<String>) {
+        let reason = reason.into();
         // Said first, before any turn is interrupted: a subagent whose turn the interrupts below
         // end must be able to tell its daemon's stop from a person's (`is_stopping`).
         self.stopping
             .store(true, std::sync::atomic::Ordering::SeqCst);
         // The order this must keep is one closer's to keep: every run it ends is named before any
         // hub says `Bye`, and a caller that merely waits cannot break that. See the field.
-        self.close_once.call_once(|| self.close_hubs_and_runs());
+        self.close_once
+            .call_once(|| self.close_hubs_and_runs_saying(&reason));
     }
 
     /// The launcher's stop has begun: it interrupts every turn, then signals. Marked before any
@@ -3571,22 +3588,21 @@ impl Registry {
     /// [`Registry::close`] for a restart: each session's run ender keeps the host jobs that can
     /// outlive this daemon, for the next one to take back.
     pub fn close_for_restart(&self) {
+        self.close_for_restart_saying(bye::RESTARTING)
+    }
+
+    /// [`Registry::close_for_restart`] naming the build the sessions are handed to, when there is
+    /// one: a daemon re-executing onto an installed build says `daemon updated to <build>` so the
+    /// holder of a session it reopened can be told the build rather than a failure.
+    pub fn close_for_restart_saying(&self, reason: impl Into<String>) {
         self.restarting
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        self.close();
+        self.close_saying(reason);
     }
 
     /// This stop is a restart ([`Registry::close_for_restart`]).
     pub fn is_restarting(&self) -> bool {
         self.restarting.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// [`Registry::close_for_restart`] with the sentence every head is owed: its `Bye` carries
-    /// `reason` rather than the bare "daemon shutting down", so the head — and whoever reads its
-    /// log afterwards — is told WHY the daemon went instead of only that it went.
-    pub fn close_for_restart_saying(&self, reason: impl Into<String>) {
-        *self.bye.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason.into());
-        self.close_for_restart();
     }
 
     /// Ask every session of this daemon to end its turn at its OWN next round boundary instead of
@@ -3618,8 +3634,9 @@ impl Registry {
     }
 
     /// The body of [`Registry::close`], run by exactly one thread; every other caller waits for it
-    /// here and then returns.
-    fn close_hubs_and_runs(&self) {
+    /// here and then returns. Every hub's `Bye` carries `reason`, so no head reads a fallback about
+    /// an ending the daemon knew better than that.
+    fn close_hubs_and_runs_saying(&self, reason: &str) {
         // THE BELL FIRST: everything waiting on this stop (the daemon's `next_work_until`, each
         // accept loop, a second `close`) is woken by it and by nothing else, so a hub or a run
         // ender that wedges must not be able to keep the whole daemon from stopping.
@@ -3664,13 +3681,11 @@ impl Registry {
         // ONE deadline for every hub, as `begin_stop` has it: each hub's journal save is waited
         // for inside the daemon's exit grace, and N sessions cannot spend it N times.
         let by = std::time::Instant::now() + crate::hub::CLOSE_SAVE_WAIT;
-        let said = self.bye.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for h in hubs {
-            // The daemon's own reason, for a hub that has no narrower one of its own.
-            if let Some(why) = &said {
-                h.say_closing(why);
-            }
-            h.close_within(by.saturating_duration_since(std::time::Instant::now()));
+            h.close_within_saying(
+                by.saturating_duration_since(std::time::Instant::now()),
+                reason,
+            );
         }
     }
 

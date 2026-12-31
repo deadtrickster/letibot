@@ -4217,14 +4217,30 @@ pub fn wait_with(
         Ok(h) => h,
         Err(e) => return (20, daemon::saying_how_it_ended(&d.socket, e)),
     };
-    match h.wait_with(deadline, exit_on_stall) {
-        Attention::TurnEnded { message } => (0, message),
-        Attention::Ask(ask) => (10, ask.to_json().to_string()),
-        Attention::Failed { why } => (20, daemon::saying_how_it_ended(&d.socket, why)),
-        // The typed event itself, so a caller's next move - sleep until `reset_ms`, or switch the
-        // session's model - needs no second call to ask what happened.
-        Attention::Trouble(t) => (40, t.to_json().to_string()),
-        Attention::Timeout => (30, String::new()),
+    loop {
+        match h.wait_with(deadline, exit_on_stall) {
+            Attention::TurnEnded { message } => return (0, message),
+            Attention::Ask(ask) => return (10, ask.to_json().to_string()),
+            Attention::Failed { why } => return (20, daemon::saying_how_it_ended(&d.socket, why)),
+            // The typed event itself, so a caller's next move - sleep until `reset_ms`, or switch the
+            // session's model - needs no second call to ask what happened.
+            Attention::Trouble(t) => return (40, t.to_json().to_string()),
+            // The daemon under this session was replaced and the head sat back in it. The session is
+            // open, the turn is where it was and this wait still has its deadline, so the wait does
+            // not end here - it says the one line and keeps waiting for what it was asked for.
+            Attention::Updated { build } => {
+                eprintln!(
+                    "letibot-mcp: {session}'s daemon was replaced by {} and this bridge sat back \
+                     in it; still waiting",
+                    build.as_deref().unwrap_or("the same build")
+                );
+                continue;
+            }
+            // The session closed or was archived. That is an ending with nothing wrong in it, which
+            // is why it is `0` and not the `20` a dead daemon's goodbye gets.
+            Attention::Closed { reason } => return (0, reason),
+            Attention::Timeout => return (30, String::new()),
+        }
     }
 }
 

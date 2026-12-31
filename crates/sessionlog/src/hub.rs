@@ -3466,8 +3466,7 @@ impl Hub {
     /// close, so a head seated a moment later still reads it: a daemon's own start binds the socket
     /// before it opens the session, so the head is there when that open is refused.
     pub fn close_saying(&self, reason: impl Into<String>) {
-        self.lock().closing_reason = Some(reason.into());
-        self.close_within(CLOSE_SAVE_WAIT);
+        self.close_within_saying(CLOSE_SAVE_WAIT, reason)
     }
 
     /// Name the sentence the heads are owed at close, WITHOUT closing: for one reason said across
@@ -3484,6 +3483,23 @@ impl Hub {
     /// [`Registry::close`] closes them all inside one [`CLOSE_SAVE_WAIT`], because the daemon's
     /// exit grace does not grow with the number of sessions it holds.
     pub fn close_within(&self, within: std::time::Duration) {
+        self.close_within_saying(within, crate::protocol::bye::SHUTTING_DOWN)
+    }
+
+    /// [`Hub::close_within`] carrying WHICH ending this is, in the words of
+    /// [`crate::protocol::bye`]. The reason is written before the close, so a head that attaches in
+    /// the gap between the two still reads it rather than the fallback.
+    ///
+    /// The FIRST word is the goodbye: a hub closed for one named reason and then swept up by
+    /// [`Registry::close`], which closes every hub it still holds with the shutdown sentence, must
+    /// keep the reason that says what happened to IT. Relabelling it is the fallback defect again,
+    /// and it was measured (held-fix5, 2027-01-01): a refused start said `held by the daemon of
+    /// <folder>`, the shutdown overwrote that, and the head that attached in the gap read
+    /// `daemon shutting down`.
+    pub fn close_within_saying(&self, within: std::time::Duration, reason: impl Into<String>) {
+        self.lock()
+            .closing_reason
+            .get_or_insert_with(|| reason.into());
         // The journal's last save first: the daemon exits right after its hubs close.
         if !self.journal_settled(within) {
             eprintln!(
