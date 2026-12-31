@@ -108,10 +108,11 @@ if [ "$rc" -eq 0 ]; then
   exit 0
 fi
 
-# Flagged. Only the operator's word carries a changed test past this gate.
+# Flagged. Only a person's word (the operator's or the lead's) carries a changed test past this gate;
+# the reason must name whose word it is, since this script cannot know.
 printf '%s\n' "$out"
 if [ -n "${LETIBOT_TEST_CHANGES_OK:-}" ]; then
-  echo "test changes: APPROVED by the operator — $LETIBOT_TEST_CHANGES_OK"
+  echo "test changes: APPROVED on the word in LETIBOT_TEST_CHANGES_OK — $LETIBOT_TEST_CHANGES_OK"
   echo "  the reason is on this gate's record; a reviewer who never saw the list still can."
   exit 0
 fi
