@@ -742,6 +742,21 @@ impl App {
         self.restart.is_some()
     }
 
+    /// Whether a `Bye` is the DAEMON leaving rather than this head's ending: the head did not ask
+    /// for the stop, it is seated, and the goodbye either arrived on a live link (the daemon closed
+    /// its own hubs) or lands inside [`BYE_RECONNECT_GRACE_MS`] of a seating - a new daemon binds
+    /// its socket before it opens the session, so an early refusal is the wait, not the answer.
+    /// See the `Bye` arm in `events/frames.rs`.
+    pub(crate) fn bye_is_the_daemon_leaving(&self) -> bool {
+        if self.stopping.is_some() || self.daemon_seat.is_none() {
+            return false;
+        }
+        !self.link.is_down()
+            || self
+                .seated_at_ms
+                .is_some_and(|at| self.now_ms.saturating_sub(at) < BYE_RECONNECT_GRACE_MS)
+    }
+
     /// The new daemon has answered, so this process is to become the new binary: `Some(session)` is
     /// the session to resume and the caller `exec`s. Taken ONCE — a head that could ask twice would
     /// try the handover on every frame after it.
@@ -1486,6 +1501,12 @@ pub const RECONNECT_BACKOFF_MS: u64 = 2_000;
 /// When a head with no daemon stops saying `reconnecting` and starts saying how long, and what the person can do.
 /// Under it a drop is usually over before the sentence is read; over it the wait is not a moment.
 pub const LINK_IMPATIENT_MS: u64 = 15_000;
+
+/// How long after a seating a `Bye` is still read as the daemon leaving rather than as this
+/// connection being refused. A restart's new daemon binds the socket before it opens the session
+/// (`server::seat_in`), so the retry that lands in that gap is refused for a reason that fixes
+/// itself; past it, a refusal has said something the retry cannot fix and the head leaves with it.
+pub const BYE_RECONNECT_GRACE_MS: u64 = 10_000;
 
 /// A pid as a sentence fragment, or the honest absence: `None` is *the kernel would not name the peer*, which is a
 /// different statement from a pid of zero, and printing a number the head does not have sends the person to `ps`.

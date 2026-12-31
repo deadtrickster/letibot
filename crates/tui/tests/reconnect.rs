@@ -1,6 +1,7 @@
 //! The daemon goes away and the head does not: it keeps drawing, says the link is down, and a
-//! daemon coming back is RESUMED from the seq the head had read. A real daemon cannot produce this
-//! in process (a `Bye` is by design not a drop), so the peer below speaks frames and closes silently.
+//! daemon coming back is RESUMED from the seq the head had read. A real daemon cannot produce the
+//! silent case in process (it always says something first), so the peers below speak frames: one
+//! closes without a word, and one says the goodbye `letibot --restart` sends.
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -219,6 +220,142 @@ fn scripted_daemon(path: PathBuf) -> std::sync::mpsc::Receiver<Attach> {
         while r.read::<ClientFrame>().is_ok() {}
     });
     rx
+}
+
+/// A daemon that goes the way `letibot --restart` goes: a `Bye` with the launcher's default
+/// reason, then the socket. `Registry::close` sets no `Hub::closing_reason`, so the reason every
+/// seated head reads is the fallback - the same words a session close produces, which is why the
+/// head cannot tell them apart from the frame and must read the state it is in instead.
+/// Connection two is the NEW daemon, answering the retry at the mark the head holds.
+fn restarting_daemon(path: PathBuf) -> std::sync::mpsc::Receiver<Attach> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let listener = UnixListener::bind(&path).expect("the socket binds");
+    std::thread::spawn(move || {
+        // ---- connection one: the daemon being replaced.
+        let (stream, _) = listener.accept().expect("the first attach");
+        let at = {
+            let mut r = FrameReader::new(stream.try_clone().unwrap());
+            read_attach(&mut r)
+        };
+        let _ = tx.send(at);
+        {
+            let mut w = FrameWriter::new(stream);
+            w.write(&hello_resumed(0, "h1")).unwrap();
+            w.write(&ServerFrame::Event(env(
+                1,
+                SessionEvent::TranscriptAppended {
+                    item_id: "s.0".into(),
+                    kind: "user".into(),
+                    ledger_head: "x".into(),
+                    item: None,
+                    body_bytes: 0,
+                },
+            )))
+            .unwrap();
+            w.write(&ServerFrame::Event(env(
+                2,
+                SessionEvent::TranscriptContent {
+                    item_id: "s.0".into(),
+                    item: Box::new(TranscriptItem::User {
+                        speaker: letibot_transcript::Speaker::Operator,
+                        parts: vec![UserPart::Text {
+                            text: "the row a deploy must not take".into(),
+                        }],
+                    }),
+                },
+            )))
+            .unwrap();
+            // The launcher's restart closes every hub; this is the last frame of the old daemon.
+            w.write(&ServerFrame::Bye {
+                reason: "daemon shutting down".into(),
+            })
+            .unwrap();
+        }
+
+        // ---- connection two: the new daemon, answering the retry as a resume.
+        let (stream, _) = listener.accept().expect("the retry");
+        let mut r = FrameReader::new(stream.try_clone().unwrap());
+        let at = read_attach(&mut r);
+        let _ = tx.send(at);
+        let mut w = FrameWriter::new(stream);
+        w.write(&hello_resumed(at.since_seq, "h2")).unwrap();
+        while r.read::<ClientFrame>().is_ok() {}
+    });
+    rx
+}
+
+/// The operator's bug of 2026-12-30: every `letibot --restart` - every deploy, every install -
+/// ended every head, and the tmux window was left a dead shell saying "daemon shutting down"
+/// while the session sat intact in the new daemon. The goodbye is the link going down: the head
+/// keeps its rows, its composer and its read mark, and asks the new daemon for the same session.
+#[test]
+fn a_goodbye_from_a_restarting_daemon_leaves_the_head_and_asks_for_the_new_one() {
+    let path = socket_path("restart-bye");
+    let attaches = restarting_daemon(path.clone());
+
+    let mut a = app();
+    let mut link = Link::open(&path, SESSION, 0, "tui", "restart-test").expect("attach");
+    settle(&mut link, &mut a);
+    let first = attaches
+        .recv_timeout(Duration::from_secs(5))
+        .expect("an ATTACH");
+    assert_eq!(first.since_seq, 0, "the premise: a fresh attach");
+
+    // The daemon says goodbye and the socket goes with it.
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline && !a.detached() {
+        step(&mut link, &mut a);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        a.detached(),
+        "the daemon's goodbye did not take the link down: {}",
+        frame(&mut a)
+    );
+    assert!(
+        !a.should_quit(),
+        "a daemon leaving is not this head's end - the window died anyway, which is the bug"
+    );
+    assert_eq!(a.farewell(), None, "nothing has ended this head");
+
+    // Mid-sentence when the deploy lands: the words are the person's, and they stay.
+    for c in "half-typed".chars() {
+        a.key(Key::Char(c));
+    }
+    let screen = frame(&mut a);
+    assert!(screen.contains("daemon connection is down"), "{screen}");
+    assert!(
+        screen.contains("the row a deploy must not take"),
+        "the conversation went with the daemon: {screen}"
+    );
+    assert_eq!(a.input(), "half-typed", "the composer went too: {screen}");
+
+    // The retry, as a number on the wire: the same session at the mark this head had read.
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline && a.detached() {
+        pump_once(&mut link, &mut a, &path);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let second = attaches
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the retry");
+    assert_eq!(
+        second.since_seq, 2,
+        "the head asked for what it had not read, not for a fresh snapshot"
+    );
+    settle(&mut link, &mut a);
+
+    assert!(!a.detached(), "the new daemon did not answer");
+    assert!(!a.should_quit(), "and the head is still a head");
+    assert_eq!(a.input(), "half-typed");
+    let back = frame(&mut a);
+    assert!(
+        back.contains("the row a deploy must not take"),
+        "the rows were replaced instead of resumed: {back}"
+    );
+    assert!(back.contains("daemon is back"), "{back}");
+
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]

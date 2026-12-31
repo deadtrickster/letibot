@@ -1427,6 +1427,10 @@ pub struct App {
     /// The daemon's reason for ending this head, kept past the screen. See
     /// [`App::farewell`].
     pub(crate) bye: Option<String>,
+    /// When this head was last SEATED: the `Hello` that answered an `ATTACH`, counted again on every
+    /// reconnect. A `Bye` just after a seating refuses this connection; one that arrives on a link
+    /// that has been up is the daemon leaving. See [`App::bye_is_the_daemon_leaving`].
+    pub(crate) seated_at_ms: Option<u64>,
     /// The daemon's pid, from `SO_PEERCRED` on this head's connection. Set by the caller that owns
     /// the socket, so `/status` can answer what the person would otherwise take to `ps`.
     pub(crate) daemon_pid: Option<i32>,
@@ -2170,6 +2174,7 @@ impl App {
             todos_follow: false,
             layer_failure: None,
             bye: None,
+            seated_at_ms: None,
             daemon_pid: None,
             unconfirmed: Vec::new(),
             anchor: None,
@@ -2325,7 +2330,8 @@ impl App {
     pub fn should_quit(&self) -> bool {
         // A head that asked the daemon to stop does not leave until it knows, so a stop this head
         // asked for outranks the `Bye` the stop itself publishes before the worker has ended;
-        // `watch_stop`'s `gone` is the fact honoured. A `Bye` still ends an unasked exit.
+        // `watch_stop`'s `gone` is the fact honoured. A `Bye` the frame arm took as final still
+        // ends the head; one it read as the daemon leaving never sets `bye` at all.
         if self
             .stopping
             .as_ref()

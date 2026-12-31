@@ -3715,8 +3715,9 @@ fn a_bye_on_a_childs_view_keeps_the_conversation() {
     assert!(!boot.is_empty(), "the premise: seating asked the daemon");
 
     // The child's thread ends, `ChildSessionGuard` removes the session, and the pump's goodbye
-    // arrives. A head at the top of the tree takes this as final (session.rs pins that); a head
-    // READING a child holds a view, and a view does not quit.
+    // arrives. A head READING a child holds a view, and a view does not quit: it freezes where it
+    // is, where a head at the top of the tree reads the same frame as the daemon leaving and waits
+    // for the next one (session.rs pins both).
     a.apply(ServerFrame::Bye {
         reason: "the daemon shutting down".into(),
     });

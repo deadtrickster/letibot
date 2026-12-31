@@ -464,8 +464,9 @@ impl Link {
         Ok(())
     }
 
-    /// A `Bye` is final and a dropped socket is not, so this is the caller's way of saying goodbye when it is
-    /// leaving: send the `Detach` if the socket is still there, then stop the reader. Best effort throughout.
+    /// A head that is leaving says so: send the `Detach` if the socket is still there, then stop
+    /// the reader. Best effort throughout. (A `Bye` from the daemon is a different question, and
+    /// only some of them end this head - see the `Bye` arm in `app/events/frames.rs`.)
     pub fn detach(&mut self) {
         let _ = self.client.detach();
         self.close();

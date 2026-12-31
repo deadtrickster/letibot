@@ -128,6 +128,9 @@ impl App {
                 }
                 self.head_id = head_id.clone();
                 self.seated = Some(head_id);
+                // The seating's clock: a `Bye` right after this refuses this connection, one on a
+                // link that has been up is the daemon leaving. See [`App::bye_is_the_daemon_leaving`].
+                self.seated_at_ms = Some(self.now_ms);
                 self.wiring = wiring;
                 // Sub-sessions are KEPT: a child is a session the daemon holds, a head can post to it
                 // and it answers, so dropping it throws away a session the head can DRIVE. The noise

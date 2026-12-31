@@ -862,21 +862,20 @@ fn a_stop_whose_process_is_gone_says_nothing_even_after_a_bye() {
     );
 }
 
-/// A `Bye` is final and a dropped socket is not: the daemon saying goodbye is the end of the conversation, and
-/// turning that into a retry is a refusal meant as final becoming a two-second loop under a head that never
-/// attached. It is still final for a head that did not ask for the stop.
+/// A `Bye` to a head that was NEVER seated is a refusal, and a refusal is final: this is the
+/// pre-attach "no such session", "protocol 19", "the daemon holds no live session" that
+/// `head.rs` answers as an error. Making it a retry would be a refusal meant as final becoming a
+/// two-second loop under a head that never attached. The reason still outlives the screen.
 #[test]
-fn a_bye_leaves_and_never_looks_like_a_link_to_reconnect() {
+fn a_bye_before_seating_leaves_and_never_looks_like_a_link_to_reconnect() {
     let mut a = app();
-    a.apply(hello(
-        "s",
-        vec![brief("s", "one", false)],
-        Hub::new("s").snapshot(),
-    ));
     a.apply(ServerFrame::Bye {
         reason: "protocol version 19, this daemon speaks 22".into(),
     });
-    assert!(a.should_quit(), "a goodbye is the end");
+    assert!(
+        a.should_quit(),
+        "a head nobody seated is refused, not waited on"
+    );
     assert_eq!(
         a.farewell().map(str::to_string),
         Some("protocol version 19, this daemon speaks 22".into()),
@@ -890,6 +889,103 @@ fn a_bye_leaves_and_never_looks_like_a_link_to_reconnect() {
         a.screen(100, 24)
             .join("\n")
             .contains("daemon: protocol version")
+    );
+}
+
+/// A DAEMON leaving is not a head ending. `letibot --restart` - every deploy, every install -
+/// closes every hub with this same default goodbye, and the launcher never touches the head's own
+/// `restarting`; only a head that asked `/restart` itself was saved (R472). The operator's bug of
+/// 2026-12-30: five restarts in a day, five tmux windows left as dead shells, while the new daemon
+/// sat holding the session. The rows, the reader's place in them and the half-typed line stay.
+#[test]
+fn a_seated_head_reads_the_daemons_goodbye_as_the_link_going_down() {
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(snapshot_hello("s", 40));
+    typed(&mut a, "half-typed line");
+    // Where the reader had got to: a row of the conversation, held.
+    a.anchor = Some(Held {
+        item_id: "s.3".into(),
+        ordinal: 3,
+        into: 0,
+    });
+
+    a.apply(ServerFrame::Bye {
+        reason: "daemon shutting down".into(),
+    });
+    assert!(
+        !a.should_quit(),
+        "the daemon closed its hubs; this head is not what it was closing"
+    );
+    assert_eq!(a.farewell(), None, "nothing has ended this head");
+    assert!(a.detached(), "the link IS down, which is the wait");
+    assert_eq!(
+        a.editor.text(),
+        "half-typed line",
+        "the composer is the person's, and a restart does not spend it"
+    );
+    assert_eq!(
+        a.anchor,
+        Some(Held {
+            item_id: "s.3".into(),
+            ordinal: 3,
+            into: 0
+        }),
+        "nor the place they had scrolled to"
+    );
+    let seq = a.seq;
+    a.clock(1_000 + RECONNECT_BACKOFF_MS);
+    assert!(
+        a.should_reconnect(),
+        "the retry asks the new daemon for this session at the mark this head holds"
+    );
+
+    // The new daemon answers, and the head is the head it was: attached, same session, same
+    // read mark, with the words it was typing still in the box.
+    a.clock(1_000 + RECONNECT_BACKOFF_MS + 500);
+    a.apply(snapshot_hello("s", 40));
+    assert!(!a.detached(), "the link is back");
+    assert!(!a.should_quit(), "and the head stays");
+    assert_eq!(a.session_id, "s");
+    assert!(a.seq >= seq, "the read mark did not go backwards");
+    assert_eq!(a.editor.text(), "half-typed line");
+}
+
+/// A `Bye` on a link that is ALREADY down, well after the seating, is the answer to this head's
+/// retry: a refusal the retry cannot fix, from a daemon that has this session and does not want
+/// this head. The head leaves with the reason rather than asking for the rest of its life. Inside
+/// the grace after a seating the same frame is still the wait, because a restart's new daemon binds
+/// its socket before it opens the session.
+#[test]
+fn a_refused_reconnect_ends_the_head_once_the_grace_has_passed() {
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(snapshot_hello("s", 2));
+    // Inside the grace: the daemon that just seated this head says goodbye. That is the restart
+    // racing its own session open, and the wait is the right answer.
+    a.link_down("the socket went");
+    a.apply(ServerFrame::Bye {
+        reason: "no session s here".into(),
+    });
+    assert!(
+        !a.should_quit(),
+        "a refusal seconds after a seating is the restart's own gap"
+    );
+    assert!(a.detached(), "and the head keeps trying");
+
+    // Out of it: the same frame is the end, and it is said.
+    a.clock(1_000 + BYE_RECONNECT_GRACE_MS + RECONNECT_BACKOFF_MS);
+    a.apply(ServerFrame::Bye {
+        reason: "no session s here".into(),
+    });
+    assert!(
+        a.should_quit(),
+        "a daemon that has said no for as long as this head has been asking means it"
+    );
+    assert_eq!(
+        a.farewell().map(str::to_string),
+        Some("no session s here".into()),
+        "and the person is left with the reason, not a silent exit"
     );
 }
 

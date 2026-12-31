@@ -640,6 +640,18 @@ impl App {
                     self.freeze_the_child_view(&reason);
                     return Disposition::Control;
                 }
+                // A daemon that leaves is not a head that ends. The launcher's `--restart` - every
+                // deploy, every install - closes the hubs with this same default goodbye, and only
+                // the arm above saved a head that asked for its OWN restart: the operator's window
+                // died at each one for a day (2026-12-30, "the artifacts TUI exits itself when the
+                // daemon restarts") while the new daemon sat there holding his session. Read as the
+                // link going down, the retry asks the new daemon for this session at the seq this
+                // head holds, and the rows, the scroll position and the composer survive. A head
+                // that was never seated, or one that asked for this stop, still leaves below.
+                if self.bye_is_the_daemon_leaving() {
+                    self.link_down(&reason);
+                    return Disposition::Control;
+                }
                 // Into the transcript, AND kept for after the terminal is restored: a `Bye` is the last
                 // thing this head draws and the frame it lands in is about to go with the alternate
                 // screen, so on the path that matters most - a skew - a head must not vanish silently.
