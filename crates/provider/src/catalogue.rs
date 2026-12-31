@@ -367,18 +367,17 @@ pub fn cached_read(path: &Path) -> Result<std::sync::Arc<Catalogue>, String> {
     static PARSED: Mutex<Vec<(Key, Arc<Catalogue>)>> = Mutex::new(Vec::new());
     let meta = std::fs::metadata(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     let key: Key = (path.to_path_buf(), meta.modified().ok(), meta.len());
-    if let Some((_, c)) = PARSED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .find(|(k, _)| *k == key)
-    {
+    // Held across the parse. Two threads that miss together would otherwise each build an `Arc`
+    // for ONE version of one file and leave the cache with whichever pushed last, so a caller
+    // that reads the shelf twice is handed two different catalogues. Nothing below re-enters
+    // this function, so the file read under the lock cannot deadlock.
+    let mut g = PARSED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, c)) = g.iter().find(|(k, _)| *k == key) {
         return Ok(c.clone());
     }
     let mut c = Catalogue::read(path)?;
     c.fill_from(&Catalogue::floor());
     let c = Arc::new(c);
-    let mut g = PARSED.lock().unwrap_or_else(|e| e.into_inner());
     // One entry per PATH: the version this replaces is stale by construction.
     g.retain(|(k, _)| k.0 != key.0);
     g.push((key, c.clone()));
@@ -1313,6 +1312,62 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&pinned.get(), &pinned.get()));
         let now = Shelf::Current;
         assert!(std::sync::Arc::ptr_eq(&now.get(), &Catalogue::load()));
+    }
+
+    /// Two threads that miss the parse cache at the same moment each build their own `Arc` for one
+    /// version of one file, and the cache keeps one of them: the caller that reads the shelf twice
+    /// is handed two different catalogues. `Shelf::Current` promises one answer per version.
+    #[test]
+    fn concurrent_reads_of_one_shelf_version_share_one_arc() {
+        // The box's own catalogue is ~116 KB and the PARSE is what makes two threads overlap, so
+        // the fixture is of that size rather than the two-model ones elsewhere in this module.
+        let shelf = |round: u32| {
+            let models = (0..250)
+                .map(|m| {
+                    format!(
+                        "\"m{m}\": {{\"limit\": {{\"context\": 1000000, \"output\": 128000}}, \
+                         \"cost\": {{\"input\": 0.5, \"output\": 1.5, \"cache_read\": 0.05}}}}"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            let providers = (0..16)
+                .map(|p| format!("\"p{p}\": {{\"models\": {{{models}}}}}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            // Whitespace between tokens: a new LENGTH each round, so a coarse mtime still leaves a
+            // new version rather than the entry the last round left.
+            format!("{{{}}}{}", providers, " ".repeat(round as usize))
+        };
+
+        let dir =
+            std::env::temp_dir().join(format!("letibot-catalogue-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("models.json");
+        const THREADS: usize = 8;
+        for round in 0..24u32 {
+            std::fs::write(&path, shelf(round)).expect("a shelf");
+            let bar = std::sync::Barrier::new(THREADS);
+            let got = std::thread::scope(|s| {
+                let h = (0..THREADS)
+                    .map(|_| {
+                        s.spawn(|| {
+                            bar.wait();
+                            cached_read(&path).expect("the shelf parses")
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                h.into_iter().map(|t| t.join().unwrap()).collect::<Vec<_>>()
+            });
+            for g in &got[1..] {
+                assert!(
+                    std::sync::Arc::ptr_eq(&got[0], g),
+                    "round {round}: two threads read one catalogue version and parsed it twice"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A count as a person reads it, rounded down so a window is never quoted larger than it is.
