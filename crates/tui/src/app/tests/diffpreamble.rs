@@ -67,14 +67,14 @@ fn one_line_changed_with_the_change_already_on_the_card() -> ToolEditExcerpt {
     let before = concat!(
         "fn sweep(&mut self, now: Instant) -> usize {\n",
         "    let mut dropped = 0;\n",
-        "    let ttl = Duration::from_secs(300);\n",
+        "    let secs = 300;\n",
         "    for (id, w) in &self.pending {\n",
         "        // A waiter that answers inside the window stays where it is: the next sweep looks at it again, and the room keeps\n",
-        "        // its order, because nothing on this path re-sorts the pending map, and a map that is re-sorted here would move a\n",
-        "        // waiter in front of one that has been waiting longer than it has, which is the one thing a queue may not do.\n",
+        "        // its order, because nothing on this path re-sorts the pending map, and a map re-sorted here would move a waiter\n",
+        "        // in front of one that has been waiting longer than it has, which is the one thing a queue may never do.\n",
         "        keep(id, w);\n",
     );
-    let after = before.replace("from_secs(300)", "from_secs(900)");
+    let after = before.replace("let secs = 300;", "let secs = 900;");
     excerpt("crates/room/src/server.rs", 204, before, &after)
 }
 
@@ -251,7 +251,7 @@ fn a_card_with_room_is_the_card_it_was() {
 /// A card that folds but already holds its LAST changed row keeps its context: the preamble buys
 /// rows for the change, and a change that is wholly on the card needs no more of them. The context
 /// is what says where the change happened, and it is not taken for nothing. Red while the rule was
-/// only "the card folds": that card gave up four rows of context to show one row further down.
+/// only "the card folds": that card gave up its leading context to gain one row of tail.
 #[test]
 fn a_card_that_holds_its_last_change_keeps_its_context() {
     let e = one_line_changed_with_the_change_already_on_the_card();
@@ -267,9 +267,11 @@ fn a_card_that_holds_its_last_change_keeps_its_context() {
                 .iter()
                 .rposition(|l| {
                     let t = l.plain();
-                    t.contains("from_secs(300)") || t.contains("from_secs(900)")
+                    t.contains("secs = 300") || t.contains("secs = 900")
                 })
-                .expect("the changed rows are in the diff at all");
+                .unwrap_or_else(|| {
+                    panic!("the changed rows are in the diff at all:\n{}", plain(&all))
+                });
             assert!(
                 last_change < SETTLED_DIFF_ROWS,
                 "the fixture no longer holds its last change inside the window: row {last_change}\n{}",
