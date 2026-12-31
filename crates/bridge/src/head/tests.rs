@@ -1743,3 +1743,19 @@ fn a_card_from_a_sibling_session_is_known_by_its_id() {
     assert!(!a_siblings_card(me, "cc-abc-1", false));
     assert!(!a_siblings_card("", "adj-s-1-0001", false));
 }
+
+/// A question id's number is the asking daemon's start instant, so it is far longer than the
+/// `0001` an id used to end with. The asker is still everything before the last `-`: a longer
+/// number does not turn this session's own card into a sibling's, or a sibling's into nobody's.
+#[test]
+fn a_siblings_card_is_read_from_a_question_id_whose_number_is_a_start_instant() {
+    let me = "s-1798285433757357037";
+    assert!(
+        !a_siblings_card(me, "q-s-1798285433757357037-1767225600123457", false),
+        "my own card became a sibling's"
+    );
+    assert!(
+        a_siblings_card(me, "q-s-1798285430726242890-1767225600123457", false),
+        "a sibling's card stopped being one"
+    );
+}
