@@ -1,0 +1,11 @@
+name = "pipeline-audit"
+purpose = "Run a system-decomposition audit folder: a session per stage, one per cluster, publish last."
+
+# What the workflow may ask for. `cat` reads the folder's four contract files and writes nothing;
+# `bash` runs the folder's own `publish.sh`, which rebuilds the page and publishes it. A step that
+# names another program is refused, not run. `session` lists the doors a session step may name, so
+# an audit can spread its stage agents across providers; `--model` has to be one of them.
+[grant]
+exec = ["cat", "bash"]
+session = ["deepseek", "glm-coding", "deepseek41", "darwin"]
+progress = "progress.json"

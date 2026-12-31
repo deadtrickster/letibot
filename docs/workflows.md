@@ -149,6 +149,34 @@ async fn triage(ctx: Ctx, args: Vec<String>) -> Result<String, Error> {
   reads is never behind the record. A row whose session answered the wrong shape is left unreviewed
   and named in the run's result: the next run puts it to a session again.
 
+The other one that ships is `plugins/workflows/pipeline-audit`: it walks a system-decomposition
+audit folder as the files in it say, so an audit is a run and not a hand-driven fan-out.
+`stages.json` names the stages and the brief each stage agent is given, `stage.schema.json` the
+shape its report has to be in, `clusters.json` the code areas the suspects are fixed in and which
+stages' suspects each is handed, `fix.schema.json` the shape a fix report has to be in, and
+`publish.sh` rebuilds and republishes the page. Every stage that is not a context node
+(`"audited": false`) gets one session; the suspects those answers carry are gathered into the
+clusters that name their stage, and each cluster with suspects gets one fix session;
+`publish.sh` runs last, once.
+
+```sh
+letibot workflow run pipeline-audit \
+  --audit ~/Projects/hands-off/fleet/designs/pipeline-memory --max 4 --model deepseek
+```
+
+`--max` is how many sessions run at once and `--model` has to be a door the manifest's `session`
+list names. `--stage s01-router,s02-ingest` asks only those stages, `--no-fix` stops after the
+stage pass, and `--no-publish` leaves the page alone. The sessions write the files
+(`<id>/stage.json`, `<id>/notes.md`, `<cluster>/fix.json`): the page reads the files, and a
+workflow can ask for nothing but commands and sessions. What the run keeps is each answer's
+shape, and a report that does not arrive in it is named in the result rather than asked again.
+The schemas are read from the folder, so the file that is the contract stays the only copy of it:
+the documentation keys the host's checker does not know (`$schema`, `title`) are dropped, and a
+keyword it would not enforce stops the run before a session is spent rather than after every
+answer is refused. A stage whose suspects no cluster claims is listed in the result, and so is a
+cluster that names no stage or whose stage never answered. Resume asks no finished stage or
+cluster again; a second `run` is a second pass over the folder.
+
 ## Watching one
 
 `progress = "progress.json"` writes the run's picture in the run's own folder, after every step that
