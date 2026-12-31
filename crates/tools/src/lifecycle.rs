@@ -467,6 +467,8 @@ pub fn data_dir() -> PathBuf {
 
 /// `$XDG_RUNTIME_DIR/letibot`, else `/run/user/<uid>/letibot`, else the temp directory - the same
 /// rule the launcher and the bridge resolve, so a plan run by hand finds the daemon it is about.
+///
+/// Panics when a run under test would resolve the box's LIVE runtime dir: [`letibot_paths::refuse_live_runtime_dir`].
 pub fn rundir() -> PathBuf {
     rundir_given(
         std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
@@ -489,7 +491,7 @@ fn rundir_given(xdg_runtime_dir: Option<&std::ffi::OsStr>, refuses_default: bool
             }
         }
     };
-    let _ = refuses_default;
+    letibot_paths::refuse_live_runtime_dir(&base, &live, refuses_default);
     base.join("letibot")
 }
 

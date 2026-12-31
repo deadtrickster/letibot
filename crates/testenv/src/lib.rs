@@ -289,12 +289,27 @@ pub fn isolate() -> &'static Path {
             std::fs::create_dir_all(&p).expect("the scratch XDG dir");
             g.set(var, &p);
         }
+        g.set("XDG_RUNTIME_DIR", runtime_scratch());
         // Belt and braces: the XDG dirs above already keep a store out of the operator's data
         // directory, and a child spawned with an emptied environment would otherwise not know.
         g.set(letibot_paths::REFUSE_DEFAULT_STORE, "1");
         // Kept for the life of the process: the guard would put the doors back.
         g.saved.clear();
         dir
+    })
+}
+
+/// `$XDG_RUNTIME_DIR` at a scratch of this binary's own, once per process, shared by [`isolate`] and
+/// [`isolate_data`] so a socket written under one is found under the other. A test that resolves
+/// the box's LIVE `/run/user/<uid>` - where a running daemon keeps its sockets and a seat its jobs'
+/// logs - is refused by `letibot_paths::refuse_live_runtime_dir`, and one test of this tree that did
+/// resolve it there wrote into and deleted a running seat's job log directory.
+fn runtime_scratch() -> &'static Path {
+    static RUN: OnceLock<PathBuf> = OnceLock::new();
+    RUN.get_or_init(|| {
+        let p = std::env::temp_dir().join(format!("letibot-testenv-run-{}", std::process::id()));
+        std::fs::create_dir_all(&p).expect("the scratch runtime dir");
+        p
     })
 }
 
@@ -310,6 +325,7 @@ pub fn isolate_data() -> &'static Path {
         std::fs::create_dir_all(&dir).expect("the scratch XDG data dir");
         let mut g = EnvGuard::lock();
         g.set("XDG_DATA_HOME", &dir);
+        g.set("XDG_RUNTIME_DIR", runtime_scratch());
         // A child spawned from here is under test too, and a release test build needs the word the
         // debug profile answers by itself.
         g.set(letibot_paths::REFUSE_DEFAULT_STORE, "1");

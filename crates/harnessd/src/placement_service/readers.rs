@@ -390,11 +390,14 @@ impl LiveFleet {
 
 /// `$XDG_RUNTIME_DIR/letibot`, where the daemons' sockets are.
 pub fn rundir() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
-        Some(d) => PathBuf::from(d).join("letibot"),
-        // SAFETY: getuid cannot fail.
-        None => PathBuf::from(format!("/run/user/{}/letibot", unsafe { libc::getuid() })),
-    }
+    // SAFETY: getuid cannot fail.
+    let live = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
+    let base = match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => live.clone(),
+    };
+    letibot_paths::refuse_live_runtime_dir(&base, &live, letibot_paths::refuses_default_store());
+    base.join("letibot")
 }
 
 /// This box's short hostname.

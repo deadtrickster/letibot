@@ -22,10 +22,12 @@ pub const HEAD_KIND: &str = "remote";
 /// `/run/user/<uid>/letibot` on Linux and the per-user temp dir on macOS - `launcher::rundir`'s
 /// rule, asked of the system rather than read from `$TMPDIR`.
 pub fn rundir() -> PathBuf {
+    let live = fallback_runtime_base();
     let base = match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(d) if !d.is_empty() => PathBuf::from(d),
-        _ => fallback_runtime_base(),
+        _ => live.clone(),
     };
+    letibot_paths::refuse_live_runtime_dir(&base, &live, letibot_paths::refuses_default_store());
     base.join("letibot")
 }
 

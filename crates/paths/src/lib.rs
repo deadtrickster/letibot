@@ -162,6 +162,24 @@ fn refuses_default_store_given(flag: Option<&str>) -> bool {
     }
 }
 
+/// Panic when a runtime base resolves to the box's LIVE per-user runtime dir in a run under test,
+/// where a running daemon keeps its sockets and a seat its jobs' logs. A test of this tree once
+/// resolved it there and deleted a running seat's job log directory.
+///
+/// Both the runtime base and the live one are handed in, and whether this run is under test with
+/// them: the callers resolve the uid, and this crate has no dependencies to ask the kernel.
+pub fn refuse_live_runtime_dir(runtime_base: &Path, live: &Path, refuses_default: bool) {
+    if refuses_default && runtime_base == live {
+        panic!(
+            "runtime dir: this process is under test and resolves `{}` - the box's LIVE runtime \
+             dir, where running seats keep their job logs. Give the test a runtime dir of its own \
+             (`XDG_RUNTIME_DIR` through `letibot_testenv::isolate()` or `EnvGuard::lock().set(..)`), \
+             or set {REFUSE_DEFAULT_STORE}=0 to drive the live daemon on purpose",
+            runtime_base.display(),
+        );
+    }
+}
+
 /// End the process when `path` is this process's default data directory or anything inside it, and
 /// this run may not open the store there.
 ///
