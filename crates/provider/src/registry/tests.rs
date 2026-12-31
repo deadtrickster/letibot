@@ -725,3 +725,61 @@ fn a_max_images_that_is_not_a_picture_count_is_refused_naming_the_key() {
     // The rest of the file still answers.
     assert_eq!(r.find("deepseek").unwrap(), &DEEPSEEK);
 }
+
+/// The `room` tool's parameter shape is a door's word and nothing else's: `oneof` on the entry that
+/// wants the per-verb-branch head, `today` for every door that says nothing, the `[model."…"]` block
+/// of one served model over the door's, and a third word refused naming the key. No model name is
+/// read to decide it — that is what makes it a trial switch rather than a hardcoded exception.
+#[test]
+fn the_room_shape_is_a_doors_word_and_a_third_one_is_refused() {
+    use crate::presets::RoomSchema;
+    let own = "protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\n";
+    let f = file(
+        "room-schema",
+        &format!(
+            "[provider.trial]\n{own}room_schema = \"oneof\"\n\n\
+             [provider.spelled]\n{own}room_schema = \"today\"\n\n\
+             [provider.silent]\n{own}\n\n\
+             [provider.wrong]\n{own}room_schema = \"branches\"\n"
+        ),
+    );
+    assert_eq!(
+        room_schema("trial", Some(&f)),
+        RoomSchema::OneOf,
+        "the door said the word"
+    );
+    assert_eq!(
+        room_schema("spelled", Some(&f)),
+        RoomSchema::Today,
+        "the word said out loud"
+    );
+    assert_eq!(
+        room_schema("silent", Some(&f)),
+        RoomSchema::Today,
+        "a door that says nothing"
+    );
+    assert_eq!(
+        room_schema("no-such-door", Some(&f)),
+        RoomSchema::Today,
+        "and no door at all"
+    );
+    // The per-model half: one served model's own block answers for its name, with no door entry
+    // behind it — which is how a fleet entry is a door by that name.
+    let g = file(
+        "room-schema-model",
+        "[model.\"local.fleet\"]\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nroom_schema = \"oneof\"\n",
+    );
+    assert_eq!(room_schema("local.fleet", Some(&g)), RoomSchema::OneOf);
+    // A third word is refused naming the key and its door, and it takes that door alone.
+    let r = Registry::read_with(Some(&f), &no_env);
+    let why = r.find("wrong").unwrap_err();
+    assert!(
+        why.contains("[provider.wrong] room_schema") && why.contains("branches"),
+        "{why}"
+    );
+    assert_eq!(
+        room_schema("trial", Some(&f)),
+        RoomSchema::OneOf,
+        "the good doors still answer"
+    );
+}

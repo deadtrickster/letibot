@@ -201,6 +201,23 @@ pub enum ToolSchema {
     TypedEnum,
 }
 
+/// Which parameter shape the `room` tool carries in a door's prompt head.
+///
+/// A per-door trial knob, not a build-wide one: the 12-29 room-shape A/B found the `oneOf` shape
+/// better on the darwin heads (+6 [+2, +12] points on real room calls) and no different on qwen4,
+/// for about 1,900 more tokens in every head. The shape itself belongs to the tool
+/// (`letibot_tools::builtins::room::RoomShape`); this is the door's word for it, and `Compat` is
+/// where every other per-door request quirk lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoomSchema {
+    /// The flat tool every build has shipped: one `verb` enum, `verb` the only required field.
+    #[default]
+    Today,
+    /// One branch per verb beside it: the verb as a `const`, that verb's own fields, and nothing
+    /// else the grammar has to guess about.
+    OneOf,
+}
+
 /// A door's request quirks, as data, so a `[provider.NAME]` entry can declare them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Compat {
@@ -210,6 +227,8 @@ pub struct Compat {
     /// Which assistant messages must carry `reasoning_content`, empty if none was recorded.
     pub reasoning_required: ReasoningRequired,
     pub tool_schema: ToolSchema,
+    /// The `room` tool's parameter shape in this door's heads.
+    pub room_schema: RoomSchema,
     /// The door takes `response_format: {"type": "json_object"}`.
     pub json_object: bool,
     /// Send `prompt_cache_key`: `Some` is somebody's explicit word, `None` leaves the door's own
@@ -238,6 +257,7 @@ impl Compat {
         reasoning_echo: ReasoningEcho::Tools,
         reasoning_required: ReasoningRequired::No,
         tool_schema: ToolSchema::Plain,
+        room_schema: RoomSchema::Today,
         json_object: false,
         cache_key: None,
         client_gate: false,

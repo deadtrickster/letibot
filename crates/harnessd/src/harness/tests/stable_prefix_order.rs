@@ -411,7 +411,11 @@ fn composed_prefix(
     let wiring = crate::dialect::Dialect::Qwen.wiring(None);
     letibot_dialect::StablePrefix {
         system: cfg.system_shared,
-        tools_json: crate::harness::open::head_tools_json(&wiring, &base.runtime.registry),
+        tools_json: crate::harness::open::head_tools_json(
+            &wiring,
+            &base.runtime.registry,
+            crate::harness::open::room_shape(&base.cfg),
+        ),
     }
 }
 

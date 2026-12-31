@@ -19,6 +19,7 @@
 //! reasoning_required = "thinking" # true (tool-call messages) | false | tool-calls | thinking
 //!                                 # (every assistant message while the round thinks)
 //! tool_schema = "typed-enum"      # plain | typed-enum
+//! room_schema = "oneof"           # today | oneof: the `room` tool's shape in this door's heads
 //! json_object = true
 //! cache_key = true
 //! client_gate = true              # send our User-Agent; a 403 is explained as the client gate
@@ -65,6 +66,7 @@ const KEYS: &[&str] = &[
     "reasoning_echo",
     "reasoning_required",
     "tool_schema",
+    "room_schema",
     "json_object",
     "cache_key",
     "client_gate",
@@ -625,6 +627,21 @@ pub fn priority(name: &str, file: Option<&Path>) -> Option<crate::priority::Prio
 /// What `file`'s `[provider.<name>] delta_turns` says, on a door we host.
 pub fn delta_turns(name: &str, file: Option<&Path>) -> bool {
     Registry::read(file).delta_turns(name)
+}
+
+/// Which parameter shape the `room` tool carries in the heads of `name`: the `[model."<name>"]`
+/// block's `room_schema` when it said one (that block is the per-model half, and a fleet entry is a
+/// door by that name), then the `[provider.<name>]` entry's, then `today`. A name the file does not
+/// answer is `today`, which is the shape every build has shipped. The shape is the tool's to build;
+/// this only reads which one the file asked for, and it never looks at a model name to decide.
+pub fn room_schema(name: &str, file: Option<&Path>) -> crate::presets::RoomSchema {
+    if let Some(shape) = crate::keys::model_profile("", name, file).room_schema {
+        return shape;
+    }
+    Registry::read(file)
+        .find(name)
+        .map(|p| p.compat.room_schema)
+        .unwrap_or_default()
 }
 
 /// Every usable door, with `file`'s entries over the built-ins.
@@ -1228,6 +1245,18 @@ fn quirks(
                     "tool_schema",
                     format!("`{v}` is not plain or typed-enum"),
                 ));
+            }
+        };
+    }
+    // The `room` tool's parameter shape in this door's prompt head. `today` is what every build has
+    // shipped and what a door that says nothing gets; `oneof` is the trial the 12-29 A/B supports
+    // on the darwin heads. The shape itself is the tool's to build, and no code names a model.
+    if let Some(r) = kv.get("room_schema") {
+        s.compat.room_schema = match r.trim().trim_matches('"') {
+            "today" => crate::presets::RoomSchema::Today,
+            "oneof" => crate::presets::RoomSchema::OneOf,
+            v => {
+                return Err(at("room_schema", format!("`{v}` is not today or oneof")));
             }
         };
     }

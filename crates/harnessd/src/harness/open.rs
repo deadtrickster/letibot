@@ -194,15 +194,53 @@ pub(crate) fn tool_schemas(tools_json: &[String]) -> std::collections::BTreeMap<
 /// The head's tools JSON: the build's fixed built-in schema set, and then a project's own foreign
 /// tools (plugin layers and mounted MCP tools) after that stable cut, sorted by name. A seat's role and a box's flags narrow
 /// what can be CALLED, not what the head advertises; an unseated call refuses by name.
+///
+/// `room` is the `room` tool's parameter shape, from [`room_shape`]: the one entry of the fixed set
+/// a door may ask for in another shape, and the only difference a door can put in the head.
 pub(crate) fn head_tools_json(
     wiring: &crate::dialect::Wiring,
     registry: &letibot_tools::Registry,
+    room: letibot_tools::builtins::room::RoomShape,
 ) -> Vec<String> {
-    let mut out = wiring.tools_json(&letibot_tools::head::schemas());
+    let mut out = wiring.tools_json(&letibot_tools::head::schemas_with_room(room));
     let mut foreign = registry.foreign_head_schemas();
     foreign.sort_by(|a, b| a.name.cmp(&b.name));
     out.extend(wiring.tools_json(&foreign));
     out
+}
+
+/// Which parameter shape this session's head carries for the `room` tool: what its door says
+/// (`[provider.NAME] room_schema`, or the `[model."NAME"]` block of the fleet entry it is seated
+/// on), and `today` for every door that says nothing - which is every door until the operator writes
+/// the line, and every cloud model and Claude seat for as long as they do not.
+///
+/// The door and not the model name is what decides, because a door is the fact `providers.toml`
+/// states and a model name in code is a hardcoded exception: the shape is measured on one model, and
+/// the operator says which door that is. A session with no door (the daemon's own local route) gets
+/// `today`: nothing here reaches for the daemon's launch arguments to guess at one.
+pub(crate) fn room_shape(cfg: &Config) -> letibot_tools::builtins::room::RoomShape {
+    let Some(pc) = cfg.provider.as_ref() else {
+        return letibot_tools::builtins::room::RoomShape::Today;
+    };
+    tools_room_shape(letibot_provider::registry::room_schema(
+        &pc.name,
+        cfg.providers_file.as_deref(),
+    ))
+}
+
+/// The door's word for the `room` shape, as the shape the builder takes. Exhaustive on purpose: a
+/// third shape is a compile error here, not a silent `today`.
+pub(crate) fn tools_room_shape(
+    shape: letibot_provider::presets::RoomSchema,
+) -> letibot_tools::builtins::room::RoomShape {
+    match shape {
+        letibot_provider::presets::RoomSchema::Today => {
+            letibot_tools::builtins::room::RoomShape::Today
+        }
+        letibot_provider::presets::RoomSchema::OneOf => {
+            letibot_tools::builtins::room::RoomShape::OneOf
+        }
+    }
 }
 
 /// The instructions a prompt carries, as a stale check compares them: without the standing notes,
@@ -3573,7 +3611,7 @@ impl Harness {
             );
         }
         let schemas = registry.schemas();
-        let head_tools = head_tools_json(&parts.wiring, &registry);
+        let head_tools = head_tools_json(&parts.wiring, &registry, room_shape(&cfg));
         let seated: Vec<String> = schemas.iter().map(|s| s.name.clone()).collect();
         // What the prompt is composed from: the tools actually seated, after the role and the
         // downgrade, and the scratch directory the backend actually reaches. Read here, where both

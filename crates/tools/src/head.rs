@@ -31,6 +31,22 @@ pub fn schemas() -> Vec<ToolSchema> {
     CACHE.get_or_init(build_schemas).clone()
 }
 
+/// The head's schemas with the `room` tool in another parameter shape. `Today` is the cached set
+/// and no work at all, so the heads that say nothing about a shape pay exactly what they pay now;
+/// the other shape replaces the one `room` entry, in place, and moves no other byte. A door asks
+/// for it (`room_schema` in `providers.toml`); nothing here decides which door wants what.
+pub fn schemas_with_room(room: builtins::room::RoomShape) -> Vec<ToolSchema> {
+    let mut schemas = schemas();
+    if room != builtins::room::RoomShape::Today {
+        for s in schemas.iter_mut() {
+            if s.name == builtins::room::TOOL {
+                *s = builtins::room::head_schema_in(room);
+            }
+        }
+    }
+    schemas
+}
+
 fn build_schemas() -> Vec<ToolSchema> {
     let mut reg = crate::read_only_tools(Arc::new(builtins::retrieval::Unavailable))
         .expect("the read-only set registers");
