@@ -8,21 +8,21 @@
 <style>
   body { margin: 0; background: var(--bg); color: var(--fg); font: var(--font); }
   main { max-width: 980px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
-  h1 { font-size: var(--h1); margin: 0; }
-  h2 { font-size: var(--h2); margin: 0 0 8px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
-  /* A grid item's min-width is `auto`, so one long code line in a diff card would set the minimum
-     width of the page. Cards take `min-width: 0` and the text column `minmax(0, 1fr)`, so the line
-     scrolls inside its own card instead. */
-  .card { min-width: 0; }
+  h1 { font-size: var(--h1); font-weight: 700; margin: 0; }
+  h2 { font-size: var(--h2); font-weight: 700; margin: 0 0 8px; }
+  /* A grid item keeps `min-width: auto`, so one long code line inside a card would set the minimum
+     width of the page. Cards take `min-width: 0` and code columns `minmax(0, 1fr)`. */
+  .card { min-width: 0; background: var(--card); border: 1px solid var(--line);
+          border-radius: var(--radius); padding: 12px; }
+  /* A card that is only a title over full-bleed cards of its own. */
+  .card.bare { padding: 0; border: 0; border-radius: 0; background: none; }
+  .card.bare > h2 { padding: 0 2px 8px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; }
   .swatch { display: grid; gap: 6px; min-width: 116px; padding: 8px; border: 1px solid var(--line);
             border-radius: calc(var(--radius) - 2px); font: var(--mono); background: var(--card); }
-  /* The colour is a chip, never the label's ground: a label sitting on `--fg` is grey on black,
-     which is the one pairing this palette says not to draw. */
+  /* The colour is a chip, never the label's ground: a label sitting on `--fg` is grey on black. */
   .swatch .chip { height: 28px; border: 1px solid var(--line); border-radius: 4px; }
   .swatch b { font-weight: 400; color: var(--dim); }
-  .swatch .value { color: var(--fg); }
   .states { display: grid; gap: 6px; }
   .state { display: flex; align-items: center; gap: 8px; }
   .state svg { width: 14px; height: 14px; flex: none; }
@@ -33,34 +33,81 @@
   .scroll { overflow-x: auto; }
   th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; font-weight: 400; }
   th { color: var(--dim); }
-  td.ground-code { background: var(--code); }
-  td.ground-add { background: var(--add-bg); }
-  td.ground-del { background: var(--del-bg); }
-  .diff { font: var(--mono); background: var(--code); border: 1px solid var(--line);
-          border-radius: var(--radius); overflow: hidden; }
-  /* A long line scrolls inside the card; the page never scrolls sideways. */
-  .diff .body { overflow-x: auto; }
-  .diff .ln > span:last-child { white-space: pre; }
-  .diff .head { display: flex; justify-content: space-between; align-items: center; gap: 8px;
-                padding: 8px 10px; background: var(--card); border-bottom: 1px solid var(--line); }
-  .diff .fn { padding: 4px 10px; color: var(--dim); border-bottom: 1px solid var(--line); }
-  .diff .ln { display: grid; grid-template-columns: 4.5ch 4.5ch 1.5ch minmax(0, 1fr); gap: 0 6px; padding: 0 10px; }
-  .diff .ln > span:last-child { min-width: 0; }
-  .diff .ln > span:first-child, .diff .ln > span:nth-child(2) { color: var(--dim); text-align: right;
-                font-variant-numeric: tabular-nums; }
-  .diff .add { background: var(--add-bg); }
-  .diff .del { background: var(--del-bg); }
-  .counts { font-variant-numeric: tabular-nums; }
-  .counts .p { color: var(--good); } .counts .m { color: var(--bad); }
+  .g-code { background: var(--code); }
+  .g-add { background: var(--add-bg); } .g-del { background: var(--del-bg); }
+  .g-add-word { background: var(--add-word); } .g-del-word { background: var(--del-word); }
   .switch { display: flex; gap: 6px; }
   .switch button { font: var(--font); color: var(--fg); background: var(--card);
                    border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 10px; }
   .switch button[aria-pressed="true"] { background: var(--live-bg); border-color: var(--live); }
   .type { display: grid; gap: 6px; }
-  .type .h1 { font-size: var(--h1); } .type .h2 { font-size: var(--h2); }
+  .type .h1 { font-size: var(--h1); font-weight: 700; }
+  .type .h2 { font-size: var(--h2); font-weight: 700; }
   .type .body { font: var(--font); } .type .mono { font: var(--mono); }
   .keyword { color: var(--keyword); } .string { color: var(--string); } .number { color: var(--number); }
   .type-name { color: var(--type); } .comment { color: var(--comment); }
+
+  /* ---- the diff card ------------------------------------------------------- */
+  .diff { font: var(--mono); background: var(--code); border: 1px solid var(--line);
+          border-radius: var(--radius); overflow: hidden; }
+  .diff .head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-width: 0;
+                background: var(--card); border-bottom: 1px solid var(--line); }
+  .diff .fold { flex: none; width: 20px; height: 20px; padding: 0; color: var(--dim);
+                background: var(--card); border: 1px solid var(--line); border-radius: 4px;
+                line-height: 1; }
+  /* A long path loses folders, never the file name. */
+  .diff .path { display: flex; align-items: baseline; min-width: 0; font-weight: 700; }
+  .diff .path .dirs { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                      font-weight: 400; color: var(--dim); }
+  .diff .what { flex: none; font: var(--font); font-size: 12px; color: var(--dim); }
+  .diff .counts { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
+  .diff .counts .p { color: var(--good); } .diff .counts .m { color: var(--bad); }
+  /* The body scrolls inside the card. The page never scrolls sideways. */
+  .diff .body { overflow-x: auto; }
+  .diff .hunk { display: flex; gap: 10px; align-items: baseline; padding: 3px 8px;
+                background: var(--card); border-bottom: 1px solid var(--line); }
+  .diff .hunk .lnum { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .diff .hunk .fn { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Four columns: old number, new number, sign, text. `minmax(0, 1fr)` is what keeps a 200
+     character line inside the card instead of widening the page. */
+  .diff .ln { display: grid; grid-template-columns: 4.5ch 4.5ch 1.5ch minmax(0, 1fr);
+              align-items: baseline; }
+  .diff .ln > .no, .diff .ln > .nn { padding: 1px 5px; color: var(--dim); text-align: right;
+                                     font-variant-numeric: tabular-nums; user-select: none; }
+  /* The edge between the numbers and the code, and the sign in the change's own colour: a band
+     that starts at the sign, so the numbers never read as part of the diff. */
+  .diff .ln > .sign { padding: 1px 4px; text-align: center; user-select: none;
+                      border-left: 1px solid var(--line); }
+  .diff .ln .txt { white-space: pre; tab-size: 8; padding: 1px 10px 1px 8px; min-width: 0; }
+  .diff .ln.add .sign, .diff .ln.add .txt { background: var(--add-bg); }
+  .diff .ln.del .sign, .diff .ln.del .txt { background: var(--del-bg); }
+  .diff .ln.add .sign { color: var(--good); } .diff .ln.del .sign { color: var(--bad); }
+  /* A changed word inside a changed line. The ceiling on these grounds is set by `--comment`
+     (23% light / 28% dark), so the underline carries the rest of the strength. */
+  .diff .w-add { background: var(--add-word); text-decoration: underline;
+                 text-decoration-color: var(--good); text-underline-offset: 2px; }
+  .diff .w-del { background: var(--del-word); text-decoration: underline;
+                 text-decoration-color: var(--bad); text-underline-offset: 2px; }
+  /* Trailing whitespace and the missing final newline are shown, never silently kept. */
+  .diff .ws { color: var(--dim); }
+  .diff .nonl { color: var(--dim); }
+  .diff .fold-row { display: flex; gap: 8px; align-items: center; padding: 4px 8px;
+                    background: var(--card); border-top: 1px solid var(--line); color: var(--dim); }
+  .diff .fold-row button { font: var(--mono); color: var(--fg); background: var(--card);
+                           border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
+  .diff .none { padding: 6px 10px; color: var(--dim); }
+  @media (max-width: 430px) {
+    /* One number column on a phone: the new side's line, or the old one where the line is gone. */
+    .diff .ln { grid-template-columns: 4.5ch 1.5ch minmax(0, 1fr); }
+    .diff .ln > .no { display: none; }
+    .diff .ln.del > .no { display: block; }
+    .diff .ln.del > .nn { display: none; }
+    .diff .ln > .no, .diff .ln > .nn { padding: 1px 3px; }
+    .diff .ln .txt { padding-left: 6px; }
+    /* What happened to the file is not decoration, so the head wraps rather than dropping it. */
+    .diff .head { flex-wrap: wrap; }
+    .diff .counts { margin-left: 0; }
+  }
 </style>
 </head>
 <body>
@@ -92,10 +139,10 @@
   </div>
 
   <div class="card">
-    <h2>syntax on every ground it is drawn on - the page measures these cells</h2>
+    <h2>syntax on every ground code is drawn on - the page measures these cells</h2>
     <div class="scroll">
       <table id="syntax">
-        <thead><tr><th>role</th><th>code ground</th><th>added band</th><th>removed band</th></tr></thead>
+        <thead><tr><th>role</th><th>code</th><th>add-bg</th><th>del-bg</th><th>add-word</th><th>del-word</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -111,94 +158,149 @@
     </div>
   </div>
 
-  <div class="card" style="padding:0;border:0;background:none">
-    <h2 style="padding:0 12px">a diff card, so the first pictures show the shape</h2>
+  <div class="card bare">
+    <h2>a diff card</h2>
     <div class="diff">
-      <div class="head"><b>crates/bridge/src/gitdiff.rs</b>
-        <span class="counts"><span class="p">+4</span> <span class="m">-1</span></span></div>
-      <div class="fn">Line 42 fn resolve_base(worktree: &amp;Path) -&gt; Option&lt;Base&gt; {</div>
+      <div class="head">
+        <button class="fold" type="button" aria-label="fold this file">-</button>
+        <div class="path"><span class="dirs">crates/bridge/src/</span><b>gitdiff.rs</b></div>
+        <span class="counts"><span class="p">+2</span> <span class="m">-1</span></span>
+      </div>
       <div class="body">
-      <!-- Four cells a line: old number, new number, sign, text. A syntax span goes INSIDE the text
-           cell - one per extra span would be one more grid column. -->
-      <div class="ln"><span>41</span><span>41</span><span> </span><span class="comment">// the branch's own base, never the tip of main</span></div>
-      <div class="ln del"><span>42</span><span></span><span>-</span><span><span class="keyword">let</span> merge_base = git(worktree, &amp;[<span class="string">"merge-base"</span>]);</span></div>
-      <div class="ln add"><span></span><span>42</span><span>+</span><span><span class="keyword">let</span> merge_base = git(worktree, &amp;[<span class="string">"merge-base"</span>, <span class="string">"--end-of-options"</span>]);</span></div>
-      <div class="ln add"><span></span><span>43</span><span>+</span><span><span class="type-name">Base</span>::from(merge_base, <span class="number">3</span>)</span></div>
-      <div class="ln"><span>43</span><span>44</span><span> </span><span>}</span></div>
+        <div class="hunk"><span class="lnum">Line 41</span><span class="fn">fn resolve_base(worktree: &amp;Path) -&gt; Option&lt;Base&gt; {</span></div>
+        <div class="ln ctx"><span class="no">41</span><span class="nn">41</span><span class="sign"></span><span class="txt"><span class="comment">// the branch's own base, never the tip of main</span></span></div>
+        <div class="ln del"><span class="no">42</span><span class="nn"></span><span class="sign">-</span><span class="txt"><span class="keyword">let</span> merge_base = git(worktree, &[<span class="string">"merge-base"</span>]);</span></div>
+        <div class="ln add"><span class="no"></span><span class="nn">42</span><span class="sign">+</span><span class="txt"><span class="keyword">let</span> merge_base = git(worktree, &[<span class="string">"merge-base"</span>, <span class="w-add">"--end-of-options"</span>]);</span></div>
+        <div class="ln add"><span class="no"></span><span class="nn">43</span><span class="sign">+</span><span class="txt"><span class="type-name">Base</span>::from(merge_base, <span class="number">3</span>)</span></div>
+        <div class="ln ctx"><span class="no">43</span><span class="nn">44</span><span class="sign"></span><span class="txt">}</span></div>
+        <div class="fold-row"><button type="button">Show 12 lines</button><span>12 unchanged lines hidden</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card bare">
+    <h2>the hard cases, in one card</h2>
+    <div class="diff">
+      <div class="head">
+        <button class="fold" type="button" aria-label="fold this file">-</button>
+        <div class="path"><span class="dirs">crates/bridge/src/head_api/</span><b>repos.rs</b></div>
+        <span class="what">renamed from diff.rs</span>
+        <span class="counts"><span class="p">+3</span> <span class="m">-2</span></span>
+      </div>
+      <div class="body">
+        <div class="hunk"><span class="lnum">Line 10</span><span class="fn">pub const PATH_REPOS: &amp;str = "/v1/repos";</span></div>
+        <!-- A line of 200 characters: the card scrolls, the page does not. -->
+        <div class="ln add"><span class="no"></span><span class="nn">11</span><span class="sign">+</span><span class="txt"><span class="comment">// a very long comment that goes on until the card has to scroll inside itself, which it does at 1440 and at 390 alike, because the text column is minmax(0, 1fr) and the body is overflow-x auto, so the page never moves sideways</span></span></div>
+        <!-- Tabs, kept as tabs. -->
+        <div class="ln ctx"><span class="no">12</span><span class="nn">12</span><span class="sign"></span><span class="txt">	tab-indented	case	value</span></div>
+        <!-- A trailing space, shown rather than kept quiet. -->
+        <div class="ln del"><span class="no">13</span><span class="nn"></span><span class="sign">-</span><span class="txt">let path = resolve(repo);<span class="ws">&#183;&#183;</span></span></div>
+        <div class="ln add"><span class="no"></span><span class="nn">13</span><span class="sign">+</span><span class="txt">let path = <span class="w-add">checkout</span>(repo);</span></div>
+        <div class="fold-row"><button type="button">Show 12 lines</button><span>12 unchanged lines hidden</span></div>
+        <div class="hunk"><span class="lnum">Line 88</span><span class="fn">fn route(stream: &amp;mut TcpStream, server: &amp;Server) {</span></div>
+        <div class="ln ctx"><span class="no">88</span><span class="nn">128</span><span class="sign"></span><span class="txt">    <span class="keyword">match</span> route_of(path) {</span></div>
+        <!-- The whole line changed: no word marks, because almost nothing survived it. -->
+        <div class="ln del"><span class="no">89</span><span class="nn"></span><span class="sign">-</span><span class="txt">    let base = upstream(worktree).unwrap_or_else(|| String::from("main"));</span></div>
+        <div class="ln add"><span class="no"></span><span class="nn">129</span><span class="sign">+</span><span class="txt">    let base = base_of(worktree, requested).map_err(|e| api_error(e))?;</span></div>
+        <div class="ln add"><span class="no"></span><span class="nn">130</span><span class="sign">+</span><span class="txt">    let head = rev(worktree, <span class="string">"HEAD"</span>)?<span class="nonl">\ No newline at end of file</span></span></div>
+      </div>
+    </div>
+    <div class="diff">
+      <div class="head">
+        <button class="fold" type="button" aria-label="fold this file">-</button>
+        <div class="path"><span class="dirs">tests/web/</span><b>look.spec.mjs</b></div>
+        <span class="what">renamed from tokens.spec.mjs</span>
+        <span class="counts"><span class="p">+0</span> <span class="m">-0</span></span>
+      </div>
+      <div class="none">no changes to the content</div>
+    </div>
+    <div class="diff">
+      <div class="head">
+        <button class="fold" type="button" aria-label="unfold this file">+</button>
+        <div class="path"><span class="dirs">crates/bridge/src/</span><b>old_diff.rs</b></div>
+        <span class="what">deleted</span>
+        <span class="counts"><span class="p">+0</span> <span class="m">-214</span></span>
+      </div>
+      <div class="none">folded - 214 lines removed</div>
+    </div>
+    <div class="diff">
+      <div class="head">
+        <button class="fold" type="button" aria-label="fold this file">-</button>
+        <div class="path"><span class="dirs">assets/</span><b>mark.png</b></div>
+        <span class="what">binary</span>
+        <span class="counts"><span class="p">+0</span> <span class="m">-0</span></span>
+      </div>
+      <div class="none">binary file, 8 412 bytes</div>
+    </div>
+    <div class="diff">
+      <div class="head">
+        <button class="fold" type="button" aria-label="fold this file">-</button>
+        <div class="path"><span class="dirs">scripts/</span><b>run-check</b></div>
+        <span class="what">new, mode 100755</span>
+        <span class="counts"><span class="p">+12</span> <span class="m">-0</span></span>
+      </div>
+      <div class="body">
+        <div class="hunk"><span class="lnum">Line 1</span><span class="fn"></span></div>
+        <div class="ln add"><span class="no"></span><span class="nn">1</span><span class="sign">+</span><span class="txt"><span class="comment">#!/bin/sh</span></span></div>
+        <div class="ln add"><span class="no"></span><span class="nn">2</span><span class="sign">+</span><span class="txt"><span class="keyword">set</span> -eu</span></div>
       </div>
     </div>
   </div>
 </main>
-
 <script src="theme.js"></script>
 <script>
-(function () {
-  'use strict';
-  var NEUTRALS = ['bg', 'card', 'fg', 'dim', 'line', 'code', 'add-bg', 'del-bg', 'live-bg'];
-  var host = document.getElementById('neutrals');
-  NEUTRALS.forEach(function (name) {
-    var box = document.createElement('div');
-    box.className = 'swatch';
-    box.dataset.token = name;
-    var chip = document.createElement('div');
+  const NEUTRAL_NAMES = ['bg', 'card', 'fg', 'dim', 'line', 'code', 'add-bg', 'del-bg', 'add-word', 'del-word', 'live-bg', 'sel', 'line-strong'];
+  const row = document.getElementById('neutrals');
+  for (const name of NEUTRAL_NAMES) {
+    const cell = document.createElement('div');
+    cell.className = 'swatch';
+    const chip = document.createElement('div');
     chip.className = 'chip';
-    chip.style.background = 'var(--' + name + ')';
-    var label = document.createElement('b');
-    label.textContent = '--' + name;
-    var value = document.createElement('span');
-    value.className = 'value';
-    value.dataset.tokenValue = name;
-    // What the browser actually painted, which for a tint is the mixed colour and not the
-    // `color-mix()` spelling: the number a reader can compare with the one `--check` prints.
-    value.textContent = getComputedStyle(chip).backgroundColor;
-    box.appendChild(chip);
-    box.appendChild(label);
-    box.appendChild(value);
-    host.appendChild(box);
-  });
-
-  var SYNTAX = [
-    ['keyword', 'fn', 'keyword'],
-    ['string', '"merge-base"', 'string'],
-    ['number', '4096', 'number'],
-    ['type', 'FileChange', 'type-name'],
-    ['comment', '// why', 'comment'],
-  ];
-  var body = document.querySelector('#syntax tbody');
-  SYNTAX.forEach(function (row) {
-    var tr = document.createElement('tr');
-    var name = document.createElement('th');
-    name.textContent = row[0];
-    tr.appendChild(name);
-    ['code', 'add', 'del'].forEach(function (ground) {
-      var td = document.createElement('td');
-      td.className = 'ground-' + ground;
-      td.classList.add(row[2]);
-      td.dataset.fg = row[0];
-      td.dataset.ground = ground;
-      td.textContent = row[1];
-      tr.appendChild(td);
-    });
-    body.appendChild(tr);
-  });
-
-  var buttons = Array.prototype.slice.call(document.querySelectorAll('#switch button'));
-  function paintSwitch() {
-    var chosen = LetibotTheme.chosen() || '';
-    buttons.forEach(function (b) {
-      b.setAttribute('aria-pressed', String(b.dataset.themeChoice === chosen));
-    });
+    chip.style.background = `var(--${name})`;
+    const label = document.createElement('b');
+    label.textContent = `--${name}`;
+    cell.append(chip, label);
+    row.append(cell);
   }
-  buttons.forEach(function (b) {
-    b.addEventListener('click', function () {
-      LetibotTheme.set(b.dataset.themeChoice || null);
-      paintSwitch();
-    });
-  });
 
+  const GROUNDS = ['code', 'add-bg', 'del-bg', 'add-word', 'del-word'];
+  const ROLES = [
+    ['keyword', 'fn'], ['string', '"merge-base"'], ['number', '4096'],
+    ['type', 'FileChange'], ['comment', '// why'],
+  ];
+  const body = document.querySelector('#syntax tbody');
+  for (const [role, sample] of ROLES) {
+    const tr = document.createElement('tr');
+    const name = document.createElement('td');
+    name.textContent = role;
+    tr.append(name);
+    for (const ground of GROUNDS) {
+      const td = document.createElement('td');
+      td.className = `g-${ground}`;
+      td.dataset.fg = role;
+      td.dataset.ground = ground;
+      td.textContent = sample;
+      td.style.color = `var(--${role === 'type' ? 'type' : role})`;
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+
+  const switch_ = document.getElementById('switch');
+  function paintSwitch() {
+    const now = LetibotTheme.current() || '';
+    for (const button of switch_.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.themeChoice === now));
+    }
+  }
+  switch_.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    LetibotTheme.set(button.dataset.themeChoice || null);
+    paintSwitch();
+  });
   LetibotTheme.start();
   paintSwitch();
-})();
 </script>
 </body>
 </html>

@@ -51,18 +51,71 @@ name = "add-bg"
 state = "good"
 ground = "code"
 at = 12
+at_dark = 20
+
+[[tint]]
+name = "add-word"
+state = "good"
+ground = "code"
+at = 22
+at_dark = 26
+note = "23 light / 28 dark is the ceiling with --comment; the word mark is underlined too"
 
 [[tint]]
 name = "del-bg"
 state = "bad"
 ground = "code"
 at = 12
+at_dark = 20
+
+[[tint]]
+name = "del-word"
+state = "bad"
+ground = "code"
+at = 18
+at_dark = 28
+note = "19 light / 30 dark is the ceiling with --comment; the word mark is underlined too"
 
 [[tint]]
 name = "live-bg"
 state = "live"
 ground = "card"
 at = 12
+
+[[tint]]
+name = "line-strong"
+state = "fg"
+ground = "line"
+at = 24
+
+[[tint]]
+name = "sel"
+state = "live"
+ground = "card"
+at = 18
+note = "22% drops --dim below 4.5:1 on a picked row"
+
+# Text on a ground the syntax table above does not cover. `--check` measures each pair in both
+# themes and refuses under 4.5:1, so a tint moved by hand fails here instead of on a page.
+[[check]]
+text = "dim"
+ground = "sel"
+why = "a picked row's secondary text"
+
+[[check]]
+text = "fg"
+ground = "sel"
+why = "a picked row's own text"
+
+[[check]]
+text = "dim"
+ground = "live-bg"
+why = "a live row's secondary text"
+
+# The grounds code is drawn on: the code ground, the two line bands, and the two word marks. Every
+# syntax colour is measured on every one of them, in both themes.
+[contrast]
+syntax_grounds = ["code", "add-bg", "del-bg", "add-word", "del-word"]
 
 # Type and shape. One card style, 1px lines, no shadows for depth.
 [type]

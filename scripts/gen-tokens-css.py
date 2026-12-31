@@ -57,6 +57,15 @@ def load(path: Path = TOKENS) -> dict:
         for field in ("state", "ground"):
             if tint[field] not in doc["light"] or tint[field] not in doc["dark"]:
                 raise SystemExit(f"tokens.toml [[tint]] {tint['name']}: {field}={tint[field]!r} is not a colour")
+    names = set(doc["light"]) | {t["name"] for t in doc.get("tint", [])}
+    for pair in doc.get("check", []):
+        for field in ("text", "ground"):
+            if field not in pair:
+                raise SystemExit(f"tokens.toml [[check]]: no {field}")
+        if pair["text"] not in doc["light"]:
+            raise SystemExit(f"tokens.toml [[check]]: text={pair['text']!r} is not a colour")
+        if pair["ground"] not in names:
+            raise SystemExit(f"tokens.toml [[check]]: ground={pair['ground']!r} is no colour or tint")
     return doc
 
 
@@ -105,15 +114,39 @@ def theme_lines(values: dict, indent: str) -> list[str]:
     ]
 
 
-def tint_lines(tints: list, indent: str) -> list[str]:
-    """The tints, ONCE, on `:root`. They are not repeated per theme and that is not an oversight:
-    a custom property resolves its `var()` references against the element's own computed values,
-    and every theme block here targets that same element, so one declaration follows the theme. The
-    check below still measures a band per theme, mixing the theme's own colours."""
-    return [
+def tint_at(tint: dict, theme: str) -> int:
+    """How much of the state colour a band takes in this theme. `at_dark` exists because the dark
+    code ground is nearly black and the same hex reads as mud there: the same percentage is not the
+    same band."""
+    if theme == "dark" and "at_dark" in tint:
+        return tint["at_dark"]
+    return tint["at"]
+
+
+def tint_decl(tint: dict, at: int, indent: str) -> str:
+    line = (
         f"{indent}--{tint['name']}: color-mix(in srgb, var(--{tint['state']}) "
-        f"{tint['at']}%, var(--{tint['ground']}));"
+        f"{at}%, var(--{tint['ground']}));"
+    )
+    if "note" in tint:
+        line += f" /* {tint['note']} */"
+    return line
+
+
+def tint_lines(tints: list, indent: str) -> list[str]:
+    """The tints on `:root`, in the light amount. A custom property resolves its `var()` against the
+    element's own computed values and every theme block here targets that same element, so one
+    declaration follows the theme - except where `at_dark` says the amount itself changes, and then
+    the dark blocks re-declare it."""
+    return [tint_decl(tint, tint_at(tint, "light"), indent) for tint in tints]
+
+
+def tint_dark_lines(tints: list, indent: str) -> list[str]:
+    # The note belongs to the declaration, once - the dark block only changes the amount.
+    return [
+        tint_decl({k: v for k, v in tint.items() if k != "note"}, tint_at(tint, "dark"), indent)
         for tint in tints
+        if "at_dark" in tint
     ]
 
 
@@ -129,35 +162,55 @@ def sheet(doc: dict) -> str:
     out.append(f"  --h1: {type_.get('h1')}; --h2: {type_.get('h2')}; --radius: {type_.get('radius')};")
     out += ["}", "@media (prefers-color-scheme: dark) {", '  :root:not([data-theme="light"]) {']
     out += theme_lines(dark, "    ")
+    out += tint_dark_lines(tints, "    ")
     out += ["  }", "}", ':root[data-theme="dark"] {']
     out += theme_lines(dark, "  ")
+    out += tint_dark_lines(tints, "  ")
     out += ["}", ""]
     return "\n".join(out)
 
 
+def ground_colour(values: dict, tints: list, name: str, theme: str) -> str:
+    """The hex a ground has in this theme: a colour, or a tint mixed the way the sheet declares it."""
+    if name in values:
+        return values[name]
+    for tint in tints:
+        if tint["name"] == name:
+            return mix(values[tint["state"]], values[tint["ground"]], tint_at(tint, theme))
+    raise SystemExit(f"tokens.toml: no colour or tint named {name!r}")
+
+
 def check_contrast(doc: dict) -> list[str]:
-    """Every syntax colour against the code ground and both diff bands, per theme. The state
-    colours are printed and not judged: the house rule tests the syntax, because that is the text
-    that sits on a band, and a state colour is drawn as a word on the card ground."""
+    """Every syntax colour on every ground code is drawn on, then the pairs `[[check]]` names, per
+    theme. A state colour is not judged as text: it is drawn as a word on the card ground."""
+    tints = doc.get("tint", [])
+    grounds = doc.get("contrast", {}).get("syntax_grounds", ["code", "add-bg", "del-bg"])
     problems = []
     for theme in ("light", "dark"):
         values = doc[theme]
-        bands = {"code": values["code"]}
-        for tint in doc.get("tint", []):
-            if tint["name"] in ("add-bg", "del-bg"):
-                bands[tint["name"]] = mix(values[tint["state"]], values[tint["ground"]], tint["at"])
         for name in SYNTAX:
             worst = None
-            for band, ground in bands.items():
-                ratio = contrast(values[name], ground)
+            detail = []
+            for ground in grounds:
+                ratio = contrast(values[name], ground_colour(values, tints, ground, theme))
+                detail.append(f"{ground}={ratio:.2f}")
                 if worst is None or ratio < worst[1]:
-                    worst = (band, ratio)
-            detail = "  ".join(f"{band}={contrast(values[name], ground):.2f}" for band, ground in bands.items())
-            print(f"  {theme:5} {name:8} {values[name]}  {detail}")
+                    worst = (ground, ratio)
+            print(f"  {theme:5} {name:8} {values[name]}  {'  '.join(detail)}")
             if worst[1] < MIN_CONTRAST:
                 problems.append(
                     f"{theme}: {name} ({values[name]}) is {worst[1]:.2f}:1 on the {worst[0]} "
-                    f"band, under {MIN_CONTRAST}"
+                    f"ground, under {MIN_CONTRAST}"
+                )
+        for pair in doc.get("check", []):
+            ground = ground_colour(values, tints, pair["ground"], theme)
+            ratio = contrast(values[pair["text"]], ground)
+            why = pair.get("why", "")
+            print(f"  {theme:5} {pair['text']:8} on {pair['ground']:11} = {ratio:.2f}  {why}")
+            if ratio < MIN_CONTRAST:
+                problems.append(
+                    f"{theme}: {pair['text']} is {ratio:.2f}:1 on {pair['ground']} "
+                    f"({why}), under {MIN_CONTRAST}"
                 )
     return problems
 
@@ -196,7 +249,7 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(text)
         return 0
 
-    print(f"contrast, every syntax colour >= {MIN_CONTRAST}:1 on the code ground and both bands:")
+    print(f"contrast, every syntax colour >= {MIN_CONTRAST}:1 on every ground code is drawn on:")
     problems = check_contrast(doc)
 
     print("copies:")

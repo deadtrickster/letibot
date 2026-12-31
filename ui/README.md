@@ -12,7 +12,7 @@ all read the same tokens and the same three renderers.
 | `ui/theme.js` | the theme choice: OS by default, `data-theme` when flipped, remembered in `window.name` (a data doc when the host offers one) because the artifactd viewer frame forbids `sessionStorage` |
 | `ui/preview.html` | the token sheet: swatches, the state marks, every syntax colour on every ground it is drawn on, and a diff card so the first pictures show the shape |
 | `tests/web/` | the Playwright checks: reference shots desktop + phone × light + dark, the extra looks (390 / 600 / 720 / 900 / 1280 / 1440 + phone landscape) in both themes, and the two rules that are not pictures - no console errors, no sideways page scroll |
-| `tests/web/probe.mjs` | the same two rules measured without docker, for a seat that has chromium but no container: `node tests/web/probe.mjs <url> [w] [h]`. Not the gate - it names the elements that stick past the right edge |
+| `tests/web/probe.mjs` | the same two rules measured without docker, for a seat that has chromium but no container: `node tests/web/probe.mjs <url> [w] [h] [-] [out.png]`. Not the gate - it names the elements that stick past the right edge, and with an output path it writes a full-page picture |
 
 ## Changing the palette
 
@@ -23,9 +23,11 @@ python3 scripts/gen-tokens-css.py --write    # rewrite every copy the tree has a
 python3 scripts/gen-tokens-css.py --check    # what CI says: drift + contrast, exit non-zero on either
 ```
 
-`--check` prints every syntax colour against the code ground and both diff bands, per theme, and
-refuses anything under 4.5:1. That is the house rule. State colours are printed and not judged -
-they are drawn as a word on a card, never as text on a band.
+`--check` prints every syntax colour on every ground code is drawn on - the code ground, the two
+line bands, the two word marks - and refuses anything under 4.5:1. `[[check]]` in `tokens.toml`
+names the text-on-ground pairs beyond those (`--dim` on `--sel`, and the rest), measured the same
+way. A tint takes `at_dark` when the same percentage in the dark theme is not the same band. State
+colours are printed and not judged - they are drawn as a word on a card, never as text on a band.
 
 A copy is written where its folder is: `skills/web-ui-look/tokens.css` once that skill is in the
 tree, and `${HANDS_OFF}/skills/web-ui-look/tokens.css` for the skills repo. A copy outside the

@@ -1,7 +1,10 @@
 // Measure a page in a real browser WITHOUT docker, for a seat that has chromium but no container:
 // drives chrome-headless-shell over CDP with node's own WebSocket.
 //
-//   node tests/web/probe.mjs <url> [width] [height] [css-selector-for-colours]
+//   node tests/web/probe.mjs <url> [width] [height] [css-selector-for-colours] [out.png]
+//
+// With `out.png` it also saves a full-page picture at that width, which is what a vetting triptych
+// is made of.
 //
 // Prints the document's sideways overflow with the elements causing it, the computed colours of the
 // selector, and any console error. Exit 0 means nothing sideways and nothing in the console. The
@@ -9,7 +12,7 @@
 // written. It starts chromium with --no-sandbox (confined shells have no user namespace), so point
 // it at local fixture pages only.
 import { spawn } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 // The browser playwright installed, whichever build number that was: newest directory wins.
@@ -31,7 +34,9 @@ function localChromium() {
 
 const BIN = process.env.CHROME || localChromium();
 
-const [url, wStr = "1280", hStr = "800", colourSel = ""] = process.argv.slice(2);
+const [url, wStr = "1280", hStr = "800", selArg = "", outPath = ""] = process.argv.slice(2);
+// `-` is the shell's way of saying "no colour selector, but I do want a picture".
+const colourSel = selArg === "-" ? "" : selArg;
 const width = Number(wStr);
 const height = Number(hStr);
 const port = 9300 + (process.pid % 50);
@@ -169,7 +174,17 @@ if (colourSel) {
     }))()`,
     returnByValue: true,
   });
-  for (const c of r.result.value) console.log(`  ${c.t}  fg=${c.fg} bg=${c.bg}`);
+  const found = r.result?.value;
+  if (!Array.isArray(found)) throw new Error(`the selector matched nothing to read: ${colourSel}`);
+  for (const c of found) console.log(`  ${c.t}  fg=${c.fg} bg=${c.bg}`);
+}
+if (outPath) {
+  const shot = await send("Page.captureScreenshot", {
+    format: "png",
+    captureBeyondViewport: true,
+  });
+  writeFileSync(outPath, Buffer.from(shot.data, "base64"));
+  console.log(`shot: ${outPath}`);
 }
 const problems = events.filter(
   (e) =>
