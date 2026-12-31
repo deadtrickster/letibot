@@ -10,7 +10,7 @@ use letibot_workflow_host::driver::{End, ProcessRunner, drive};
 use letibot_workflow_host::grant::{FILE, Manifest};
 use letibot_workflow_host::journal::Ended;
 use letibot_workflow_host::progress::FileProgress;
-use letibot_workflow_host::run::{New, Run, State, list};
+use letibot_workflow_host::run::{New, Run, State, View, list};
 use letibot_workflow_host::{root_in, step};
 
 const USAGE: &str = "\
@@ -224,6 +224,9 @@ fn go(mut run: Run) -> Result<ExitCode, String> {
 /// decides whether the run is still going; the picture says what each step is doing. The block is
 /// printed again whenever the picture changes, and nothing is cleared or moved, so it reads the
 /// same in a plain window, in a pipe, and in a log.
+///
+/// Every read is a reader's: no lock, nothing written. The driver holds the run's lock for as long
+/// as it drives, so a watcher that asked for it could only read a run that had already stopped.
 fn watch(args: &[&str]) -> Result<ExitCode, String> {
     let mut once = false;
     let mut as_json = false;
@@ -244,7 +247,7 @@ fn watch(args: &[&str]) -> Result<ExitCode, String> {
             .map(|r| r.id.clone())
             .ok_or("no run on this box to watch")?,
     };
-    let name = Run::open(&root, &id)?
+    let name = View::peek(&root, &id)?
         .manifest
         .grant
         .progress
@@ -257,11 +260,11 @@ fn watch(args: &[&str]) -> Result<ExitCode, String> {
         })?;
     let mut last = String::new();
     loop {
-        // Re-opened each time: the journal is what says whether the run is still moving, and the
-        // picture is only what the driver wrote about it.
-        let run = Run::open(&root, &id)?;
-        let (state, why) = standing(&run.state);
-        let text = std::fs::read_to_string(run.dir.join(&name)).unwrap_or_default();
+        // Read again each time, and read-only: the journal is what says whether the run is still
+        // moving, and the picture is only what the driver wrote about it.
+        let view = View::peek(&root, &id)?;
+        let (state, why) = standing(&view.state);
+        let text = std::fs::read_to_string(view.dir.join(&name)).unwrap_or_default();
         if once || text != last {
             if as_json {
                 let doc = serde_json::from_str::<serde_json::Value>(text.trim())

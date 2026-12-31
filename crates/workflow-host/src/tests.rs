@@ -21,7 +21,7 @@ use crate::driver::{End, Runner, drive};
 use crate::grant::Manifest;
 use crate::journal::{Entry, Journal, Record};
 use crate::progress::picture;
-use crate::run::{New, Run, State, list};
+use crate::run::{New, Run, State, View, list};
 use crate::schema::check;
 use crate::step::{self, Seen};
 use crate::{Proc, write_json};
@@ -416,6 +416,48 @@ fn a_lock_that_is_about_to_go_is_waited_for() {
     });
     assert!(Run::open(root.path(), &id).is_ok());
     late.join().unwrap();
+}
+
+/// A watcher is not a driver. It reads a run whose lock another process holds, folds what the
+/// journal has so far, and leaves every byte where it was - including the half line the driver is in
+/// the middle of. A listing reads the same way, so `ls` sees a run that is going.
+#[test]
+fn a_run_is_read_without_the_lock_and_without_writing() {
+    let root = TempDir::new("wf-peek");
+    let mut run = create(root.path());
+    run.record(Entry::Scheduled(asked("mark", MARK, false)))
+        .unwrap();
+    let id = run.id().to_string();
+    let journal = run.dir.join("journal.ndjson");
+    // What the driver is in the middle of writing when the reader arrives.
+    let torn = format!(
+        "{}{{\"seq\":2,\"at_ms\":5,\"en",
+        std::fs::read_to_string(&journal).unwrap()
+    );
+    std::fs::write(&journal, &torn).unwrap();
+
+    let view = View::peek(root.path(), &id).expect("a reader does not ask for the driver's lock");
+    assert_eq!(view.id(), id);
+    assert_eq!(view.manifest.name, "t");
+    assert_eq!(
+        view.state.steps.len(),
+        1,
+        "the torn tail is left out, not fatal"
+    );
+    assert_eq!(view.state.ended, None);
+    // Nothing was written: the half line is still there for the driver to finish, and no `resumed`
+    // went behind it.
+    assert_eq!(std::fs::read_to_string(&journal).unwrap(), torn);
+    // The lock is still the driver's, and only its.
+    assert!(Run::open(root.path(), &id).is_err());
+    assert!(
+        list(root.path())[0].state.is_ok(),
+        "a listing reads a run that is going"
+    );
+    assert!(
+        View::peek(root.path(), "wf-t-0").is_err(),
+        "no run of that name"
+    );
 }
 
 #[test]

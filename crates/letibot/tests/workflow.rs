@@ -622,10 +622,17 @@ fn watch_reads_a_run_that_another_process_is_driving() {
     let id = listed["runs"][0]["run"].as_str().unwrap().to_string();
 
     let seen = b.workflow(&["watch", &id, "--once"]);
-    assert!(seen.status.success(), "{}", text(&seen.stderr));
     let view = text(&seen.stdout);
+    let err = text(&seen.stderr);
+    assert!(
+        !err.contains("being driven by another process"),
+        "a watcher does not ask for the driver's lock: {err}"
+    );
     assert!(view.contains("running"), "the run is going: {view}");
     assert!(view.contains("commits"), "one line per step: {view}");
+    // The exit status is the run's, and a run that is going has not ended: `--once` answers 3 and
+    // says so in the picture, which is the thing that was asked for.
+    assert_eq!(seen.status.code(), Some(3), "{view} | {err}");
 
     // And the watcher left the run alone: the driver drove it to its own end.
     let end = driver.wait().unwrap();
