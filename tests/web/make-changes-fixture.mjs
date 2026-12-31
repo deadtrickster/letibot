@@ -147,17 +147,17 @@ function changes(repo, repoName, baseSha, headSha, whitespace, baseRef = 'main')
       : (entry.added || 0) + (entry.deleted || 0) > LARGE_FILE_ROWS
         ? 'large'
         : null;
+    // Folded is why the card starts closed, not that there is nothing to open: a folded file
+    // still carries its hunks, so the card's `+` has rows to show.
     let hunks = [];
     let truncated = false;
-    if (!folded) {
-      if (filesLeft === 0 || charsLeft === 0) truncated = true;
-      else {
-        filesLeft -= 1;
-        [hunks, truncated] = fit(hunksByPath.get(entry.path) || [], (n) => {
-          charsLeft -= n;
-          return charsLeft;
-        });
-      }
+    if (filesLeft === 0 || charsLeft === 0) truncated = true;
+    else {
+      filesLeft -= 1;
+      [hunks, truncated] = fit(hunksByPath.get(entry.path) || [], (n) => {
+        charsLeft -= n;
+        return charsLeft;
+      });
     }
     files.push({
       path: entry.path,

@@ -111,7 +111,10 @@
       const path = el('span', 'path');
       path.title = f.path;
       const [dirs, name] = pathParts(f.path);
-      path.append(el('span', 'dirs', dirs), el('b', '', name));
+      // A long path drops its folders on a phone; `…/` stays so the name does not read as a root
+      // file, and the whole path stays in the title either way.
+      if (dirs.length + name.length > 24) path.classList.add('long');
+      path.append(el('span', 'dirs', dirs), el('span', 'dirs-short', dirs ? '…/' : ''), el('b', '', name));
       row.append(path);
       const box = counts(f.added, f.deleted);
       if (box) row.append(box);
@@ -130,7 +133,10 @@
     $('crumb-repo').textContent = d.repo || 'repo';
     $('crumb-what').textContent = state.sha ? `${branch} - ${state.sha.slice(0, 9)}` : branch;
     $('range-base').textContent = d.base.ref;
-    $('range-head-ref').textContent = branch;
+    // One commit's range ends at that commit, not at the branch: the counts beside it are its own.
+    $('range-head-ref').textContent = state.sha ? d.head.sha.slice(0, 9) : branch;
+    const picked = state.sha ? commitsInOrder().find((x) => x.sha === state.sha) : null;
+    $('range-subject').textContent = picked ? picked.subject : '';
     // A single commit's base is its parent, which is the merge base too: one number, not two.
     $('range-merge').textContent = d.merge_base === d.base.sha ? '' : `merge base ${d.merge_base.slice(0, 9)}`;
     const box = $('range-counts');
@@ -167,7 +173,7 @@
     while (i < lines.length) {
       const l = lines[i];
       if (l.op === 'context') {
-        rows.push({ left: { no: l.old, text: l.text, cls: '' }, right: { no: l.new, text: l.text, cls: '' } });
+        rows.push({ left: { line: l, no: l.old }, right: { line: l, no: l.new } });
         i++;
         continue;
       }
@@ -182,32 +188,29 @@
       while (i < lines.length && lines[i].op === 'add') adds.push(lines[i++]);
       const n = Math.max(dels.length, adds.length);
       for (let k = 0; k < n; k++) {
-        const d = dels[k];
-        const a = adds[k];
         rows.push({
-          left: d ? { no: d.old, text: d.text, cls: 'del' } : null,
-          right: a ? { no: a.new, text: a.text, cls: 'add' } : null,
+          left: dels[k] ? { line: dels[k], no: dels[k].old } : null,
+          right: adds[k] ? { line: adds[k], no: adds[k].new } : null,
         });
       }
     }
     return rows;
   }
 
-  function halfOf(h) {
+  // A half draws its line through the card's own renderer, so both views carry the same word marks
+  // and the same whitespace dots; the sign is the one thing only this view needs.
+  function halfOf(h, marks, wsLines) {
     if (!h) return el('div', 'half empty');
     if (h.note) {
       const half = el('div', 'half');
-      half.append(el('span', 'no', ''), el('span', 'txt', h.note));
+      half.append(el('span', 'sign', ''), el('span', 'no', ''), el('span', 'txt', h.note));
       return half;
     }
-    const half = el('div', `half ${h.cls}`.trim());
-    half.append(el('span', 'no', h.no === null ? '' : String(h.no)));
+    const half = el('div', `half ${h.line.op}`.trim());
+    half.append(el('span', 'sign', h.line.op === 'add' ? '+' : h.line.op === 'del' ? '-' : ''));
+    half.append(el('span', 'no', h.no === null || h.no === undefined ? '' : String(h.no)));
     const txt = el('span', 'txt');
-    // Trailing whitespace is shown here too: it is what `Ignore white space` is about.
-    const tail = /[ \t]+$/.exec(h.text);
-    const code = tail ? h.text.slice(0, tail.index) : h.text;
-    txt.innerHTML = LetibotDiff.colour(code) +
-      (tail ? `<span class="ws">${[...tail[0]].map((c) => (c === '\t' ? '\u2192' : '\u00b7')).join('')}</span>` : '');
+    txt.innerHTML = LetibotDiff.lineText(h.line, marks.get(h.line), wsLines.has(h.line));
     half.append(txt);
     return half;
   }
@@ -219,28 +222,22 @@
     card.classList.add('sbs');
     body.replaceChildren();
     let nextNew = null;
-    f.hunks.forEach((h, hi) => {
-      if (hi > 0 && nextNew !== null) {
+    for (const h of LetibotDiff.normalize(f).hunks) {
+      if (nextNew !== null) {
         const gap = h.new_start - nextNew;
-        if (gap > 0) {
-          const row = el('div', 'fold-row');
-          row.append(el('span', '', `${gap} unchanged lines hidden`));
-          body.append(row);
-        }
+        if (gap > 0) body.append(LetibotDiff.foldRow(gap));
       }
-      const at = (h.new_lines ?? h.new_count) > 0 ? h.new_start : h.old_start;
-      const head = el('div', 'hunk');
-      head.append(el('span', 'lnum', `Line ${at}`), el('span', 'fn', h.heading || ''));
-      body.append(head);
-      for (const row of sbsRows(h.lines.map((l) => ({ ...l, op: l.op || l.kind })))) {
+      body.append(LetibotDiff.hunkRow(h));
+      const { marks, wsLines } = LetibotDiff.pairMarks(h.lines);
+      for (const row of sbsRows(h.lines)) {
         const r = el('div', 'sbs-row');
-        r.append(halfOf(row.left), halfOf(row.right));
+        r.append(halfOf(row.left, marks, wsLines), halfOf(row.right, marks, wsLines));
         body.append(r);
       }
       for (const l of h.lines) {
         if (l.new !== null && l.new !== undefined) nextNew = l.new + 1;
       }
-    });
+    }
     return card;
   }
 
@@ -280,11 +277,19 @@
   }
 
   // ---- the address ----------------------------------------------------------
+  /** A commit by its sha, or by the short sha the page prints when only one commit matches. */
+  function commitSha(name) {
+    const all = C.range.commits.map((c) => c.sha);
+    if (all.includes(name)) return name;
+    const hits = all.filter((s) => s.startsWith(name));
+    return name.length >= 4 && hits.length === 1 ? hits[0] : name;
+  }
+
   function fromHash() {
     const h = location.hash || '#all';
     const commit = /^#commit\/(.+)$/.exec(h);
     if (commit) {
-      state.sha = decodeURIComponent(commit[1]);
+      state.sha = commitSha(decodeURIComponent(commit[1]));
       return;
     }
     state.sha = null;

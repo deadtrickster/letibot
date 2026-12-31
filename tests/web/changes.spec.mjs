@@ -116,6 +116,90 @@ test('a folded file expands, and a long path ellipsises but stays whole in the t
   watch.assert();
 });
 
+test('one commit selected names that commit and its title, not the branch', async ({ page }) => {
+  const watch = watchConsole(page);
+  await page.goto('/changes.html');
+  await page.locator('#commit-list a').nth(1).click();
+  await expect(page).toHaveURL(/#commit\//);
+  const sha = (await page.evaluate(() => location.hash)).slice('#commit/'.length);
+  // The range is that commit against its parent: the head is a sha, and the title sits beside it.
+  await expect(page.locator('#range-head-ref')).toHaveText(sha.slice(0, 9));
+  const subject = (await page.locator('#commit-list a[aria-current="true"] .subject').textContent()).trim();
+  expect(subject.length).toBeGreaterThan(0);
+  await expect(page.locator('#range-subject')).toHaveText(subject);
+  watch.assert();
+});
+
+test('Side by side carries the marks, the dots and the fold button the one column has', async ({ page }) => {
+  const watch = watchConsole(page);
+  await page.goto('/changes.html');
+  const marks = (root) =>
+    page.evaluate((sel) => {
+      const card = [...document.querySelectorAll('.diff')].find((c) => c.dataset.path === sel);
+      return {
+        add: card.querySelectorAll('.w-add').length,
+        del: card.querySelectorAll('.w-del').length,
+        dots: card.querySelectorAll('.ws').length,
+        fold: (card.querySelector('.fold-row button') || {}).textContent || '',
+      };
+    }, root);
+  const one = { resolve: await marks('src/resolve.rs'), notes: await marks('docs/notes.md') };
+  expect(one.resolve.add).toBeGreaterThan(0);
+  expect(one.notes.dots).toBeGreaterThan(0);
+  expect(one.resolve.fold).toMatch(/^Show \d+ lines$/);
+
+  await page.getByRole('button', { name: 'Side by side' }).click();
+  expect(await marks('src/resolve.rs')).toEqual(one.resolve);
+  expect(await marks('docs/notes.md')).toEqual(one.notes);
+  // The sign is back, so colour is not the only thing that tells the sides apart.
+  expect(await page.locator('.diff.sbs .half.del .sign').first().innerText()).toBe('-');
+  expect(await page.locator('.diff.sbs .half.add .sign').first().innerText()).toBe('+');
+  watch.assert();
+});
+
+test('a folded lockfile has a button and opens like any other file', async ({ page }) => {
+  const watch = watchConsole(page);
+  await page.goto('/changes.html');
+  const lock = page.locator('.diff[data-path="Cargo.lock"]');
+  await expect(lock.locator('button.fold')).toHaveText('+');
+  await expect(lock.locator('.none')).toContainText('folded - generated');
+  await lock.locator('button.fold').click();
+  await expect(lock.locator('button.fold')).toHaveText('-');
+  expect(await lock.locator('.ln').count()).toBeGreaterThan(0);
+  watch.assert();
+});
+
+test('a phone list says it opens, and a dropped folder leaves its dots', async ({ page }) => {
+  const watch = watchConsole(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/changes.html');
+  const summary = page.locator('#commits-details > summary');
+  await expect(page.locator('#commits-details')).not.toHaveAttribute('open', '');
+  expect(await summary.evaluate((s) => getComputedStyle(s, '::before').content)).toContain('\u25b8');
+  await summary.click();
+  expect(await summary.evaluate((s) => getComputedStyle(s, '::before').content)).toContain('\u25be');
+
+  // The long path loses its folders on a phone but keeps `…/`, and the whole path in the title.
+  const path = page.locator('.diff .path').filter({ hasText: 'a_really_long_module_name' }).first();
+  await expect(path.locator('.dirs-short')).toBeVisible();
+  await expect(path.locator('.dirs-short')).toHaveText('\u2026/');
+  await expect(path.locator('.dirs')).toBeHidden();
+  await expect(path).toHaveAttribute('title', /a_really_long_module_name/);
+  watch.assert();
+});
+
+test('1440 shows the folded line only while the list is folded', async ({ page }) => {
+  const watch = watchConsole(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/changes.html');
+  // On a desk the list is open, so the row itself says which commit is selected.
+  await expect(page.locator('#commits-note')).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/changes.html');
+  await expect(page.locator('#commits-note')).toBeVisible();
+  watch.assert();
+});
+
 test('back restores the scroll place', async ({ page }) => {
   const watch = watchConsole(page);
   await page.goto('/changes.html');

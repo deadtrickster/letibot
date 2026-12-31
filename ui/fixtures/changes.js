@@ -92,7 +92,47 @@ window.LETIBOT_CHANGES = {
     "binary": false,
     "folded": "generated",
     "truncated": false,
-    "hunks": []
+    "hunks": [
+     {
+      "old_start": 0,
+      "old_lines": 0,
+      "new_start": 1,
+      "new_lines": 5,
+      "heading": null,
+      "lines": [
+       {
+        "op": "add",
+        "old": null,
+        "new": 1,
+        "text": "version = 4"
+       },
+       {
+        "op": "add",
+        "old": null,
+        "new": 2,
+        "text": ""
+       },
+       {
+        "op": "add",
+        "old": null,
+        "new": 3,
+        "text": "[[package]]"
+       },
+       {
+        "op": "add",
+        "old": null,
+        "new": 4,
+        "text": "name = \"letibot\""
+       },
+       {
+        "op": "add",
+        "old": null,
+        "new": 5,
+        "text": "version = \"0.7.2\""
+       }
+      ]
+     }
+    ]
    },
    {
     "path": "assets/blob.dat",
@@ -1195,7 +1235,47 @@ window.LETIBOT_CHANGES = {
     "binary": false,
     "folded": "generated",
     "truncated": false,
-    "hunks": []
+    "hunks": [
+     {
+      "old_start": 0,
+      "old_lines": 0,
+      "new_start": 1,
+      "new_lines": 5,
+      "heading": null,
+      "lines": [
+       {
+        "op": "add",
+        "old": null,
+        "new": 1,
+        "text": "version = 4"
+       },
+       {
+        "op": "add",
+        "old": null,
+        "new": 2,
+        "text": ""
+       },
+       {
+        "op": "add",
+        "old": null,
+        "new": 3,
+        "text": "[[package]]"
+       },
+       {
+        "op": "add",
+        "old": null,
+        "new": 4,
+        "text": "name = \"letibot\""
+       },
+       {
+        "op": "add",
+        "old": null,
+        "new": 5,
+        "text": "version = \"0.7.2\""
+       }
+      ]
+     }
+    ]
    },
    {
     "path": "assets/blob.dat",
@@ -3309,7 +3389,47 @@ window.LETIBOT_CHANGES = {
      "binary": false,
      "folded": "generated",
      "truncated": false,
-     "hunks": []
+     "hunks": [
+      {
+       "old_start": 0,
+       "old_lines": 0,
+       "new_start": 1,
+       "new_lines": 5,
+       "heading": null,
+       "lines": [
+        {
+         "op": "add",
+         "old": null,
+         "new": 1,
+         "text": "version = 4"
+        },
+        {
+         "op": "add",
+         "old": null,
+         "new": 2,
+         "text": ""
+        },
+        {
+         "op": "add",
+         "old": null,
+         "new": 3,
+         "text": "[[package]]"
+        },
+        {
+         "op": "add",
+         "old": null,
+         "new": 4,
+         "text": "name = \"letibot\""
+        },
+        {
+         "op": "add",
+         "old": null,
+         "new": 5,
+         "text": "version = \"0.7.2\""
+        }
+       ]
+      }
+     ]
     }
    ],
    "files_total": 1,
@@ -4529,7 +4649,47 @@ window.LETIBOT_CHANGES = {
      "binary": false,
      "folded": "generated",
      "truncated": false,
-     "hunks": []
+     "hunks": [
+      {
+       "old_start": 0,
+       "old_lines": 0,
+       "new_start": 1,
+       "new_lines": 5,
+       "heading": null,
+       "lines": [
+        {
+         "op": "add",
+         "old": null,
+         "new": 1,
+         "text": "version = 4"
+        },
+        {
+         "op": "add",
+         "old": null,
+         "new": 2,
+         "text": ""
+        },
+        {
+         "op": "add",
+         "old": null,
+         "new": 3,
+         "text": "[[package]]"
+        },
+        {
+         "op": "add",
+         "old": null,
+         "new": 4,
+         "text": "name = \"letibot\""
+        },
+        {
+         "op": "add",
+         "old": null,
+         "new": 5,
+         "text": "version = \"0.7.2\""
+        }
+       ]
+      }
+     ]
     }
    ],
    "files_total": 1,

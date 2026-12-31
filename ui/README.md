@@ -38,6 +38,13 @@ at all when most of the line changed; the missing final newline is its own dim r
 and no backslash; and a zero side is dropped from the counts (`-214` alone for a deletion, nothing
 for a rename with no edits).
 
+A file card opens only when it has rows: a binary and a rename with no edits carry no button, and
+every other file has a `+`/`-` fold. `folded` on a file is why its card **starts** closed - `generated`
+for a lockfile, `large` past 400 rows - and the rows are still sent, so the `+` opens it. Side by side
+draws its halves through the same `LetibotDiff.lineText`, so both views carry the same word marks,
+the same whitespace dots and the same fold button; only the two-column shape and its `+`/`-` sign
+differ.
+
 ## The right-edge fade
 
 A card that scrolls sideways carries a `.fade-wrap` around its `.scroller` and a `.fade` inside it.

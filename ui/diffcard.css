@@ -22,6 +22,7 @@
 .diff .path { display: flex; align-items: baseline; flex: 0 1 auto; min-width: 0; font-weight: 700; }
 .diff .path .dirs { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
                     white-space: nowrap; font-weight: 400; color: var(--dim); }
+.diff .path .dirs-short { display: none; flex: none; font-weight: 400; color: var(--dim); }
 .diff .path b { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .diff .what { flex: none; font: var(--font); font-size: 12px; color: var(--dim); }
 .diff .counts { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
@@ -88,6 +89,8 @@
   /* Counts stay on the first line at the right; what happened to the file takes the second. */
   .diff .head { flex-wrap: wrap; }
   .diff .path { flex: 1 1 0; }
+  .diff .path.long .dirs { display: none; }
+  .diff .path.long .dirs-short { display: inline; }
   .diff .what { order: 3; flex-basis: 100%; }
   .diff .counts { order: 2; }
 }

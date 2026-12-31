@@ -28,10 +28,15 @@ a:hover { text-decoration: underline; }
 .list details > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer;
                           list-style: none; margin-bottom: 8px; }
 .list details > summary::-webkit-details-marker { display: none; }
+/* A closed list still says it opens: the chevron turns when it is open. */
+.list details > summary::before { content: '\25B8'; flex: none; color: var(--dim); font-size: 12px; }
+.list details[open] > summary::before { content: '\25BE'; }
 .list details[open] > summary { margin-bottom: 8px; }
 .list .sum-title { font-size: var(--h2); font-weight: 700; }
 .list .sum-note { color: var(--dim); font-size: 12px; min-width: 0; overflow: hidden;
                   text-overflow: ellipsis; white-space: nowrap; margin-left: auto; }
+/* Open, the list itself says what is in it; the note only carries the folded line. */
+.list details[open] > summary .sum-note { display: none; }
 .list ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .list li { min-width: 0; }
 .list a { display: grid; gap: 2px; padding: 6px 8px; border-radius: 4px; color: var(--fg);
@@ -46,6 +51,7 @@ a:hover { text-decoration: underline; }
 .list .path { font: var(--mono); font-size: 12.5px; min-width: 0; display: flex; align-items: baseline; }
 .list .path .dirs { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
                     white-space: nowrap; color: var(--dim); }
+.list .path .dirs-short { display: none; flex: none; color: var(--dim); }
 .list .path b { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-weight: 400; }
 .list .meta { display: flex; align-items: baseline; gap: 8px; color: var(--dim); font-size: 12px; }
 .list .counts { margin-left: auto; flex: none; font: var(--mono); font-variant-numeric: tabular-nums; }
@@ -59,6 +65,9 @@ a:hover { text-decoration: underline; }
 .range-line .base, .range-line .head { font-weight: 700; }
 .range-line .arrow { color: var(--dim); }
 .range-line .merge { color: var(--dim); font-size: 12px; }
+/* The selected commit's title sits beside its range; it ellipsises rather than pushing the row wide. */
+.range-line .subject { font: var(--font); font-size: 13px; color: var(--dim); flex: 0 1 auto;
+                       min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .range-counts { display: flex; gap: 12px; align-items: baseline; color: var(--dim); font-size: 12px; }
 .range-counts .counts { font: var(--mono); font-size: 13px; }
 .controls { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -73,16 +82,20 @@ kbd { font: var(--mono); font-size: 11px; border: 1px solid var(--line); border-
 /* Side by side: the old text and the new text in two panes of the same width. */
 .diff.sbs .body { display: block; }
 .diff .sbs-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.diff .sbs-row > .half { display: grid; grid-template-columns: 4.5ch minmax(0, 1fr); min-width: 0; }
+.diff .sbs-row > .half { display: grid; grid-template-columns: 1.5ch 4.5ch minmax(0, 1fr); min-width: 0; }
 .diff .sbs-row > .half + .half { border-left: 1px solid var(--line); }
 .diff .sbs-row .no { padding: 1px 5px; color: var(--dim); text-align: right; user-select: none;
                      font-variant-numeric: tabular-nums; }
+.diff .sbs-row .sign { padding: 1px 2px; text-align: center; user-select: none; }
 .diff .sbs-row .txt { white-space: pre; tab-size: 8; padding: 1px 8px; min-width: 0; }
 .diff .sbs-row .half.del .txt { background: var(--del-bg); }
 .diff .sbs-row .half.add .txt { background: var(--add-bg); }
 .diff .sbs-row .half.empty { background: var(--code); }
 .diff .sbs-row .half.del .no { color: var(--bad); }
 .diff .sbs-row .half.add .no { color: var(--good); }
+/* The sign is what tells the sides apart without colour, so it carries the change's own colour. */
+.diff .sbs-row .half.add .sign { background: var(--add-bg); color: var(--good); }
+.diff .sbs-row .half.del .sign { background: var(--del-bg); color: var(--bad); }
 /* A focused file card is where j/k lands: one ring, no shadow. */
 .diff.focused { outline: 2px solid var(--live); outline-offset: -1px; }
 
@@ -97,4 +110,9 @@ kbd { font: var(--mono); font-size: 11px; border: 1px solid var(--line); border-
   .list details > summary { margin-bottom: 0; }
   .list details[open] > summary { margin-bottom: 8px; }
   .keys { display: none; }
+}
+
+@media (max-width: 430px) {
+  .list .path.long .dirs { display: none; }
+  .list .path.long .dirs-short { display: inline; }
 }
