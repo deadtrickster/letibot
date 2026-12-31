@@ -322,4 +322,7 @@ Same rule, separate landings, listed here so the contract does not walk away fro
   `isolate_data()` set `XDG_RUNTIME_DIR` to a scratch dir of the process's own, so a test that
   isolates its data is not refused and a daemon it starts cannot reach a live seat's logs. The rule
   has the seam `rundir_given(xdg, refuses_default)`; the red test is
-  `lifecycle::tests::a_build_under_test_refuses_the_live_runtime_dir`.
+  `lifecycle::tests::a_build_under_test_refuses_the_live_runtime_dir`. The scratch runtime dir
+  hides the box's user bus from a `systemd-run --user` (a test's memory-capped scope), so the swap
+  sets `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus` when it is unset and that socket
+  exists; the guard refuses only letibot's own rundir resolution, never the bus.

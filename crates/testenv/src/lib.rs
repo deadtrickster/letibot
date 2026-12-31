@@ -275,10 +275,12 @@ pub fn isolate() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("letibot-testenv-{}", std::process::id()));
+        let inherited = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
         let mut g = EnvGuard::lock();
         for d in doors() {
             g.remove(d);
         }
+        keep_the_user_bus(&mut g, inherited.as_deref());
         for (var, sub) in [
             ("XDG_CONFIG_HOME", "config"),
             ("XDG_DATA_HOME", "data"),
@@ -304,6 +306,10 @@ pub fn isolate() -> &'static Path {
 /// the box's LIVE `/run/user/<uid>` - where a running daemon keeps its sockets and a seat its jobs'
 /// logs - is refused by `letibot_paths::refuse_live_runtime_dir`, and one test of this tree that did
 /// resolve it there wrote into and deleted a running seat's job log directory.
+///
+/// The box's own runtime dir holds the user bus, which `XDG_RUNTIME_DIR` is how a `systemd-run
+/// --user` (a test's memory-capped scope) finds: [`keep_the_user_bus`] names it before the scratch
+/// dir hides it.
 fn runtime_scratch() -> &'static Path {
     static RUN: OnceLock<PathBuf> = OnceLock::new();
     RUN.get_or_init(|| {
@@ -311,6 +317,25 @@ fn runtime_scratch() -> &'static Path {
         std::fs::create_dir_all(&p).expect("the scratch runtime dir");
         p
     })
+}
+
+/// Keep the user bus reachable once `$XDG_RUNTIME_DIR` is a scratch dir: with
+/// `DBUS_SESSION_BUS_ADDRESS` unset, a client looks for `$XDG_RUNTIME_DIR/bus`, so the address the
+/// box's own bus answers on is named. Called before the scratch dir is set, with the runtime dir
+/// the process inherited.
+fn keep_the_user_bus(g: &mut EnvGuard, inherited_runtime_dir: Option<&Path>) {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+        return;
+    }
+    let Some(bus) = inherited_runtime_dir.map(|r| r.join("bus")) else {
+        return;
+    };
+    if bus.exists() {
+        g.set(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", bus.display()),
+        );
+    }
 }
 
 /// `$XDG_DATA_HOME` at a scratch of this binary's own, once per process, and the store doors saying
@@ -323,7 +348,9 @@ pub fn isolate_data() -> &'static Path {
     DIR.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("letibot-testenv-data-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("the scratch XDG data dir");
+        let inherited = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
         let mut g = EnvGuard::lock();
+        keep_the_user_bus(&mut g, inherited.as_deref());
         g.set("XDG_DATA_HOME", &dir);
         g.set("XDG_RUNTIME_DIR", runtime_scratch());
         // A child spawned from here is under test too, and a release test build needs the word the
