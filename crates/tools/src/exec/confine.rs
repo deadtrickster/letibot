@@ -848,28 +848,43 @@ impl Protection {
 
 /// The host room coordinator's files (`room-<host key>.sock`, `.lease`, `.restart`, `.token`) in
 /// letibot's data directory, plus `$LETIBOT_ROOM_SOCKET` and its lease and token. Found by scanning,
-/// so no host key is needed: a call that read the token could post as the operator.
+/// so no host key is needed: a call that read the token could post as the operator. A room whose
+/// socket path is past `sun_path` keeps those files in the short directory `letibot_room::room_dir`
+/// picks under `letibot_room::short_root`, so that root is walked too - every data dir's room,
+/// not only this env's.
 pub fn room_files() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
+    let scan = |dir: &Path, out: &mut Vec<PathBuf>| {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.starts_with("room-")
+                    && (name.ends_with(".sock")
+                        || name.ends_with(".lease")
+                        || name.ends_with(".restart")
+                        || name.ends_with(".token"))
+                {
+                    out.push(e.path());
+                }
+            }
+        }
+    };
     let data = std::env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .map(|d| d.join("letibot"));
-    if let Some(dir) = data
-        && let Ok(rd) = std::fs::read_dir(&dir)
+    if let Some(dir) = &data {
+        scan(dir, &mut out);
+    }
+    for room in std::fs::read_dir(letibot_room::short_root())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
     {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if name.starts_with("room-")
-                && (name.ends_with(".sock")
-                    || name.ends_with(".lease")
-                    || name.ends_with(".restart")
-                    || name.ends_with(".token"))
-            {
-                out.push(e.path());
-            }
-        }
+        scan(&room, &mut out);
     }
     if let Some(p) = std::env::var_os("LETIBOT_ROOM_SOCKET").filter(|v| !v.is_empty()) {
         let p = PathBuf::from(p);

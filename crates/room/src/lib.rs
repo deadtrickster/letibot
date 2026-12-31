@@ -36,8 +36,9 @@ pub use id::{SeatId, short_name};
 pub use item::{Abandonment, Claim, Item, Speaker, State, Wait, Why, duration};
 pub use lease::{
     Acquired, COORDINATOR_LEASE_TTL_MS, CoordinatorLease, Held, Holder, LEASE_BEAT_EVERY_MS,
-    Takeover, coordinator_session, host_key, host_name, lease_path, named_session,
-    operator_token_path, pid_alive, socket_path, tag_of_session, tag_session,
+    SUN_PATH_MAX, Takeover, coordinator_session, dir_digest, ensure_room_dir, host_key, host_name,
+    lease_path, named_session, operator_token_path, pid_alive, room_dir, short_root, socket_path,
+    socket_path_fits, tag_of_session, tag_session,
 };
 pub use restart::{Cause, Marker, marker_path, read_marker, room_running, room_started_ms};
 pub use room::{

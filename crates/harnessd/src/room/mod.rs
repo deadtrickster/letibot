@@ -37,7 +37,8 @@ pub fn ask_grace_ms() -> Option<u64> {
 }
 
 /// This box's room - where the coordinator serves, or `None` when there is no data directory
-/// and no override, which is a box with nowhere to put a socket.
+/// and no override, which is a box with nowhere to put a socket. The socket is in the data dir
+/// while `room-<host key>.sock` fits in `sun_path`, else in the short directory `room_dir` picks.
 pub fn socket_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(SOCKET_ENV).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(p));

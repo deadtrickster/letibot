@@ -1251,7 +1251,9 @@ The coordinator rewrites such an `@mention` in the stored text to the full name,
 The bridge takes `ROOM_PROTOCOL_VERSION` and the room's three claim readings (`claims_operator`,
 `state_claim`, `unbacked`) from `letibot-room` (`room_bell_turn` pins that a bridge head
 hears no bell and names no other item), so `rooms.rs` speaks the coordinator's wire itself: JSON lines,
-the socket from `$LETIBOT_ROOM_SOCKET` or `room-<host key>.sock` in the data directory. The host key and
+the socket from `$LETIBOT_ROOM_SOCKET` or `room-<host key>.sock` in the room's directory - the data
+directory, or, when that path is past `sun_path` (104 bytes on macOS, 108 on Linux), the short directory
+under `/tmp/letibot-<uid>` that `letibot_room::room_dir` picks for it. The host key and
 the version are pinned by tests there. Chat is kept in `room-<host key>.chat` beside the socket and the
 `Welcome` carries the coordinator's `instance`; the bridge resets its delivered mark when it changes. Start the coordinator with `letibot --room`. Starting a leticode package through
 the bridge does it already.
@@ -1438,6 +1440,12 @@ and beats the lease.
 
 The lease is a file, `<data dir>/room-<host key>.lease`, with `host/pid/<ns>` for an owner, a ten-second
 beat and a ninety-second TTL. The names all derive from the host (socket, lease, `s-room-<host key>`).
+A socket path is capped by the kernel - `sun_path`, 104 bytes on macOS and 108 on Linux - so a data
+directory too deep for `<data dir>/room-<host key>.sock` (a macOS `$TMPDIR`, a deep `$HOME`) puts the
+room's socket and the files beside it in a short directory of its own,
+`/tmp/letibot-<uid>/<first twelve hex of the data dir's SHA-256>`, mode 0700: `letibot_room::room_dir`,
+derived the same way in `scripts/letibot`. The pointer `room-<host key>.json` stays beside the data
+directory and names the socket, so `letibot --ls` and `letibot --stop N` still reach the room.
 
 The tool is seated on `m1_orchestrator`, on the review queue's own role (`roles::review_queue`, which
 is M1's list plus the two verbs on its reviewers) and on `leticode`, and nowhere else. A session on

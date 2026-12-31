@@ -455,15 +455,107 @@ pub fn named_session(host_key: &str, name: &str) -> Option<String> {
     }
 }
 
-/// The file a box's coordinator lease lives in, given the directory the runtime keeps its files in.
-pub fn lease_path(runtime_dir: &Path, host_key: &str) -> PathBuf {
-    runtime_dir.join(format!("room-{host_key}.lease"))
+/// The cap a filesystem socket path has on this platform: `sun_path` with the NUL that ends a C
+/// string. Linux allows 108 bytes, macOS 104; a longer path `bind` refuses as `AF_UNIX path too
+/// long` (`ENAMETOOLONG`).
+pub const SUN_PATH_MAX: usize = if cfg!(target_os = "macos") { 104 } else { 108 };
+
+/// Whether a socket at `path` fits this platform's `sun_path` - the path AND the NUL, so a path of
+/// exactly [`SUN_PATH_MAX`] bytes does not.
+pub fn socket_path_fits(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().len() < SUN_PATH_MAX
 }
 
-/// The socket a box's coordinator serves, given the same directory: the name is derived from the
-/// host key, so two boxes' coordinators cannot collide.
+/// The root a room's short directory goes under when its data directory is too deep for the
+/// socket path: `/tmp/letibot-<uid>`, which is short on every platform and per user, or
+/// `$LETIBOT_ROOM_SHORT_DIR` - the door a test moves it with.
+pub fn short_root() -> PathBuf {
+    if let Some(p) = std::env::var_os("LETIBOT_ROOM_SHORT_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(p);
+    }
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    PathBuf::from(format!("/tmp/letibot-{uid}"))
+}
+
+/// A data directory's short name: the first twelve hex of its SHA-256, as `tree::project_key`
+/// names a tree. Two data dirs that both fall back to the short root never share a directory, and
+/// it is cut from the path AS GIVEN (never canonicalised), because `scripts/letibot` derives the
+/// same twelve from the same `$XDG_DATA_HOME`. Pinned against the launcher's `room_dir_digest`.
+pub fn dir_digest(runtime_dir: &Path) -> String {
+    use sha2::Digest;
+    use std::os::unix::ffi::OsStrExt;
+    let digest = sha2::Sha256::digest(runtime_dir.as_os_str().as_bytes());
+    digest.iter().take(6).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The directory a box's room keeps its files in - socket, lease, chat - given the data directory
+/// and the host key. That directory while `room-<host key>.sock` fits in `sun_path`; otherwise a
+/// short directory of its own under [`short_root`], keyed by the data dir's hash, because the
+/// kernel caps a socket path and a macOS `$TMPDIR` or a deep `$HOME` is not capped.
+pub fn room_dir(runtime_dir: &Path, host_key: &str) -> PathBuf {
+    let direct = runtime_dir.join(format!("room-{host_key}.sock"));
+    if socket_path_fits(&direct) {
+        return runtime_dir.to_path_buf();
+    }
+    short_root().join(dir_digest(runtime_dir))
+}
+
+/// Make the room's directory: mode 0700 and the user's own. When the data dir is too deep for the
+/// socket path this is the short directory under `/tmp`, where a directory another user created
+/// first would be theirs to replace the socket in - so it is checked by owner and refused by name,
+/// with the path and the `sun_path` cap in the sentence.
+pub fn ensure_room_dir(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let mine = |m: &std::fs::Metadata| -> Result<(), String> {
+        if m.is_dir() && m.uid() == uid {
+            return Ok(());
+        }
+        let why = if m.is_dir() {
+            format!("owned by uid {}, not {uid}", m.uid())
+        } else {
+            "not a directory".to_string()
+        };
+        Err(format!(
+            "the room's directory {} is {why}. A room's socket path is capped by sun_path \
+             ({SUN_PATH_MAX} bytes on this platform), so a data directory too deep for \
+             `room-<host key>.sock` puts the socket under {}; a socket in another user's \
+             directory would be theirs to replace. Remove it, or point LETIBOT_ROOM_SHORT_DIR \
+             at a directory you own.",
+            dir.display(),
+            short_root().display()
+        ))
+    };
+    match std::fs::metadata(dir) {
+        Ok(m) => mine(&m),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .map_err(|e| format!("creating the room's directory {}: {e}", dir.display()))?;
+            let m = std::fs::metadata(dir)
+                .map_err(|e| format!("reading the room's directory {}: {e}", dir.display()))?;
+            mine(&m)
+        }
+        Err(e) => Err(format!("the room's directory {}: {e}", dir.display())),
+    }
+}
+
+/// The file a box's coordinator lease lives in: beside the socket, which is the data directory
+/// while the socket fits there and the short one [`room_dir`] picks when it does not.
+pub fn lease_path(runtime_dir: &Path, host_key: &str) -> PathBuf {
+    room_dir(runtime_dir, host_key).join(format!("room-{host_key}.lease"))
+}
+
+/// The socket a box's coordinator serves: the name is derived from the host key, so two boxes'
+/// coordinators cannot collide, and the directory from [`room_dir`], so a data dir too deep for a
+/// socket path still has one its coordinator can bind.
 pub fn socket_path(runtime_dir: &Path, host_key: &str) -> PathBuf {
-    runtime_dir.join(format!("room-{host_key}.sock"))
+    room_dir(runtime_dir, host_key).join(format!("room-{host_key}.sock"))
 }
 
 /// The file the coordinator's operator token is kept in, derived from the SOCKET rather than from
@@ -692,6 +784,138 @@ mod tests {
         assert!(long.starts_with(&"x".repeat(24)), "{long}");
         assert_eq!(long.len(), 24 + 1 + 8, "{long}");
         assert_eq!(host_key_of("---"), format!("host-{:08x}", 0xde1b_3246u32));
+    }
+
+    /// The digest `scripts/letibot`'s `room_dir_digest` cuts as well: one data dir, one twelve-hex
+    /// name. A disagreement would put the coordinator's socket and the launcher's look in two
+    /// directories under /tmp, and the room would look dead to every session on the box.
+    #[test]
+    fn the_data_dir_digest_matches_what_the_launcher_cuts() {
+        for (dir, want) in [
+            ("/very/deep/data", "04fbf9bfe5a1"),
+            ("/home/dead/.local/share/letibot", "4d6048105176"),
+        ] {
+            assert_eq!(
+                dir_digest(Path::new(dir)),
+                want,
+                "the launcher's `room_dir_digest {dir}` must answer the same twelve hex"
+            );
+        }
+        assert_eq!(dir_digest(Path::new("/very/deep/data")).len(), 12);
+        assert_ne!(
+            dir_digest(Path::new("/very/deep/data")),
+            dir_digest(Path::new("/very/deep/data-2")),
+            "two data dirs never share a short room directory"
+        );
+    }
+
+    fn key() -> &'static str {
+        "macbook-pro-45a1c8db"
+    }
+
+    fn deep(extra: &str) -> PathBuf {
+        PathBuf::from(format!("/very/deep/{}", "d".repeat(80))).join(extra)
+    }
+
+    /// `sun_path` is 104 bytes on macOS and 108 on Linux, NUL included; a path at the cap does not
+    /// fit, and one below it does.
+    #[test]
+    fn a_socket_path_fits_nothing_at_or_past_the_cap() {
+        let at_cap = PathBuf::from("/".to_string() + &"x".repeat(SUN_PATH_MAX - 1));
+        assert_eq!(at_cap.as_os_str().as_encoded_bytes().len(), SUN_PATH_MAX);
+        assert!(
+            !socket_path_fits(&at_cap),
+            "the cap leaves no room for the NUL"
+        );
+        let under = PathBuf::from("/".to_string() + &"x".repeat(SUN_PATH_MAX - 2));
+        assert!(socket_path_fits(&under));
+    }
+
+    /// A data dir shallow enough for the socket keeps every file where it always was: nothing
+    /// moves on a box whose path fits, so the cap only ever changes the boxes it breaks today.
+    #[test]
+    fn a_short_data_dir_keeps_the_room_beside_the_socket() {
+        let dir = PathBuf::from("/tmp/letibot-short-data");
+        let sock = dir.join(format!("room-{}.sock", key()));
+        assert!(socket_path_fits(&sock));
+        assert_eq!(room_dir(&dir, key()), dir);
+        assert_eq!(socket_path(&dir, key()), sock);
+        assert_eq!(
+            lease_path(&dir, key()),
+            dir.join(format!("room-{}.lease", key()))
+        );
+    }
+
+    /// A data dir too deep for `sun_path` - a macOS `$TMPDIR`, a deep `$HOME` - puts the room's
+    /// socket and lease in a short directory of its own under the short root, keyed by the data
+    /// dir's digest, so the coordinator can bind what the launcher and the bridge dial.
+    #[test]
+    fn a_deep_data_dir_moves_the_room_to_a_short_directory_of_its_own() {
+        let dir = deep("one");
+        let direct = dir.join(format!("room-{}.sock", key()));
+        assert!(
+            !socket_path_fits(&direct),
+            "the fixture must be past the cap"
+        );
+        let sock = socket_path(&dir, key());
+        assert!(
+            socket_path_fits(&sock),
+            "{} must fit sun_path",
+            sock.display()
+        );
+        assert_eq!(
+            sock,
+            short_root()
+                .join(dir_digest(&dir))
+                .join(format!("room-{}.sock", key()))
+        );
+        assert_eq!(
+            lease_path(&dir, key()),
+            short_root()
+                .join(dir_digest(&dir))
+                .join(format!("room-{}.lease", key()))
+        );
+        // Stable: the same data dir twice is one room, and two data dirs are two.
+        assert_eq!(room_dir(&dir, key()), room_dir(&dir, key()));
+        assert_ne!(room_dir(&dir, key()), room_dir(&deep("two"), key()));
+        // Even a uid of ten digits fits the cap with the longest host key.
+        let worst = PathBuf::from(format!(
+            "/tmp/letibot-{}/{}/room-{}.sock",
+            u32::MAX,
+            dir_digest(&dir),
+            "x".repeat(24) + "-00000000"
+        ));
+        assert!(
+            socket_path_fits(&worst),
+            "{} must fit sun_path",
+            worst.display()
+        );
+    }
+
+    /// The short directory is mode 0700 and made on demand; one already there is taken as it is
+    /// and anything that is not a directory of this user is refused by name.
+    #[test]
+    fn the_short_room_directory_is_private_and_made_on_demand() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = dir();
+        let short = t
+            .path()
+            .join("letibot-1000")
+            .join(dir_digest(Path::new("/deep")));
+        ensure_room_dir(&short).expect("a fresh directory is made");
+        let mode = std::fs::metadata(&short).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the short directory is the user's alone");
+        ensure_room_dir(&short).expect("an existing one is taken as it is");
+        let file = t.path().join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+        let said = ensure_room_dir(&file).expect_err("a file is not a room directory");
+        for wanted in [
+            "not a directory",
+            file.display().to_string().as_str(),
+            "sun_path",
+        ] {
+            assert!(said.contains(wanted), "{said}");
+        }
     }
 
     /// Two coordinators starting in the same instant: one room, and the loser is told who holds

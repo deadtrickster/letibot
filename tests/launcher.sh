@@ -19,7 +19,7 @@ LBT_OWNER="" # this run owns its fakes outright; `guard_setup` keeps an owner it
 guard_setup "$T"
 cleanup() {
   leak_guard
-  rm -rf "$T"
+  rm -rf "$T" /tmp/letibot-roomtest-$$
 }
 trap cleanup EXIT
 trap 'cleanup; exit 143' TERM
@@ -2592,6 +2592,115 @@ STUB
   # socket the launcher would look at on a box whose `uname -n` is MacBook-Pro.
   expect "the launcher derives the room's socket from the host, as the Rust does" "$out" \
     "no room on this box \(.*/room-macbook-pro-45a1c8db.sock\)"
+
+  # A DATA DIR TOO DEEP FOR A SOCKET PATH. `sun_path` caps a filesystem socket path at 104 bytes on
+  # macOS and 108 on Linux, so a data dir under a long HOME — a macOS `$TMPDIR`, a deep scratch
+  # tree — makes `<data dir>/room-<host key>.sock` a path the kernel refuses: the bind dies with
+  # `AF_UNIX path too long` and the room never starts. The socket goes in a short directory of its
+  # own under /tmp (mode 0700), keyed by a hash of the data dir so two scratch HOMEs never share
+  # one, and the pointer beside the data dir names it. THE DATA DIR HERE CROSSES 104 BYTES ON
+  # LINUX TOO, so the gate catches the fault on either platform; the case above (a short data dir)
+  # is unchanged.
+  deep_data="$T/deep"
+  for i in 1 2 3 4 5 6 7 8 9 10 11; do
+    deep_data="$deep_data/room-socket-long-path-$i"
+  done
+  deep_dir="$deep_data/letibot"
+  deep_long="$deep_dir/room-macbook-pro-45a1c8db.sock"
+  # The short root this case moves the room into has to be SHORT ITSELF on macOS, where `$T` is a
+  # `/var/folders/...` path: a directory under `$T` would be a second copy of the fault. Per run so
+  # two suites on one box never share one; mode 0700 made by the launcher.
+  deep_short="/tmp/letibot-roomtest-$$"
+  deep_long_len="$(printf '%s' "$deep_long" | LC_ALL=C wc -c | tr -d ' ')"
+  if [ "$deep_long_len" -ge 108 ]; then
+    echo "ok   the deep case's data dir makes a socket path past sun_path ($deep_long_len bytes)"
+  else
+    echo "FAIL the deep case's data dir makes a socket path past sun_path: $deep_long_len bytes"
+    fails=$((fails + 1))
+  fi
+  if command -v sha256sum > /dev/null 2>&1; then
+    deep_hash="$(printf '%s' "$deep_dir" | sha256sum | cut -c1-12)"
+  else
+    deep_hash="$(printf '%s' "$deep_dir" | shasum -a 256 | cut -c1-12)"
+  fi
+  deep_sock="$(ROOM_SOCK_OVERRIDE='' RUN_PATH_EXTRA="$T/unamebin:" RUN_XDG_DATA_HOME="$deep_data" \
+    RUN_WS="$T/roomws" RUN_ENV="LETIBOT_ROOM_SHORT_DIR=$deep_short" \
+    run "$DEFAULT_ONLY" --room --stop 2>&1 | sed -n 's/^no room on this box (\(.*\))$/\1/p')"
+  if [ -n "$deep_sock" ] && [ "$deep_sock" != "$deep_long" ] &&
+    [ "$(printf '%s' "$deep_sock" | LC_ALL=C wc -c | tr -d ' ')" -lt 104 ] &&
+    [ "$deep_sock" = "$deep_short/$deep_hash/room-macbook-pro-45a1c8db.sock" ]; then
+    echo "ok   a data dir too deep for sun_path derives a short socket of its own"
+  else
+    echo "FAIL a data dir too deep for sun_path derives a short socket of its own: $deep_sock"
+    fails=$((fails + 1))
+  fi
+  # The stub binds the socket the launcher derived, as the coordinator would (no
+  # `LETIBOT_ROOM_SOCKET`: the derived path is the only one there is).
+  cat > "$T/bin/harnessd" << 'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "--room" ]; then
+  exec -a harnessd python3 "$(dirname "$0")/harnessd-room-bind.py" --room
+fi
+printf 'harnessd'; printf ' %q' "$@"; printf '\n'
+STUB
+  chmod +x "$T/bin/harnessd"
+  out="$(RUN_ENV="ROOM_SOCK_BIND=$deep_sock
+LETIBOT_ROOM_SHORT_DIR=$deep_short" ROOM_SOCK_OVERRIDE='' RUN_PATH_EXTRA="$T/unamebin:" \
+    RUN_XDG_DATA_HOME="$deep_data" RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --room)"
+  expect "a data dir too deep for sun_path still starts the room" "$out" "^letibot: the room is up"
+  expect "  ...at the short socket its data dir derives" "$out" "socket +$deep_sock"
+  deep_short_dir="$deep_short/$deep_hash"
+  if [ "$(ls -ld "$deep_short_dir" 2> /dev/null | cut -c1-10)" = "drwx------" ]; then
+    echo "ok   ...and the short directory it lives in is mode 0700"
+  else
+    echo "FAIL ...and the short directory it lives in is mode 0700:"
+    ls -ld "$deep_short_dir" 2>&1 | sed 's/^/     /'
+    fails=$((fails + 1))
+  fi
+  # The pointer stays beside the data dir (a regular file, which no kernel length caps) and names
+  # the socket the room actually bound: `--ls`, `--stop N` and `--stop --all` read it.
+  deep_rec="$deep_dir/room-macbook-pro-45a1c8db.json"
+  if grep -q '"role": "room"' "$deep_rec" 2> /dev/null &&
+    grep -qF "\"socket\": \"$deep_sock\"" "$deep_rec"; then
+    echo "ok   ...and its pointer beside the data dir names the short socket"
+  else
+    echo "FAIL ...and its pointer beside the data dir names the short socket:"
+    sed 's/^/     /' "$deep_rec" 2> /dev/null || echo "     no pointer at $deep_rec"
+    fails=$((fails + 1))
+  fi
+  # Two data dirs that both fall back to the short root never share a socket: the hash in the name
+  # is the data dir's.
+  deep2_sock="$(ROOM_SOCK_OVERRIDE='' RUN_PATH_EXTRA="$T/unamebin:" RUN_XDG_DATA_HOME="$deep_data-2" \
+    RUN_WS="$T/roomws" RUN_ENV="LETIBOT_ROOM_SHORT_DIR=$deep_short" \
+    run "$DEFAULT_ONLY" --room --stop 2>&1 | sed -n 's/^no room on this box (\(.*\))$/\1/p')"
+  if [ -n "$deep2_sock" ] && [ "$deep2_sock" != "$deep_sock" ]; then
+    echo "ok   ...and another deep data dir gets a short socket of its own"
+  else
+    echo "FAIL ...and another deep data dir gets a short socket of its own: $deep2_sock"
+    fails=$((fails + 1))
+  fi
+  # The deep room is a room its own run can see and stop, and the box's runtime dir never names it.
+  if grep -l -- "$deep_sock" "$T/run/letibot"/*.json > /dev/null 2>&1; then
+    echo "FAIL ...and NOTHING in the box's runtime dir points at the deep socket:"
+    grep -l -- "$deep_sock" "$T/run/letibot"/*.json 2> /dev/null | sed 's/^/     poison: /' || true
+    fails=$((fails + 1))
+  else
+    echo "ok   ...and NOTHING in the box's runtime dir points at the deep socket"
+  fi
+  out="$(RUN_ENV="LETIBOT_ROOM_SHORT_DIR=$deep_short" ROOM_SOCK_OVERRIDE='' RUN_PATH_EXTRA="$T/unamebin:" \
+    RUN_XDG_DATA_HOME="$deep_data" RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --ls)"
+  expect "  ...and --ls of the deep run sees its room" "$out" "the box's room +up"
+  out="$(RUN_ENV="LETIBOT_ROOM_SHORT_DIR=$deep_short" ROOM_SOCK_OVERRIDE='' RUN_PATH_EXTRA="$T/unamebin:" \
+    RUN_XDG_DATA_HOME="$deep_data" RUN_WS="$T/roomws" run "$DEFAULT_ONLY" --room --stop)"
+  expect "  ...and --room --stop stops the deep room" "$out" "^stopped the room"
+  if [ ! -f "$deep_rec" ]; then
+    echo "ok   ...and its pointer goes with it"
+  else
+    echo "FAIL ...and its pointer goes with it"
+    fails=$((fails + 1))
+  fi
+  rm -rf "$deep_short" "$deep_data-2"
+  room_stub
 else
   echo "skip the room cases: no python3 to bind a unix socket"
 fi

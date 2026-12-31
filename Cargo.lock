@@ -2070,6 +2070,7 @@ dependencies = [
  "letibot-paths",
  "letibot-plugin",
  "letibot-plugins",
+ "letibot-room",
  "letibot-testenv",
  "letibot-tokencore",
  "letibot-tools",

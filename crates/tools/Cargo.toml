@@ -30,6 +30,9 @@ letibot-plugin.workspace = true
 letibot-tokencore.workspace = true
 # The tree's one wall clock: `metrics` owns the millisecond whose unit `ts_ms` is.
 letibot-metrics.workspace = true
+# The one spelling of where the room keeps its files (`room_dir`/`short_root`): a socket path past
+# `sun_path` moves them under /tmp, and a confined view has to hide the token wherever it lives.
+letibot-room.workspace = true
 # The second similarity tier: a caller's blended score is this crate's arithmetic over
 # that crate's cosine, so every caller gets one blend and keeps only its own floor.
 letibot-embeddings.workspace = true

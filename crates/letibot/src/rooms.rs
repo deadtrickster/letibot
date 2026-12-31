@@ -167,7 +167,12 @@ fn harnessd() -> PathBuf {
 /// same socket, data and config paths. No API keys: those stay in `providers.toml`.
 fn env(m: Manager) -> Vec<(String, String)> {
     let mut out = vec![("CUDA_VISIBLE_DEVICES".to_string(), String::new())];
-    let mut keys = vec![room::SOCKET_ENV, "XDG_DATA_HOME", "XDG_CONFIG_HOME"];
+    let mut keys = vec![
+        room::SOCKET_ENV,
+        "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
+        "LETIBOT_ROOM_SHORT_DIR",
+    ];
     if m == Manager::Launchd {
         keys.extend(["XDG_RUNTIME_DIR", "PATH"]);
     }
@@ -206,6 +211,12 @@ fn verb_run(verb: Verb, h: &Here) -> Result<(), String> {
         }
         if !harnessd().is_file() {
             return Err(format!("no harnessd at {}", harnessd().display()));
+        }
+        // The socket path is baked into the unit and the manager binds it on first dial: a data
+        // dir too deep for `sun_path` puts it in a short directory, which has to be there (mode
+        // 0700, the user's own) before the manager binds into it.
+        if let Some(dir) = h.socket.parent() {
+            letibot_room::ensure_room_dir(dir)?;
         }
         control::execute(&control::plan(verb, m, spec, home, uid))?;
         eprintln!(
