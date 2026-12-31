@@ -1,40 +1,58 @@
 //! branch-triage: the reviews the branch ledger is waiting for, done by sessions of their own.
 //!
-//! Four moves, in order: ask the ledger which rows of one repository nobody has reviewed; read each
-//! one in a session; write each verdict back under this run's own name; rebuild the md a person
-//! reads. The ledger stays the record. This is one way of filling it, and every row it touched says
-//! which run wrote it, so the session behind a verdict can be opened.
-//!
 //! ```text
-//! letibot workflow run branch-triage.wasm <LEDGER_DIR> <REPO> [MAX] [MODEL]
+//! letibot workflow run branch-triage \
+//!   --ledger ~/Projects/hands-off/fleet/branch-ledger/ledger.jsonl \
+//!   --repo letibot/letibot --max 3 --model deepseek
 //! ```
 //!
-//! `LEDGER_DIR` is the folder holding `ledger.py`; the ledger file is beside it, where the script
-//! keeps it. `MAX` is 4 when not given, because every row is a session and a session costs. `MODEL`
-//! names the door the sessions answer on and has to be one `[grant] session` names; absent, the
-//! box's own default answers.
+//! Every unreviewed row of that repository gets one session of its own, and at most `--max` of them
+//! are running at a time: the rows are taken in batches, and a batch's verdicts are written back
+//! before the next batch starts. `--limit M` stops the run at M rows, which is what a first run
+//! wants. `--model` names the door the reviewers answer on and has to be one `[grant] session`
+//! names; the default is `deepseek`, which is a cloud door and costs the box nothing but time.
+//!
+//! The ledger is the record and this is one way of filling it: each row says which run wrote it
+//! (`--by workflow:<run id>`), so the session behind a verdict can be opened. The answer's shape is
+//! not written here — it is read out of `ledger.schema.json` beside the ledger, so the file that is
+//! the contract stays the only copy of it.
+//!
+//! `progress.json` in the run's folder says where each reviewer stands; `letibot workflow watch RUN`
+//! draws it in a window. Resume takes up where the run stopped and never asks a session twice. The
+//! ledger read is journaled like every other step, so a resumed run works off the rows it saw when
+//! it started; rows somebody else reviewed in the meantime are skipped by the *next* run, which
+//! reads the ledger again.
 
 use letibot_workflow::export_workflow;
-use letibot_workflow::guest::{Answered, Command, Ctx, Error, Session};
+use letibot_workflow::guest::{Command, Ctx, Error, Session};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// Rows one run takes when the arguments do not say.
-const DEFAULT_MAX: usize = 4;
+/// Reviewers one run has in flight when `--max` does not say. A reviewer is a session, and a
+/// session is a model's time and this box's attention.
+const DEFAULT_MAX: usize = 2;
 
-/// The verdicts the ledger accepts, and the only ones a session may answer with.
-const VERDICTS: &[&str] = &["landed", "superseded", "keep", "salvage", "drop"];
+/// The door a reviewer answers on when `--model` does not say. Cloud, and the operator runs this
+/// workflow off-peak.
+const DEFAULT_MODEL: &str = "deepseek";
 
-/// How long one row's session has: it reads a checkout and answers, it does not build anything.
+/// How long one row's session has: it reads a checkout and answers, it builds nothing.
 const SESSION_S: u32 = 30 * 60;
 
 export_workflow!(branch_triage);
 
 pub async fn branch_triage(ctx: Ctx, args: Vec<String>) -> Result<Value, Error> {
-    let plan = plan(&args, ctx.run_id())?;
+    let plan = plan(&args, &ctx.run_id())?;
 
-    // One read of the ledger. It writes nothing, so a run that dies here has cost nothing and can
-    // simply be started again.
+    // The shape a reviewer's answer has to be in is the ledger's own, read from the file beside it.
+    // It writes nothing, so a run that dies here has cost nothing.
+    let doc = ctx
+        .run("review-shape", schema_read(&plan).idempotent())
+        .await?;
+    let shape = review_shape(&doc.text()?)?;
+
+    // One read of the ledger: the rows nobody has reviewed, oldest first and what can still be
+    // lost before that.
     let listed = ctx
         .run(
             "list",
@@ -46,84 +64,106 @@ pub async fn branch_triage(ctx: Ctx, args: Vec<String>) -> Result<Value, Error> 
         )
         .await?;
     let rows = unreviewed(&listed.text()?)?;
-    let taken: Vec<&Row> = order(&rows).into_iter().take(plan.max).collect();
+    let mut taken: Vec<&Row> = order(&rows);
+    if let Some(limit) = plan.limit {
+        taken.truncate(limit);
+    }
+    if taken.is_empty() {
+        return Ok(json!({
+            "repo": plan.repo,
+            "unreviewed": 0,
+            "asked": 0,
+            "at_once": plan.max,
+            "model": plan.model,
+            "reviewed": [],
+            "skipped": [],
+        }));
+    }
 
-    // One session per row, all asked before any is waited on, so they run beside each other up to
-    // what the host runs at once. The host never asks a session twice: what it reads back is the
-    // answer, or the fact that none came.
-    let answers = ctx
-        .all(taken.iter().map(|row| {
+    let mut written = Vec::new();
+    let mut skipped = Vec::new();
+    let mut last_md = String::new();
+
+    // `--max` at a time. The host runs no more than eight steps at once in any case, so a larger
+    // `--max` is that number: batching is the bound a run may ask for, not a promise it can make.
+    for batch in taken.chunks(plan.max) {
+        let answers = ctx.all(batch.iter().map(|row| {
             let mut asked = Session::new(brief(row, &plan.repo))
-                .answer(shape())
+                .answer(shape.clone())
                 .deadline_s(SESSION_S);
             if let Some(model) = &plan.model {
                 asked = asked.model(model);
             }
-            ctx.session(format!("read {}", row.name()), asked)
-        }))
-        .await;
+            ctx.session(format!("read {}", row.id), asked)
+        }));
+        let answers = answers.await;
 
-    // Each verdict back into the ledger, under this run's name so the row can be traced to the
-    // session that gave it. A row whose session failed stays unreviewed and is named in the result:
-    // the next run takes it again. The write is idempotent — the same verdict twice is the row.
-    let mut written = Vec::new();
-    let mut skipped = Vec::new();
-    for (row, answer) in taken.iter().zip(answers) {
-        let (said, session) = match answer {
-            Ok(answered) => {
-                let session = answered.session().to_string();
-                match answered.json::<Review>() {
-                    Ok(said) => (said, session),
-                    Err(why) => {
-                        skipped.push(json!({"id": row.id, "why": why.to_string()}));
-                        continue;
+        // Each verdict back into the ledger as it arrives, and the md rebuilt after it, so the
+        // document a person reads is never a batch behind the record. The writes are one at a time:
+        // `ledger.py set` rewrites the file, and two of them beside each other lose one.
+        for (row, answer) in batch.iter().zip(answers) {
+            let (said, session) = match answer {
+                Ok(answered) => {
+                    let session = answered.session().to_string();
+                    match answered.json::<Review>() {
+                        Ok(said) => (said, session),
+                        Err(why) => {
+                            skipped.push(json!({"id": row.id, "why": why.to_string()}));
+                            continue;
+                        }
                     }
                 }
-            }
-            Err(why) => {
-                skipped.push(json!({"id": row.id, "why": why.to_string()}));
-                continue;
-            }
-        };
-        ctx.run(
-            format!("set {}", row.name()),
-            ledger(
-                &plan,
-                &[
-                    "set",
-                    &row.id,
-                    "--verdict",
-                    &said.verdict,
-                    "--reason",
-                    &said.reason,
-                    "--by",
-                    &plan.by,
-                ],
+                Err(why) => {
+                    skipped.push(json!({"id": row.id, "why": why.to_string()}));
+                    continue;
+                }
+            };
+            ctx.run(
+                format!("set {}", row.id),
+                ledger(
+                    &plan,
+                    &[
+                        "set",
+                        &row.id,
+                        "--verdict",
+                        &said.verdict,
+                        "--reason",
+                        &said.reason,
+                        "--evidence",
+                        &said.evidence,
+                        "--by",
+                        &plan.by,
+                    ],
+                )
+                .idempotent(),
             )
-            .idempotent(),
-        )
-        .await?;
-        written.push(json!({
-            "id": row.id,
-            "verdict": said.verdict,
-            "reason": said.reason,
-            "session": session,
-        }));
+            .await?;
+            let md = ctx
+                .run(
+                    format!("md {}", row.id),
+                    ledger(&plan, &["md", "--repo", &plan.repo]).idempotent(),
+                )
+                .await?;
+            last_md = md.text()?.lines().next().unwrap_or("").trim().to_string();
+            written.push(json!({
+                "id": row.id,
+                "verdict": said.verdict,
+                "reason": said.reason,
+                "evidence": said.evidence,
+                "session": session,
+            }));
+        }
     }
 
-    // The md is rebuilt once, at the end, from the rows: it is what a person reads, and it is the
-    // ledger's own rendering, not this run's.
-    let md = ctx
-        .run(
-            "md",
-            ledger(&plan, &["md", "--repo", &plan.repo]).idempotent(),
-        )
-        .await?;
-
     Ok(json!({
+        "repo": plan.repo,
+        "unreviewed": rows.len(),
+        "asked": taken.len(),
+        "at_once": plan.max,
+        "model": plan.model,
         "reviewed": written,
         "skipped": skipped,
-        "md": md.text()?.lines().next().unwrap_or("").trim(),
+        "md": last_md,
     }))
 }
 
@@ -131,59 +171,103 @@ pub async fn branch_triage(ctx: Ctx, args: Vec<String>) -> Result<Value, Error> 
 struct Plan {
     dir: String,
     script: String,
+    schema: String,
     repo: String,
+    /// Reviewers at a time, not rows in total: `--limit` is the total.
     max: usize,
+    limit: Option<usize>,
     model: Option<String>,
     by: String,
 }
 
-/// The arguments, or why the run cannot start. Both are said before anything is asked for, so a
-/// typo costs a step at most.
+/// The arguments, or why the run cannot start. Every word is checked before anything is asked for,
+/// so a typo costs no session.
 fn plan(args: &[String], run_id: &str) -> Result<Plan, Error> {
     let wrong = |why: String| Error::Workflow {
         key: "args".into(),
         why,
     };
-    let dir = args
-        .first()
-        .map(|d| d.trim().trim_end_matches('/').to_string())
-        .filter(|d| !d.is_empty())
-        .ok_or_else(|| {
-            wrong("no ledger folder: the first argument is the folder that holds ledger.py".into())
-        })?;
-    let repo = args
-        .get(1)
-        .map(|r| r.trim())
-        .filter(|r| !r.is_empty())
-        .map(String::from)
-        .ok_or_else(|| {
-            wrong("no repository: the second argument is its label, e.g. letibot/letibot".into())
-        })?;
-    let max = match args.get(2).map(|m| m.trim()) {
-        None | Some("") => DEFAULT_MAX,
-        Some(text) => text
-            .parse::<usize>()
-            .map_err(|_| wrong(format!("`{text}` is not a number of rows to take")))?,
+    let value = |args: &[String], i: usize, flag: &str| -> Result<String, Error> {
+        args.get(i)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty() && !v.starts_with("--"))
+            .ok_or_else(|| wrong(format!("`{flag}` has no value")))
     };
-    if max == 0 {
-        return Err(wrong("MAX is 0: no row would be read".into()));
+    let mut ledger = None;
+    let mut repo = None;
+    let mut max = DEFAULT_MAX;
+    let mut limit = None;
+    let mut model = Some(DEFAULT_MODEL.to_string());
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].trim();
+        if !matches!(
+            flag,
+            "--ledger" | "--repo" | "--model" | "--max" | "--limit"
+        ) {
+            return Err(wrong(format!(
+                "`{flag}` is not a word of this workflow: it takes --ledger, --repo, --max, \
+                 --limit and --model"
+            )));
+        }
+        let text = value(args, i + 1, flag)?;
+        i += 2;
+        match flag {
+            "--ledger" => ledger = Some(text),
+            "--repo" => repo = Some(text),
+            "--model" => model = Some(text),
+            "--max" => {
+                max = text
+                    .parse::<usize>()
+                    .map_err(|_| wrong(format!("`{text}` is not a number of reviewers at once")))?;
+            }
+            "--limit" => {
+                limit = Some(
+                    text.parse::<usize>()
+                        .map_err(|_| wrong(format!("`{text}` is not a number of rows")))?,
+                );
+            }
+            _ => {}
+        }
     }
-    let model = args
-        .get(3)
-        .map(|m| m.trim())
-        .filter(|m| !m.is_empty())
-        .map(String::from);
+    if max == 0 {
+        return Err(wrong("--max is 0: no reviewer would run".into()));
+    }
+    if limit == Some(0) {
+        return Err(wrong("--limit is 0: no row would be read".into()));
+    }
+    let repo = repo.ok_or_else(|| {
+        wrong("no --repo: name the repository's label, e.g. --repo letibot/letibot".into())
+    })?;
+    // `--ledger` names the ledger file, because that is the file a person points at; the script and
+    // the schema live beside it. A folder is accepted for the same reason.
+    let asked = ledger.ok_or_else(|| {
+        wrong(
+            "no --ledger: name the ledger file, e.g. --ledger ~/…/branch-ledger/ledger.jsonl"
+                .into(),
+        )
+    })?;
+    let dir = if asked.ends_with(".jsonl") {
+        asked
+            .rsplit_once('/')
+            .map_or_else(|| ".".to_string(), |(head, _)| head.to_string())
+    } else {
+        asked.trim_end_matches('/').to_string()
+    };
+    let dir = if dir.is_empty() { "/".to_string() } else { dir };
     Ok(Plan {
         script: format!("{dir}/ledger.py"),
+        schema: format!("{dir}/ledger.schema.json"),
         by: format!("workflow:{run_id}"),
         dir,
         repo,
         max,
+        limit,
         model,
     })
 }
 
-/// A `python3 <LEDGER_DIR>/ledger.py …`, run in the ledger's own folder, where its file is.
+/// A `python3 <ledger>/ledger.py …`, run in the ledger's own folder, where its file is.
 fn ledger(plan: &Plan, words: &[&str]) -> Command {
     Command::new(
         std::iter::once("python3")
@@ -192,6 +276,55 @@ fn ledger(plan: &Plan, words: &[&str]) -> Command {
     )
     .dir(plan.dir.clone())
     .deadline_s(120)
+}
+
+/// The whole schema document, as the ledger's file holds it. `ledger.py` has no command that prints
+/// it, so this reads the file the same read-only way the rest of the ledger is read.
+fn schema_read(plan: &Plan) -> Command {
+    Command::new([
+        "python3",
+        "-c",
+        "import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))",
+        plan.schema.as_str(),
+    ])
+    .dir(plan.dir.clone())
+    .deadline_s(60)
+}
+
+/// The review shape out of that document, as a schema this host checks: a `$ref` into its own
+/// `$defs`, which the host resolves. `reviewed_by` and `reviewed_at` stop being required, because
+/// those two are the ledger's to write — `set --by` names who decided, and its own clock says when.
+/// A reviewer that answers them anyway is not the record.
+fn review_shape(text: &str) -> Result<Value, Error> {
+    let doc: Value = serde_json::from_str(text.trim()).map_err(|e| {
+        Error::Own(format!(
+            "the ledger's schema is not the JSON I read it as: {e}"
+        ))
+    })?;
+    let mut defs = match doc.get("$defs") {
+        Some(defs) => defs.clone(),
+        None => {
+            return Err(Error::Own(
+                "the ledger's schema has no `$defs`, so it has no review shape to check an answer \
+                 against"
+                    .into(),
+            ));
+        }
+    };
+    let review = match defs.get_mut("review").and_then(Value::as_object_mut) {
+        Some(review) => review,
+        None => {
+            return Err(Error::Own(
+                "the ledger's schema has no `$defs.review`: the answer has no shape to be checked \
+                 against"
+                    .into(),
+            ));
+        }
+    };
+    if let Some(required) = review.get_mut("required").and_then(Value::as_array_mut) {
+        required.retain(|name| !matches!(name.as_str(), Some("reviewed_by") | Some("reviewed_at")));
+    }
+    Ok(json!({ "$defs": defs, "$ref": "#/$defs/review" }))
 }
 
 /// The rows `ledger.py list --json` printed. A line that is not a row is said so rather than
@@ -248,13 +381,16 @@ fn brief(row: &Row, repo: &str) -> String {
          subjects the scan kept:\n{subjects}\n\n\
          Read it in the checkout above rather than from the row alone — the row is a scan's summary \
          and can be out of date: `git -C {path} log --oneline origin/main..{ref}` for what is not in \
-         the trunk, and the trunk's own log for whether that work landed some other way.\n\n\
-         Answer with `verdict`, `reason` and `evidence`. The verdict is one of: `landed` (the work \
-         is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or \
-         landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is \
-         nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. \
-         The reason is read years from now by someone who has not seen this branch, and the evidence \
-         names what you checked — a sha, a subject, a PR, a session id.",
+         the trunk, and the trunk's own log for whether that work landed some other way. Read-only: \
+         change nothing.\n\n\
+         Decide one verdict: `landed` (the work is in the trunk), `superseded` (something else \
+         replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth \
+         taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are \
+         not verdicts: say what happened to the work. The reason is read years from now by someone \
+         who has not seen this branch, and the evidence names what you checked — a sha, a subject, \
+         a PR, a session id.\n\n\
+         Your entire final message is one JSON object and nothing else — no prose, no code fence:\n\
+         {{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}}",
         id = row.id,
         kind = row.kind,
         ref = row.r#ref,
@@ -266,20 +402,6 @@ fn brief(row: &Row, repo: &str) -> String {
         path = row.repo_path,
         subjects = subjects,
     )
-}
-
-/// The shape a session must answer in. The host checks it before the workflow sees the answer, so a
-/// wrong shape is a failed step and the row is left for the next run.
-fn shape() -> Value {
-    json!({
-        "type": "object",
-        "required": ["verdict", "reason", "evidence"],
-        "properties": {
-            "verdict": { "type": "string", "enum": VERDICTS },
-            "reason": { "type": "string", "description": "what happened to the work, in the ledger's voice" },
-            "evidence": { "type": "string", "description": "the sha, subject, PR or session it was checked against" },
-        },
-    })
 }
 
 /// One row, as far as this workflow reads it. The rest is the ledger's and goes back untouched.
@@ -306,18 +428,8 @@ struct Row {
     pushed_where: Vec<String>,
 }
 
-impl Row {
-    /// The row's own name for a step key: what it is, not the ledger's whole id.
-    fn name(&self) -> String {
-        if self.r#ref.is_empty() {
-            self.id.rsplit(':').next().unwrap_or(&self.id).to_string()
-        } else {
-            self.r#ref.clone()
-        }
-    }
-}
-
-/// What a session answered. The schema already refused anything else.
+/// What a session answered. The ledger's own shape already refused anything else, and
+/// `reviewed_by`/`reviewed_at` are the ledger's to fill, so what is here is what a reviewer decides.
 #[derive(Debug, Deserialize)]
 struct Review {
     verdict: String,
