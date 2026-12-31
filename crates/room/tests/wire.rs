@@ -247,6 +247,37 @@ fn the_hello_hands_out_the_lease_and_refuses_a_subagent_at_the_door() {
     }
 }
 
+/// The fleet bump moved the number and changed nothing an older head is sent unasked, so nineteen
+/// stays above the floor this coordinator serves: a head built for it is welcomed, not turned away
+/// with the sentence that means "upgrade".
+#[test]
+fn the_head_that_speaks_the_previous_protocol_is_served() {
+    let (mut room, a, _) = a_room();
+    match room.answer(
+        &a,
+        &Request::Hello {
+            protocol: ROOM_PROTOCOL_VERSION - 1,
+            speaker: a.clone(),
+            room: String::new(),
+            seat: Default::default(),
+            token: None,
+            share: false,
+            family: None,
+            id: String::new(),
+            nick: String::new(),
+            marks: false,
+        },
+        1_003,
+    ) {
+        Response::Welcome { protocol, .. } => assert_eq!(
+            protocol, ROOM_PROTOCOL_VERSION,
+            "the coordinator answers with its own number, not the head's"
+        ),
+        Response::Bye { why } => panic!("the previous protocol is refused: {why}"),
+        other => panic!("a hello is answered with a welcome: {other:?}"),
+    }
+}
+
 #[test]
 fn a_duplicate_post_is_answered_and_not_posted_twice() {
     let (mut room, a, _) = a_room();

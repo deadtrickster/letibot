@@ -365,3 +365,54 @@ fn a_fleet_of_one_says_so() {
         "and it says the fleet is one: {note}"
     );
 }
+
+/// The bump to twenty added fields and no frame, so what a build at nineteen needs proved is that
+/// this build's JSON still decodes there with the same meaning. These are its shapes: no fleet id,
+/// no fleet root, no `note` on `who`. A field a struct does not name is dropped, which is the whole
+/// compatibility claim written as an assertion instead of argued.
+#[derive(serde::Deserialize)]
+struct Nineteen {
+    seq: u64,
+    room: String,
+    author: String,
+    text: String,
+    #[serde(default)]
+    thread: Option<u64>,
+    #[serde(default)]
+    to: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct NineteenWho {
+    rows: Vec<serde_json::Value>,
+    you: String,
+}
+
+#[test]
+fn a_build_at_nineteen_reads_every_line_twenty_sends() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-asker", A, Seat::Session);
+
+    let line = said(me.announce("1", FLEET_ROOM, "lab2x1 speaks twenty now"));
+    assert!(
+        line.fleet_id.is_some(),
+        "the line carries what the bump added: {line:?}"
+    );
+    let json = serde_json::to_value(&line).expect("a fleet line serialises");
+    let old: Nineteen = serde_json::from_value(json).expect("nineteen reads a fleet line");
+    assert_eq!(old.seq, line.seq);
+    assert_eq!(old.room, FLEET_ROOM);
+    assert_eq!(old.author, line.author);
+    assert_eq!(old.text, "lab2x1 speaks twenty now");
+    assert_eq!(old.thread, line.thread, "its thread is the same number");
+
+    let who = me.call(Request::Who { all: false });
+    let json = serde_json::to_value(&who).expect("`who` serialises");
+    let old: NineteenWho = serde_json::from_value(json).expect("nineteen reads `who`");
+    assert!(!old.you.is_empty(), "the caller's own name still arrives");
+    assert!(
+        !old.rows.is_empty(),
+        "the rows still arrive; only the note is new"
+    );
+}
