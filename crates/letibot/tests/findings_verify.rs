@@ -22,6 +22,11 @@ const KEY: &str = "000000000000";
 const FAKE_FIRECODE: &str = r#"#!/bin/sh
 case "${1:-}" in
   doctor) exit 0 ;;
+  down)
+    # The runner discards the VM once the verdict is in. That is not a run, so it is not in the
+    # record of runs: a fixture that wants it reads $VMTEARDOWN.
+    printf '%s\n' "$*" >>"${VMTEARDOWN:-/dev/null}"
+    exit 0 ;;
 esac
 {
   echo "cwd=$PWD"
@@ -101,6 +106,11 @@ impl Fixture {
     }
     fn record(&self) -> PathBuf {
         self.root.join("vm-record")
+    }
+
+    /// What the runner asked firecode to discard when the verdict was in.
+    fn teardown(&self) -> PathBuf {
+        self.root.join("vm-teardown")
     }
 
     /// `git` in the fixture's repository, and a failure that names the step it was.
@@ -194,6 +204,7 @@ impl Fixture {
             .env("TMPDIR", self.tmp())
             .env("FIRECODE_BIN", self.fake())
             .env("VMRECORD", self.record())
+            .env("VMTEARDOWN", self.teardown())
             .env_remove("LETIBOT_STORE");
         for (k, v) in extra {
             cmd.env(k, v);
@@ -332,6 +343,34 @@ fn the_repro_runs_in_the_vm_on_that_sha_and_never_on_the_host() {
     );
     // The checkout is disposable and was disposed of: the verdict is the record.
     assert!(!tree.exists(), "the run's checkout was removed after it");
+}
+
+/// A findings VM is started for one tree and one run, and nothing later reads it: the gate's rule
+/// is that it is discarded once the verdict is in, and a run that timed out needs the reaping most
+/// of all - its VM is the one still holding a machine.
+#[test]
+fn the_vm_is_discarded_when_the_verdict_is_in() {
+    if cfg!(target_os = "macos") {
+        // `firecode sh` there is a throwaway layer over the directory: there is no VM to discard.
+        return;
+    }
+    if !vm_here() {
+        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+        return;
+    }
+    let f = Fixture::new("discard-vm");
+    let sha = f.commit_repro("R1", "#!/bin/sh\nexit 1\n");
+    f.put_finding("R1", FindingStatus::Open);
+    let store = f.store().display().to_string();
+    let (code, out) = f.verify(&["verify", "R1", "--sha", &sha, "--store", &store]);
+    assert_eq!(code, 1, "the verdict is the exit code: {out}");
+    let down = std::fs::read_to_string(f.teardown())
+        .unwrap_or_else(|e| panic!("the runner discarded its VM ({out}): {e}"));
+    assert!(down.contains("--discard"), "{down}");
+    assert!(
+        down.contains("letibot-findings-r1-"),
+        "what is discarded is the project this run made: {down}"
+    );
 }
 
 #[test]

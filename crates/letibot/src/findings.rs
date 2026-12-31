@@ -73,12 +73,14 @@ const STORE_KEY: &str = "000000000000";
 const TAIL_LINES: usize = 20;
 
 /// One `letibot findings` line.
+#[derive(Debug)]
 pub enum Action {
     Verify(Verify),
     Usage,
 }
 
 /// `findings verify`: one finding, one version, and where to record the answer.
+#[derive(Debug)]
 pub struct Verify {
     pub id: String,
     pub sha: String,
@@ -331,6 +333,20 @@ fn verify(v: Verify) -> Result<Ran, String> {
             }
         }
     };
+    // The VM was started for this one tree and nothing else will read it, so it is discarded the
+    // way the gate discards its own. A Mac's `firecode sh` is a throwaway layer and leaves nothing.
+    if cfg!(not(target_os = "macos")) {
+        let _ = run_bounded(
+            &bin,
+            &[
+                "down".to_string(),
+                "--discard".to_string(),
+                "--project".to_string(),
+                tree.dir.display().to_string(),
+            ],
+            Duration::from_secs(60),
+        );
+    }
     store
         .add_finding_evidence(
             &v.id,
