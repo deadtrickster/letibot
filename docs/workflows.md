@@ -143,10 +143,11 @@ async fn triage(ctx: Ctx, args: Vec<String>) -> Result<String, Error> {
 
   `--max` is how many reviewers run at once, `--limit M` stops the run at M rows (every unreviewed
   row, when it is not given), and `--model` has to be a door the manifest's `session` list names.
-  What can still be lost is read first, then the oldest row. After each verdict the ledger's own
-  `md` is rebuilt, so the document a person reads is never behind the record. A row whose session
-  answered the wrong shape is left unreviewed and named in the run's result: the next run puts it to
-  a session again.
+  A ledger usually has far more unreviewed rows than one sitting of reviewing is worth, so a first
+  run names `--limit 3` and reads back what came back. What can still be lost is read first, then
+  the oldest row. After each verdict the ledger's own `md` is rebuilt, so the document a person
+  reads is never behind the record. A row whose session answered the wrong shape is left unreviewed
+  and named in the run's result: the next run puts it to a session again.
 
 ## Watching one
 
