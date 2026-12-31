@@ -51,14 +51,25 @@ pub async fn branch_triage(ctx: Ctx, args: Vec<String>) -> Result<Value, Error> 
         .await?;
     let shape = review_shape(&doc.text()?)?;
 
-    // One read of the ledger: the rows nobody has reviewed, oldest first and what can still be
+    // One read of the ledger, ordered and cut by the ledger itself so the output fits what the
+    // host carries: the rows nobody has reviewed, oldest first and what can still be
     // lost before that.
     let listed = ctx
         .run(
             "list",
             ledger(
                 &plan,
-                &["list", "--repo", &plan.repo, "--unreviewed", "--json"],
+                &[
+                    "list",
+                    "--repo",
+                    &plan.repo,
+                    "--unreviewed",
+                    "--json",
+                    "--order",
+                    "triage",
+                    "--limit",
+                    &plan.limit.unwrap_or(LIST_CAP).min(LIST_CAP).to_string(),
+                ],
             )
             .idempotent(),
         )
@@ -183,6 +194,9 @@ struct Plan {
 
 /// The arguments, or why the run cannot start. Every word is checked before anything is asked for,
 /// so a typo costs no session.
+
+/// The most rows one run reads; a whole repo's ledger is more than the host carries.
+const LIST_CAP: usize = 200;
 fn plan(args: &[String], run_id: &str) -> Result<Plan, Error> {
     let wrong = |why: String| Error::failed(why);
     let value = |args: &[String], i: usize, flag: &str| -> Result<String, Error> {
