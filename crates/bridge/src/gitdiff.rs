@@ -870,8 +870,12 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         };
+        run(&["checkout", "-q", "main"]);
         run(&["add", "-A"]);
         run(&["commit", "-q", "-m", "a file with a function"]);
+        // The file is on the base, so the range reads one changed line and git names its function;
+        // a file created inside the range is one whole-file add hunk with no heading at all.
+        run(&["checkout", "-q", "-b", "work"]);
         let changed = text.replace("    let v20 = 20;\n", "    let v20 = 21;\n");
         std::fs::write(dir.join("code.rs"), changed).expect("write");
         run(&["add", "-A"]);
@@ -918,8 +922,11 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         };
+        run(&["checkout", "-q", "main"]);
         run(&["add", "-A"]);
         run(&["commit", "-q", "-m", "a file with room for two hunks"]);
+        // On the base, so the range is the two changed lines and not a whole new file.
+        run(&["checkout", "-q", "-b", "work"]);
         let changed = text
             .replace("    let v5 = 5;\n", "    let v5 = 50;\n")
             .replace("    let v30 = 30;\n", "    let v30 = 300;\n");
