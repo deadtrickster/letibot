@@ -10761,7 +10761,7 @@ fn a_seat_jobs_output_follows_the_file_to_its_end() {
     );
     let mut acc = String::new();
     pump_until(&mut stream, &mut acc, |a| {
-        a.contains("\r\n\r\n") && named_events(a, "output").len() >= 1
+        a.contains("\r\n\r\n") && !named_events(a, "output").is_empty()
     });
     assert!(acc.contains("text/event-stream"), "{acc}");
     let first = named_events(&acc, "output");
@@ -10785,7 +10785,9 @@ fn a_seat_jobs_output_follows_the_file_to_its_end() {
             &seat_job("j7", "exited 0", &log.to_string_lossy(), std::process::id()),
         )
         .expect("the ending");
-    pump_until(&mut stream, &mut acc, |a| named_events(a, "end").len() >= 1);
+    pump_until(&mut stream, &mut acc, |a| {
+        !named_events(a, "end").is_empty()
+    });
     let ended = named_events(&acc, "end");
     assert_eq!(ended.len(), 1, "one end: {ended:?}");
     assert_eq!(ended[0]["state"], "exited 0", "{ended:?}");
