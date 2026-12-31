@@ -406,6 +406,10 @@ fn a_build_at_nineteen_reads_every_line_twenty_sends() {
     assert_eq!(old.author, line.author);
     assert_eq!(old.text, "lab2x1 speaks twenty now");
     assert_eq!(old.thread, line.thread, "its thread is the same number");
+    assert_eq!(
+        old.to, line.to,
+        "and its addressee, which an announcement has none of"
+    );
 
     let who = me.call(Request::Who { all: false });
     let json = serde_json::to_value(&who).expect("`who` serialises");
