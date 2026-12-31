@@ -64,9 +64,10 @@ pub fn check_every() -> Duration {
         .unwrap_or(Duration::from_secs(60))
 }
 
-/// The line a reopened session is told.
+/// The line a reopened session is told, and the sentence its heads are said goodbye with: one
+/// fact, one wording ([`letibot_sessionlog::protocol::bye::updated`]).
 pub fn notice(build: &str) -> String {
-    format!("daemon updated to {build}")
+    letibot_sessionlog::protocol::bye::updated(build)
 }
 
 /// What the stopping daemon hands the exec: the file, the full argv and the build it runs.

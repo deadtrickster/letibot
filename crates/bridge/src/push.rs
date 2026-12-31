@@ -784,13 +784,55 @@ pub fn event(head: &Head, attention: &Attention) -> Option<(String, Value)> {
                 ),
             },
         ),
+        // The daemon was replaced under this session and the head sat back in the one that took it
+        // over. The session is open and drivable; the build is the news, and it is the SAME news for
+        // every session a deploy touched - which is why `said_update` gates the whole process here
+        // rather than the one head, and why the line says nothing failed.
+        Attention::Updated { build } => match build.as_deref() {
+            Some(build) if said_update(build) => return None,
+            Some(build) => (
+                "updated",
+                format!("updated:{build}"),
+                format!(
+                    "{who} is still open: its daemon was replaced by {build} and this bridge sat \
+                     back in it."
+                ),
+            ),
+            // A handover that named no build is only distinguishable per session, so it stays
+            // per session: a holder with six packages learns six times, and each line is true.
+            None => (
+                "updated",
+                format!("updated:{}:restart", head.session),
+                format!(
+                    "{who} is still open: its daemon restarted and this bridge sat back in it."
+                ),
+            ),
+        },
+        // A session that closed or was archived ended by design. Nothing failed, and every verb that
+        // asks about the session already says it is gone; pushing a `failed:` line for one of these
+        // is what this whole distinction exists to stop.
+        Attention::Closed { .. } => return None,
     };
+
     let meta = json!({
         "source": "leticode",
         "session": head.session,
         "event": kind,
     });
     Some((key, notification(content, meta)))
+}
+
+/// Whether this process has already told its holder that a daemon was replaced by `build`. One
+/// deploy re-execs every package daemon, and every held head relinks, so the per-session outbox
+/// would hand a holder six lines about one install; the install is one fact and is said once. A
+/// bridge that outlives the build says it again for the next one, because the key is the build.
+fn said_update(build: &str) -> bool {
+    static SAID: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let said = SAID.get_or_init(Default::default);
+    let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+    // `insert` is true when the build was NOT there, which is the first saying and not a repeat.
+    !said.insert(build.to_string())
 }
 
 /// One channel notification: the sentence a client reads, and the meta it sorts by.
