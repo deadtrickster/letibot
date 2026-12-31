@@ -31,12 +31,17 @@ pub use nag::{
 pub mod boards;
 pub use boards::{Board, board_of, check_wait, folder_words, handle_words, wait_ended};
 
+/// The OPERATOR's decision, read from artifactd: the back half of a `decision` wait. The board
+/// holds the edge; this reads the vetting page's document and says what it decides, for the
+/// daemon's sweep and the bridge's.
+pub mod decisions;
+
 /// Every wait a row can name, in one list: the `kind` of a `needs` entry, a top-level `wait_on`
 /// key, and the key of the `wait_on` an entry carries are one set of waits, and this is it.
 /// `answered` is not here because only the operator's answer writes one, and `ask` is not because
 /// only `wait_on` may make one - it posts a question in a room.
-pub(crate) const NEED_KINDS: [&str; 9] = [
-    "row", "child", "job", "monitor", "operator", "external", "pid", "todo", "queue",
+pub(crate) const NEED_KINDS: [&str; 10] = [
+    "row", "child", "job", "monitor", "operator", "external", "pid", "todo", "queue", "decision",
 ];
 
 /// The one wait only `wait_on` may carry - see [`NEED_KINDS`].
@@ -396,6 +401,20 @@ impl TodoBoard {
                         .retain(|n| !matches!(n, TodoNeed::External { .. }));
                     row.needs.push(need.clone());
                     true
+                }
+                // A decision wait is the same one wait per row: re-attaching it with a wider set of
+                // keys is the model correcting the wait, not a second one. An attach of the wait it
+                // already holds is no change - only the sweep's progress line differs, and that is
+                // decoration on the row.
+                Wait::On(need @ TodoNeed::Decision { .. }) => {
+                    if row.needs.iter().any(|n| decisions::same_wait(n, need)) {
+                        false
+                    } else {
+                        row.needs
+                            .retain(|n| !matches!(n, TodoNeed::Decision { .. }));
+                        row.needs.push(need.clone());
+                        true
+                    }
                 }
                 Wait::On(need) => {
                     if row.needs.contains(need) {
@@ -1075,6 +1094,46 @@ impl TodoBoard {
         }
         moved
     }
+
+    /// What the last read of a decision document said, written into every `decision` edge that waits
+    /// on it, in place: the row shows how far the vetting has got while it waits. `line` is asked
+    /// once per edge and answers the line to show, or `None` for nothing to say.
+    ///
+    /// This NEVER frees an edge - only a verdict does, in the wait sweep - and a row restated
+    /// without the line keeps it (`keep_answers`), so a sweep writing decoration cannot undo a wait
+    /// and a model restating its plan cannot lose one. Returns how many edges moved.
+    pub fn note_decision_reads(&self, mut line: impl FnMut(&TodoNeed) -> Option<String>) -> usize {
+        let mut moved = 0usize;
+        for half in [&self.todos, &self.operator, &self.parent, &self.queue] {
+            let mut half = half.lock().unwrap_or_else(|e| e.into_inner());
+            for row in half.iter_mut() {
+                // A finished row keeps whatever the last read said of it; rewriting it would move
+                // the board for a row nobody is waiting on.
+                if matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled) {
+                    continue;
+                }
+                for need in row.needs.iter_mut() {
+                    if !matches!(need, TodoNeed::Decision { .. }) {
+                        continue;
+                    }
+                    // Asked on a shared borrow first: the line is what the WAIT is, not what the
+                    // edge holds, so the write below cannot feed on itself.
+                    let said = line(need);
+                    let TodoNeed::Decision { progress, .. } = need else {
+                        continue;
+                    };
+                    if *progress != said {
+                        *progress = said;
+                        moved += 1;
+                    }
+                }
+            }
+        }
+        if moved > 0 {
+            self.version.fetch_add(1, Ordering::SeqCst);
+        }
+        moved
+    }
 }
 
 /// The reply the operator gave to this question on this row, if they have answered it.
@@ -1127,6 +1186,24 @@ fn keep_answers(had: &[TodoNeed], sent: &[TodoNeed]) -> Vec<TodoNeed> {
                         since_ms: Some(since),
                     },
                     None => n.clone(),
+                }
+            }
+            // And the same for a decision wait's progress line: what the last read of the document
+            // said is the sweep's word on the row, not something a restatement of the plan can
+            // un-write.
+            TodoNeed::Decision { progress: None, .. } => {
+                match had.iter().find(|h| decisions::same_wait(h, n)) {
+                    Some(TodoNeed::Decision {
+                        progress: Some(seen),
+                        ..
+                    }) => {
+                        let mut kept = n.clone();
+                        if let TodoNeed::Decision { progress, .. } = &mut kept {
+                            *progress = Some(seen.clone());
+                        }
+                        kept
+                    }
+                    _ => n.clone(),
                 }
             }
             other => other.clone(),
@@ -1244,6 +1321,20 @@ fn need_key(need: &TodoNeed) -> Option<String> {
         // A merge-queue row: one read of the store answers every edge on it, so the key is its id.
         TodoNeed::Queue { id } => Some(format!("queue {id}")),
         TodoNeed::Placement { id, .. } => Some(format!("placement {id}")),
+        // The operator's decision on a page: one read of one document answers every edge on it, so
+        // the key is the artifact, the document and what the wait wants - and never the progress
+        // line, which the sweep rewrites as verdicts land.
+        TodoNeed::Decision { .. } => Some(format!(
+            "decision {}",
+            decisions::Want::from_need(need).map_or_else(
+                || "?".to_string(),
+                |(artifact, doc, want)| match want {
+                    decisions::Want::Key(k) => format!("{artifact}/{doc}/{k}"),
+                    decisions::Want::Keys(ks) => format!("{artifact}/{doc}/{}", ks.join("+")),
+                    decisions::Want::Group(g) => format!("{artifact}/{doc}/group:{g}"),
+                },
+            )
+        )),
         _ => None,
     }
 }
@@ -1850,6 +1941,24 @@ pub fn waits_on_the_room(row: &TodoItem) -> bool {
 /// it is there the check has nothing to say. The same rule `waits_on_the_room` keeps one door over.
 pub fn waits_on_another_board(row: &TodoItem) -> bool {
     row.needs.iter().any(|n| matches!(n, TodoNeed::Todo { .. }))
+}
+
+/// Whether a row waits on the operator's decision as recorded on a PAGE - a vetting document, not
+/// a card. The idle check keeps quiet about such a row: nothing the check can do writes a verdict,
+/// and the page is re-read on its own by [`when_a_decision_is_read_again`].
+pub fn waits_on_a_decision(row: &TodoItem) -> bool {
+    row.needs
+        .iter()
+        .any(|n| matches!(n, TodoNeed::Decision { .. }))
+}
+
+/// How soon the daemon reads the decision documents this board waits on again, or None when no row
+/// waits on one. Like the pid poll: the wait outlives the turn, so the timer cannot live in it.
+pub fn when_a_decision_is_read_again(todos: &[TodoItem]) -> Option<Duration> {
+    todos
+        .iter()
+        .any(waits_on_a_decision)
+        .then_some(decisions::DECISION_POLL)
 }
 
 /// How long an `external` wait keeps the check quiet on its row, from when it was attached.
@@ -2714,6 +2823,9 @@ fn all_on_the_operator(
                 // else is not a plan to fix. Past the window it is re-asked, once per doubling
                 // window, by [`external_reasks_due`] - not by the "plan to fix" sentence.
                 NeedFate::External | NeedFate::ExternalLapsed(_) => true,
+                // And the operator's verdict on a page: theirs to write, the sweep's to read, so a
+                // plan whose rows wait on nothing else is not a plan to fix.
+                NeedFate::OperatorDeciding => true,
                 // A wait that NAMES NOTHING on the board - a job handle or an outside process
                 // written as a prose `needs` entry. The check can neither see it end nor resolve
                 // it, so it is a wait, re-asked at most once a window by [`dangling_reasks_due`].
@@ -2888,6 +3000,10 @@ pub enum NeedFate {
     /// A row of ANOTHER board - a seat's, another session's - has not been finished there yet. The
     /// name is that board and the row, and the wait sweep is what frees the edge.
     BoardWaiting,
+    /// The operator has a verdict to write on a PAGE - a vetting document, not a card. The name is
+    /// the page and its key with how far the vetting has got. Not the plan's to move: the sweep
+    /// re-reads the document and frees the edge when every key the wait wants holds a verdict.
+    OperatorDeciding,
     /// Something outside this machine's bookkeeping, in the row's own words, inside its quiet
     /// window. Not met, and not this plan's to move: nothing here can tell when it ended.
     External,
@@ -3047,6 +3163,22 @@ fn unmet_needs(
                 };
                 out.push((what.clone(), fate));
             }
+            // The operator's verdict on a page. The sweep reads the document and writes how much of
+            // it is decided into the edge, so the row carries where the vetting stands. Not met is
+            // never a verdict: a server that cannot be reached, a document that is not there and a
+            // key nobody has decided all leave the row waiting.
+            TodoNeed::Decision {
+                artifact, progress, ..
+            } => {
+                let label = decisions::Want::from_need(need)
+                    .map(|(a, d, w)| w.label(&a, &d))
+                    .unwrap_or_else(|| format!("{artifact}, which key is not said"));
+                let name = match progress.as_deref() {
+                    Some(line) if !line.is_empty() => format!("{label} — {line}"),
+                    _ => label,
+                };
+                out.push((name, NeedFate::OperatorDeciding));
+            }
             TodoNeed::Unknown => out.push((String::new(), NeedFate::UnknownKind)),
         }
     }
@@ -3154,6 +3286,14 @@ fn blocked_line(row: &TodoItem, unmet: &[(String, NeedFate)]) -> String {
                  pointless, take it off — `todo_write` {{\"wait_on\": [{{\"content\": \"{}\", \
                  \"detach\": true}}]}}",
                 row.content.trim()
+            ),
+            // The operator's verdict on a page: the decision is theirs and the read is the daemon's.
+            // No act here moves it - a model must not decide for a person still reading - so the
+            // sentence says whose it is and that the verdict itself releases the row.
+            NeedFate::OperatorDeciding => format!(
+                "{name} — the OPERATOR's decision, on the page. The verdict is theirs to write: \
+                 the page is re-read on its own and this row starts when it is decided. Keep going \
+                 with any other row that can start meanwhile"
             ),
         })
         .collect();
@@ -3296,6 +3436,7 @@ fn blocked_said(blocked: &[(&TodoItem, Vec<(String, NeedFate)>)]) -> String {
         "waiting on a child that is still running",
         "waiting on a job that is still running",
         "waiting on the operator",
+        "waiting on the operator's decision on a page",
         "waiting on another session",
     ] {
         let lines: Vec<String> = blocked
@@ -3330,6 +3471,11 @@ fn lead_of(unmet: &[(String, NeedFate)]) -> &'static str {
         .any(|(_, fate)| matches!(fate, NeedFate::PeerAsked))
     {
         "waiting on another session"
+    } else if unmet
+        .iter()
+        .any(|(_, fate)| matches!(fate, NeedFate::OperatorDeciding))
+    {
+        "waiting on the operator's decision on a page"
     } else if unmet
         .iter()
         .any(|(_, fate)| matches!(fate, NeedFate::BoardWaiting))
@@ -3563,8 +3709,8 @@ fn wait_on_arguments() -> Value {
     json!({
         "type": "array",
         "description": "Edges on rows: `row`, `job`, `child`, `monitor`, `operator`, \
-                        `ask`, `external`, `pid`, `queue`, `todo`, or `detach: true`. Send \
-                        BESIDE `todos`/`update`: one call is one write; an unresolvable \
+                        `ask`, `external`, `pid`, `queue`, `decision`, `todo`, or `detach: true`. \
+                        Send BESIDE `todos`/`update`: one call is one write; an unresolvable \
                         wait writes neither.",
         "items": {
             "type": "object",
@@ -3584,6 +3730,16 @@ fn wait_on_arguments() -> Value {
                 "pid": {"type": "integer"},
                 "queue": {"type": "string", "description": "A merge-queue row id \
                  (`m-…`) from `queue enqueue`; waits on that branch landing."},
+                "decision": {
+                    "description": "The operator's VERDICT on a page he reads at his leisure — a \
+                     vetting document beside an artifact, where he studies the evidence and writes \
+                     verdict and words; `operator` is the immediate question, this is the thorough \
+                     one. `\"<artifact>/<key>\"`, or `{\"artifact\": \"…\", \"key\": \"…\"}` / \
+                     `{\"artifact\": \"…\", \"keys\": [\"…\"]}` / `{\"artifact\": \"…\", \"group\": \
+                     \"…\"}`. Released when EVERY key named holds a verdict; a refusal shows on the \
+                     row as soon as it lands.",
+                    "oneOf": [{"type": "string"}, {"type": "object"}]
+                },
                 "todo": {
                     "type": "object",
                     "properties": {
@@ -3751,8 +3907,9 @@ impl Tool for TodoWriteTool {
                                                     (`handle`), `monitor` (`name`), `operator` \
                                                     (`question`, `options` >=2), `external` \
                                                     (`what`), `pid` (`pid`), `queue` (`id`), \
-                                                    or `todo` (`seat`, `content`). Naming \
-                                                    nothing is ready at once; unknown or \
+                                                    `decision` (`artifact` + `key`/`keys`/\
+                                                    `group`) or `todo` (`seat`, `content`). \
+                                                    Naming nothing is ready at once; unknown or \
                                                     ambiguous names block and are reported. \
                                                     `ask` is not spellable here."
                                 }
@@ -3849,7 +4006,8 @@ impl TodoWriteTool {
                          the board, quoted, that wait on another row, a `job`, a `child`, a \
                          `monitor`, the `operator`'s answer, another session's answer through \
                          `ask`, a row on another board through `todo`, a merge-queue row through \
-                         `queue`, an `external` thing you name, a `pid`, or `detach: true` to \
+                         `queue`, the operator's verdict on a page through `decision`, an \
+                         `external` thing you name, a `pid`, or `detach: true` to \
                          take the waits off) and `task_done` (the background tasks of a seat's own \
                          that ended, by id).",
                     );
@@ -4396,7 +4554,9 @@ impl TodoWriteTool {
              session>\", \"room\": \"<a room, optional>\", \"question\": \"…\"} to wait on \
              another session's answer, \"todo\": {\"seat\": \"lab2x1/cc-…\", \"content\": \
              \"…\"} for a row on another board, \"queue\": \"<the m-… id `queue enqueue` \
-             answered>\" for a landing, \"external\": \"<what the row waits on, in your own \
+             answered>\" for a landing, \"decision\": \"<artifact>/<key>\" (or \
+             {\"artifact\": \"…\", \"key\": \"…\" | \"keys\": [\"…\"] | \"group\": \"…\"}) for the \
+             operator's verdict on a page, \"external\": \"<what the row waits on, in your own \
              words>\" for something outside this machine that nothing here can watch, or \
              \"pid\": <a process id on this host> to wait on it exiting, or \"detach\": true \
              to take the row's waits off."
@@ -4506,7 +4666,8 @@ impl TodoWriteTool {
                      it waits on by name, the question it waits on the operator for, the \
                      question it asks another session, what it waits on outside this machine, \
                      the process it waits on, a row on ANOTHER board, the merge-queue row whose \
-                     landing it waits on, or `\"detach\": true`. Send two entries for two \
+                     landing it waits on, the operator's verdict on a page, or `\"detach\": true`. \
+                     Send two entries for two \
                      waits."
                         .into(),
                 );
@@ -4866,6 +5027,18 @@ impl TodoWriteTool {
                         return refused(
                             format!("wait_on entry {n}'s `queue` is not a string"),
                             shape(),
+                        );
+                    }
+                },
+                // The operator's decision on a page: the short `"<artifact>/<key>"`, or the object
+                // `{"artifact": …, "key" | "keys" | "group": …, "doc"?}`. Nothing is read here -
+                // the sweep takes the edge off when the verdict is written.
+                "decision" => match decision_from_entry(obj.get("decision")) {
+                    Ok(need) => Wait::On(need),
+                    Err(why) => {
+                        return refused(
+                            format!("wait_on entry {n}: {why}"),
+                            DECISION_SHAPE.to_string(),
                         );
                     }
                 },
@@ -6253,6 +6426,22 @@ fn parse_need(v: &Value, entry: usize, at: usize) -> Result<TodoNeed, Invocation
                 }
                 Ok(TodoNeed::Queue { id: id.to_string() })
             }
+            // The OPERATOR's decision on a PAGE - a vetting document beside an artifact, where the
+            // person writes a verdict and words. The address is checked here; the verdict is never
+            // read here: that is the sweep's pass, so a key nobody has decided stays a wait.
+            Some("decision") => decision_need(
+                o.get("artifact"),
+                o.get("doc"),
+                o.get("key"),
+                o.get("keys"),
+                o.get("group"),
+            )
+            .map_err(|why| {
+                Invocation::failed(
+                    format!("{where_} is refused: {why}"),
+                    DECISION_SHAPE.to_string(),
+                )
+            }),
             // An answer is the OPERATOR's word, never the model's. The kind exists on the board
             // (it is what an answered `operator` edge becomes) and it is refused here by name, so a
             // model cannot write itself an answer and start the row on it.
@@ -6279,7 +6468,9 @@ fn parse_need(v: &Value, entry: usize, at: usize) -> Result<TodoNeed, Invocation
                  you armed, by its name, until it fires or ends — `operator` — a \
                  question for the operator, with at least two `options` — `todo` — a row on ANOTHER \
                  board, a seat's or another session's, by that board's id and the row's words — \
-                 `queue` — a merge-queue row, by the id `queue enqueue` answered (`m-…`) — `pid` — \
+                 `queue` — a merge-queue row, by the id `queue enqueue` answered (`m-…`) — \
+                 `decision` — the operator's verdict on a page, by `artifact` and one of `key` / \
+                 `keys` / `group` — `pid` — \
                  a process on this host, by its number — and `external` — something outside this \
                  machine, by your own words for it. Send a \
                  row's name as a plain string, or the tagged form {\"kind\": \"row\", \"content\": \
@@ -6303,6 +6494,92 @@ fn parse_need(v: &Value, entry: usize, at: usize) -> Result<TodoNeed, Invocation
         )),
     }
 }
+
+/// The `decision` wait from either spelling: the tagged object's fields (`artifact`, and one of
+/// `key` / `keys` / `group`, with `doc` optional), or the short `"<artifact>/<key>"` a `wait_on`
+/// entry's `decision` takes. Nothing is asked of the server here: an address that cannot be reached
+/// is a wait that stands, not a refusal - a model is never told to write the verdict.
+fn decision_need(
+    artifact: Option<&Value>,
+    doc: Option<&Value>,
+    key: Option<&Value>,
+    keys: Option<&Value>,
+    group: Option<&Value>,
+) -> Result<TodoNeed, String> {
+    let text = |v: Option<&Value>| -> String {
+        v.and_then(|v| v.as_str()).unwrap_or("").trim().to_string()
+    };
+    let artifact = text(artifact);
+    if artifact.is_empty() {
+        return Err("a `decision` wait names no `artifact`".to_string());
+    }
+    if keys.is_some() && keys.and_then(|v| v.as_array()).is_none() {
+        return Err(format!("`{artifact}`'s `keys` is not a list of keys"));
+    }
+    let keys: Vec<String> = keys
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|k| k.as_str())
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let key = text(key);
+    let group = text(group);
+    if key.is_empty() && keys.is_empty() && group.is_empty() {
+        return Err(format!(
+            "`{artifact}` is a page of verdicts: say which one the row waits on with `key`, a set \
+             of them with `keys`, or a whole group with `group`"
+        ));
+    }
+    Ok(TodoNeed::Decision {
+        artifact,
+        doc: text(doc),
+        key,
+        keys,
+        group,
+        progress: None,
+    })
+}
+
+/// The `decision` value of a `wait_on` entry: either spelling - the short
+/// `"<artifact>/<key>"` or the object form - into the need.
+fn decision_from_entry(v: Option<&Value>) -> Result<TodoNeed, String> {
+    match v {
+        Some(Value::String(short)) => {
+            let (artifact, key) = short.split_once('/').unwrap_or((short.as_str(), ""));
+            decision_need(
+                Some(&Value::String(artifact.trim().to_string())),
+                None,
+                Some(&Value::String(key.trim().to_string())),
+                None,
+                None,
+            )
+        }
+        Some(Value::Object(o)) => decision_need(
+            o.get("artifact"),
+            o.get("doc"),
+            o.get("key"),
+            o.get("keys"),
+            o.get("group"),
+        ),
+        Some(_) | None => Err(
+            "a `decision` wait is \"<artifact>/<key>\" or {\"artifact\": \"…\", \"key\": \"…\"}"
+                .to_string(),
+        ),
+    }
+}
+
+/// The shape of a `decision` wait, for every refusal that shapes one.
+const DECISION_SHAPE: &str = "a `decision` wait is {\"artifact\": \"<the artifact the page is \
+published under>\" and ONE of \"key\": \"<one key of it>\" / \"keys\": [\"…\"] / \"group\": \"<a \
+group of them>\"}, with \"doc\" optional (artifactd's `decisions` when left out); a `wait_on` entry \
+also takes the short form \"decision\": \"<artifact>/<key>\". The row is released when EVERY key \
+named holds the operator's verdict, and a refusal on any of them is said on the row as soon as it \
+lands.";
 
 /// A pid edge, made exact: the process's start time, read here and now unless the call named
 /// one. Refused - with the reason - for a pid nothing is running under, because a wait settled by
@@ -6661,6 +6938,19 @@ fn row_line(t: &TodoItem, n: usize) -> String {
                     // A merge-queue row, by the id `queue` prints: the reader sees which
                     // branch its row waits on, and the sweep closes the row when it lands.
                     TodoNeed::Queue { id } => format!("the queue row `{id}`"),
+                    // The operator's verdict on a page, with how far the vetting has got: the row
+                    // reads whose decision it is and what is still open, not only that it waits.
+                    TodoNeed::Decision {
+                        artifact, progress, ..
+                    } => {
+                        let label = decisions::Want::from_need(need)
+                            .map(|(a, d, w)| w.label(&a, &d))
+                            .unwrap_or_else(|| format!("{artifact}, which key is not said"));
+                        match progress.as_deref() {
+                            Some(line) if !line.is_empty() => format!("{label} — {line}"),
+                            _ => format!("{label} (the operator's verdict, on the page)"),
+                        }
+                    }
                     TodoNeed::Placement { id, .. } => {
                         format!("the placement hold `{id}`, a start waiting for a seat")
                     }

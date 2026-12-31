@@ -2,7 +2,7 @@
 //! and the nudge it delivers as a turn of its own.
 use super::*;
 use letibot_plugin::notice::Facts;
-use letibot_tools::builtins::todo::check_names_no_act;
+use letibot_tools::builtins::todo::{check_names_no_act, decisions, waits_on_a_decision};
 use letibot_tools::exec::procs;
 use std::time::Duration;
 
@@ -349,6 +349,28 @@ impl Harness {
                         }
                     }
                 }
+                // The operator's VERDICT on a page: the document beside the artifact is the only
+                // fact, so the read IS the ending - nothing else reports it, and nothing here may
+                // stand in for it. A server that cannot be reached, a document that is not there
+                // and a key nobody has decided all leave the wait standing.
+                TodoNeed::Decision { .. } => {
+                    let (artifact, doc, want) = decisions::Want::from_need(need)?;
+                    let page = decisions::Artifactd::shared().ok()?;
+                    let (read, _cache) = page.doc(&artifact, &doc);
+                    let verdicts = match read {
+                        decisions::Read::Doc(v) => v,
+                        // No answer is not a verdict. The wait stands, and the pass below writes
+                        // what the read said into the row.
+                        decisions::Read::Missing | decisions::Read::Unreachable(_) => return None,
+                    };
+                    match decisions::status(&want, &verdicts) {
+                        decisions::Status::Decided(vs) => Some(format!(
+                            "the operator decided: {}",
+                            decisions::decided_note(&vs)
+                        )),
+                        decisions::Status::Pending(_) => None,
+                    }
+                }
                 _ => None,
             },
             |r| {
@@ -367,6 +389,26 @@ impl Harness {
                 Some(letibot_tokencore::store::TodoStatus::Completed)
             },
         );
+        // What the same reads said about the waits that are STILL waiting, written into the edges so
+        // the row carries where the vetting stands - "2 of 5 decided … — 3/5 still waiting" - rather
+        // than only that it waits. Decoration: nothing written here frees a wait, and the reader
+        // answers from the pass above, so this is not a second read of the document. Done before the
+        // early return, because a page nobody has decided yet is exactly what has to be said.
+        if self.todos.snapshot().iter().any(waits_on_a_decision) {
+            let said = self.todos.note_decision_reads(|need| {
+                let (artifact, doc, want) = decisions::Want::from_need(need)?;
+                match decisions::Artifactd::shared() {
+                    Err(why) => Some(why),
+                    Ok(page) => {
+                        let (read, _cache) = page.doc(&artifact, &doc);
+                        decisions::pending_line(&read, &want)
+                    }
+                }
+            });
+            if said > 0 {
+                self.flush_todos_or_say("a decision read");
+            }
+        }
         if resolved.is_empty() {
             return FreedWaits::default();
         }

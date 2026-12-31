@@ -304,6 +304,26 @@ pub enum TodoNeed {
     /// landed. Where `landed_local` counts as landed too - the queue settles it once the commit is
     /// found on origin. A head draws it as `waits on queue <id>`.
     Queue { id: String },
+    /// The OPERATOR's decision, recorded on a page beside the artifact (`ui-vetting` and its
+    /// `decisions` document, say) - the THOROUGH decision, where [`TodoNeed::Operator`] is the
+    /// card: one look, one tap. `key`, `keys` and `group` say what is waited for: one item, a set
+    /// of them, or every member of a group; `progress` is what the last read said about it, so a
+    /// refusal shows on the row before the last approval does. A head draws it as
+    /// `the operator's decision on ui-vetting/<key>`. No protocol bump: a head that does not know
+    /// the kind decodes it as [`TodoNeed::Unknown`] and passes it back whole.
+    Decision {
+        artifact: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        doc: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        key: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        group: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<String>,
+    },
     /// An operator edge the operator has answered - met, and kept as the reply so the row still
     /// records what it waited for. `ask` is the room's id when the reply came from a peer session.
     Answered {

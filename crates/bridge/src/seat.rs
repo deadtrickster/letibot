@@ -13,8 +13,8 @@ use letibot_tokencore::store::{JobRecord, OwnerRow, Store, TodoItem, TodoNeed, T
 use letibot_tools::builtins::jobs::{Found, JobLookup, JobTable, SeatTasks, TASK_ID_SHAPE};
 use letibot_tools::builtins::todo::{
     Board, Boards, ChildSessions, ChildTodos, RunningChild, RunningJobs, TodoBoard, TodoNagClock,
-    TodoWriteTool, board_of, check_names_no_act, job_ended_words, resolved_waits_note,
-    the_plan_as_checked, unfinished_plan, wait_ended,
+    TodoWriteTool, board_of, check_names_no_act, decisions, job_ended_words, resolved_waits_note,
+    the_plan_as_checked, unfinished_plan, wait_ended, waits_on_a_decision,
 };
 use letibot_tools::exec::procs;
 use letibot_tools::lifecycle::{ClosingSoon, Stall, human_millis, now_ms};
@@ -299,7 +299,12 @@ impl Seat {
                 && row.needs.iter().any(|n| {
                     matches!(
                         n,
-                        TodoNeed::Todo { .. } | TodoNeed::Queue { .. } | TodoNeed::Placement { .. }
+                        TodoNeed::Todo { .. }
+                            | TodoNeed::Queue { .. }
+                            | TodoNeed::Placement { .. }
+                            // The operator's verdict on a page: a seat has no daemon's sweep, so
+                            // this pass is where its row is read and freed.
+                            | TodoNeed::Decision { .. }
                     ) || matches!(n, TodoNeed::Job { .. } if !session_jobs.is_empty())
                 })
         };
@@ -374,6 +379,25 @@ impl Seat {
                         }
                     }
                 }
+                // The operator's VERDICT on a page: the document beside the artifact is the only
+                // fact, so the read IS the ending. No server, no document and no verdict all leave
+                // the wait standing - an absence is not a decision, and a seat writes none.
+                TodoNeed::Decision { .. } => {
+                    let (artifact, doc, want) = decisions::Want::from_need(need)?;
+                    let page = decisions::Artifactd::shared().ok()?;
+                    let (read, _cache) = page.doc(&artifact, &doc);
+                    let verdicts = match read {
+                        decisions::Read::Doc(v) => v,
+                        decisions::Read::Missing | decisions::Read::Unreachable(_) => return None,
+                    };
+                    match decisions::status(&want, &verdicts) {
+                        decisions::Status::Decided(vs) => Some(format!(
+                            "the operator decided: {}",
+                            decisions::decided_note(&vs)
+                        )),
+                        decisions::Status::Pending(_) => None,
+                    }
+                }
                 _ => None,
             },
             |r| {
@@ -394,6 +418,24 @@ impl Seat {
                 Some(TodoStatus::Completed)
             },
         );
+        // What the same reads said about the waits that are STILL waiting, written into the edges: a
+        // seat's row carries where the vetting stands, not only that it waits. Decoration only -
+        // nothing written here frees a wait - and the reader answers from the pass above.
+        if self.board.snapshot().iter().any(waits_on_a_decision) {
+            let said = self.board.note_decision_reads(|need| {
+                let (artifact, doc, want) = decisions::Want::from_need(need)?;
+                match decisions::Artifactd::shared() {
+                    Err(why) => Some(why),
+                    Ok(page) => {
+                        let (read, _cache) = page.doc(&artifact, &doc);
+                        decisions::pending_line(&read, &want)
+                    }
+                }
+            });
+            if said > 0 {
+                let _ = self.persisted(json!({}));
+            }
+        }
         let ended: Vec<String> = resolved
             .iter()
             .map(|r| r.handle.clone())

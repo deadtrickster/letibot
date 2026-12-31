@@ -213,6 +213,7 @@ mod clear;
 mod cloud_sampling;
 mod compaction_cancel;
 mod context;
+mod decisions;
 mod delivery;
 mod fallback;
 mod firings;

@@ -6694,6 +6694,23 @@ impl Harness {
                     letibot_tokencore::store::TodoNeed::Queue { id } => {
                         letibot_sessionlog::event::TodoNeed::Queue { id }
                     }
+                    // The operator's decision on a page, crossing whole: the address is what the
+                    // head draws and the `progress` line is what it shows while the person reads.
+                    letibot_tokencore::store::TodoNeed::Decision {
+                        artifact,
+                        doc,
+                        key,
+                        keys,
+                        group,
+                        progress,
+                    } => letibot_sessionlog::event::TodoNeed::Decision {
+                        artifact,
+                        doc,
+                        key,
+                        keys,
+                        group,
+                        progress,
+                    },
                     // Only a seat's board carries one, so it crosses as words and the wire is
                     // unchanged; a head drawing it says what it waits for.
                     letibot_tokencore::store::TodoNeed::Placement { id, .. } => {

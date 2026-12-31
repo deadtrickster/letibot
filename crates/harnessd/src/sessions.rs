@@ -5706,6 +5706,25 @@ impl<'a> Sessions<'a> {
                                 letibot_sessionlog::event::TodoNeed::Queue { id } => {
                                     letibot_tokencore::store::TodoNeed::Queue { id: id.clone() }
                                 }
+                                // The operator's decision on a page, whole and unchanged: an edge a
+                                // head dropped here is a row released by nobody, and the `progress`
+                                // line the sweep wrote is the row's own word on where the vetting
+                                // stands - losing it would make a refusal invisible again.
+                                letibot_sessionlog::event::TodoNeed::Decision {
+                                    artifact,
+                                    doc,
+                                    key,
+                                    keys,
+                                    group,
+                                    progress,
+                                } => letibot_tokencore::store::TodoNeed::Decision {
+                                    artifact: artifact.clone(),
+                                    doc: doc.clone(),
+                                    key: key.clone(),
+                                    keys: keys.clone(),
+                                    group: group.clone(),
+                                    progress: progress.clone(),
+                                },
                                 letibot_sessionlog::event::TodoNeed::Unknown => {
                                     letibot_tokencore::store::TodoNeed::Unknown
                                 }

@@ -28,6 +28,9 @@ letibot-plugin.workspace = true
 # conversion on the way. tokencore is below this crate in the layering — it
 # depends on nothing here.
 letibot-tokencore.workspace = true
+# The one blocking HTTP client, for a `decision` wait: the sweep reads the operator's verdict
+# document off artifactd (`todo::decisions`), and the tree speaks plain HTTP nowhere else.
+letibot-http.workspace = true
 # The tree's one wall clock: `metrics` owns the millisecond whose unit `ts_ms` is.
 letibot-metrics.workspace = true
 # The second similarity tier: a caller's blended score is this crate's arithmetic over

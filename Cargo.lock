@@ -2066,6 +2066,7 @@ dependencies = [
  "letibot-code",
  "letibot-config-ref",
  "letibot-embeddings",
+ "letibot-http",
  "letibot-metrics",
  "letibot-paths",
  "letibot-plugin",

@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 use letibot_tokencore::store::TodoItem;
 
 use super::{
-    ChildSessions, RunningJobs, queue_review_in_flight, unfinished_plan,
-    waits_on_a_child_with_room_to_breathe, waits_on_a_running_job, waits_on_an_undigested_ending,
-    waits_on_another_board, waits_on_something_external, waits_on_the_room,
-    when_a_queue_reviewer_goes_quiet, when_a_waited_process_is_read_again,
-    when_a_young_child_grows_up, when_an_ending_is_digested, when_an_external_wait_is_reasked,
+    ChildSessions, RunningJobs, decisions, queue_review_in_flight, unfinished_plan,
+    waits_on_a_child_with_room_to_breathe, waits_on_a_decision, waits_on_a_running_job,
+    waits_on_an_undigested_ending, waits_on_another_board, waits_on_something_external,
+    waits_on_the_room, when_a_decision_is_read_again, when_a_queue_reviewer_goes_quiet,
+    when_a_waited_process_is_read_again, when_a_young_child_grows_up, when_an_ending_is_digested,
+    when_an_external_wait_is_reasked,
 };
 
 /// How long a session sits IDLE before the unfinished-plan check is sent. The operator's scheduling
@@ -81,6 +82,9 @@ pub fn the_check_may_ask_about(
         // And a row waiting on ANOTHER board - a seat's, another session's - is quiet the same way:
         // the sweep frees it the moment that board finishes the row, so the edge is the fact.
         && !waits_on_another_board(row)
+        // And a row waiting on the operator's VERDICT on a page: the sweep re-reads the document on
+        // its own clock and wakes the row with the verdict, so the check has nothing to ask.
+        && !waits_on_a_decision(row)
         // A wait on something outside the machine is quiet for a bounded window only: nothing
         // here can see it end, so past the window the row is asked about again.
         && !waits_on_something_external(row, jobs)
@@ -235,6 +239,12 @@ fn a_wait_in_words(need: &letibot_tokencore::store::TodoNeed) -> String {
         N::Answered { question, .. } => format!("answered:{question}"),
         N::Ask { ask, of, .. } => format!("ask:{ask}:{of}"),
         N::Owed { ask } => format!("owed:{ask}"),
+        // The page's own words, so the check reads the wait the way the row does: which key of
+        // which document of which artifact.
+        N::Decision { .. } => match decisions::Want::from_need(need) {
+            Some((artifact, doc, want)) => format!("decision:{}", want.label(&artifact, &doc)),
+            None => "decision".to_string(),
+        },
         N::Unknown => "unknown".to_string(),
     }
 }
@@ -469,7 +479,8 @@ impl TodoNagClock {
         }
         // EVERY ROW WAITS ON SOMETHING THAT CANNOT BE MOVED HERE. The clock is then the re-ask
         // schedule, not the ladder: an `external` wait is asked about at each doubling instant, a
-        // waited-on process on its poll, and otherwise nothing until a wait resolves. The ladder's
+        // waited-on process on its poll, an operator's verdict on its page-read, and otherwise
+        // nothing until a wait resolves. The ladder's
         // identity is a sentence, and one carrying a child's age is news every minute.
         if super::plan_is_all_waits(todos, children, jobs) {
             self.armed_for = None;
@@ -482,6 +493,7 @@ impl TodoNagClock {
                 .chain(when_an_ending_is_digested(todos, jobs))
                 .chain(when_a_queue_reviewer_goes_quiet(todos, children))
                 .chain(when_a_waited_process_is_read_again(todos, jobs))
+                .chain(when_a_decision_is_read_again(todos))
                 .min()
                 .map(|left| now + left);
             self.arm_census(now);
@@ -526,6 +538,7 @@ impl TodoNagClock {
                 .chain(when_a_queue_reviewer_goes_quiet(todos, children))
                 .chain(when_an_external_wait_is_reasked(todos, jobs))
                 .chain(when_a_waited_process_is_read_again(todos, jobs))
+                .chain(when_a_decision_is_read_again(todos))
                 .min()
                 .map(|left| now + left)
         };

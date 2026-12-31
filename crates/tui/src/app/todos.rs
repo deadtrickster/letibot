@@ -1036,6 +1036,30 @@ pub(crate) fn waits_words(t: &letibot_sessionlog::event::TodoEntry) -> Option<St
         TodoNeed::Todo { seat, content } => {
             Some(format!("{}'s \"{}\"", seat.trim(), content.trim()))
         }
+        // The operator's ANSWER on a page, named by the artifact and the key the sweep reads. Said,
+        // because the writing happens on the page and no head opens it.
+        TodoNeed::Decision {
+            artifact,
+            doc,
+            key,
+            keys,
+            group,
+            ..
+        } => {
+            let what = if !group.trim().is_empty() {
+                format!("group:{}", group.trim())
+            } else if !keys.is_empty() {
+                format!("{} keys", keys.len())
+            } else {
+                key.trim().to_string()
+            };
+            let doc = if doc.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" in {}", doc.trim())
+            };
+            Some(format!("the operator's answer on {artifact}/{what}{doc}"))
+        }
         _ => None,
     })
 }

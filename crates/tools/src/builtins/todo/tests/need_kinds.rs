@@ -277,7 +277,10 @@ fn door(need: &TodoNeed) -> Door {
         | TodoNeed::Operator { .. }
         | TodoNeed::External { .. }
         | TodoNeed::Todo { .. }
-        | TodoNeed::Queue { .. } => Door::Needs,
+        | TodoNeed::Queue { .. }
+        // The operator's verdict on a page: a model may say its row waits on one, and the sweep is
+        // what reads the page. The model never writes the verdict itself.
+        | TodoNeed::Decision { .. } => Door::Needs,
         TodoNeed::Ask { .. } => Door::Ask,
         // The bridge writes a placement wait for a queued start; no model door does.
         TodoNeed::Room { .. }
@@ -314,6 +317,14 @@ fn samples() -> Vec<TodoNeed> {
             content: "c".into(),
         },
         TodoNeed::Queue { id: "m-1".into() },
+        TodoNeed::Decision {
+            artifact: "ui-vetting".into(),
+            doc: String::new(),
+            key: "tui-md-preview/read-card-mid-fence".into(),
+            keys: vec![],
+            group: String::new(),
+            progress: None,
+        },
         TodoNeed::Ask {
             ask: 1,
             of: "o".into(),

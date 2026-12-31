@@ -581,6 +581,33 @@ fn need_words(n: &TodoNeed) -> String {
         // A merge-queue row, by the id `queue` prints: the row is released, and the board closes
         // it, when that branch lands.
         TodoNeed::Queue { id } => format!("queue `{}`", clean_line(id)),
+        // The operator's decision on a PAGE - his to write, on the artifact's vetting document. The
+        // line says whose it is and where the read found the vetting; the verdict itself is written
+        // on the page, so this row is never something the head can answer with `enter`.
+        TodoNeed::Decision {
+            artifact,
+            key,
+            keys,
+            group,
+            progress,
+            ..
+        } => {
+            let what = if !group.is_empty() {
+                format!("{artifact}/group:{group}")
+            } else if !key.is_empty() {
+                format!("{artifact}/{key}")
+            } else {
+                format!("{artifact}/{} keys", keys.len())
+            };
+            match progress {
+                Some(line) if !line.is_empty() => format!(
+                    "the operator's decision on {} — {}",
+                    clean_line(&what),
+                    clean_line(line)
+                ),
+                _ => format!("the operator's decision on {}", clean_line(&what)),
+            }
+        }
         // Kept rather than dropped - a plan is what would be lost - and said as the one thing this
         // build can honestly say about it.
         TodoNeed::Unknown => "an edge this build does not know".into(),

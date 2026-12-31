@@ -1411,6 +1411,37 @@ pub enum TodoNeed {
     /// push - COMPLETES this todo and says so once; a row that ended without landing (failed,
     /// timed out, conflict, withdrawn) frees the wait and leaves the todo open, with the reason.
     Queue { id: String },
+    /// The OPERATOR's decision, recorded on a page: an artifactd shared document beside an
+    /// artifact, which the person edits with a verdict and words. Where [`TodoNeed::Operator`] is
+    /// the IMMEDIATE decision — a card in every head, one look and one tap — this is the THOROUGH
+    /// one: evidence to study, one item or a whole collection of them. The sweep reads the document
+    /// and takes the edge off when every key the wait wants holds a verdict, and wakes the row with
+    /// what was decided. A server that cannot be reached, a document that is not there or a key
+    /// with no verdict is NOT a verdict: the wait stands.
+    Decision {
+        /// The artifact the page is published under, e.g. `ui-vetting`.
+        artifact: String,
+        /// The shared document the verdicts live in. Empty is artifactd's `decisions`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        doc: String,
+        /// One key of that document: a change id, or one screen of one change.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        key: String,
+        /// A set of keys — all the screens of one change, say. The wait clears when EVERY one
+        /// holds a verdict, and a reject is said on the row as soon as it lands.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<String>,
+        /// A group — every key the document lists under it, e.g. every change of one rc. Cleared
+        /// when all of them hold a verdict; a group the document does not list has no members, and
+        /// no members is nobody having decided anything.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        group: String,
+        /// What the last read said about this wait: how many of the wanted keys are decided, and
+        /// which of them were refused. Written by the sweep, shown on the row, and never the
+        /// verdict itself — the verdict is what takes the edge off.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<String>,
+    },
     /// An [`TodoNeed::Operator`] edge that was answered: always met, the reply kept on the row.
     /// `ask` is the room's id when a peer replied, which a settle matches on; `default` so edges
     /// written before asks existed still read back.
