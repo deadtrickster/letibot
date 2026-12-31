@@ -115,7 +115,11 @@ Rules the set pins:
 - The box's rooms are owner-only too, and they answer for the BOX rather than a session: `GET
   /v1/rooms` lists `{"room","members","last_seq","unread","kind","project","label","last_ts"}` rows
   (`archived_ms` when archived, `unread_since_read` and `read_seq` for each room a `read=<room>:<seq>,…` or stored
-  mark names), `GET /v1/rooms/who` lists the live seats as `{"you","seats":[…]}`, `GET /v1/rooms/{room}/messages`
+  mark names), `GET /v1/rooms/who[?all=1]` lists the live seats as `{"you","seats":[…]}`, each row
+  carrying the same fold verdicts `GET /v1/seats` spells - `infra`, `gone`, `package`,
+  `children_count`, and `parent` where this box's tree names one - and the default list dropping the
+  room's own infrastructure and a seat nobody has heard from for a day the way the room's `who` does,
+  while `?all=1` answers those rows too, `GET /v1/rooms/{room}/messages`
   answers `{"messages":[…],"last_seq"}` with each row `{"seq","ts","author","kind","to","thread",
   "text","say"}` (`kind` is the AUTHOR's seat, `say` the line's own kind), and `POST /v1/rooms/{room}/messages` says the line **as
   the operator** - `author` and `kind` are `operator`, whatever the body says - answering `201

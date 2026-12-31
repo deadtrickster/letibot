@@ -4023,7 +4023,7 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
     }
     if path == PATH_ROOMS_WHO {
         return match req.method.as_str() {
-            "GET" => rooms_who_route(stream, server),
+            "GET" => rooms_who_route(stream, server, &req.path),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -4985,15 +4985,55 @@ fn rooms_marks_route(stream: &mut TcpStream, server: &Server, label: &str, body:
     }
 }
 
-/// `GET /v1/rooms/who` (owner-only): the live seats a person can message, one row each.
-fn rooms_who_route(stream: &mut TcpStream, server: &Server) {
-    match server.rooms.who() {
+/// `GET /v1/rooms/who[?all=1]` (owner-only): the live seats a person can message, one row each.
+/// The default list is the seats a person works with; `all` adds the rows the room folds out of it -
+/// its own machinery and a seat nobody has heard from for a day - so a chat that folds its agent
+/// list has something to offer back. Every row carries the verdicts that fold reads (`infra`, `gone`,
+/// `package`, `children_count`, and `parent` where this box's tree names one), spelled as
+/// `GET /v1/seats` spells them.
+fn rooms_who_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
+    match server.rooms.who(query_flag(path_and_query, "all")) {
         Ok(mut v) => {
             add_walls(server, &mut v["seats"]);
             add_project_names(server, &mut v["seats"]);
+            add_tree_keys(server, &mut v["seats"]);
             reply::json(stream, 200, None, &v)
         }
         Err(why) => room_error(stream, &why),
+    }
+}
+
+/// `children_count` on every who row, and `parent` where this box's store names one: the two facts a
+/// listing a package under the seat that started it folds with. `GET /v1/seats` reads the same store
+/// the same way, so one seat answers alike on both routes; a session this store does not hold is on
+/// another box, where this bridge has no tree to speak for - its count is 0 and it names no parent.
+fn add_tree_keys(server: &Server, seats: &mut Value) {
+    let stored = projects::stored_sessions(server);
+    let mut children: HashMap<String, usize> = HashMap::new();
+    for session in stored.values() {
+        if let Some(parent) = session
+            .parent_session_id
+            .as_deref()
+            .filter(|parent| !parent.trim().is_empty())
+        {
+            *children.entry(parent.to_string()).or_insert(0) += 1;
+        }
+    }
+    for row in seats.as_array_mut().into_iter().flatten() {
+        // A row whose seat id does not parse - the operator's own row, a seat on a box whose id the
+        // coordinator never saw - has no local session, so it counts none and names none.
+        let local = letibot_room::SeatId::parse(row["seat_id"].as_str().unwrap_or(""))
+            .map(|id| id.local().to_string())
+            .unwrap_or_default();
+        row["children_count"] = json!(children.get(&local).copied().unwrap_or(0));
+        let parent = stored
+            .get(&local)
+            .and_then(|session| session.parent_session_id.as_deref())
+            .filter(|parent| !parent.trim().is_empty());
+        if let Some(parent) = parent {
+            let box_ = row["box"].as_str().unwrap_or("");
+            row["parent"] = json!(letibot_room::SeatId::of_session(box_, parent).to_string());
+        }
     }
 }
 
