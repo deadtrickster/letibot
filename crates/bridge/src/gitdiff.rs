@@ -359,12 +359,9 @@ fn commits(dir: &Path, range: &str, whitespace: bool) -> Result<Vec<Value>, Stri
     let mut fields = text.split('\0');
     fields.next();
     let mut out = Vec::new();
-    loop {
-        let (Some(sha), Some(subject), Some(at), Some(rest)) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
-            break;
-        };
+    while let (Some(sha), Some(subject), Some(at), Some(rest)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    {
         let (author, stat) = rest.split_once('\n').unwrap_or((rest, ""));
         let (files, added, deleted) = shortstat(stat);
         out.push(json!({
@@ -505,7 +502,7 @@ fn patch_hunks(patch: &str) -> Vec<(String, Vec<Value>)> {
             in_hunk = false;
             // `diff --git a/x b/y`: the new side is the path after the last ` b/`, and a binary
             // file has no ---/+++ lines to name it.
-            let rest = &line["diff --git ".len()..];
+            let rest = line.strip_prefix("diff --git ").unwrap_or_default();
             if let Some((_, new)) = rest.rsplit_once(" b/") {
                 path = new.to_string();
             }
@@ -513,36 +510,36 @@ fn patch_hunks(patch: &str) -> Vec<(String, Vec<Value>)> {
         }
         // A hunk header ends the hunk before it: a file with two hunks has two headers, and the
         // second one's numbers are its own.
-        if let Some(rest) = line.strip_prefix("@@ ") {
-            if let Some((counts, heading)) = rest.split_once(" @@") {
-                let mut old_start = 0u64;
-                let mut old_lines = 1u64;
-                let mut new_start = 0u64;
-                let mut new_lines = 1u64;
-                for part in counts.split_whitespace() {
-                    if let Some(n) = part.strip_prefix('-') {
-                        let (a, b) = span(n);
-                        old_start = a;
-                        old_lines = b;
-                    } else if let Some(n) = part.strip_prefix('+') {
-                        let (a, b) = span(n);
-                        new_start = a;
-                        new_lines = b;
-                    }
+        if let Some(rest) = line.strip_prefix("@@ ")
+            && let Some((counts, heading)) = rest.split_once(" @@")
+        {
+            let mut old_start = 0u64;
+            let mut old_lines = 1u64;
+            let mut new_start = 0u64;
+            let mut new_lines = 1u64;
+            for part in counts.split_whitespace() {
+                if let Some(n) = part.strip_prefix('-') {
+                    let (a, b) = span(n);
+                    old_start = a;
+                    old_lines = b;
+                } else if let Some(n) = part.strip_prefix('+') {
+                    let (a, b) = span(n);
+                    new_start = a;
+                    new_lines = b;
                 }
-                old_at = old_start;
-                new_at = new_start;
-                let heading = heading.trim();
-                hunks.push(json!({
-                    "old_start": old_start,
-                    "old_lines": old_lines,
-                    "new_start": new_start,
-                    "new_lines": new_lines,
-                    "heading": (!heading.is_empty()).then(|| heading.to_string()),
-                    "lines": [],
-                }));
-                in_hunk = true;
             }
+            old_at = old_start;
+            new_at = new_start;
+            let heading = heading.trim();
+            hunks.push(json!({
+                "old_start": old_start,
+                "old_lines": old_lines,
+                "new_start": new_start,
+                "new_lines": new_lines,
+                "heading": (!heading.is_empty()).then(|| heading.to_string()),
+                "lines": [],
+            }));
+            in_hunk = true;
             continue;
         }
         if in_hunk {
@@ -858,7 +855,7 @@ mod tests {
             text.push_str(&format!("    let v{i} = {i};\n"));
         }
         text.push_str("}\n");
-        std::fs::write(dir.join("code.rs"), text).expect("write");
+        std::fs::write(dir.join("code.rs"), &text).expect("write");
         let run = |args: &[&str]| {
             let out = letibot_tools::testing::git(&dir)
                 .args(args)

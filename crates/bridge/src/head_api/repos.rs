@@ -5,7 +5,7 @@
 use std::net::TcpStream;
 use std::path::PathBuf;
 
-use letibot_tokencore::store::{RepoCheckout, Store};
+use letibot_tokencore::store::RepoCheckout;
 use serde_json::{Value, json};
 
 use super::{Server, api_error, openai_error, query_param, reply};
@@ -31,7 +31,7 @@ pub fn route_of(path: &str) -> Option<Route> {
     }
     let rest = path.strip_prefix(PATH_REPOS)?.strip_prefix('/')?;
     let parts: Vec<&str> = rest.split('/').collect();
-    let repo = super::decode_segment(*parts.first()?);
+    let repo = super::decode_segment(parts.first()?);
     if repo.is_empty() {
         return None;
     }
