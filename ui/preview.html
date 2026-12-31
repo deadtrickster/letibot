@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>web look - tokens</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  body { margin: 0; background: var(--bg); color: var(--fg); font: var(--font); }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+  h1 { font-size: var(--h1); margin: 0; }
+  h2 { font-size: var(--h2); margin: 0 0 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+  /* A grid item's min-width is `auto`, so one long code line in a diff card would set the minimum
+     width of the page. Cards take `min-width: 0` and the text column `minmax(0, 1fr)`, so the line
+     scrolls inside its own card instead. */
+  .card { min-width: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .swatch { display: grid; gap: 6px; min-width: 116px; padding: 8px; border: 1px solid var(--line);
+            border-radius: calc(var(--radius) - 2px); font: var(--mono); background: var(--card); }
+  /* The colour is a chip, never the label's ground: a label sitting on `--fg` is grey on black,
+     which is the one pairing this palette says not to draw. */
+  .swatch .chip { height: 28px; border: 1px solid var(--line); border-radius: 4px; }
+  .swatch b { font-weight: 400; color: var(--dim); }
+  .swatch .value { color: var(--fg); }
+  .states { display: grid; gap: 6px; }
+  .state { display: flex; align-items: center; gap: 8px; }
+  .state svg { width: 14px; height: 14px; flex: none; }
+  .good { color: var(--good); } .bad { color: var(--bad); } .live { color: var(--live); }
+  .idle { color: var(--idle); } .odd { color: var(--odd); }
+  table { border-collapse: collapse; font: var(--mono); }
+  /* A table will not shrink, so it scrolls inside its card rather than widening the document. */
+  .scroll { overflow-x: auto; }
+  th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; font-weight: 400; }
+  th { color: var(--dim); }
+  td.ground-code { background: var(--code); }
+  td.ground-add { background: var(--add-bg); }
+  td.ground-del { background: var(--del-bg); }
+  .diff { font: var(--mono); background: var(--code); border: 1px solid var(--line);
+          border-radius: var(--radius); overflow: hidden; }
+  /* A long line scrolls inside the card; the page never scrolls sideways. */
+  .diff .body { overflow-x: auto; }
+  .diff .ln > span:last-child { white-space: pre; }
+  .diff .head { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+                padding: 8px 10px; background: var(--card); border-bottom: 1px solid var(--line); }
+  .diff .fn { padding: 4px 10px; color: var(--dim); border-bottom: 1px solid var(--line); }
+  .diff .ln { display: grid; grid-template-columns: 4.5ch 4.5ch 1.5ch minmax(0, 1fr); gap: 0 6px; padding: 0 10px; }
+  .diff .ln > span:last-child { min-width: 0; }
+  .diff .ln > span:first-child, .diff .ln > span:nth-child(2) { color: var(--dim); text-align: right;
+                font-variant-numeric: tabular-nums; }
+  .diff .add { background: var(--add-bg); }
+  .diff .del { background: var(--del-bg); }
+  .counts { font-variant-numeric: tabular-nums; }
+  .counts .p { color: var(--good); } .counts .m { color: var(--bad); }
+  .switch { display: flex; gap: 6px; }
+  .switch button { font: var(--font); color: var(--fg); background: var(--card);
+                   border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 10px; }
+  .switch button[aria-pressed="true"] { background: var(--live-bg); border-color: var(--live); }
+  .type { display: grid; gap: 6px; }
+  .type .h1 { font-size: var(--h1); } .type .h2 { font-size: var(--h2); }
+  .type .body { font: var(--font); } .type .mono { font: var(--mono); }
+  .keyword { color: var(--keyword); } .string { color: var(--string); } .number { color: var(--number); }
+  .type-name { color: var(--type); } .comment { color: var(--comment); }
+</style>
+</head>
+<body>
+<main>
+  <h1>web look - tokens</h1>
+  <div class="card">
+    <h2>theme</h2>
+    <div class="switch" id="switch" role="group" aria-label="theme">
+      <button type="button" data-theme-choice="">OS</button>
+      <button type="button" data-theme-choice="light">light</button>
+      <button type="button" data-theme-choice="dark">dark</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>neutrals</h2>
+    <div class="row" id="neutrals"></div>
+  </div>
+
+  <div class="card">
+    <h2>state - always icon + word + colour, never colour alone</h2>
+    <div class="states">
+      <div class="state good"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6.2 11.4 2.8 8l1.2-1.2 2.2 2.2 5.8-5.8L13.2 4z"/></svg>success</div>
+      <div class="state bad"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM7 4.5h2v4H7zm0 5h2v2H7z"/></svg>failed</div>
+      <div class="state live"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>running</div>
+      <div class="state idle"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>waiting</div>
+      <div class="state odd"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5 15 14H1z"/></svg>timed out</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>syntax on every ground it is drawn on - the page measures these cells</h2>
+    <div class="scroll">
+      <table id="syntax">
+        <thead><tr><th>role</th><th>code ground</th><th>added band</th><th>removed band</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>type</h2>
+    <div class="type">
+      <div class="h1">h1 - a page's name</div>
+      <div class="h2">h2 - a card's name</div>
+      <div class="body">body 14/1.5 - the running text of a note.</div>
+      <div class="mono">mono 12.5 - code, paths, numbers: 1 240 12</div>
+    </div>
+  </div>
+
+  <div class="card" style="padding:0;border:0;background:none">
+    <h2 style="padding:0 12px">a diff card, so the first pictures show the shape</h2>
+    <div class="diff">
+      <div class="head"><b>crates/bridge/src/gitdiff.rs</b>
+        <span class="counts"><span class="p">+4</span> <span class="m">-1</span></span></div>
+      <div class="fn">Line 42 fn resolve_base(worktree: &amp;Path) -&gt; Option&lt;Base&gt; {</div>
+      <div class="body">
+      <!-- Four cells a line: old number, new number, sign, text. A syntax span goes INSIDE the text
+           cell - one per extra span would be one more grid column. -->
+      <div class="ln"><span>41</span><span>41</span><span> </span><span class="comment">// the branch's own base, never the tip of main</span></div>
+      <div class="ln del"><span>42</span><span></span><span>-</span><span><span class="keyword">let</span> merge_base = git(worktree, &amp;[<span class="string">"merge-base"</span>]);</span></div>
+      <div class="ln add"><span></span><span>42</span><span>+</span><span><span class="keyword">let</span> merge_base = git(worktree, &amp;[<span class="string">"merge-base"</span>, <span class="string">"--end-of-options"</span>]);</span></div>
+      <div class="ln add"><span></span><span>43</span><span>+</span><span><span class="type-name">Base</span>::from(merge_base, <span class="number">3</span>)</span></div>
+      <div class="ln"><span>43</span><span>44</span><span> </span><span>}</span></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="theme.js"></script>
+<script>
+(function () {
+  'use strict';
+  var NEUTRALS = ['bg', 'card', 'fg', 'dim', 'line', 'code', 'add-bg', 'del-bg', 'live-bg'];
+  var host = document.getElementById('neutrals');
+  NEUTRALS.forEach(function (name) {
+    var box = document.createElement('div');
+    box.className = 'swatch';
+    box.dataset.token = name;
+    var chip = document.createElement('div');
+    chip.className = 'chip';
+    chip.style.background = 'var(--' + name + ')';
+    var label = document.createElement('b');
+    label.textContent = '--' + name;
+    var value = document.createElement('span');
+    value.className = 'value';
+    value.dataset.tokenValue = name;
+    // What the browser actually painted, which for a tint is the mixed colour and not the
+    // `color-mix()` spelling: the number a reader can compare with the one `--check` prints.
+    value.textContent = getComputedStyle(chip).backgroundColor;
+    box.appendChild(chip);
+    box.appendChild(label);
+    box.appendChild(value);
+    host.appendChild(box);
+  });
+
+  var SYNTAX = [
+    ['keyword', 'fn', 'keyword'],
+    ['string', '"merge-base"', 'string'],
+    ['number', '4096', 'number'],
+    ['type', 'FileChange', 'type-name'],
+    ['comment', '// why', 'comment'],
+  ];
+  var body = document.querySelector('#syntax tbody');
+  SYNTAX.forEach(function (row) {
+    var tr = document.createElement('tr');
+    var name = document.createElement('th');
+    name.textContent = row[0];
+    tr.appendChild(name);
+    ['code', 'add', 'del'].forEach(function (ground) {
+      var td = document.createElement('td');
+      td.className = 'ground-' + ground;
+      td.classList.add(row[2]);
+      td.dataset.fg = row[0];
+      td.dataset.ground = ground;
+      td.textContent = row[1];
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+
+  var buttons = Array.prototype.slice.call(document.querySelectorAll('#switch button'));
+  function paintSwitch() {
+    var chosen = LetibotTheme.chosen() || '';
+    buttons.forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.themeChoice === chosen));
+    });
+  }
+  buttons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      LetibotTheme.set(b.dataset.themeChoice || null);
+      paintSwitch();
+    });
+  });
+
+  LetibotTheme.start();
+  paintSwitch();
+})();
+</script>
+</body>
+</html>

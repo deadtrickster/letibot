@@ -1,0 +1,27 @@
+/* web-ui-look tokens: 5 neutrals + code ground, 5 state colours, syntax.
+   Tints are color-mix of a state colour, never a new hex. */
+/* Generated from ui/tokens.toml by scripts/gen-tokens-css.py. Do not hand-edit. */
+:root {
+  color-scheme: light dark;
+  --bg: #f5f6f8; --card: #fff; --fg: #1c2024; --dim: #5c6470; --line: #dfe3e8; --code: #f7f8fa;
+  --good: #1a7f37; --bad: #c62828; --live: #1259b5; --idle: #646c78; --odd: #8a5a00;
+  --keyword: #0b4fa3; --string: #6f4500; --number: #6a35a6; --type: #0a5a6e; --comment: #565e69;
+  --add-bg: color-mix(in srgb, var(--good) 12%, var(--code));
+  --del-bg: color-mix(in srgb, var(--bad) 12%, var(--code));
+  --live-bg: color-mix(in srgb, var(--live) 12%, var(--card));
+  --font: 14px/1.5 system-ui, sans-serif;
+  --mono: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --h1: 20px; --h2: 15px; --radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111418; --card: #1a1e23; --fg: #e4e7eb; --dim: #9ba4b0; --line: #2d333b; --code: #14171b;
+    --good: #4cc261; --bad: #ff7b72; --live: #6cb0ff; --idle: #929ba7; --odd: #e0a93b;
+    --keyword: #8fbcff; --string: #e5bd7c; --number: #cbacf7; --type: #86cfdd; --comment: #a3acb8;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111418; --card: #1a1e23; --fg: #e4e7eb; --dim: #9ba4b0; --line: #2d333b; --code: #14171b;
+  --good: #4cc261; --bad: #ff7b72; --live: #6cb0ff; --idle: #929ba7; --odd: #e0a93b;
+  --keyword: #8fbcff; --string: #e5bd7c; --number: #cbacf7; --type: #86cfdd; --comment: #a3acb8;
+}

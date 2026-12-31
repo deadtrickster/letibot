@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Turn ui/tokens.toml into tokens.css. Python 3 stdlib only; nothing is installed, nothing runs.
+
+    scripts/gen-tokens-css.py            print the sheet
+    scripts/gen-tokens-css.py --check    the drift and contrast check (exit 1 on either)
+    scripts/gen-tokens-css.py --write    write every copy the tree has a folder for
+
+The palette has ONE source, `ui/tokens.toml`. Every `tokens.css` in reach is this file's output, so
+a hand-edit to a sheet is a mistake `--check` finds. A target whose folder is not in the tree is
+skipped and said.
+"""
+
+from __future__ import annotations
+
+import difflib
+import sys
+import tomllib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+TOKENS = ROOT / "ui" / "tokens.toml"
+
+# The order the sheet groups the names in. A name tokens.toml declares and this list does not is
+# refused rather than dropped: a token a page asks for that the sheet never declared renders black.
+NEUTRALS = ["bg", "card", "fg", "dim", "line", "code"]
+STATES = ["good", "bad", "live", "idle", "odd"]
+SYNTAX = ["keyword", "string", "number", "type", "comment"]
+
+HEADER = """/* web-ui-look tokens: 5 neutrals + code ground, 5 state colours, syntax.
+   Tints are color-mix of a state colour, never a new hex. */
+/* Generated from ui/tokens.toml by scripts/gen-tokens-css.py. Do not hand-edit. */
+"""
+
+# Every syntax colour clears this on the code ground and on both diff bands, in both themes.
+MIN_CONTRAST = 4.5
+
+
+def load(path: Path = TOKENS) -> dict:
+    with path.open("rb") as handle:
+        doc = tomllib.load(handle)
+    for theme in ("light", "dark"):
+        if theme not in doc:
+            raise SystemExit(f"tokens.toml: no [{theme}] table")
+        missing = [k for k in NEUTRALS + STATES + SYNTAX if k not in doc[theme]]
+        if missing:
+            raise SystemExit(f"tokens.toml [{theme}]: missing {', '.join(missing)}")
+        for key in NEUTRALS + STATES + SYNTAX:
+            value = doc[theme][key]
+            if not is_hex(value):
+                raise SystemExit(f"tokens.toml [{theme}] {key} = {value!r} is not #rgb or #rrggbb")
+    for tint in doc.get("tint", []):
+        for field in ("name", "state", "ground", "at"):
+            if field not in tint:
+                raise SystemExit(f"tokens.toml [[tint]]: no {field}")
+        for field in ("state", "ground"):
+            if tint[field] not in doc["light"] or tint[field] not in doc["dark"]:
+                raise SystemExit(f"tokens.toml [[tint]] {tint['name']}: {field}={tint[field]!r} is not a colour")
+    return doc
+
+
+def is_hex(value: str) -> bool:
+    if not isinstance(value, str) or value[0] != "#" or len(value) not in (4, 7):
+        return False
+    return all(c in "0123456789abcdefABCDEF" for c in value[1:])
+
+
+def rgb(value: str) -> tuple[int, int, int]:
+    hex_digits = value[1:]
+    if len(hex_digits) == 3:
+        hex_digits = "".join(c * 2 for c in hex_digits)
+    return tuple(int(hex_digits[i : i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def mix(state: str, ground: str, at: int) -> str:
+    """`color-mix(in srgb, state at%, ground)`, as the browser computes it: a plain lerp of the
+    gamma-encoded channels. This is what the sheet asks for at run time, so the check below and the
+    page agree on what a band's colour is."""
+    a, b = rgb(state), rgb(ground)
+    return "#%02x%02x%02x" % tuple(
+        round(a[i] * at / 100 + b[i] * (100 - at) / 100) for i in range(3)
+    )
+
+
+def contrast(one: str, other: str) -> float:
+    def channel(c: int) -> float:
+        s = c / 255
+        return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
+
+    def luminance(value: str) -> float:
+        r, g, b = (channel(c) for c in rgb(value))
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    a, b = luminance(one), luminance(other)
+    hi, lo = max(a, b), min(a, b)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def theme_lines(values: dict, indent: str) -> list[str]:
+    """One theme's colours, in the sheet's three groups. A viewer that wraps them reads them as the
+    three lists they are, which is the point of putting a group on one line."""
+    return [
+        indent + " ".join(f"--{k}: {values[k]};" for k in group) for group in (NEUTRALS, STATES, SYNTAX)
+    ]
+
+
+def tint_lines(tints: list, indent: str) -> list[str]:
+    """The tints, ONCE, on `:root`. They are not repeated per theme and that is not an oversight:
+    a custom property resolves its `var()` references against the element's own computed values,
+    and every theme block here targets that same element, so one declaration follows the theme. The
+    check below still measures a band per theme, mixing the theme's own colours."""
+    return [
+        f"{indent}--{tint['name']}: color-mix(in srgb, var(--{tint['state']}) "
+        f"{tint['at']}%, var(--{tint['ground']}));"
+        for tint in tints
+    ]
+
+
+def sheet(doc: dict) -> str:
+    tints = doc.get("tint", [])
+    type_ = doc.get("type", {})
+    light, dark = doc["light"], doc["dark"]
+    out = [HEADER.rstrip("\n"), ":root {", "  color-scheme: light dark;"]
+    out += theme_lines(light, "  ")
+    out += tint_lines(tints, "  ")
+    out.append(f"  --font: {type_.get('font')};")
+    out.append(f"  --mono: {type_.get('mono')};")
+    out.append(f"  --h1: {type_.get('h1')}; --h2: {type_.get('h2')}; --radius: {type_.get('radius')};")
+    out += ["}", "@media (prefers-color-scheme: dark) {", '  :root:not([data-theme="light"]) {']
+    out += theme_lines(dark, "    ")
+    out += ["  }", "}", ':root[data-theme="dark"] {']
+    out += theme_lines(dark, "  ")
+    out += ["}", ""]
+    return "\n".join(out)
+
+
+def check_contrast(doc: dict) -> list[str]:
+    """Every syntax colour against the code ground and both diff bands, per theme. The state
+    colours are printed and not judged: the house rule tests the syntax, because that is the text
+    that sits on a band, and a state colour is drawn as a word on the card ground."""
+    problems = []
+    for theme in ("light", "dark"):
+        values = doc[theme]
+        bands = {"code": values["code"]}
+        for tint in doc.get("tint", []):
+            if tint["name"] in ("add-bg", "del-bg"):
+                bands[tint["name"]] = mix(values[tint["state"]], values[tint["ground"]], tint["at"])
+        for name in SYNTAX:
+            worst = None
+            for band, ground in bands.items():
+                ratio = contrast(values[name], ground)
+                if worst is None or ratio < worst[1]:
+                    worst = (band, ratio)
+            detail = "  ".join(f"{band}={contrast(values[name], ground):.2f}" for band, ground in bands.items())
+            print(f"  {theme:5} {name:8} {values[name]}  {detail}")
+            if worst[1] < MIN_CONTRAST:
+                problems.append(
+                    f"{theme}: {name} ({values[name]}) is {worst[1]:.2f}:1 on the {worst[0]} "
+                    f"band, under {MIN_CONTRAST}"
+                )
+    return problems
+
+
+def targets(doc: dict) -> list[Path]:
+    listed = doc.get("copy", {}).get("targets", ["ui/tokens.css"])
+    return [ROOT / rel for rel in listed]
+
+
+def main(argv: list[str]) -> int:
+    mode = argv[0] if argv else "--print"
+    if mode not in ("--print", "--check", "--write"):
+        print(f"usage: {Path(sys.argv[0]).name} [--print|--check|--write]", file=sys.stderr)
+        return 2
+    doc = load()
+    text = sheet(doc)
+    if mode == "--print":
+        sys.stdout.write(text)
+        return 0
+
+    print(f"contrast, every syntax colour >= {MIN_CONTRAST}:1 on the code ground and both bands:")
+    problems = check_contrast(doc)
+
+    print("copies:")
+    for path in targets(doc):
+        if not path.parent.is_dir():
+            print(f"  skipped, no folder for it: {path.relative_to(ROOT)}")
+            continue
+        current = path.read_text() if path.exists() else None
+        if current == text:
+            print(f"  up to date: {path.relative_to(ROOT)}")
+            continue
+        if mode == "--write":
+            path.write_text(text)
+            print(f"  wrote: {path.relative_to(ROOT)}")
+            continue
+        problems.append(f"{path.relative_to(ROOT)} is not what ui/tokens.toml says")
+        for line in difflib.unified_diff(
+            (current or "").splitlines(), text.splitlines(),
+            fromfile=f"{path.relative_to(ROOT)} (on disk)", tofile="generated", lineterm="",
+        ):
+            print(line)
+
+    if problems:
+        print("\n".join(f"NOT GREEN: {p}" for p in problems), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:] or ["--print"]))

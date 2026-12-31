@@ -1,0 +1,78 @@
+# The web palette, one source. `scripts/gen-tokens-css.py` turns this into `tokens.css`; the
+# copies in the tree (and in the web-ui-look skill) are generated, never hand-kept.
+#
+# Values are the house look: 5 neutrals + a code ground, 5 state colours, 5 syntax colours. A tint
+# is a state colour mixed over a ground - never a new hex. Every syntax colour is at least 4.5:1 on
+# the code ground and on both diff bands in both themes; `--check` measures it and says the numbers.
+
+# The neutrals and the state and syntax colours, per theme. Both themes name every key: a page that
+# fell back to the light value in the dark theme would be unreadable, and the check says so.
+[light]
+bg = "#f5f6f8"
+card = "#fff"
+fg = "#1c2024"
+dim = "#5c6470"
+line = "#dfe3e8"
+code = "#f7f8fa"
+good = "#1a7f37"
+bad = "#c62828"
+live = "#1259b5"
+idle = "#646c78"
+odd = "#8a5a00"
+keyword = "#0b4fa3"
+string = "#6f4500"
+number = "#6a35a6"
+type = "#0a5a6e"
+comment = "#565e69"
+
+[dark]
+bg = "#111418"
+card = "#1a1e23"
+fg = "#e4e7eb"
+dim = "#9ba4b0"
+line = "#2d333b"
+code = "#14171b"
+good = "#4cc261"
+bad = "#ff7b72"
+live = "#6cb0ff"
+idle = "#929ba7"
+odd = "#e0a93b"
+keyword = "#8fbcff"
+string = "#e5bd7c"
+number = "#cbacf7"
+type = "#86cfdd"
+comment = "#a3acb8"
+
+# Tints: `state` mixed `at` percent over `ground`. The diff bands are muted by construction - a
+# saturated green band makes the amber string colour unreadable, which is the whole reason strings
+# are amber here.
+[[tint]]
+name = "add-bg"
+state = "good"
+ground = "code"
+at = 12
+
+[[tint]]
+name = "del-bg"
+state = "bad"
+ground = "code"
+at = 12
+
+[[tint]]
+name = "live-bg"
+state = "live"
+ground = "card"
+at = 12
+
+# Type and shape. One card style, 1px lines, no shadows for depth.
+[type]
+font = "14px/1.5 system-ui, sans-serif"
+mono = "12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+h1 = "20px"
+h2 = "15px"
+radius = "8px"
+
+# Where the generated sheet is written, relative to the repository root. A target that does not
+# exist yet is skipped by `--write` and reported; `--check` refuses one that exists and drifts.
+[copy]
+targets = ["ui/tokens.css", "skills/web-ui-look/tokens.css"]
