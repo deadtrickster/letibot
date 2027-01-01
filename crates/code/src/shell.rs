@@ -1594,17 +1594,6 @@ fn assignment(node: &Node, source: &str, out: &mut Normalised, stage: Option<usi
         // `VAR=` with an empty value is a real assignment to the empty string.
         None => Word::Literal(String::new()),
     };
-    // A statement's own assignment is the shell's word for every stage after it: a loop that
-    // splits a list into names and then reads them (`f=${r%%:*}` and later `"$f"`) is reading
-    // values this command made. A PREFIX assignment (`FOO=1 cmd`) binds nothing: it names nothing
-    // after the command it prefixes.
-    if stage.is_none()
-        && !name.is_empty()
-        && let Some(v) = value.literal()
-        && one_word(v)
-    {
-        out.binds.push((name.clone(), v.to_string()));
-    }
     Assignment {
         name,
         value,
@@ -1929,10 +1918,14 @@ fn resolve<'t>(node: &'t Node, source: &str, binds: &[(String, String)]) -> Reso
     }
 }
 
-/// The value a bound loop variable gives this expansion: `$f`, `${f}`, and the four pattern
+/// The value a bound LOOP variable gives this expansion: `$f`, `${f}`, and the four pattern
 /// removals over a bound value - `${r%%:*}`, `${r#*:}` - which is how a loop splits a list like
 /// `for r in "path:626:628"` back into the parts it needs. The name is read from the TEXT because
 /// the grammar's `variable_name` cannot tell `${f}` from `${#f}`.
+///
+/// Only a loop's own variable is here, never one the command assigned: a `VAR=...` is
+/// `crate::intent::parameters`' business, which writes the value into the TEXT where the card can
+/// see it, and the two must not resolve the same word twice.
 ///
 /// A removal is evaluated only over a pattern of literals, `*` and `?`. A pattern holding an
 /// expansion, a bracket or a substitution is a runtime value and stays unresolved, which is the
@@ -1944,13 +1937,19 @@ fn bound(node: &Node, source: &str, binds: &[(String, String)]) -> Option<String
     let text = src(node, source);
     let value = match text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
         Some(inner) => bound_braced(inner, binds)?,
-        None => {
-            let name = text.strip_prefix('$')?;
-            let (_, v) = binds.iter().rev().find(|(b, _)| b == name)?;
-            v.clone()
-        }
+        None => bound_plain(text, binds)?,
     };
     one_word(&value).then_some(value)
+}
+
+/// `$name` over a bound loop value.
+fn bound_plain(text: &str, binds: &[(String, String)]) -> Option<String> {
+    let name = text.strip_prefix('$')?;
+    binds
+        .iter()
+        .rev()
+        .find(|(b, _)| b == name)
+        .map(|(_, v)| v.clone())
 }
 
 /// `${name}` and `${name<op><pattern>}` over a bound value. `None` for everything else the braces

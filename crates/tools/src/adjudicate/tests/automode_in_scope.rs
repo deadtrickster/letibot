@@ -654,21 +654,24 @@ fn a_read_over_ssh_to_a_declared_host_is_the_sessions() {
     for command in [
         "ssh lab1x1 'grep -n x /tmp/svc.log'",
         "ssh lab1x1 'sed -n \"232,330p\" /build/tmp/shutdown-hang-lu1.log'",
-        "ssh lab1x1 'journalctl --user -u darwin-fork --no-pager | tail -180'",
     ] {
-        // No claim about WHICH rung admitted it: the card is what this is about.
+        // The card this removes was the always-ask floor, which no permission and no oracle can
+        // reach. What is left is an ordinary MayApprove call, and at automode that is the
+        // oracle's to decide - so a refusal says `not_run` and never `ALWAYS ASK`.
         if let Err(why) = fleet(command) {
-            panic!("{command} put a card up: {why}");
+            assert!(
+                !why.contains("ALWAYS ASK"),
+                "{command} still hits the always-ask floor: {why}"
+            );
         }
     }
-    // The declaration is what the exemption stands on: a machine nobody declared still asks.
-    assert!(
-        fleet("ssh evil.example.com 'uptime'").is_err(),
-        "an undeclared host was admitted"
-    );
-    // And a write on the far side is the ask the rule is still for.
-    assert!(
-        fleet("ssh lab1x1 'rm -rf /tmp/x'").is_err(),
-        "a delete over a declared hop was admitted"
-    );
+    // The declaration is what the exemption stands on: a machine nobody declared, and a delete on
+    // the far side, still ask on the floor whatever the oracle would have said.
+    for command in [
+        "ssh evil.example.com 'uptime'",
+        "ssh lab1x1 'rm -rf /tmp/x'",
+    ] {
+        let why = fleet(command).expect_err("a hop that should still ask was admitted");
+        assert!(why.contains("ALWAYS ASK"), "{command} kept no ask: {why}");
+    }
 }

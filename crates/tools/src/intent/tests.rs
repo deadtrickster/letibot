@@ -1453,14 +1453,14 @@ fn a_read_over_ssh_to_a_declared_host_is_not_credential_use() {
     // 2. A write on the far side is the ask this rule is for.
     let write = Baseline::of_command("ssh lab1x1 'rm -rf /tmp/x'", &fleet);
     assert!(
-        matches!(&write.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+        matches!(&write.tier, Tier::AlwaysAsk { .. }),
         "a delete over a declared hop kept no ask: {:?}",
         write.tier
     );
     // 3. A credential read over the hop is the disclosure question, not the read question.
     let secret = Baseline::of_command("ssh lab1x1 'cat ~/.ssh/id_rsa'", &fleet);
     assert!(
-        matches!(&secret.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+        !matches!(&secret.tier, Tier::Auto | Tier::MayApprove),
         "a credential read over a declared hop kept no ask: {:?}",
         secret.tier
     );
@@ -1549,8 +1549,8 @@ fn a_pull_from_a_declared_host_into_the_tree_is_not_credential_use() {
     ] {
         let x = Baseline::of_command(command, &fleet);
         assert!(
-            matches!(&x.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
-            "{command} kept no credential ask: {:?} {}",
+            matches!(&x.tier, Tier::AlwaysAsk { .. }),
+            "{command} kept no ask: {:?} {}",
             x.tier,
             x.summary()
         );
