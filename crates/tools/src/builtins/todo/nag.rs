@@ -664,6 +664,20 @@ impl TodoNagClock {
         self.record(key, now);
     }
 
+    /// Whether `rows` is the plan this clock ALREADY said, at a ladder step it has not reached: a
+    /// seat's pass that finds one delivers nothing. The plan key holds no ages, while the notice is
+    /// full of them and the seat's clock is armed at the re-ask instant of every wait on its board,
+    /// so one unchanged plan came back nine times in nine minutes over fourteen rows that had not
+    /// moved (measured live, 12-31). Only the ladder says an unchanged plan, and it doubles per
+    /// DELIVERY - which is why a pass held here must not reach [`Self::said_plan`].
+    pub fn said_this_plan_already(&self, rows: &[TodoItem], now: Instant) -> bool {
+        let key = the_plan_as_a_key(rows);
+        self.nagged.as_deref() == Some(key.as_str())
+            && self
+                .nagged_at
+                .is_none_or(|at| now < at + self.interval().max(self.window))
+    }
+
     /// The one place a delivery is remembered: its identity, the ladder's step, and the anchor.
     fn record(&mut self, identity: Option<String>, now: Instant) {
         self.repeats = match (&self.nagged, &identity) {

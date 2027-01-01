@@ -460,6 +460,60 @@ fn a_seat_is_asked_again_for_its_plan_moving_and_not_for_the_jobs_running_beside
     );
 }
 
+/// The other half of the seat's once-per-plan rule, at the clock: a pass landing inside the
+/// ladder's step - which is what the re-ask instant of an `external` wait is - finds the SAME plan
+/// the seat has read. Measured live on 12-31: nine whole prompts in nine minutes over fourteen rows
+/// that had not moved, because every doubling window of every outside wait on the board armed one.
+/// Holding such a notice is only half of it: a pass that delivers nothing must not be RECORDED, or
+/// the ladder doubles from the pass instead of from the last delivery, and a board that re-asks every
+/// few minutes keeps the seat's standing reminder just out of reach.
+#[test]
+fn a_seat_pass_inside_the_ladder_finds_a_read_plan_and_does_not_spend_the_step() {
+    use std::time::Instant;
+    let window = Duration::from_secs(60);
+    let t0 = Instant::now();
+    let none = ChildSessions::none();
+    let plan = vec![item("ship the pane", TodoStatus::InProgress)];
+    let mut seat = TodoNagClock::with_window(window).keyed_by_plan();
+    seat.rearm_from(&plan, t0, &none, &no_jobs());
+    assert!(seat.due_now(t0 + window), "the first check is due");
+    assert!(
+        !seat.said_this_plan_already(&plan, t0 + window),
+        "the first saying of a plan is not one the seat has read"
+    );
+    seat.said_plan(&plan, nag_for(&plan), t0 + window);
+    // A re-ask instant half a step into the ladder: the plan has not moved, the seat has read it.
+    assert!(
+        seat.said_this_plan_already(&plan, t0 + window + window / 2),
+        "an unchanged plan inside the ladder's step was delivered again"
+    );
+    // The ladder comes round at its step, and the seat is reminded of the same plan.
+    assert!(
+        !seat.said_this_plan_already(&plan, t0 + window * 3),
+        "the ladder came round: an unchanged plan is said again on the clock"
+    );
+    seat.said_plan(&plan, nag_for(&plan), t0 + window * 3);
+    // And the next step is measured from THAT delivery, not from the held pass at +1.5w: had the
+    // pass been recorded, this instant would still be inside a step doubled from it.
+    assert!(
+        seat.said_this_plan_already(&plan, t0 + window * 4),
+        "a step from the delivery is not yet the seat's turn"
+    );
+    assert!(
+        !seat.said_this_plan_already(&plan, t0 + window * 7),
+        "the ladder doubled from the pass that said nothing, not from the delivery"
+    );
+    // And a plan that MOVED is news inside a step: this is a once-per-change rule, not a mute.
+    let grown = vec![
+        item("ship the pane", TodoStatus::InProgress),
+        item("and the thing after it", TodoStatus::Pending),
+    ];
+    assert!(
+        !seat.said_this_plan_already(&grown, t0 + window * 8),
+        "a plan that moved is news the seat has not read"
+    );
+}
+
 /// A child's wait belongs to the row that names it: the check never offers a row another row's
 /// package's turn.
 #[test]
