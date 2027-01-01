@@ -903,7 +903,7 @@ mod short_alias_tests {
 mod room_short_root_tests {
     use super::{room_short_root, scratch};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
     // What `letibot_room` puts under the door: its 12-hex `dir_digest`, then its own name. The
     // longest name a room writes is the coordinator's placement record, whose host key is the box's
