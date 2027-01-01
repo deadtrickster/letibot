@@ -13,7 +13,7 @@ pub const CONFIG_ENV: &str = "CLAUDE_CONFIG_DIR";
 /// Names the directory Claude Code keeps its login in, apart from [`CONFIG_ENV`].
 pub const LOGIN_ENV: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
 /// The bridge's server name, and its command: the rooms and the seat's board inside a child.
-const BRIDGE: (&str, &str) = ("leticode", "letibot-mcp");
+pub(crate) const BRIDGE: (&str, &str) = ("leticode", "letibot-mcp");
 
 /// letibot's Claude Code config directory on this box, and where the operator's login is.
 #[derive(Debug, Clone, PartialEq, Eq)]
