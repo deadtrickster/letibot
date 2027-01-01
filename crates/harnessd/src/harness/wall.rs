@@ -4711,7 +4711,8 @@ pub(crate) fn compaction_failed_because(e: &HarnessError) -> &'static str {
         | HarnessError::ContextWall { .. }
         | HarnessError::NoProgress { .. }
         | HarnessError::LimitParked { .. }
-        | HarnessError::SeatWait { .. } => "other",
+        | HarnessError::SeatWait { .. }
+        | HarnessError::DaemonRestart { .. } => "other",
     }
 }
 

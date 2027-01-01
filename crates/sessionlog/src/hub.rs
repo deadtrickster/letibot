@@ -3470,6 +3470,16 @@ impl Hub {
         self.close_within(CLOSE_SAVE_WAIT);
     }
 
+    /// Name the sentence the heads are owed at close, WITHOUT closing: for one reason said across
+    /// every session of a daemon at once ([`Registry::close_for_restart_saying`]). A hub that has
+    /// a reason of its own already keeps it — that one is the narrower fact about this session.
+    pub fn say_closing(&self, reason: impl Into<String>) {
+        let mut g = self.lock();
+        if g.closing_reason.is_none() {
+            g.closing_reason = Some(reason.into());
+        }
+    }
+
     /// [`Hub::close`] with this hub's share of one deadline a caller covering SEVERAL hubs keeps:
     /// [`Registry::close`] closes them all inside one [`CLOSE_SAVE_WAIT`], because the daemon's
     /// exit grace does not grow with the number of sessions it holds.
