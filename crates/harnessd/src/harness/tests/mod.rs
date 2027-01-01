@@ -282,6 +282,8 @@ mod seat_inherits;
 // A door that states `max_concurrent` is not entered while its server says every seat works.
 mod seat_limit;
 mod seat_waits;
+// A daemon leaving for its scope's age: its turns end at their own round boundary, under no bound.
+mod scope_age_break;
 mod server_restart;
 // A server-rendered chat template keeps the late tier after the tools.
 mod server_template_preamble;

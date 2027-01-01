@@ -54,6 +54,13 @@ pub enum HarnessError {
     SeatWait {
         said: String,
     },
+    /// The daemon this turn runs in is leaving - its bounded scope is at its age - and the turn
+    /// ended at its own round boundary rather than under the scope's wall-clock bound mid-round.
+    /// Not a failure of the work: the session comes back in a fresh scope and the rows this turn
+    /// wrote are already in the store. `said` names the bound.
+    DaemonRestart {
+        said: String,
+    },
 }
 
 impl HarnessError {
@@ -121,6 +128,7 @@ impl std::fmt::Display for HarnessError {
             HarnessError::NoProgress { evidence } => write!(f, "{evidence}"),
             HarnessError::LimitParked { said } => write!(f, "{said}"),
             HarnessError::SeatWait { said } => write!(f, "{said}"),
+            HarnessError::DaemonRestart { said } => write!(f, "{said}"),
         }
     }
 }
@@ -182,6 +190,11 @@ impl Worktree {
 pub(crate) fn said_failure(e: &HarnessError) -> String {
     match e {
         HarnessError::ContextWall { .. } => "ran out of room; resume it with task_message".into(),
+        // The daemon it ran in is going; the work is not wrong. A parent that hears this re-asks
+        // the child once its session is back, which is what `task_message` is for.
+        HarnessError::DaemonRestart { .. } => {
+            "its daemon restarted for its scope's age; resume it with task_message".into()
+        }
         other => other.to_string(),
     }
 }

@@ -1269,6 +1269,13 @@ pub struct Registry {
     stop_begun_ms: std::sync::atomic::AtomicU64,
     /// See [`Registry::is_restarting`].
     restarting: std::sync::atomic::AtomicBool,
+    /// The sentence every head hears when this daemon closes its sessions for a reason of its own
+    /// ([`Registry::close_for_restart_saying`]); `None` leaves the ordinary goodbye.
+    bye: Mutex<Option<String>>,
+    /// Why this daemon is leaving soon enough that a turn should end at its own round boundary
+    /// rather than under the stop ([`Registry::ask_to_break_at_the_boundary`]); `None` while it is
+    /// not leaving.
+    boundary_break: Mutex<Option<String>>,
     /// The names of the subagents this daemon spawned, by session id - see
     /// [`Registry::set_slug`].
     slugs: Mutex<std::collections::HashMap<String, String>>,
@@ -1447,6 +1454,8 @@ impl Registry {
             stopping: std::sync::atomic::AtomicBool::new(false),
             stop_begun_ms: std::sync::atomic::AtomicU64::new(0),
             restarting: std::sync::atomic::AtomicBool::new(false),
+            bye: Mutex::new(None),
+            boundary_break: Mutex::new(None),
             slugs: Mutex::new(std::collections::HashMap::new()),
             foreign_children: Mutex::new(std::collections::HashSet::new()),
             store_older: Mutex::new(None),
@@ -3572,6 +3581,42 @@ impl Registry {
         self.restarting.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// [`Registry::close_for_restart`] with the sentence every head is owed: its `Bye` carries
+    /// `reason` rather than the bare "daemon shutting down", so the head — and whoever reads its
+    /// log afterwards — is told WHY the daemon went instead of only that it went.
+    pub fn close_for_restart_saying(&self, reason: impl Into<String>) {
+        *self.bye.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason.into());
+        self.close_for_restart();
+    }
+
+    /// Ask every session of this daemon to end its turn at its OWN next round boundary instead of
+    /// under the stop, with the sentence the turn says and the `Bye` carries. A round that never
+    /// ends — a server that says nothing, a call that never returns — is not held by this and
+    /// reaches no boundary: the wall-clock bound stays the answer to that, which is what keeps a
+    /// wedged daemon from running for ever.
+    ///
+    /// The first reason asked stands. The request is not spent: a turn started after it is asked
+    /// at its first boundary too, because the daemon is leaving and a round already in flight is
+    /// the only work it may still finish.
+    pub fn ask_to_break_at_the_boundary(&self, why: impl Into<String>) {
+        let mut asked = self
+            .boundary_break
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if asked.is_none() {
+            *asked = Some(why.into());
+        }
+    }
+
+    /// Why this daemon asked its turns to end at a round boundary, or `None` while it has not
+    /// asked. Read by the round loop, which is the only place that knows a boundary has come.
+    pub fn boundary_break(&self) -> Option<String> {
+        self.boundary_break
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// The body of [`Registry::close`], run by exactly one thread; every other caller waits for it
     /// here and then returns.
     fn close_hubs_and_runs(&self) {
@@ -3619,7 +3664,12 @@ impl Registry {
         // ONE deadline for every hub, as `begin_stop` has it: each hub's journal save is waited
         // for inside the daemon's exit grace, and N sessions cannot spend it N times.
         let by = std::time::Instant::now() + crate::hub::CLOSE_SAVE_WAIT;
+        let said = self.bye.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for h in hubs {
+            // The daemon's own reason, for a hub that has no narrower one of its own.
+            if let Some(why) = &said {
+                h.say_closing(why);
+            }
             h.close_within(by.saturating_duration_since(std::time::Instant::now()));
         }
     }
