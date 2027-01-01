@@ -50,6 +50,54 @@ fn a_for_over_a_literal_list_is_unrolled_into_its_passes() {
     assert_eq!(x.stages[3].argv[0], Word::Literal("done /w/b".into()));
 }
 
+/// A loop that takes its own word apart is a loop the text decides: the four removals over a bound
+/// value are the shell's answers, so `${p##*/}` is a name and not a hole. The recorded shape is the
+/// read chain `for r in "path:a:b"; do sed -n "$a,$b"p "$path"; done`.
+#[test]
+fn a_loop_variable_can_be_taken_apart_by_the_four_removals() {
+    let x = n("for p in /w/a/b.rs; do echo ${p##*/} ${p%/*} ${p#*/}; done");
+    assert!(x.is_resolved(), "{:?}", x.unresolved);
+    assert_eq!(
+        x.stages[0].argv,
+        vec!["b.rs".into(), "/w/a".into(), "w/a/b.rs".into()]
+            .into_iter()
+            .map(Word::Literal)
+            .collect::<Vec<_>>(),
+        "the longest and shortest prefix and suffix removals are each the shell's own answer"
+    );
+    // Inside double quotes and beside literal text, which is how a range is spelled.
+    let x = n("for r in a:626:628; do echo \"${r%%:*} ${r##*:}\"; done");
+    assert!(x.is_resolved(), "{:?}", x.unresolved);
+    assert_eq!(
+        x.stages[0].argv[0],
+        Word::Literal("a 628".into()),
+        "the word splits on its own separator"
+    );
+    // A pattern that is a runtime value is not a removal this can evaluate: the word stays a hole.
+    let x = n("for p in /w/a.rs; do echo ${p#$SEP}; done");
+    assert!(!x.is_resolved(), "a pattern from a variable was read as a literal");
+    // A parameter expansion this does not model - a default, a length - stays unresolved too.
+    for command in [
+        "for p in /w/a.rs; do echo ${p:-x}; done",
+        "for p in /w/a.rs; do echo ${#p}; done",
+        "for p in /w/a.rs; do echo ${p:1}; done",
+    ] {
+        assert!(
+            !n(command).is_resolved(),
+            "{command} was read as a value it does not have"
+        );
+    }
+    // And the name the loop bound is recorded, so a caller judging a word this reading left
+    // unresolved can see the command made it itself.
+    assert!(
+        n("for p in a b; do echo $p; done")
+            .loop_vars
+            .iter()
+            .any(|v| v.as_str() == "p"),
+        "the loop variable was not recorded"
+    );
+}
+
 #[test]
 fn a_brace_range_at_the_integer_edge_ends_instead_of_overflowing() {
     let words = |inner: &str| match brace_range(inner) {
