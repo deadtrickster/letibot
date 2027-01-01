@@ -85,7 +85,7 @@ fn a_session_made_for_a_caller_is_filed_under_it() {
         .set("XDG_DATA_HOME", root.join("data"))
         .set(
             "LETIBOT_ROOM_SHORT_DIR",
-            letibot_sessionlog::testing::room_short_root(&root),
+            letibot_sessionlog::testing::room_short_root(root),
         )
         .set("LETIBOT_SOCKET", &socket)
         .remove("LETIBOT_STORE");

@@ -52,7 +52,7 @@ fn a_daemon_whose_only_session_closed_takes_another_one() {
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
         std::env::set_var(
             "LETIBOT_ROOM_SHORT_DIR",
-            letibot_sessionlog::testing::room_short_root(&root),
+            letibot_sessionlog::testing::room_short_root(root),
         );
         std::env::set_var("LETIBOT_SOCKET", &socket);
         std::env::remove_var("LETIBOT_STORE");
