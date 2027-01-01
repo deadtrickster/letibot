@@ -1557,6 +1557,29 @@ fn a_pull_from_a_declared_host_into_the_tree_is_not_credential_use() {
     }
 }
 
+/// The deslop read chain, whole: one `path:a:b` per range, the loop takes its own word apart,
+/// names the parts, and the `sed` reads the range the list named.
+#[test]
+fn a_loop_that_names_its_own_parts_reads_as_the_sed_it_runs() {
+    let x = b(
+        "for r in \"crates/x.rs:626:628\"; do f=${r%%:*}; rest=${r#*:}; lo=${rest%%:*}; \
+         hi=${rest##*:}; sed -n \"${lo},${hi}p\" \"$f\"; done",
+    );
+    assert!(x.resolved, "{:?}", x.findings);
+    let n = x.command.as_ref().expect("a shell command");
+    let argv: Vec<String> = n.stages[0]
+        .argv
+        .iter()
+        .filter_map(|w| w.text().map(str::to_string))
+        .collect();
+    assert_eq!(argv, ["-n", "626,628p", "crates/x.rs"]);
+    assert!(
+        !matches!(&x.tier, Tier::AlwaysAsk { .. } | Tier::Blocked { .. }),
+        "the read chain asked: {:?}",
+        x.tier
+    );
+}
+
 #[test]
 fn a_first_contact_with_a_host_asks_and_a_second_does_not() {
     let first = b("/usr/bin/curl https://example.com/x");

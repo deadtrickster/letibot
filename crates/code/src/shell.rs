@@ -510,6 +510,10 @@ pub struct Normalised {
     /// word asks whether the command bound that name ([`crate::shell::Normalised::loop_vars`]), and
     /// the pass that gave it a value has already been popped.
     pub loop_vars: Vec<String>,
+    /// The names a statement INSIDE a loop wrote: `for r in …; do f=${r%%:*}; done`. A caller may
+    /// write such a name out, because its value is this command's own; a name assigned outside a
+    /// loop is not here and stays unresolved where a transform is asked of it.
+    pub loop_assigned: Vec<String>,
 }
 
 impl Normalised {
@@ -624,6 +628,7 @@ pub fn normalise(source: &str) -> Normalised {
         bytes: source.len(),
         binds: Vec::new(),
         loop_vars: Vec::new(),
+        loop_assigned: Vec::new(),
     };
 
     let mut stream = Stream::new(Lang::Bash);
@@ -889,6 +894,12 @@ fn walk(node: &Node, source: &str, ctx: &mut Vec<Context>, out: &mut Normalised)
             // Reached here only as a statement of its own; a stage's prefix
             // assignments are consumed by `stage`.
             let a = assignment(node, source, out, None);
+            // The names a LOOP PASS wrote. `for r in "f:1:2"; do f=${r%%:*}; …` is a value this
+            // command made out of its own words, which `parameters` may write out; a plain
+            // `X=/w` is not one of these and stays the hole the operator's rule makes it.
+            if ctx.iter().any(|c| matches!(c, Context::Loop)) && !a.name.is_empty() {
+                out.loop_assigned.push(a.name.clone());
+            }
             out.assignments.push(a);
             scan_substitutions(node, source, ctx, out, &[]);
         }
@@ -1960,10 +1971,31 @@ fn bound_braced(inner: &str, binds: &[(String, String)]) -> Option<String> {
         .unwrap_or(inner.len());
     let (name, rest) = inner.split_at(end);
     let (_, value) = binds.iter().rev().find(|(b, _)| b == name)?;
-    let value = value.as_str();
     if rest.is_empty() {
-        return Some(value.to_string());
+        return Some(value.clone());
     }
+    removal_of(rest, value)
+}
+
+/// [`removal_of`] for a caller holding the WHOLE expansion text - `${name<op><pattern>}` - with the
+/// name checked to be one word. `None` when the braces hold anything else, which is every other
+/// parameter expansion the shell has.
+pub fn removal(written: &str, value: &str) -> Option<String> {
+    let inner = written.strip_prefix("${")?.strip_suffix('}')?;
+    let end = inner
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(inner.len());
+    let (name, rest) = inner.split_at(end);
+    if name.is_empty() || rest.is_empty() {
+        return None;
+    }
+    removal_of(rest, value)
+}
+
+/// `${name<op><pattern>}` written out over `value`: the four removals, over a pattern of literals,
+/// `*` and `?`. `None` for everything else the braces hold - a length, a default, a slice, a
+/// substitution - and for a pattern that is itself a runtime value, so the word widens and asks.
+fn removal_of(rest: &str, value: &str) -> Option<String> {
     let (longest, suffix, pattern) = if let Some(p) = rest.strip_prefix("##") {
         (true, false, p)
     } else if let Some(p) = rest.strip_prefix('#') {
@@ -1978,6 +2010,7 @@ fn bound_braced(inner: &str, binds: &[(String, String)]) -> Option<String> {
     if !plain_pattern(pattern) {
         return None;
     }
+    let value = value;
     let mut cuts: Vec<usize> = (0..=value.len())
         .filter(|i| value.is_char_boundary(*i))
         .collect();

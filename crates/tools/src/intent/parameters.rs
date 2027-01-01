@@ -204,6 +204,25 @@ pub(super) fn resolve_without(command: &str, env: &Surroundings, skip: &[&str]) 
                 ));
                 continue;
             }
+            // A name a LOOP PASS wrote and then took apart on its own separator: `for r in
+            // "f:1:2"; do f=${r%%:*}; rest=${r#*:}; lo=${rest%%:*}; …`. The value is this
+            // command's own - a loop pass wrote it - and the removal is the shell's, so the word
+            // IS the text. Only a name a loop wrote: `X=/w/f; cat ${X%.*}` is not the value it
+            // transforms and stays the hole it is.
+            if n.loop_assigned.iter().any(|a| a == name)
+                && let Some((value, Source::Command)) = value_at(&timeline, env, name, u.span.start)
+                && let Some(word) = shell::removal(written, &value)
+                && let Some(word) = as_one_word(&word)
+            {
+                splices.push((
+                    u.span.start,
+                    u.span.end,
+                    format!("`{written}` is `{word}` — this command's own loop wrote `${name}`"),
+                    word.to_string(),
+                    None,
+                ));
+                continue;
+            }
             // Then the shell's own numbers: see `NUMERIC` for what the claim is and is not.
             if numeric_text(written) {
                 splices.push((
