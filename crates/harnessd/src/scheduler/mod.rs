@@ -85,6 +85,23 @@ pub struct RunResult {
     pub worktree: Option<String>,
 }
 
+/// `<run dir>/session.json`: the session this run started, written by the runner as soon as it has
+/// one. The clock needs it when the watcher is gone and no `result.json` was left: the session's
+/// daemon is the only witness to what became of the work, and only the runner knows which daemon it
+/// asked. Written early and once, so a coordinator killed mid-run has already left the way to ask.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSession {
+    pub session: String,
+    /// The daemon that was asked, when the runner knew it. Empty sends the witness to the box's own
+    /// records: the writer row's pid, and that pid's launcher record.
+    #[serde(default)]
+    pub socket: String,
+    /// Unix ms the prompt went in. The witness reads an answer as the session's ending only if the
+    /// session has moved since; before that the prompt is queued or lost, which is not an ending.
+    #[serde(default)]
+    pub sent_ms: u64,
+}
+
 /// The runner the coordinator spawns: `$LETIBOT_SCHEDULER_RUNNER`, else `letibot-multi` beside this
 /// executable, else on `PATH`. harnessd cannot link the bridge's start chain, the multicall can.
 pub fn runner_argv() -> Vec<String> {
@@ -162,6 +179,12 @@ pub fn spawn(server: &letibot_room::Server, holds_lease: bool, stop: Arc<AtomicB
         Box::new(notify),
         Box::new(board),
     );
+    // The fourth door: what became of the session a run started. A run whose watcher died - an
+    // update, a kill, the unit that hosts the coordinator restarting - is not over while its
+    // session is still working, and its end belongs to the session's daemon, not to a pid.
+    engine = engine.with_watch(Box::new(parts::SessionWitness::new(
+        letibot_paths::data_dir(),
+    )));
     // The room asks this door when a prompt into another project's session stands on a schedule's
     // name. It answers from the engine's live runs, so it is attached once the engine exists and
     // stays good for as long as the clock runs.

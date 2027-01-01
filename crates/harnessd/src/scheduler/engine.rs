@@ -7,9 +7,9 @@ use std::time::SystemTime;
 
 use super::config::{Loaded, Missed, Schedule};
 use super::cron::{Zone, stamp};
-use super::parts::{Board, Handle, Notify, Row, Runner};
+use super::parts::{Board, Handle, Notify, Row, Runner, SessionEnd, Watch};
 use super::state::{self, Entry, Outcome, Running, State, Verb};
-use super::{Live, RunResult, RunSpec};
+use super::{Live, RunResult, RunSession, RunSpec};
 
 /// How late a slot may be seen and still count as on time, not missed.
 pub const GRACE_MS: u64 = 120_000;
@@ -19,6 +19,9 @@ pub const KILL_GRACE_MS: u64 = 10_000;
 pub const BOARD_ROWS: usize = 50;
 /// The longest run result quoted in an `fyi`; the run dir has the rest.
 const SAID_MAX: usize = 600;
+/// How often an orphaned run asks the session's daemon again. The tick is 5s and a live session
+/// needs no asking that often; every ask is a head on that daemon.
+pub const WATCH_ASK_MS: u64 = 30_000;
 
 pub struct Engine {
     dir: PathBuf,
@@ -38,6 +41,13 @@ pub struct Engine {
     started: bool,
     /// Which pid belongs to which row, for the room's consent door.
     live: Live,
+    /// The fourth door: what became of the session a run started. `None` - every engine built
+    /// without one - keeps the old reading, where the watcher's exit code is the whole story.
+    watch: Option<Box<dyn Watch>>,
+    /// When each run last asked it, so a live session is not attached to on every tick.
+    asked: HashMap<String, u64>,
+    /// Which orphaned runs have had their one line said.
+    orphan_said: std::collections::HashSet<String>,
 }
 
 impl Engine {
@@ -69,11 +79,20 @@ impl Engine {
             loaded_mtime: None,
             started: false,
             live: Live::default(),
+            watch: None,
+            asked: HashMap::new(),
+            orphan_said: std::collections::HashSet::new(),
         }
     }
 
     pub fn with_zone(mut self, zone: Zone) -> Engine {
         self.zone = zone;
+        self
+    }
+
+    /// Install the door that answers for the session a run started. See [`SessionEnd`].
+    pub fn with_watch(mut self, watch: Box<dyn Watch>) -> Engine {
+        self.watch = Some(watch);
         self
     }
 
@@ -308,6 +327,18 @@ impl Engine {
                 let result: Option<RunResult> = std::fs::read(dir.join("result.json"))
                     .ok()
                     .and_then(|b| serde_json::from_slice(&b).ok());
+                // The door is in place and asked, and its answer is only said. The outcome is still
+                // the watcher's exit code alone, which is the defect: measured 2027-01-01, a
+                // `letibot rooms restart` took the coordinator with it and the record said `ended
+                // with no exit code and no result` while the session it had prompted was still
+                // working. Keying the record on the session is the next commit.
+                if result.is_none() && r.killed_ms.is_none() {
+                    if let Some(end) = self.witness(&id, &dir, now)
+                        && self.orphan_said.insert(id.clone())
+                    {
+                        said.push(format!("{id}: {} 's watcher is gone; {end:?}", r.run));
+                    }
+                }
                 let (kind, words) = match (&r.killed_ms, result) {
                     (Some(_), res) => (
                         "deadline",
@@ -329,6 +360,8 @@ impl Engine {
                         },
                     ),
                 };
+                self.asked.remove(&id);
+                self.orphan_said.remove(&id);
                 let owner = self
                     .loaded
                     .schedules
@@ -361,6 +394,32 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// What became of the session this run started, for a watcher that left no result. `None` when
+    /// there is no door at all, and then the exit code is the whole story as it always was. Between
+    /// asks the last answer stands: only a live session is still open to be asked, and a live
+    /// session is worth one head per [`WATCH_ASK_MS`], not one per tick.
+    fn witness(&mut self, id: &str, dir: &Path, now: u64) -> Option<SessionEnd> {
+        let watch = self.watch.as_ref()?;
+        let named: RunSession = std::fs::read(dir.join("session.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        if named.session.is_empty() {
+            return Some(SessionEnd::Unknown {
+                why: "the run never named a session".into(),
+            });
+        }
+        if self
+            .asked
+            .get(id)
+            .is_some_and(|t| now.saturating_sub(*t) < WATCH_ASK_MS)
+        {
+            return Some(SessionEnd::Live);
+        }
+        self.asked.insert(id.to_string(), now);
+        Some(watch.session_end(&named))
     }
 
     /// Record an ended run. Success is silent; anything else is one `fyi` to the owner.

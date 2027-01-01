@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::cron::Zone;
-use super::parts::{Board, Exit, Handle, Notify, ProcessRunner, Row, Runner};
+use super::engine::WATCH_ASK_MS;
+use super::parts::{Board, Exit, Handle, Notify, ProcessRunner, Row, Runner, SessionEnd, Watch};
 use super::state::{Request, Verb, put_request};
 use super::*;
 // The door's own verb, so a test can ask it the way the room does.
@@ -30,6 +31,9 @@ struct Fake {
     spawned: Vec<PathBuf>,
     /// Exit codes the next polls of a fake run answer; `None` keeps it running.
     ended: Option<i32>,
+    /// The watcher is GONE: the poll answers an exit with no code, which is what an adopted handle
+    /// says about a pid that is no longer the process recorded there.
+    gone: bool,
     signals: Vec<bool>,
 }
 
@@ -46,7 +50,11 @@ impl Handle for FakeHandle {
         1
     }
     fn poll(&mut self) -> Option<Exit> {
-        self.0.lock().unwrap().ended.map(|c| Exit { code: Some(c) })
+        let g = self.0.lock().unwrap();
+        if g.gone {
+            return Some(Exit { code: None });
+        }
+        g.ended.map(|c| Exit { code: Some(c) })
     }
     fn signal(&mut self, kill: bool) {
         self.0.lock().unwrap().signals.push(kill);
@@ -85,6 +93,70 @@ impl Board for Rows {
     fn write(&self, rows: &[Row]) {
         *self.0.lock().unwrap() = rows.to_vec();
     }
+}
+
+/// The session's daemon, as far as the clock is concerned: what it was asked, and what it answers.
+#[derive(Clone)]
+struct Witness(Arc<Mutex<Witnessed>>);
+
+struct Witnessed {
+    /// `(session, socket)` of every ask, in order.
+    asked: Vec<(String, String)>,
+    answer: SessionEnd,
+}
+
+impl Witness {
+    fn new(answer: SessionEnd) -> Witness {
+        Witness(Arc::new(Mutex::new(Witnessed {
+            asked: Vec::new(),
+            answer,
+        })))
+    }
+
+    fn asked(&self) -> Vec<(String, String)> {
+        self.0.lock().unwrap().asked.clone()
+    }
+}
+
+impl Watch for Witness {
+    fn session_end(&self, asked: &RunSession) -> SessionEnd {
+        let mut g = self.0.lock().unwrap();
+        g.asked.push((asked.session.clone(), asked.socket.clone()));
+        g.answer.clone()
+    }
+}
+
+/// The `session.json` the runner leaves as soon as it has a session, written into the run dir it
+/// was started with. Without it the clock has nobody to ask and says so.
+fn name_session(runner: &FakeRunner, session: &str, socket: &str) {
+    let dir = runner
+        .0
+        .lock()
+        .unwrap()
+        .spawned
+        .last()
+        .expect("a run was spawned")
+        .clone();
+    state::write_atomic(
+        &dir.join("session.json"),
+        serde_json::json!({
+            "session": session,
+            "socket": socket,
+            "sent_ms": XMAS_MS,
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .expect("the session is recorded");
+}
+
+/// The last outcome of a schedule, newest first.
+fn recent(e: &Engine, id: &str) -> Vec<super::state::Outcome> {
+    e.state()
+        .schedules
+        .get(id)
+        .map(|x| x.recent.clone())
+        .unwrap_or_default()
 }
 
 struct Rig {
@@ -131,6 +203,11 @@ impl Rig {
             Box::new(self.rows.clone()),
         )
         .with_zone(Zone::Utc)
+    }
+
+    /// An engine with the fourth door: a witness to the session a run started.
+    fn watching(&self, runner: Box<dyn Runner>, watch: Box<dyn Watch>) -> Engine {
+        self.engine(runner).with_watch(watch)
     }
 
     fn at(&self, ms: u64) {
@@ -514,4 +591,188 @@ fn a_run_is_live_only_between_its_spawn_and_its_reap() {
     rig.at(XMAS_MS + HOUR + 5_000);
     e.tick();
     assert_eq!(e.live().running(), 0, "a reaped pid answers for nothing");
+}
+
+/// One schedule with a deadline long enough that the orphan ticks below are well inside it.
+const HOURLY: &str = "[project.p.schedule.hourly]\nwhen = \"every 1h\"\nrun = { command = [\"true\"] }\ndeadline = \"5h\"\n";
+
+/// The clock's opening: a schedule seen for the first time waits, so the run starts at the slot
+/// after. Returns with the run going.
+fn started(rig: &Rig, e: &mut Engine) {
+    e.tick();
+    rig.at(XMAS_MS + HOUR);
+    e.tick();
+}
+
+/// The report this is for (2027-01-01, `letibot.deslop-1798765203176`): `letibot rooms restart`
+/// took the coordinator with it - it runs in the room daemon's cgroup - while the session it had
+/// prompted kept working. The new coordinator adopted the dead pid, found no `result.json`, and
+/// wrote `failed: ended with no exit code and no result` over a run that was not over.
+#[test]
+fn an_orphaned_run_whose_session_is_still_working_stays_open() {
+    let rig = Rig::new("orphan-live", HOURLY, XMAS_MS);
+    let runner = FakeRunner::default();
+    let watch = Witness::new(SessionEnd::Live);
+    let mut e = rig.watching(Box::new(runner.clone()), Box::new(watch.clone()));
+    started(&rig, &mut e);
+    name_session(&runner, "s-orphan", "/run/user/1000/letibot/hub.sock");
+    assert!(
+        e.state().schedules["p/hourly"].running.is_some(),
+        "the run is going"
+    );
+
+    // The watcher dies with no result. Nothing about the work changed.
+    runner.0.lock().unwrap().gone = true;
+    rig.at(XMAS_MS + HOUR + 5_000);
+    let said = e.tick();
+    let entry = &e.state().schedules["p/hourly"];
+    assert!(
+        entry.running.is_some(),
+        "the session is still working: {said:?}"
+    );
+    assert!(
+        entry.recent.is_empty(),
+        "so nothing is recorded yet: {said:?}"
+    );
+    assert!(rig.fyis().is_empty(), "a run that is not over is not news");
+    assert_eq!(
+        watch.asked(),
+        vec![(
+            "s-orphan".to_string(),
+            "/run/user/1000/letibot/hub.sock".to_string()
+        )],
+        "the witness is asked the session and the socket the runner recorded"
+    );
+
+    // Asked on its own clock: every ask is a head on that daemon, and 5s is not a need.
+    rig.at(XMAS_MS + HOUR + 10_000);
+    e.tick();
+    assert_eq!(watch.asked().len(), 1, "10s on: the last answer stands");
+    rig.at(XMAS_MS + HOUR + 5_000 + WATCH_ASK_MS + 1);
+    e.tick();
+    assert_eq!(
+        watch.asked().len(),
+        2,
+        "and it asks again on the witness's own clock"
+    );
+    assert!(e.state().schedules["p/hourly"].running.is_some());
+    assert!(e.state().schedules["p/hourly"].recent.is_empty());
+}
+
+#[test]
+fn an_orphaned_run_takes_the_end_the_session_recorded() {
+    let rig = Rig::new("orphan-ended", HOURLY, XMAS_MS);
+    let runner = FakeRunner::default();
+    let watch = Witness::new(SessionEnd::Ended {
+        ok: true,
+        said: "the gate is green, landing it".into(),
+    });
+    let mut e = rig.watching(Box::new(runner.clone()), Box::new(watch));
+    started(&rig, &mut e);
+    name_session(&runner, "s-orphan", "/tmp/hub.sock");
+    runner.0.lock().unwrap().gone = true;
+    rig.at(XMAS_MS + HOUR + 5_000);
+    e.tick();
+
+    let entry = &e.state().schedules["p/hourly"];
+    assert!(
+        entry.running.is_none(),
+        "the session is over, so the run is"
+    );
+    assert_eq!(entry.recent[0].result, "ok", "{:?}", entry.recent[0]);
+    assert!(
+        entry.recent[0]
+            .said
+            .contains("the gate is green, landing it"),
+        "the words are the session's own: {:?}",
+        entry.recent[0]
+    );
+    assert!(
+        rig.fyis().is_empty(),
+        "an ok is silent, whatever it is keyed on"
+    );
+    assert!(!rig.rows()[0].running, "and its row is closed");
+
+    // The run dir keeps the end it took, for whoever reads the dir next.
+    let dir = runner.0.lock().unwrap().spawned[0].clone();
+    let res: RunResult = serde_json::from_slice(
+        &std::fs::read(dir.join("result.json")).expect("the end is written"),
+    )
+    .expect("and it reads back");
+    assert!(res.ok, "{res:?}");
+    assert_eq!(res.stage, "session", "{res:?}");
+    assert_eq!(res.session.as_deref(), Some("s-orphan"), "{res:?}");
+}
+
+#[test]
+fn an_orphaned_run_with_no_end_recorded_fails_saying_what_is_missing() {
+    let rig = Rig::new("orphan-unknown", HOURLY, XMAS_MS);
+    let runner = FakeRunner::default();
+    let watch = Witness::new(SessionEnd::Unknown {
+        why: "no daemon answers on /run/user/1000/letibot/gone.sock".into(),
+    });
+    let mut e = rig.watching(Box::new(runner.clone()), Box::new(watch));
+    started(&rig, &mut e);
+    name_session(&runner, "s-orphan", "/run/user/1000/letibot/gone.sock");
+    runner.0.lock().unwrap().gone = true;
+    rig.at(XMAS_MS + HOUR + 5_000);
+    e.tick();
+
+    let entry = &e.state().schedules["p/hourly"];
+    assert_eq!(entry.recent[0].result, "failed", "{:?}", entry.recent[0]);
+    assert!(
+        entry.recent[0]
+            .said
+            .contains("no daemon answers on /run/user/1000/letibot/gone.sock"),
+        "the failure names which half is missing: {:?}",
+        entry.recent[0]
+    );
+    assert_eq!(rig.fyis().len(), 1, "a failure is one fyi to the owner");
+}
+
+#[test]
+fn a_run_that_never_named_a_session_is_asked_of_nobody() {
+    let rig = Rig::new("orphan-none", HOURLY, XMAS_MS);
+    let runner = FakeRunner::default();
+    // Even a witness that swears the session is live cannot answer for a run that never named one.
+    let watch = Witness::new(SessionEnd::Live);
+    let mut e = rig.watching(Box::new(runner.clone()), Box::new(watch.clone()));
+    started(&rig, &mut e);
+    runner.0.lock().unwrap().gone = true;
+    rig.at(XMAS_MS + HOUR + 5_000);
+    e.tick();
+
+    let entry = &e.state().schedules["p/hourly"];
+    assert_eq!(entry.recent[0].result, "failed", "{:?}", entry.recent[0]);
+    assert!(
+        entry.recent[0]
+            .said
+            .contains("the run never named a session"),
+        "{:?}",
+        entry.recent[0]
+    );
+    assert!(watch.asked().is_empty(), "no session, nobody asked");
+}
+
+#[test]
+fn an_orphaned_run_at_its_deadline_is_said_and_the_session_left_running() {
+    let rig = Rig::new("orphan-deadline", HOURLY, XMAS_MS);
+    let runner = FakeRunner::default();
+    let watch = Witness::new(SessionEnd::Live);
+    let mut e = rig.watching(Box::new(runner.clone()), Box::new(watch));
+    started(&rig, &mut e);
+    name_session(&runner, "s-orphan", "/tmp/hub.sock");
+    runner.0.lock().unwrap().gone = true;
+    // Past the run's own deadline, and still working. The engine cannot stop another daemon's
+    // session, so it says the run ended at its deadline and that the session went on.
+    rig.at(XMAS_MS + HOUR + 5 * HOUR + 5_000);
+    e.tick();
+
+    let said = recent(&e, "p/hourly");
+    assert!(
+        said.iter().any(|o| o.result == "deadline"
+            && o.said.contains("was left running")
+            && o.said.contains("still working")),
+        "{said:?}"
+    );
 }

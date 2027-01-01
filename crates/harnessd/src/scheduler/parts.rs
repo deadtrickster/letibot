@@ -46,6 +46,27 @@ pub trait Board: Send {
     fn write(&self, rows: &[Row]);
 }
 
+/// What became of the session a run started, from whoever can say. The engine asks when the
+/// process watching a run ended and left no result: the work it started may well still be going.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// Still working, so the run that started it is not over.
+    Live,
+    /// Over, and its own record says how: whether the last turn ended on an answer, and its words.
+    Ended { ok: bool, said: String },
+    /// Nobody can say. `why` names which half is missing - no daemon answers, or the one that does
+    /// does not know the session - because the failure a person can act on is the one that says
+    /// what is missing.
+    Unknown { why: String },
+}
+
+/// The engine's fourth door: the session a run started. A run is keyed on the session, not on the
+/// process that watched it: a coordinator dies - an update, a kill, the unit that hosts it
+/// restarting - and the session it prompted goes on working.
+pub trait Watch: Send {
+    fn session_end(&self, asked: &super::RunSession) -> SessionEnd;
+}
+
 /// Spawns `argv + [run dir]` in its own process group, output to `<run dir>/log`.
 pub struct ProcessRunner {
     argv: Vec<String>,
@@ -247,6 +268,109 @@ impl Board for StoreBoard {
             .collect();
         if let Err(e) = s.put_seat_todos(&self.seat, &items) {
             eprintln!("scheduler: the board did not save: {e}");
+        }
+    }
+}
+
+/// The real door: a read-only head on the session's daemon, reading what it says about the
+/// session. An attach is not a prompt - it writes nothing to the journal - so asking does not make
+/// a session busy and does not hold that daemon's re-exec off, which reads the journal's last
+/// event and not its heads.
+pub struct SessionWitness {
+    store: Option<PathBuf>,
+}
+
+impl SessionWitness {
+    pub fn new(store: Option<PathBuf>) -> SessionWitness {
+        SessionWitness { store }
+    }
+
+    /// The socket of the daemon holding `session`, for a run that recorded none: the writer row
+    /// names the process, the launcher's runtime record names the socket that process answers on.
+    fn socket_of(&self, session: &str) -> Option<PathBuf> {
+        let store = self.store.as_ref().and_then(|d| {
+            letibot_tokencore::store::Store::open_set_reader(d, "000000000000").ok()
+        })?;
+        let w = store.session_writer(session).ok().flatten()?;
+        letibot_tools::lifecycle::daemon_records_in(&letibot_tools::lifecycle::rundir())
+            .into_iter()
+            .find(|(_, _, pid, _)| *pid == Some(w.pid))
+            .map(|(_, _, _, sock)| PathBuf::from(sock))
+            .filter(|p| !p.as_os_str().is_empty())
+    }
+}
+
+impl Watch for SessionWitness {
+    fn session_end(&self, asked: &super::RunSession) -> SessionEnd {
+        let unknown = |why: String| SessionEnd::Unknown { why };
+        let socket = if asked.socket.is_empty() {
+            self.socket_of(&asked.session)
+        } else {
+            Some(PathBuf::from(&asked.socket))
+        };
+        let Some(socket) = socket else {
+            return unknown(format!(
+                "no daemon is recorded as holding {}",
+                asked.session
+            ));
+        };
+        // The daemon's OWN session, not the one asked about: the answer is in `sessions`, which
+        // lists every session it holds and every one in its store, while an attach to a session it
+        // has closed is refused instead of answered.
+        let caps = letibot_sessionlog::protocol::Caps {
+            can_decide: false,
+            ..Default::default()
+        };
+        let (mut head, hello, _reader) = match letibot_sessionlog::client::HeadClient::attach(
+            &socket,
+            "",
+            0,
+            "remote",
+            "scheduler",
+            caps,
+        ) {
+            Ok(v) => v,
+            Err(_) => {
+                return unknown(format!("no daemon answers on {}", socket.display()));
+            }
+        };
+        let _ = head.detach();
+        let letibot_sessionlog::protocol::ServerFrame::Hello { sessions, .. } = hello else {
+            return unknown(format!(
+                "the daemon on {} answered with something but its sessions",
+                socket.display()
+            ));
+        };
+        let Some(b) = sessions.into_iter().find(|b| b.session_id == asked.session) else {
+            return unknown(format!(
+                "the daemon on {} does not know {}",
+                socket.display(),
+                asked.session
+            ));
+        };
+        if b.status.running {
+            return SessionEnd::Live;
+        }
+        // Nothing has happened in the session since the run's prompt went in: it is queued, or it
+        // was lost. Neither is an ending, and the run's own deadline is the backstop on it.
+        if asked.sent_ms > 0 && b.status.last_ms <= asked.sent_ms {
+            return SessionEnd::Live;
+        }
+        match b.stored_end {
+            Some(letibot_sessionlog::registry::StoredEnd::Answered { first_line }) => {
+                SessionEnd::Ended {
+                    ok: true,
+                    said: first_line,
+                }
+            }
+            Some(letibot_sessionlog::registry::StoredEnd::MidTurn) => SessionEnd::Ended {
+                ok: false,
+                said: "its last turn was cut rather than answered".into(),
+            },
+            None => SessionEnd::Ended {
+                ok: false,
+                said: "it has no rows at all: the prompt never reached it".into(),
+            },
         }
     }
 }
