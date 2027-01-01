@@ -146,6 +146,15 @@ or ending one rewrote it: twenty of those in fifteen minutes were twenty checks 
 row. `TodoNagClock::keyed_by_plan` is the switch, `said_plan` records a delivery by the plan,
 and the repeat ladder paces the rest. A session keeps its sentence - its own jobs are its own work.
 
+The sentence is also full of ages, and the clock is armed at the re-ask instant of every wait on the
+board: a `child`'s quiet minutes, an `external` wait's doubling window (2 h, 6 h, 14 h). A board with
+thirty outside waits therefore armed a check at every crossing, and the notice each one said was the
+plan the seat had read minutes before - nine whole prompts in nine minutes over fourteen rows that had
+not moved (measured live, 2026-12-31). So the seat's pass asks the clock first
+(`said_this_plan_already`): a pass that finds the plan it already said says nothing and is NOT
+recorded, which leaves the ladder's step where the last real delivery anchored it. The ladder remains
+the only thing that says an unchanged plan twice, and it doubles per delivery.
+
 ## A package is a child until it ends, not until its turn ends
 
 The daemon's children are the task journal's `opening` and `running` entries

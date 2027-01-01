@@ -1218,6 +1218,14 @@ fn a_pass_holding(
     }
     let askable = the_plan_as_checked(rows, children, jobs);
     let notice = unfinished_plan(&askable, rows, children, jobs);
+    // A seat is nagged once per change of its PLAN, and this is that rule. The clock is armed at the
+    // re-ask instant of every wait on the board while the plan key holds no ages, so one plan that
+    // had not moved came back nine times in nine minutes over a board of outside waits. A pass that
+    // found the plan the seat has read says nothing, and is NOT recorded: the ladder doubles per
+    // delivery, so its next step stays where the last thing the seat was told put it.
+    if clock.said_this_plan_already(&askable, now) {
+        return Some(None);
+    }
     // Recorded before the push, for `TodoNagClock::said`'s reason: a notice whose write failed
     // still counts as said, or it would come back at every pass. Recorded by the PLAN, so that the
     // packages' jobs coming and going are not twenty reasons to ask one plan again.
@@ -2218,6 +2226,105 @@ mod tests {
         )
         .expect("the re-ask is due");
         assert_eq!(said, None, "a re-asked wait wakes nobody: {said:?}");
+    }
+
+    /// The coordinator seat's loop, measured live on 12-31: nine `NOTHING can start` checks in nine
+    /// minutes over fourteen rows that never moved, one whole prompt each. What moved between them
+    /// was an outside wait's doubling window and a child's quiet minutes - numbers in a sentence the
+    /// seat had already read. A seat is nagged once per change of its PLAN: the same plan is said
+    /// again on the ladder and not at every crossing, however many rows wait on something outside.
+    #[test]
+    fn a_plan_the_seat_has_read_is_not_said_again_while_the_reasks_come_round() {
+        let window = Duration::from_secs(10);
+        // The wall clock, so the outside wait's doubling instants land where the passes do: the wait
+        // is lapsed (so its row is askable at all) and crosses nothing until `end`.
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(0))
+            .unwrap_or(0);
+        let end = 25_000;
+        let mut land = row("land the patch", TodoStatus::InProgress);
+        land.needs = vec![
+            TodoNeed::Row {
+                content: "run the gate".into(),
+            },
+            // A package quiet past its room to breathe: the one wait here that is not rooted, which
+            // is why the sentence is NOTHING-can-start rather than the quiet `waiting:` re-ask.
+            TodoNeed::Child { id: "K1".into() },
+            TodoNeed::External {
+                what: "the fork's CI".into(),
+                since_ms: Some(wall - (6 * 3_600_000 - end)),
+            },
+        ];
+        let gate = TodoItem {
+            needs: vec![TodoNeed::Child { id: "K1".into() }],
+            ..row("run the gate", TodoStatus::Pending)
+        };
+        let rows = vec![land, gate];
+        // The package, quiet for `minutes`: over its room to breathe at every value here, so the
+        // plan's reading does not move. The minutes are what the notice's LINE says, and nothing
+        // else - which is the whole difference between the sentence and the plan.
+        let quiet_for = |minutes: u64| {
+            ChildSessions::none().running(
+                "K1",
+                RunningChild {
+                    age: Duration::from_secs((minutes + 3) * 60),
+                    quiet_for: Some(Duration::from_secs(minutes * 60)),
+                    working: false,
+                    unknown: None,
+                    older_daemon: None,
+                },
+            )
+        };
+        let ms = |n: u64| Duration::from_millis(n);
+        let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
+        let t0 = Instant::now();
+        // Was the seat woken with a sentence? A pass that said nothing and a pass that was not due
+        // are the same thing to a seat: no turn, no prompt.
+        let woke = |clock: &mut TodoNagClock, children: &ChildSessions, active: u64, now: u64| {
+            a_pass(
+                clock,
+                &rows,
+                children,
+                &RunningJobs::none().at(wall + now),
+                true,
+                t0 + ms(active),
+                t0 + ms(now),
+            )
+            .is_some_and(|said| said.is_some())
+        };
+
+        let first = a_pass(
+            &mut clock,
+            &rows,
+            &quiet_for(40),
+            &RunningJobs::none().at(wall + 10_000),
+            true,
+            t0,
+            t0 + window,
+        )
+        .expect("the first check is due")
+        .expect("the plan has something to say");
+        assert!(first.contains("NOTHING can start"), "{first}");
+
+        // The seat's turn ends 20 s after its last tool call, which is straddling the crossing at
+        // `end`, and the ladder is a whole window off: the plan is the two rows it just read.
+        assert!(
+            !woke(&mut clock, &quiet_for(41), 19_000, 24_000),
+            "an outside wait's doubling window said the seat's own plan back to it"
+        );
+        // And again with the child two minutes more silent, which is a number in one bullet.
+        assert!(
+            !woke(&mut clock, &quiet_for(42), 26_000, 28_000),
+            "a child's quiet minutes were taken for the plan moving"
+        );
+
+        // The package ENDS. Its wait is met, `run the gate` can start, and that is the plan moving:
+        // said at the base window, as the first time was.
+        assert!(
+            woke(&mut clock, &ChildSessions::none(), 40_000, 50_000),
+            "the wait ending is news the seat has not read"
+        );
     }
 
     /// A plan parked on the operator wakes the seat with nothing, and is never called
