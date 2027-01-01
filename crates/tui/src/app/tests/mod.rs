@@ -1607,6 +1607,7 @@ mod reviewcard;
 mod roomrecord;
 mod rooms;
 mod rooms_compose;
+mod rooms_fleet;
 mod rooms_nav;
 mod rooms_presence;
 mod rooms_push;
