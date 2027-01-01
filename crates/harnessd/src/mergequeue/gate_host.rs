@@ -1269,7 +1269,11 @@ impl Remote {
         ctl: &GateControl,
         subject: &super::gate::GateSubject,
     ) -> (StepEnd, String) {
-        let n = self.next();
+        // The files are named by the step's position in the run, because that is how every
+        // reader finds them when this daemon is gone: `verdict_of` reads `files(i)` per step and
+        // `end_stale` kills `files(o.step - 1)`. A number drawn from this `Remote`'s sequence -
+        // which the bundle's temp name also draws from - shifts them by one once a bundle is sent.
+        let n = at.0 - 1;
         let log = match tempfile_in(&self.local) {
             Ok(l) => l,
             Err(e) => return (StepEnd::Infra(e), String::new()),
@@ -1348,9 +1352,17 @@ impl Remote {
         ) {
             return StepEnd::Infra(why);
         }
+        // The step files outlive the run that wrote them and keep their names across runs. The
+        // launcher truncates `out` only when its step's subshell opens it - after the nice
+        // re-exec, the pid write and the runtime-dir setup - and on a loaded host the first poll
+        // lands between: it must find no file, not the previous run's bytes.
         if let Err(why) = self.call(
             &format!("starting `{step}` on {}", self.name),
-            &launch_script(&script, &files.exit),
+            &format!(
+                "rm -f '{}'; {}",
+                files.out,
+                launch_script(&script, &files.exit)
+            ),
             SETUP_BOUND,
         ) {
             return StepEnd::Infra(why);
