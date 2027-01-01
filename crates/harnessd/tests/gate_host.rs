@@ -666,6 +666,93 @@ fn a_repository_recreated_at_the_same_path_is_sent_whole() {
     );
 }
 
+/// The run directory is one per repository on one host, not one per run, and the step files
+/// carry their names from run to run: a second run whose first poll lands before its launcher
+/// has truncated the output file reads the PREVIOUS run's output into the row, and the new
+/// step's first bytes are lost. Force that interleaving with an event, no sleeps: a `bash` on
+/// the host's PATH holds the launcher before it can truncate its own output file, and the
+/// step's beat counter - which only a poll bumps - proves the poll landed while the old file
+/// was the only one there. Both runs send a bundle, so on the buggy naming they took the same
+/// step-file names, and every warm re-gate does the same.
+#[test]
+fn a_second_run_never_reads_the_previous_runs_step_output() {
+    let _only = only_rig();
+    let rig = Rig::new("stalerun", FAKE_SSH);
+    let first = rig.gate(&["echo first"], 120);
+    assert_eq!(first.verdict, GateVerdict::Passed, "{first:#?}");
+    // The host's `bash`: a launcher call is held before the real bash starts, which is before
+    // the launcher can write its pid or truncate its output; every other bash passes through.
+    let hold = rig.dir.join("hold");
+    std::fs::create_dir_all(&hold).expect("hold dir");
+    rig.host_program(
+        "bash",
+        &format!(
+            "#!/bin/bash\n\
+             case \"${{1:-}}\" in\n\
+             */step-*.sh)\n\
+               if [ -f '{hold}/on' ]; then\n\
+                 : > '{hold}/held'\n\
+                 while [ ! -f '{hold}/go' ]; do :; done\n\
+               fi;;\n\
+             esac\n\
+             exec /bin/bash \"$@\"\n",
+            hold = hold.display()
+        ),
+    );
+    // One new commit on the branch, as a warm re-gate makes it: the second run must send it,
+    // so it is a bundle run too, and its steps take the first run's file names.
+    git(&rig.repo, &["checkout", "-q", "agent/thing"]);
+    std::fs::write(rig.repo.join("SECOND"), b"another\n").expect("a file");
+    git(&rig.repo, &["add", "SECOND"]);
+    git(&rig.repo, &["commit", "-q", "-m", "another commit"]);
+    let run_dir = rig
+        .dir
+        .join("home/letibot-remote/gate")
+        .join(letibot_harnessd::mergequeue::gate_host::dir_name(&rig.repo))
+        .join("run");
+    let beats = || -> Vec<(String, String)> {
+        let mut seen: Vec<(String, String)> = std::fs::read_dir(&run_dir)
+            .map(|d| {
+                d.filter_map(|e| {
+                    let e = e.ok()?;
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    (name.starts_with("step-") && name.ends_with(".beat"))
+                        .then(|| (name, std::fs::read_to_string(e.path()).unwrap_or_default()))
+                })
+                .collect()
+            })
+            .unwrap_or_default();
+        seen.sort();
+        seen
+    };
+    let before = beats();
+    std::fs::write(hold.join("on"), b"").expect("hold on");
+    let second = std::thread::scope(|s| {
+        let gate = s.spawn(|| rig.gate(&["cat SECOND"], 120));
+        let began = std::time::Instant::now();
+        loop {
+            assert!(
+                began.elapsed() < CEILING,
+                "the launcher never reached the hold or no poll landed: held={}, beats {before:?} -> {:?}",
+                hold.join("held").exists(),
+                beats(),
+            );
+            if hold.join("held").is_file() && beats() != before {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::write(hold.join("go"), b"").expect("release");
+        gate.join().expect("the second gate run")
+    });
+    assert_eq!(second.verdict, GateVerdict::Passed, "{second:#?}");
+    assert_eq!(
+        second.steps[0].output.lines().next(),
+        Some("another"),
+        "the row began with the previous run's step output"
+    );
+}
+
 // -------------------------------------------------------------------------------------------
 // The demand a step makes of the MACHINE `LETIBOT_REQUIRE_APPARATUS=1` is the project's
 // and it is right: a test that skips must not read as a pass.
