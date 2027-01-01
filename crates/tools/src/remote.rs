@@ -449,7 +449,7 @@ impl Hosts {
     }
 
     /// Every spelling `ssh` can be given for a machine the operator declared here: the section
-    /// key (`lab1x1`), the `hostname` it points at (`192.168.1.54`), and `user@hostname`, which is
+    /// key (`lab1x1`), the `hostname` it points at (`10.0.0.5`), and `user@hostname`, which is
     /// what [`Host::destination`] makes. The key is on the list because that is what the operator
     /// types, and the hostname because that is where it points: neither is a stranger.
     ///
