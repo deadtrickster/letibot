@@ -444,6 +444,52 @@ fn an_ordinal_follows_the_fork_to_the_new_base() {
     assert_eq!(s.row_json_at("tr-2", 0).unwrap(), None);
 }
 
+/// The ordinal a reader pages by has to keep growing when the session forks. A chat holds the number
+/// it was last given for days and reads on from it, and a fork restarts `seq` at 0 - so a session
+/// whose chat held `812` answered nothing for two days after a reseat wrote a transcript of 245
+/// rows. The base is every row the session wrote in the transcripts before this one.
+#[test]
+fn a_fork_marks_its_rows_from_where_the_transcript_it_replaced_ends() {
+    let s = store();
+    let (tr, prefix_id) = seeded(&s);
+    let mut ledger = TokenLedger::new(&tr, &[1, 2, 3, 4]).unwrap();
+    let say = |t: &str| TranscriptItem::Assistant {
+        text: t.into(),
+        tool_calls: vec![],
+        truncated: false,
+    };
+    for seq in 0..7u32 {
+        let row = ledger.append(&format!("it-{seq}"), &[7]).unwrap().clone();
+        s.append_item(&tr, seq, &say(&format!("row {seq}")), &row, &[7])
+            .unwrap();
+    }
+    assert_eq!(
+        s.current_transcript_mark("sess-1").unwrap(),
+        Some((tr.clone(), 0)),
+        "a session's first transcript is numbered from its own rows"
+    );
+
+    s.put_fork("tr-2", "sess-1", &prefix_id, &tr, 7).unwrap();
+    let mut forked = TokenLedger::new("tr-2", &[1, 2, 3, 4]).unwrap();
+    for seq in 0..3u32 {
+        let row = forked.append(&format!("f{seq}"), &[7]).unwrap().clone();
+        s.append_item("tr-2", seq, &say(&format!("fork row {seq}")), &row, &[7])
+            .unwrap();
+    }
+    assert_eq!(
+        s.current_transcript_mark("sess-1").unwrap(),
+        Some(("tr-2".to_string(), 7)),
+        "the fork is numbered from where the transcript it replaced ended"
+    );
+
+    s.put_fork("tr-3", "sess-1", &prefix_id, "tr-2", 3).unwrap();
+    assert_eq!(
+        s.current_transcript_mark("sess-1").unwrap(),
+        Some(("tr-3".to_string(), 10)),
+        "every transcript the session wrote counts, so the ordinals only ever grow"
+    );
+}
+
 /// A delivery is a kind of row, not a way of writing somebody's words. A monitor's firing is
 /// stored as a `notice`: the kind is on the row so a head draws it as news, and no `speaker`
 /// default can make it read as the operator's.

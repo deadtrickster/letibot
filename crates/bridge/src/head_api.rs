@@ -7002,6 +7002,11 @@ fn history_route(stream: &mut TcpStream, server: &Server, model: &str, path_and_
 /// compaction leaves behind: a compaction writes its summary and the tail it replaced into the new
 /// transcript, so the chain would replay the same rows twice. The rows a compaction replaced are
 /// what the live stream never showed either.
+///
+/// The ordinals a page speaks are the SESSION's, not the transcript's: `total`, `before` and every
+/// item's `seq` carry the rows the current transcript replaced. A chat holds a page's `seq` as the
+/// cursor it reads on from for days, and a transcript's own numbering restarts at 0 at every fork,
+/// which leaves such a cursor above every row written after it - the chat then reads nothing, ever.
 fn history_page(
     server: &Server,
     row: &Exposed,
@@ -7029,16 +7034,23 @@ fn history_page(
     let workspace = Path::new(&row.workspace);
     let store = crate::store::open_read(&server.store, "transcript", Some(workspace))
         .map_err(store_error)?;
-    let transcript = match store
-        .current_transcript_id(&row.session_id)
+    let (transcript, base) = match store
+        .current_transcript_mark(&row.session_id)
         .map_err(store_error)?
     {
         // A session whose daemon never wrote a row: an empty history, not a missing one.
         None => return Ok(json!({"items": [], "before": Value::Null, "total": 0})),
-        Some(id) => id,
+        Some(mark) => mark,
     };
-    let total = store.item_count(&transcript).map_err(store_error)?;
-    let end = before.unwrap_or(total).min(total);
+    let here = store.item_count(&transcript).map_err(store_error)?;
+    let total = base.saturating_add(here);
+    // `before` is said in the ordinals this page hands out; the window the store reads is the
+    // transcript's own. A cursor from a transcript this one replaced is below its base, and lands
+    // on the oldest page rather than somewhere in the middle of the conversation.
+    let end = before
+        .map(|before| before.saturating_sub(base))
+        .unwrap_or(here)
+        .min(here);
     let start = end.saturating_sub(limit);
     // The turn the page's first row belongs to may have opened above the window, and an operator
     // prompt is the only row that names it, so the rows just above are read for that - and one
@@ -7053,13 +7065,17 @@ fn history_page(
         .rows_json_from(
             &transcript,
             start - scan,
-            (end - (start - scan)) + (total - end).min(HISTORY_AFTER),
+            (end - (start - scan)) + (here - end).min(HISTORY_AFTER),
         )
         .map_err(store_error)?;
     Ok(json!({
-        "items": history_items(&transcript, &rows, scan as usize, (end - start) as usize),
+        "items": history_items(&transcript, base, &rows, scan as usize, (end - start) as usize),
         // Ask with this cursor for the next, older page; null once the oldest row is out.
-        "before": if start > 0 { json!(start) } else { Value::Null },
+        "before": if start > 0 {
+            json!(base.saturating_add(start))
+        } else {
+            Value::Null
+        },
         "total": total,
     }))
 }
@@ -7106,23 +7122,34 @@ pub fn history_role(kind: &str, row: &Value) -> Option<&'static str> {
 }
 
 /// The rows of one page as the items a chat renders, oldest first. The `seq` is the row's own number
-/// in the transcript, so a page names the rows it skipped and is still paged by them. The `scan`
-/// rows at the front are read only to find the turn the page opens inside, and the rows past `take`
-/// only to finish the last item: neither is emitted.
-fn history_items(transcript: &str, rows: &[RowJson], scan: usize, take: usize) -> Vec<Value> {
+/// in the conversation - its place in the transcript plus the rows that transcript replaced, so a
+/// page names the rows it skipped and is still paged by them. The `scan` rows at the front are read
+/// only to find the turn the page opens inside, and the rows past `take` only to finish the last
+/// item: neither is emitted.
+fn history_items(
+    transcript: &str,
+    base: u32,
+    rows: &[RowJson],
+    scan: usize,
+    take: usize,
+) -> Vec<Value> {
     let rows: Vec<HistoryRow> = rows
         .iter()
         .map(|(seq, _, kind, json, ts)| (u64::from(*seq), kind.as_str(), json.as_str(), *ts))
         .collect();
-    history_items_of(transcript, &rows, scan, take)
+    history_items_of(transcript, u64::from(base), &rows, scan, take)
 }
 
 /// One row as the history mapping reads it: `(seq, kind, item_json, ts)`. A Claude Code
 /// transcript has no store ordinal, so its `seq` is a byte offset and needs the wider type.
 pub(crate) type HistoryRow<'a> = (u64, &'a str, &'a str, u64);
 
+/// The rows as items, with `base` added to the `seq` each one carries: the conversation's ordinal
+/// rather than the transcript's. `turn_id` stays the row's own id, so the same row read from the
+/// live stream is named by the same one.
 pub(crate) fn history_items_of(
     transcript: &str,
+    base: u64,
     rows: &[HistoryRow<'_>],
     scan: usize,
     take: usize,
@@ -7206,7 +7233,7 @@ pub(crate) fn history_items_of(
             _ => row_text(row),
         };
         let mut entry =
-            json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turns.turn});
+            json!({"seq": seq + base, "role": role, "text": text, "ts": ts, "turn_id": turns.turn});
         if role == "notice" {
             let later = parsed[i + 1..].iter().filter_map(|(_, item)| item.as_ref());
             notice_facts(&mut entry, &text, item.as_ref(), later);
@@ -11565,7 +11592,7 @@ mod tests {
             (i as u32, format!("r{i}"), kind.to_string(), json, 5)
         })
         .collect();
-        let items = history_items("t", &rows, 0, rows.len());
+        let items = history_items("t", 0, &rows, 0, rows.len());
         assert_eq!(items.len(), 3);
         for it in &items {
             assert_eq!(it["role"], "notice");
@@ -11693,14 +11720,14 @@ mod tests {
         };
 
         let before = stored(std::slice::from_ref(&offer));
-        let items = history_items("t", &before, 0, before.len());
+        let items = history_items("t", 0, &before, 0, before.len());
         assert_eq!(items[0]["role"], "notice");
         assert_eq!(items[0]["of"], "offer");
         assert_eq!(items[0]["text"], line);
         assert_eq!(items[0]["offer"], card(Value::Null));
 
         let after = stored(&[offer.clone(), load]);
-        let items = history_items("t", &after, 0, after.len());
+        let items = history_items("t", 0, &after, 0, after.len());
         assert_eq!(items[0]["offer"], card(json!("loaded")));
 
         let live = live_row("t.0", &offer, 5, None, false).expect("a live row");
@@ -11731,7 +11758,7 @@ mod tests {
     /// A transcript replayed as one page.
     fn replay(items: &[TranscriptItem]) -> Vec<Value> {
         let rows = stored(items);
-        history_items("t", &rows, 0, rows.len())
+        history_items("t", 0, &rows, 0, rows.len())
     }
 
     /// `(seq, turn_id, wake)` of each replayed item: the turn it belongs to, and whether it is
@@ -11910,7 +11937,7 @@ mod tests {
             agent(ROOM),
             answered("Standing by."),
         ];
-        let page = history_items("t", &stored(&rows), 3, 1);
+        let page = history_items("t", 0, &stored(&rows), 3, 1);
         assert_eq!(
             turns(&page),
             vec![(3, Some("t#2".into()), false)],

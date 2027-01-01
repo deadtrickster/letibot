@@ -4602,14 +4602,44 @@ impl Store {
     /// because a fork replaces the conversation, so ordinal 3 after a compaction is a row of the
     /// new base.
     pub fn current_transcript_id(&self, session_id: &str) -> Result<Option<String>> {
-        Ok(self
+        self.current_transcript_mark(session_id)
+            .map(|found| found.map(|(id, _)| id))
+    }
+
+    /// The session's current transcript and the ordinal its rows start at: how many rows the
+    /// session wrote in the transcripts this one replaces. A fork restarts `seq` at 0, so an
+    /// ordinal handed to a reader that keeps it across reads — the cursor a chat replays by —
+    /// falls below the whole new transcript at the next compaction and it reads nothing after
+    /// that. The base is what lets such an ordinal keep growing with the session.
+    pub fn current_transcript_mark(&self, session_id: &str) -> Result<Option<(String, u32)>> {
+        let Some(id) = self
             .at("transcript")
             .query_row(
-                "SELECT id FROM transcript WHERE session_id = ?1\n                   ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                "SELECT id FROM transcript
+                  WHERE session_id = ?1
+                  ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 params![session_id],
                 |r| r.get::<_, String>(0),
             )
-            .optional()?)
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        // One statement: the two tables share a file (§ Table assignment), and the same
+        // `(created_at, rowid)` order decides which transcripts are before it, because a fork can
+        // share its parent's millisecond.
+        let before: i64 = self.at("transcript_item").query_row(
+            "SELECT COUNT(*) FROM transcript_item
+              WHERE transcript_id IN (SELECT t2.id FROM transcript t2
+                                        JOIN transcript cur ON cur.id = ?2
+                                       WHERE t2.session_id = ?1
+                                         AND (t2.created_at < cur.created_at
+                                              OR (t2.created_at = cur.created_at
+                                                  AND t2.rowid < cur.rowid)))",
+            params![session_id, id],
+            |r| r.get(0),
+        )?;
+        Ok(Some((id, before.max(0) as u32)))
     }
 
     /// Every unarchived session, newest activity first. Ordered by the last row written, not
