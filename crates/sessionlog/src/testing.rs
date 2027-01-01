@@ -945,13 +945,22 @@ mod room_short_root_tests {
         std::fs::create_dir_all(socket.parent().expect("the socket has a parent"))
             .expect("the digest dir");
         let listener = std::os::unix::net::UnixListener::bind(&socket).expect("it binds");
+        let in_scratch = scratch
+            .join("room")
+            .join(DIGEST)
+            .join(format!("room-{HOST_KEY}.sock"));
+        // `exists`, not `is_file`: a socket is not a regular file, and `is_file` is false for one.
         assert!(
-            scratch
-                .join("room")
-                .join(DIGEST)
-                .join(format!("room-{HOST_KEY}.sock"))
-                .is_file(),
-            "the socket is in the scratch, not in the shared /tmp/letibot-<uid>"
+            in_scratch.exists(),
+            "the socket is in the scratch, not in the shared /tmp/letibot-<uid>: {}",
+            in_scratch.display()
+        );
+        assert!(
+            std::fs::metadata(&in_scratch)
+                .expect("the socket is there")
+                .file_type()
+                .is_socket(),
+            "and it is the listener's socket, not a name left behind"
         );
 
         let longest = door.join(DIGEST).join(LONGEST_ROOM_FILE);
