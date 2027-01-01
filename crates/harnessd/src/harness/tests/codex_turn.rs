@@ -224,3 +224,24 @@ fn a_thread_codex_will_not_resume_is_said_and_the_session_keeps_the_name() {
     );
     crate::harness::release_codex("s-codex");
 }
+
+#[test]
+fn the_thread_starts_with_the_bridge_named_for_this_seat() {
+    let (own, bin) = a_box_with_codex("mcp");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "hi").expect("the fake answers");
+    crate::harness::release_codex("s-codex");
+    // `thread/start` carried the bridge as dotted config keys, naming this session:
+    // the tools behind it speak as this seat, and Codex needs no shared config file.
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("the fake logged its stdin");
+    assert!(
+        stdin.contains(r#""mcp_servers.leticode.command":"letibot-mcp""#),
+        "thread/start carried the bridge: {stdin}"
+    );
+    assert!(
+        stdin.contains(r#""mcp_servers.leticode.env.LETIBOT_ROOM_SESSION":"s-codex""#),
+        "the bridge speaks as this seat: {stdin}"
+    );
+}

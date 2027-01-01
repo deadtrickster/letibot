@@ -428,6 +428,118 @@ fn a_child_inherits_everything_but_the_billing_variables() {
 }
 
 // ---------------------------------------------------------------------------
+// The session's MCP servers as `thread/start` config
+// ---------------------------------------------------------------------------
+
+fn a_spec(name: &str, transport: letibot_mcp_client::Transport) -> letibot_mcp_client::ServerSpec {
+    letibot_mcp_client::ServerSpec {
+        name: name.into(),
+        transport,
+        timeout: std::time::Duration::from_secs(30),
+    }
+}
+
+#[test]
+fn the_thread_config_names_the_bridge_and_every_server_the_session_has() {
+    let (keys, left_out) = mcp_thread_config(
+        "s-1",
+        &[
+            a_spec(
+                "db",
+                letibot_mcp_client::Transport::Stdio {
+                    command: "db-mcp".into(),
+                    args: vec!["--listen".into()],
+                    env: [("TOKEN".into(), "t1".into())].into_iter().collect(),
+                    cwd: Some("/ws".into()),
+                },
+            ),
+            a_spec(
+                "api",
+                letibot_mcp_client::Transport::Http {
+                    url: "http://h:1/mcp".into(),
+                    headers: [("AUTH".into(), "a1".into())].into_iter().collect(),
+                    ca_file: None,
+                    connect_timeout: std::time::Duration::from_secs(2),
+                },
+            ),
+            a_spec(
+                "pinned",
+                letibot_mcp_client::Transport::Http {
+                    url: "https://p:1/mcp".into(),
+                    headers: Default::default(),
+                    ca_file: Some("/pin.pem".into()),
+                    connect_timeout: std::time::Duration::from_secs(2),
+                },
+            ),
+            a_spec(
+                "dotted.name",
+                letibot_mcp_client::Transport::Stdio {
+                    command: "x".into(),
+                    args: vec![],
+                    env: Default::default(),
+                    cwd: None,
+                },
+            ),
+        ],
+    );
+    // The bridge leads, and it speaks as this session's seat: that is what lets the rooms
+    // see letibot rather than an anonymous client.
+    assert_eq!(keys[0].0, "mcp_servers.leticode.command");
+    assert_eq!(keys[0].1, json!("letibot-mcp"));
+    assert!(
+        keys.contains(&(
+            "mcp_servers.leticode.env.LETIBOT_ROOM_SESSION".into(),
+            json!("s-1")
+        )),
+        "{keys:?}"
+    );
+    // A stdio server: command, args, env and cwd as dotted keys, and the spec's
+    // per-call timeout under Codex's own name.
+    assert!(keys.contains(&("mcp_servers.db.command".into(), json!("db-mcp"))));
+    assert!(keys.contains(&("mcp_servers.db.args".into(), json!(["--listen"]))));
+    assert!(keys.contains(&("mcp_servers.db.env.TOKEN".into(), json!("t1"))));
+    assert!(keys.contains(&("mcp_servers.db.cwd".into(), json!("/ws"))));
+    assert!(keys.contains(&("mcp_servers.db.tool_timeout_sec".into(), json!(30))));
+    // An http server: the url and its headers, in Codex's names.
+    assert!(keys.contains(&("mcp_servers.api.url".into(), json!("http://h:1/mcp"))));
+    assert!(keys.contains(&("mcp_servers.api.http_headers.AUTH".into(), json!("a1"))));
+    // Left out: a pin Codex has no setting for, and a name its key shape cannot hold.
+    assert_eq!(left_out.len(), 2, "{left_out:?}");
+    assert!(
+        left_out[0].contains("pinned") && left_out[0].contains("ca_file"),
+        "{left_out:?}"
+    );
+    assert!(left_out[1].contains("dotted.name"), "{left_out:?}");
+}
+
+#[test]
+fn a_leticode_of_the_sessions_own_replaces_the_bridge() {
+    let (keys, left_out) = mcp_thread_config(
+        "s-1",
+        &[a_spec(
+            "leticode",
+            letibot_mcp_client::Transport::Stdio {
+                command: "mine".into(),
+                args: vec![],
+                env: Default::default(),
+                cwd: None,
+            },
+        )],
+    );
+    assert!(keys.contains(&("mcp_servers.leticode.command".into(), json!("mine"))));
+    assert!(
+        !keys
+            .iter()
+            .any(|(k, _)| k.ends_with("env.LETIBOT_ROOM_SESSION")),
+        "{keys:?}"
+    );
+    assert!(
+        left_out.iter().any(|w| w.contains("bridge")),
+        "{left_out:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // The process, against the fixture's fake
 // ---------------------------------------------------------------------------
 
