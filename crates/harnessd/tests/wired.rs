@@ -737,10 +737,22 @@ fn a_refusal_says_a_person_was_told_only_when_a_head_is_attached() {
     }));
     assert!(!first.contains("The operator has been told"), "{first}");
     assert!(first.contains("Nobody has been told"), "{first}");
-    // And it says plainly where the decision is, which is what answers "what decision" later.
+    // And it says plainly where the decision is, which is what answers "what decision" later: this
+    // session's own request id - `adj-s-told-` and one run of digits, cut where every reader cuts
+    // it - and the command that reads the row back. The number itself is the daemon's clock, so the
+    // sentence is checked for the shape that makes it findable, not for one literal.
+    let row = first
+        .split('`')
+        .find(|t| t.starts_with("adj-s-told-"))
+        .unwrap_or_else(|| panic!("the refusal names the row a person reads it in: {first}"));
+    let number = row.strip_prefix("adj-s-told-").unwrap_or("");
     assert!(
-        first.contains("`adj-s-told-0001`") && first.contains("/gate recent"),
-        "the row a person reads it in: {first}"
+        !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
+        "one run of digits behind the session id, or a reader takes part of it for the number: {first}"
+    );
+    assert!(
+        first.contains("/gate recent"),
+        "the refusal says where the row is read: {first}"
     );
     assert!(
         first.contains("Nothing is waiting for an answer"),
