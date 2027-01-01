@@ -269,7 +269,7 @@ fn owned_cwd(
     workspace: &Path,
     reading: &Baseline,
 ) -> Result<Landed, String> {
-    if reading.intents.contains(&Intent::Network) {
+    if reading.intents.contains(&Intent::Network) && !reading.declared_hop_read() {
         return Err("it reaches the network, which no session owns".into());
     }
     if matches!(req.class.scope, crate::adjudicate::EffectScope::External) {
@@ -303,7 +303,10 @@ fn effects(
     owned: &Owned,
     bound: bool,
 ) -> Result<Where, String> {
-    if reading.intents.contains(&Intent::Network) {
+    // A hop to a machine the operator declared, carrying a read, is the one network intent the
+    // session owns: `ssh lab1x1 'grep -n x /tmp/svc.log'` reads a host it was given, and a card
+    // about it is the operator's report. Every other reach is still nobody's.
+    if reading.intents.contains(&Intent::Network) && !reading.declared_hop_read() {
         return Err("it reaches the network, which no session owns".into());
     }
     let mut placed: Option<Where> = None;

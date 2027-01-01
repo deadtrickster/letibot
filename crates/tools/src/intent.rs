@@ -3954,6 +3954,18 @@ impl Baseline {
                 .all(|r| matches!(r, Region::Workspace | Region::Scratch))
     }
 
+    /// Whether the only thing that put `Intent::Network` on this call is a hop to a machine the
+    /// operator declared in `hosts.toml`, carrying nothing but a read: `ssh lab1x1 'grep -n x
+    /// /tmp/svc.log'`. The ownership screen asks this rather than refusing every network call,
+    /// because a read of a fleet host is the session's own work - and a card about it is the
+    /// operator's report.
+    pub fn declared_hop_read(&self) -> bool {
+        matches!(
+            self.authenticating.as_deref(),
+            Some("ssh" | "rsync" | "scp")
+        ) && self.declared_hop_reads
+    }
+
     /// Where the stage being placed actually runs — the session's workspace until a literal `cd`
     /// moves it, the same directory the tier's scope rules place a relative target against. Read
     /// outside this module by [`crate::briefed`], so a brief naming `/build/x` covers
