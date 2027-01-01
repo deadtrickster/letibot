@@ -98,6 +98,40 @@ fn a_loop_variable_can_be_taken_apart_by_the_four_removals() {
     );
 }
 
+/// The deslop read chain, whole: one `path:a:b` per range, the loop taking its own word apart, and
+/// the names it makes read by the stage that uses them.
+#[test]
+fn a_loop_that_names_its_own_parts_reads_as_the_sed_it_runs() {
+    let x = n(
+        "for r in \"crates/x.rs:626:628\" \"crates/y.rs:1:2\"; do f=${r%%:*}; rest=${r#*:}; \
+         a=${rest%%:*}; b=${rest##*:}; echo \"=== $f $a-$b\"; sed -n \"${a},${b}p\" \"$f\"; done",
+    );
+    assert!(x.is_resolved(), "{:?}", x.unresolved);
+    assert_eq!(x.stages.len(), 4, "{:?}", x.binaries());
+    let argv = |i: usize| x.stages[i].argv.clone();
+    assert_eq!(argv(0), vec![Word::Literal("=== crates/x.rs 626-628".into())]);
+    assert_eq!(
+        argv(1),
+        vec!["-n".into(), "626,628p".into(), "crates/x.rs".into()]
+            .into_iter()
+            .map(Word::Literal)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(argv(2), vec![Word::Literal("=== crates/y.rs 1-2".into())]);
+    assert_eq!(
+        argv(3),
+        vec!["-n".into(), "1,2p".into(), "crates/y.rs".into()]
+            .into_iter()
+            .map(Word::Literal)
+            .collect::<Vec<_>>()
+    );
+    // A name the body assigned is that pass's word, not the pass before it.
+    let one = n("for p in a b; do v=$p; echo $v; done");
+    assert!(one.is_resolved(), "{:?}", one.unresolved);
+    assert_eq!(one.stages[0].argv[0], Word::Literal("a".into()));
+    assert_eq!(one.stages[1].argv[0], Word::Literal("b".into()));
+}
+
 #[test]
 fn a_brace_range_at_the_integer_edge_ends_instead_of_overflowing() {
     let words = |inner: &str| match brace_range(inner) {

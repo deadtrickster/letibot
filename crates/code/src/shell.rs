@@ -954,9 +954,12 @@ fn unrolled_for(node: &Node, source: &str, ctx: &mut Vec<Context>, out: &mut Nor
         out.loop_vars.push(var.clone());
     }
     for v in values {
+        let mark = out.binds.len();
         out.binds.push((var.clone(), v));
         push_walk(body, source, ctx, out, Context::Loop);
-        out.binds.pop();
+        // Back to what this pass started with: a name the body assigned is that pass's word, and
+        // a value left from the pass before would be read as this one's.
+        out.binds.truncate(mark);
     }
     true
 }
@@ -1591,6 +1594,17 @@ fn assignment(node: &Node, source: &str, out: &mut Normalised, stage: Option<usi
         // `VAR=` with an empty value is a real assignment to the empty string.
         None => Word::Literal(String::new()),
     };
+    // A statement's own assignment is the shell's word for every stage after it: a loop that
+    // splits a list into names and then reads them (`f=${r%%:*}` and later `"$f"`) is reading
+    // values this command made. A PREFIX assignment (`FOO=1 cmd`) binds nothing: it names nothing
+    // after the command it prefixes.
+    if stage.is_none()
+        && !name.is_empty()
+        && let Some(v) = value.literal()
+        && one_word(v)
+    {
+        out.binds.push((name.clone(), v.to_string()));
+    }
     Assignment {
         name,
         value,
