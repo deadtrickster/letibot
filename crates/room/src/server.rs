@@ -4748,9 +4748,18 @@ impl Server {
     }
 
     /// Pin the seat host - a test that must not read this machine's name, and the one place a
-    /// coordinator's own half of an id can be said.
+    /// coordinator's own half of an id can be said. The chat's fleet box is pinned with it: a
+    /// `fleet_id` names the box that numbered a line, and a reply written on another box looks its
+    /// root up by that name, so the two halves have to be one name.
     pub fn with_seat_host(&self, host: impl Into<String>) -> &Self {
-        *self.inner.seat_host.lock().expect("the seat host lock") = host.into();
+        let host: String = host.into();
+        *self.inner.seat_host.lock().expect("the seat host lock") = host.clone();
+        // The seat-host lock is already released here: nothing takes the chat lock holding it.
+        self.inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .set_fleet_box(&host);
         self
     }
 
