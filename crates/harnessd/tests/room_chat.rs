@@ -8,6 +8,7 @@ use std::time::Duration;
 use letibot_harnessd::room::link::SessionRoom;
 use letibot_harnessd::room::operator::OperatorSeat;
 use letibot_harnessd::room::wake;
+use letibot_room::chat::{FLEET_ROOM, HOST_ROOM};
 use letibot_room::server::Server;
 use letibot_room::{Room, project_room};
 use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoStatus};
@@ -142,7 +143,8 @@ fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
         .expect_err("another project's room is refused");
     assert!(err.contains("is another project's room"), "{err}");
 
-    // The operator lists all three rooms.
+    // The operator lists all three rooms of this box, and the fleet room with them - a room every
+    // seat may read is in the list, last of them because the operator's own room is `host`.
     let rooms = seat.ask("h1", json!({"type": "rooms"}));
     let ids: Vec<String> = rooms["rows"]
         .as_array()
@@ -150,7 +152,12 @@ fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
         .iter()
         .map(|r| r["id"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert_eq!(ids.len(), 4, "{ids:?}");
+    assert_eq!(ids[0], HOST_ROOM, "{ids:?}");
+    assert_eq!(ids[3], FLEET_ROOM, "fleet is not last: {ids:?}");
+    for room in [project_room(A), project_room(B)] {
+        assert!(ids.contains(&room), "{ids:?}");
+    }
 
     // The daemon's own facts: a todo row filed. The first update only
     // records the board.
