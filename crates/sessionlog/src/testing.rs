@@ -706,6 +706,47 @@ pub fn socket_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     link.join(name)
 }
 
+/// The directory a fixture hands `$LETIBOT_ROOM_SHORT_DIR`, so its daemon's room files stay inside
+/// `scratch`.
+///
+/// `letibot_room::room_dir` keeps a room's socket, lease and chat state in `$XDG_DATA_HOME/letibot`
+/// while `room-<host key>.sock` fits `sun_path`, and falls back to `$LETIBOT_ROOM_SHORT_DIR` when it
+/// does not. A fixture's scratch is exactly that deep case once the host name is long, and the
+/// fallback default is the shared `/tmp/letibot-<uid>` - outside the scratch, so the `Drop` that
+/// removes the scratch never reaps those files and they outlive the test on a check box.
+///
+/// The room's own directory is made under `scratch` and reached through a short symlink, the way
+/// [`socket_path`] reaches a deep dir: the path the coordinator binds is short, the files go with
+/// the scratch. The link is named `<prefix><pid>-<n>`, so [`sweep_dead_links`] takes it when this
+/// process is gone and a fixture killed mid-run leaves no more than an empty directory behind,
+/// which its scratch's `Drop` has already taken.
+pub fn room_short_root(scratch: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let dir = scratch.join("room");
+    if !dir.exists() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .unwrap_or_else(|e| panic!("making {}: {e}", dir.display()));
+    } else {
+        // The room's directory is the user's own: `ensure_room_dir` refuses another's, and a
+        // scratch reused from an earlier run may carry the default mode.
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    sweep_dead_links("letibot-rs-");
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let link = std::path::PathBuf::from("/tmp").join(format!(
+        "letibot-rs-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&dir, &link)
+        .unwrap_or_else(|e| panic!("linking {} at {}: {e}", dir.display(), link.display()));
+    link
+}
+
 /// Remove the `/tmp/<prefix><pid>[-<n>]` SYMLINKS whose process is gone - never a file or a
 /// directory, never a live pid's. Linux only, because `/proc` is the probe.
 fn sweep_dead_links(prefix: &str) {
@@ -855,5 +896,128 @@ mod short_alias_tests {
         assert!(long.join("f").is_file(), "the files land in the long dir");
         let _ = std::fs::remove_file(&got);
         let _ = std::fs::remove_dir_all(&long);
+    }
+}
+
+#[cfg(test)]
+mod room_short_root_tests {
+    use super::{room_short_root, scratch};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    // What `letibot_room` puts under the door: its 12-hex `dir_digest`, then its own name. The
+    // longest name a room writes is the coordinator's placement record, whose host key is the box's
+    // host name dashed out with 8 hex on the end.
+    const DIGEST: &str = "0123456789ab";
+    const HOST_KEY: &str = "lab1x1-h-khaprov-com-8c8de39a";
+    const LONGEST_ROOM_FILE: &str = "daemon-room-lab1x1-h-khaprov-com-8c8de39a.placement";
+
+    fn bytes(p: &std::path::Path) -> usize {
+        p.as_os_str().as_bytes().len()
+    }
+
+    /// The whole point of the door: a path the coordinator can `bind`, whose files land in the
+    /// fixture's scratch so that scratch's `Drop` reaps them.
+    #[test]
+    fn the_room_files_bind_through_the_door_and_land_in_the_scratch() {
+        let scratch = scratch("letibot-room-short-test");
+        let door = room_short_root(&scratch);
+        assert_eq!(std::fs::read_link(&door).unwrap(), scratch.join("room"));
+        assert_eq!(
+            std::fs::metadata(scratch.join("room"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700,
+            "the room's directory is the user's own, as `ensure_room_dir` makes it"
+        );
+
+        let socket = door.join(DIGEST).join(format!("room-{HOST_KEY}.sock"));
+        assert!(
+            bytes(&socket) < 108,
+            "a socket path under the door fits sun_path: {} ({})",
+            socket.display(),
+            bytes(&socket)
+        );
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("it binds");
+        assert!(
+            scratch
+                .join("room")
+                .join(DIGEST)
+                .join(format!("room-{HOST_KEY}.sock"))
+                .is_file(),
+            "the socket is in the scratch, not in the shared /tmp/letibot-<uid>"
+        );
+
+        let longest = door.join(DIGEST).join(LONGEST_ROOM_FILE);
+        assert!(
+            bytes(&longest) < 108,
+            "the longest name a room writes still fits: {} ({})",
+            longest.display(),
+            bytes(&longest)
+        );
+        std::fs::write(&longest, "x").unwrap();
+        assert!(
+            scratch
+                .join("room")
+                .join(DIGEST)
+                .join(LONGEST_ROOM_FILE)
+                .is_file()
+        );
+
+        drop(listener);
+        let _ = std::fs::remove_file(&door);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// Two fixtures over one scratch share its room directory; two calls in one process never share
+    /// the link, which is what lets each hand the door to its own daemon.
+    #[test]
+    fn two_calls_never_share_a_link() {
+        let scratch = scratch("letibot-room-short-two");
+        let a = room_short_root(&scratch);
+        let b = room_short_root(&scratch);
+        assert_ne!(a, b, "two doors of one process are two links");
+        assert_eq!(
+            std::fs::read_link(&a).unwrap(),
+            std::fs::read_link(&b).unwrap(),
+            "and both reach the one room directory of that scratch"
+        );
+        let other = scratch("letibot-room-short-two-other");
+        let c = room_short_root(&other);
+        assert_ne!(
+            std::fs::read_link(&c).unwrap(),
+            std::fs::read_link(&a).unwrap(),
+            "a different scratch is a different room directory"
+        );
+        for d in [a, b, c] {
+            let _ = std::fs::remove_file(&d);
+        }
+        let _ = std::fs::remove_dir_all(&scratch);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    /// A fixture killed mid-run leaves its link behind; the next one's sweep takes the links whose
+    /// process is gone and leaves a live process's alone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_whose_process_is_gone_is_swept_and_a_live_one_is_left() {
+        use super::sweep_dead_links;
+        let dead = (900_000u32..)
+            .find(|p| !std::path::Path::new("/proc").join(p.to_string()).exists())
+            .expect("a pid no process holds");
+        let gone = std::path::PathBuf::from(format!("/tmp/letibot-rs-{dead}-0"));
+        let live = std::path::PathBuf::from(format!("/tmp/letibot-rs-{}-9999", std::process::id()));
+        for link in [&gone, &live] {
+            let _ = std::fs::remove_file(link);
+            std::os::unix::fs::symlink(std::path::Path::new("/tmp"), link).unwrap();
+        }
+        sweep_dead_links("letibot-rs-");
+        assert!(!gone.symlink_exists(), "the dead process's link is swept");
+        assert!(live.symlink_exists(), "a live process's link is not");
+        for link in [&gone, &live] {
+            let _ = std::fs::remove_file(link);
+        }
     }
 }

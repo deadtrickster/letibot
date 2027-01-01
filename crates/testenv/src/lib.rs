@@ -24,6 +24,11 @@ pub const KEPT: &[&str] = &[
     letibot_paths::REFUSE_DEFAULT_STORE,
     // Kept for the same child: a daemon it starts must not list the box's own Claude Code.
     letibot_paths::NO_CLAUDE_CODE,
+    // Kept for the same child, and for its child: the room coordinator a session daemon starts
+    // inherits this, and stripping it sends the coordinator's socket, lease and token back to the
+    // shared `/tmp/letibot-<uid>` - outside the scratch that would have reaped them. A fixture
+    // points it at its own directory with `letibot_sessionlog::testing::room_short_root`.
+    "LETIBOT_ROOM_SHORT_DIR",
 ];
 
 /// Whether `name` is a door: a `LETIBOT_*` variable not in [`KEPT`].
