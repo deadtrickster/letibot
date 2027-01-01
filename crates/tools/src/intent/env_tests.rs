@@ -27,6 +27,7 @@ fn sur() -> Surroundings {
         shell_path: Some(path),
         granted: Vec::new(),
         guest: false,
+        fleet_hosts: Default::default(),
     }
 }
 

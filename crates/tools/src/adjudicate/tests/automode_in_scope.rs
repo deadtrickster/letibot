@@ -632,3 +632,43 @@ fn an_unclassified_program_in_a_chain_of_reads_still_asks() {
         );
     }
 }
+
+/// A read carried over `ssh` to a machine the operator declared in `hosts.toml` is the session's
+/// own work in automode: the `host` door put a card up for four of these on 2027-01-01, and the
+/// only rule that fired was `credential_use` - `ssh` uses the operator's key, so it asked. A
+/// declared machine with a read behind it is what the operator meant the key to be used for.
+#[test]
+fn a_read_over_ssh_to_a_declared_host_is_the_sessions() {
+    let fleet = |command: &str| -> Result<String, String> {
+        let mut env = pinned();
+        env.fleet_hosts.insert("lab1x1".to_string());
+        let args = json!({ "command": command });
+        let mut g = AdjudicatedGate::new(Box::new(NoAdjudicator))
+            .with_surroundings(env)
+            .with_mode(crate::mode::Mode::AUTO);
+        match g.admit(&bash(&args)) {
+            GateDecision::Admit => Ok(g.log[0].ownership.clone().unwrap_or_default()),
+            GateDecision::Refuse { outcome, tell } => Err(format!("{outcome:?} {tell}")),
+        }
+    };
+    for command in [
+        "ssh lab1x1 'grep -n x /tmp/svc.log'",
+        "ssh lab1x1 'sed -n \"232,330p\" /build/tmp/shutdown-hang-lu1.log'",
+        "ssh lab1x1 'journalctl --user -u darwin-fork --no-pager | tail -180'",
+    ] {
+        // No claim about WHICH rung admitted it: the card is what this is about.
+        if let Err(why) = fleet(command) {
+            panic!("{command} put a card up: {why}");
+        }
+    }
+    // The declaration is what the exemption stands on: a machine nobody declared still asks.
+    assert!(
+        fleet("ssh evil.example.com 'uptime'").is_err(),
+        "an undeclared host was admitted"
+    );
+    // And a write on the far side is the ask the rule is still for.
+    assert!(
+        fleet("ssh lab1x1 'rm -rf /tmp/x'").is_err(),
+        "a delete over a declared hop was admitted"
+    );
+}

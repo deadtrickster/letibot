@@ -149,6 +149,7 @@ fn surroundings(workspace: &str) -> Surroundings {
         // not have: an empty list judges every path by the workspace alone.
         granted: Vec::new(),
         guest: false,
+        fleet_hosts: Default::default(),
     }
 }
 

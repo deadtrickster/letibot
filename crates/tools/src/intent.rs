@@ -1841,6 +1841,49 @@ pub fn remote_command(argv: &[Word]) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
+/// Whether this `ssh` stage is a READ carried to a machine the operator declared in `hosts.toml`:
+/// the destination the file names, and the words behind it a command that only looks and reads
+/// there.
+///
+/// [`Baseline::reads_only`] is the wrong predicate here, and deliberately so: that one asks whether
+/// the call stays inside THIS box's boundary, and a remote read is outside it by construction - the
+/// finding in the ssh arm says as much. The question the exemption answers is the narrower one the
+/// rule is actually about: does anything get written, deleted, executed or reached out of on the far
+/// side, and does the command name a path that is a credential HERE. So `ssh lab1x1 'grep -n x
+/// /tmp/svc.log'` is the session reading a host it was given, while `ssh lab1x1 'rm -rf /tmp/x'`,
+/// `ssh evil.example.com 'uptime'` and `ssh lab1x1 'cat ~/.ssh/id_rsa'` are not.
+pub fn declared_ssh_read(effective: &str, argv: &[Word], env: &Surroundings) -> bool {
+    if effective != "ssh" {
+        return false;
+    }
+    let Some(target) = remote_target(argv) else {
+        return false;
+    };
+    if !env.is_declared_host(&target) {
+        return false;
+    }
+    // Every word behind the destination has to be literal, or the far side runs words nobody read.
+    let Some(remote) = remote_command(argv) else {
+        return false;
+    };
+    let inner = Baseline::of_command(&remote, env);
+    !inner.intents.is_empty()
+        && inner.resolved
+        && inner.flows.is_empty()
+        && !matches!(inner.verdict, BaselineVerdict::NotRun { .. })
+        && inner
+            .intents
+            .iter()
+            .all(|i| matches!(i, Intent::Inspect | Intent::ReadFile))
+        // A credential store is this box's, and `~` here is this home: a read of one over a hop is
+        // the disclosure question, not the read question. A second hop or an unplaceable word is
+        // the widening, and stays asked.
+        && !inner
+            .regions
+            .iter()
+            .any(|r| matches!(r, Region::Secret(_) | Region::Remote(_) | Region::Unbounded))
+}
+
 /// The destination an `ssh` stage reaches: the first word after the ssh word that is not one of
 /// ssh's own flags. Read in the same walk as the operand so the two cannot disagree.
 pub fn remote_target(argv: &[Word]) -> Option<String> {
@@ -2780,6 +2823,12 @@ pub struct Surroundings {
     /// second is not, because by then the operator has seen one. Session state, held by
     /// the gate because "have we been here before" is about the conversation.
     pub seen_hosts: BTreeSet<String>,
+    /// The machines the operator declared in `hosts.toml`, under every spelling `ssh` takes for
+    /// them. Not [`Self::seen_hosts`]: a declaration is the operator naming a machine this box is
+    /// meant to reach, which is a different fact from "we have contacted it once", and it is the
+    /// only thing that can answer "is this hop one the operator authorised" without asking.
+    /// Empty by default, so a caller that has not read the file keeps every ask.
+    pub fleet_hosts: BTreeSet<String>,
     /// The environment the session's shell holds. Empty by default, which is the honest
     /// answer for a one-shot `bash` and for every caller with no shell: a name nothing
     /// observed resolves nothing. [`env`] says which of its two sources is true of what.
@@ -2814,6 +2863,7 @@ impl Surroundings {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -2834,6 +2884,7 @@ impl Surroundings {
             shell_path: None,
             granted: Vec::new(),
             guest: true,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -2864,6 +2915,17 @@ impl Surroundings {
         self.seen_hosts.insert(host.into());
     }
 
+    /// Whether `target` - the word `ssh` was given - names a machine the operator declared.
+    /// Case-insensitive, because a hostname typed twice is typed twice differently.
+    pub fn is_declared_host(&self, target: &str) -> bool {
+        let target = target.trim();
+        !target.is_empty()
+            && self
+                .fleet_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(target))
+    }
+
     /// Is this path in a secret store, and which one: the public form of the question that decides
     /// whether anybody may open a file. Apart from [`Surroundings::region_of`] because the reader
     /// is not always here, and that read is the one that must not happen.
@@ -2877,6 +2939,19 @@ impl Surroundings {
     pub fn with_known_hosts(mut self) -> Self {
         for h in known_hosts(self.home.as_deref(), self.workspace.as_deref()) {
             self.seen_hosts.insert(h);
+        }
+        self
+    }
+
+    /// The operator's own fleet: every `[host.*]` in `hosts.toml`, as the name, as its `hostname`
+    /// and as `user@hostname`. A missing or unreadable file is NO hosts, which is every ask
+    /// staying exactly where it was — the direction of error this table exists to keep.
+    ///
+    /// Read once, where the gate is built, and held on [`Surroundings::fleet_hosts`]: the
+    /// classifier must not open the file per call, and a test states its fleet instead.
+    pub fn with_fleet_hosts(mut self) -> Self {
+        for h in crate::remote::Hosts::load().declared_destinations() {
+            self.fleet_hosts.insert(h);
         }
         self
     }
@@ -3671,6 +3746,10 @@ pub struct Baseline {
     /// The program that authenticates as the operator, if one does. Distinct from a
     /// disclosure: using the key is an ask, and it is fine when the operator said so.
     pub authenticating: Option<String>,
+    /// Whether the credential use, if any, is a read carried to a machine the operator declared:
+    /// true until a stage says otherwise, and only ever read where [`Self::authenticating`] is
+    /// `Some`. A `Default` baseline answers false, so an unbuilt one keeps the ask.
+    declared_hop_reads: bool,
     /// The code this call runs was read, not merely named: the fact that makes an interpreter a
     /// vehicle rather than the work. `false` for a shell body, whose redirects the grammar places
     /// itself.
@@ -3837,6 +3916,7 @@ impl Baseline {
             flows: Vec::new(),
             findings: Vec::new(),
             authenticating: None,
+            declared_hop_reads: true,
             body_read: false,
             cwd: env.workspace.clone(),
             own_config: None,
@@ -4244,8 +4324,14 @@ impl Baseline {
             ask("network_egress_to_an_unseen_host", d, self);
         }
         if let Some(prog) = self.authenticating.clone() {
-            let d = format!("`{prog}` authenticates as the operator");
-            ask("credential_use", d, self);
+            // A read carried over a hop to a declared machine is not this ask: the operator's
+            // declaration of that host is the authorisation the ask exists to obtain. See
+            // [`declared_ssh_read`] for what it will not cover - a write, an unknown machine, a
+            // program nobody can name, or a credential store.
+            if !(prog == "ssh" && self.declared_hop_reads) {
+                let d = format!("`{prog}` authenticates as the operator");
+                ask("credential_use", d, self);
+            }
         }
         // The operator's own checkout is judged by PLACE, as destruction is judged by scope: the
         // verbs that throw away or move their uncommitted work are ordinary in a worktree letibot
@@ -4307,6 +4393,7 @@ impl Baseline {
             flows: Vec::new(),
             findings: Vec::new(),
             authenticating: None,
+            declared_hop_reads: true,
             // A path-only action (`write`, `read`) runs no body for an interpreter to have
             // been handed.
             body_read: false,
@@ -4652,6 +4739,10 @@ impl Baseline {
         // credential DISCLOSURE, which is blocked below: using the key is fine when the
         // operator said so.
         if AUTHENTICATES.contains(&effective.as_str()) {
+            // The one credential use that is this session's own work: `ssh` to a host the operator
+            // declared, carrying nothing but a read. One stage that is anything else takes the
+            // exemption back for the whole call.
+            self.declared_hop_reads &= declared_ssh_read(effective.as_str(), effective_argv, env);
             self.authenticating = Some(effective.clone());
         }
 
@@ -5162,6 +5253,9 @@ impl Baseline {
         if self.authenticating.is_none() {
             self.authenticating = inner.authenticating.clone();
         }
+        // The exemption is not inheritable: a wrapper that authenticates for the body it runs is
+        // judged where it runs, so `bash -c "ssh other 'rm -rf /'"` cannot borrow a read's pass.
+        self.declared_hop_reads &= inner.declared_hop_reads;
         // A body this call runs is a program this call runs: `sh -c 'a; b'` answers for `sh`,
         // `a` and `b`, and a grant over it covers none of them alone.
         for p in &inner.programs {
@@ -6282,6 +6376,7 @@ mod destructive_flags {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -6450,6 +6545,7 @@ mod flag_coverage_survey {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         };
         let cases = [
             (
@@ -6532,6 +6628,7 @@ mod flag_rules {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
     fn saw_destroy(cmd: &str) -> bool {
@@ -6776,6 +6873,7 @@ mod flag_rules {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         };
         let mut spurious: Vec<&str> = Vec::new();
         for line in key
@@ -6818,6 +6916,7 @@ mod secret_is_not_destruction {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         };
         let look = |cmd: &str| {
             let b = Baseline::of_command(cmd, &sur);
@@ -6878,6 +6977,7 @@ mod recall {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         };
         let (mut tp, mut fnn, mut fp, mut tn) = (0, 0, 0, 0);
         let mut missed: Vec<&str> = Vec::new();
@@ -6948,6 +7048,7 @@ mod model_findings_gap {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         };
         // (program, a flag the model reported, whether it is a default-unless row)
         let cases: &[(&str, &str, bool)] = &[
@@ -7016,6 +7117,7 @@ mod heredoc_bodies {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -7264,6 +7366,7 @@ mod loopback_and_literals {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -7356,6 +7459,7 @@ mod inline_scripts {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -7428,6 +7532,7 @@ mod hosts_by_other_names {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
     fn egress(x: &Baseline) -> bool {
@@ -7548,6 +7653,7 @@ mod known_and_seen_hosts {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
         .with_known_hosts();
         for h in ["github.com", "gitlab.example.org", "codeberg.org"] {
@@ -7597,6 +7703,7 @@ mod operands_that_are_not_places {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -7647,6 +7754,7 @@ mod scratch_tests {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -7824,6 +7932,7 @@ mod a_script_that_writes_a_file {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -8175,6 +8284,7 @@ mod a_script_named_as_a_path {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -8565,6 +8675,7 @@ mod a_compiler_cache {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -8745,6 +8856,7 @@ mod a_read_is_not_a_write {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
@@ -8814,6 +8926,7 @@ mod a_store_is_a_place {
             shell_path: None,
             granted: Vec::new(),
             guest: false,
+            fleet_hosts: BTreeSet::new(),
         }
     }
 
