@@ -112,12 +112,24 @@ impl Harness {
                 ));
             }
         };
+        // The session's MCP servers ride the thread's config: Codex reads none of our
+        // files, and the bridge it starts must know whose seat it speaks as. Servers
+        // Codex's config shape cannot hold are said, not quietly dropped.
+        let (servers, _) = crate::mcp::specs(&crate::mcp::servers(&self.cfg).0);
+        let (config, left_out) =
+            crate::codex_engine::mcp_thread_config(&self.cfg.session_id, &servers);
+        if !left_out.is_empty() {
+            self.hub.warn(
+                "codex",
+                format!("Codex runs this session without {}", left_out.join("; ")),
+            );
+        }
         Ok(Launch {
             codex_home,
             model: self.cfg.codex.model.clone(),
             sandbox: crate::codex_engine::DEFAULT_SANDBOX.to_string(),
             approval_policy: crate::codex_engine::DEFAULT_APPROVAL.to_string(),
-            config: Vec::new(),
+            config,
             resume_thread: self.cfg.codex.thread.clone(),
             session: self.cfg.session_id.clone(),
             extra: Vec::new(),

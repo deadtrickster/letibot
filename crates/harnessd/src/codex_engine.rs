@@ -608,6 +608,83 @@ pub struct Live {
 /// The variable that tells the bridge inside Codex's MCP server which session it speaks as.
 pub const ROOM_SESSION_ENV: &str = "LETIBOT_ROOM_SESSION";
 
+/// The session's MCP servers as `thread/start` config: dotted keys per server, so a thread
+/// gets its tools without any shared `config.toml`. The letibot bridge leads, named for this
+/// session - its tools must speak as this seat - and a server whose shape Codex's config
+/// cannot hold is left out with its reason: a TLS pin (`ca_file`), or a name with a dot,
+/// which would split the dotted key.
+pub fn mcp_thread_config(
+    session: &str,
+    servers: &[letibot_mcp_client::ServerSpec],
+) -> (Vec<(String, Value)>, Vec<String>) {
+    use letibot_mcp_client::Transport;
+    let bridge = crate::claude_engine::home::BRIDGE;
+    let mut out = Vec::new();
+    let mut left_out = Vec::new();
+    if servers.iter().any(|s| s.name == bridge.0) {
+        left_out.push(format!(
+            "`{}`: the session defines that name, so the letibot bridge steps aside",
+            bridge.0
+        ));
+    } else {
+        out.push((format!("mcp_servers.{}.command", bridge.0), json!(bridge.1)));
+        out.push((
+            format!("mcp_servers.{}.env.{ROOM_SESSION_ENV}", bridge.0),
+            json!(session),
+        ));
+    }
+    for s in servers {
+        if s.name.is_empty() || s.name.contains('.') {
+            left_out.push(format!(
+                "`{}`: its name is not a key Codex's config can hold",
+                s.name
+            ));
+            continue;
+        }
+        let p = format!("mcp_servers.{}.", s.name);
+        match &s.transport {
+            Transport::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+            } => {
+                out.push((format!("{p}command"), json!(command)));
+                if !args.is_empty() {
+                    out.push((format!("{p}args"), json!(args)));
+                }
+                for (k, v) in env {
+                    out.push((format!("{p}env.{k}"), json!(v)));
+                }
+                if let Some(cwd) = cwd {
+                    out.push((format!("{p}cwd"), json!(cwd.display().to_string())));
+                }
+            }
+            Transport::Http {
+                ca_file: Some(_), ..
+            } => {
+                left_out.push(format!(
+                    "`{}`: its `ca_file` is a pin Codex has no setting for",
+                    s.name
+                ));
+                continue;
+            }
+            Transport::Http { url, headers, .. } => {
+                out.push((format!("{p}url"), json!(url)));
+                for (k, v) in headers {
+                    out.push((format!("{p}http_headers.{k}"), json!(v)));
+                }
+            }
+        }
+        // The spec's per-call timeout, under the one name Codex has for it.
+        out.push((
+            format!("{p}tool_timeout_sec"),
+            json!(s.timeout.as_secs().max(1)),
+        ));
+    }
+    (out, left_out)
+}
+
 /// One session's `codex app-server`, its stdin, and its stdout as lines on a channel.
 pub struct Proc {
     child: Arc<Mutex<Child>>,
