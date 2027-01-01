@@ -179,6 +179,10 @@ impl World {
             std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
             std::env::set_var("XDG_CACHE_HOME", root.join("cache"));
             std::env::set_var("XDG_DATA_HOME", root.join("data"));
+            std::env::set_var(
+                "LETIBOT_ROOM_SHORT_DIR",
+                letibot_sessionlog::testing::room_short_root(&root),
+            );
             std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));
             std::env::remove_var("DEEPSEEK_API_KEY");
             std::env::remove_var("GLM_API_KEY");

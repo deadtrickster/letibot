@@ -60,6 +60,10 @@ fn a_start_on_a_placed_session_queues_the_model_the_mode_and_the_brief() {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        );
         std::env::set_var("LETIBOT_SOCKET", &socket);
         // The store is NAMED: `XDG_DATA_HOME` here IS this test's data directory, and a debug
         // build refuses to open the store in the default one — `leticode_start` opens it to record

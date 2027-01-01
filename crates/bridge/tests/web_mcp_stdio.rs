@@ -44,6 +44,10 @@ fn server(dir: &TempDir, args: &[&str]) -> Command {
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", &config)
         .env("XDG_DATA_HOME", &data)
+        .env(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&dir.0),
+        )
         .env_remove("BRAVE_API_KEY")
         .env_remove("BRAVE_SEARCH_API_KEY")
         .env_remove("DEEPSEEK_API_KEY")

@@ -49,6 +49,10 @@ fn a_waiter_steps_aside_when_the_channel_is_live() {
         .arg("--timeout")
         .arg("30s")
         .env("XDG_DATA_HOME", &data)
+        .env(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&data),
+        )
         .env("LETIBOT_ROOM_NAME", NAME)
         // A socket nothing serves: a waiter that tried to connect would answer 20, not 40.
         .env("LETIBOT_ROOM_SOCKET", root.join("no-coordinator.sock"))
@@ -82,6 +86,10 @@ fn a_waiter_steps_aside_when_the_channel_is_live() {
             .arg("--timeout")
             .arg("5s")
             .env("XDG_DATA_HOME", &data)
+            .env(
+                "LETIBOT_ROOM_SHORT_DIR",
+                letibot_sessionlog::testing::room_short_root(&data),
+            )
             .env("LETIBOT_ROOM_NAME", NAME)
             .env("LETIBOT_ROOM_SOCKET", root.join("no-coordinator.sock"))
             .current_dir(&folder)
@@ -104,6 +112,10 @@ fn a_waiter_steps_aside_when_the_channel_is_live() {
         .arg("--timeout")
         .arg("5s")
         .env("XDG_DATA_HOME", &data)
+        .env(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&data),
+        )
         .env("LETIBOT_ROOM_NAME", NAME)
         .env("LETIBOT_ROOM_SOCKET", root.join("no-coordinator.sock"))
         .current_dir(&folder)

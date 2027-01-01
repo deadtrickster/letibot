@@ -55,6 +55,10 @@ fn waiter(
         .env("LETIBOT_ROOM_SOCKET", socket)
         .env(rooms::NAME_ENV, NAME)
         .env("XDG_DATA_HOME", data)
+        .env(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(data),
+        )
         .current_dir(folder)
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -99,6 +103,10 @@ fn the_waiter_and_the_bridge_of_one_folder_are_one_seat() {
     unsafe {
         std::env::set_var(rooms::NAME_ENV, NAME);
         std::env::set_var("XDG_DATA_HOME", &data);
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&data),
+        );
     }
     let socket = root.join("room.sock");
     let server = Server::serve(&socket, Room::new()).expect("a coordinator");

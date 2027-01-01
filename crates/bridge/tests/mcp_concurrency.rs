@@ -104,6 +104,10 @@ fn a_slow_tool_call_does_not_hold_the_next_answer() {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", dir.0.join("config"));
         std::env::set_var("XDG_DATA_HOME", dir.0.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&dir.0),
+        );
         std::env::set_var("XDG_CACHE_HOME", dir.0.join("cache"));
     }
     let stack = Stack::discover(None, Some(dir.0.as_path()), None, Arc::new(Sleeper));

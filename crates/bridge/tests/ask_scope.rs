@@ -96,6 +96,10 @@ fn an_ask_names_only_the_session_that_asked() {
     let mut env = letibot_testenv::EnvGuard::lock();
     env.set("XDG_CONFIG_HOME", root.join("config"))
         .set("XDG_DATA_HOME", root.join("data"))
+        .set(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        )
         .set("XDG_RUNTIME_DIR", root.join("run"))
         .set("LETIBOT_SOCKET", &socket)
         .remove("LETIBOT_STORE");

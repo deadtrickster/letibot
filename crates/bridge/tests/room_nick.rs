@@ -42,6 +42,10 @@ fn a_nick_is_the_label_the_room_draws_and_the_seat_keeps_its_id() {
         // a bridge started without it is.
         std::env::remove_var(rooms::SESSION_ENV);
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&dir),
+        );
     }
     std::env::set_current_dir(&work).unwrap();
     let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a coordinator");

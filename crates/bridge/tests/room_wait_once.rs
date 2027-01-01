@@ -86,6 +86,10 @@ fn run(socket: &Path, data: &Path, timeout: &str) -> (i32, String) {
         .arg(env!("CARGO_BIN_EXE_letibot-mcp"))
         .env("LETIBOT_ROOM_SOCKET", socket)
         .env("XDG_DATA_HOME", data)
+        .env(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(data),
+        )
         .env_remove(rooms::SESSION_ENV)
         .env_remove("LETIBOT_ROOM_NAME")
         .current_dir(data)

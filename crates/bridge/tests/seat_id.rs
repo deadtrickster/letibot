@@ -24,6 +24,10 @@ fn the_seat_is_the_claude_code_session_id_and_the_room_files_the_bridge_under_it
         std::env::remove_var(rooms::NAME_ENV);
         std::env::set_var(rooms::SESSION_ENV, CLAUDE);
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&dir),
+        );
     }
     std::env::set_current_dir(&work).unwrap();
 

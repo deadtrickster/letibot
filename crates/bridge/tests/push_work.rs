@@ -134,6 +134,10 @@ fn an_idle_session_with_an_open_job_is_one_event_and_the_jobs_exit_is_another() 
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        );
         // The per-session channel is kept under the rundir; a test keeps it under its own root.
         std::env::set_var("XDG_RUNTIME_DIR", root.join("run"));
         std::env::set_var("LETIBOT_SOCKET", &socket);

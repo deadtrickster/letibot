@@ -73,6 +73,10 @@ fn a_start_whose_model_cannot_be_resolved_leaves_no_session() {
     let mut env = letibot_testenv::EnvGuard::lock();
     env.set("XDG_CONFIG_HOME", root.join("config"))
         .set("XDG_DATA_HOME", root.join("data"))
+        .set(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        )
         .set("LETIBOT_STORE", root.join("sessions.db"))
         .set("LETIBOT_SOCKET", &socket);
 
