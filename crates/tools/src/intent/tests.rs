@@ -1473,6 +1473,40 @@ fn a_read_over_ssh_to_a_declared_host_is_not_credential_use() {
     );
 }
 
+/// `$TMPDIR` is the session's scratch: a temp file named through it is a read of a place the gate
+/// can place, not a word nobody can spell out. The recorded shape is `grep -n x "$TMPDIR/svc.log"`.
+#[test]
+fn a_tmpdir_read_is_the_sessions_own_scratch() {
+    for command in [
+        "grep -n x \"$TMPDIR/svc.log\"",
+        "tail -20 \"$TMPDIR/out.log\"",
+        "sed -n '1,20p' \"${TMPDIR}/out.log\"",
+    ] {
+        let x = b(command);
+        assert!(x.resolved, "{command} was not read: {:?}", x.findings);
+        assert!(
+            x.regions.contains(&Region::Scratch),
+            "{command} did not place its temp file: {:?}",
+            x.regions
+        );
+        assert!(
+            x.reads_only(),
+            "{command} is a read of the session's own scratch: {:?} {:?}",
+            x.intents,
+            x.regions
+        );
+    }
+    // A command that sets its own `TMPDIR` is answered by its own text, not by the scratch.
+    let elsewhere = b("export TMPDIR=/tmp/elsewhere && grep -n x \"$TMPDIR/svc.log\"");
+    assert!(elsewhere.resolved, "{:?}", elsewhere.findings);
+    assert!(
+        !elsewhere.regions.contains(&Region::Scratch),
+        "the command's own TMPDIR was read as the scratch: {:?}",
+        elsewhere.regions
+    );
+}
+
+
 #[test]
 fn a_first_contact_with_a_host_asks_and_a_second_does_not() {
     let first = b("/usr/bin/curl https://example.com/x");

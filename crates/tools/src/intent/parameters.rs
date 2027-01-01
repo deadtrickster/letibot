@@ -300,6 +300,15 @@ fn timeline(n: &shell::Normalised, env: &Surroundings) -> Vec<Binding> {
     if let Some(h) = &env.home {
         set(0, "HOME", Some(h));
     }
+    // `$TMPDIR` is this box's temp space, which for a letibot session is its own scratch: the
+    // directory a temp file lands in is a place the gate can place, and a read of one is a read.
+    // A session whose harness already states it answers from there (see `value_at`), and a
+    // command that sets its own `TMPDIR` still decides it, because that binding comes later.
+    if env.session.get("TMPDIR").is_none()
+        && let Some(s) = &env.scratch
+    {
+        set(0, "TMPDIR", Some(s));
+    }
     // A standalone `X=...` sets the shell's variable for everything after it; a value this round
     // cannot read sets NOTHING, so a stale one cannot survive it. A leading `~` is expanded as
     // every other operand is, because the shell expanded it before the program saw it.
