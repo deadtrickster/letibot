@@ -454,6 +454,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // bytes (a re-seat allowed, a late tier re-read, a `/model` switch). Records only; the decision
     // is `auto_reseat_before_turn`'s, so it is no fault of the reader's.
     ("prefix_break", Class::Routine, Action::Nothing),
+    // Codex's own notices - `warning`, `configWarning`, the `error` status notice - passed
+    // through. A turn that truly fails ends on its own red line, so these stay said-once news.
+    ("codex", Class::Routine, Action::Nothing),
+    // An approval Codex raised, declined by the standing refusal because letibot has no approval
+    // cards for Codex yet: the sandbox stays read-only and the turn goes on, so it is news, not
+    // a fault, until the cards exist.
+    ("codex_approval", Class::Routine, Action::Nothing),
     // The stop the operator asked for did not happen; the sentence carries Claude Code's reason.
     ("claude_task_stop_refused", Class::Refused, Action::Nothing),
     ("provider_timeout", Class::Routine, Action::Nothing),
@@ -1207,6 +1214,19 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         "claude_room_name",
         Class::Failure,
         Action::Do("dm the session by its id"),
+    ),
+    // The Codex process died under its turn, with its last stderr lines in the sentence.
+    (
+        "codex_exit",
+        Class::Failure,
+        Action::Do("prompt again: the next turn starts it anew"),
+    ),
+    // The thread id did not reach the store: the turn lives, but a restart cannot resume it and
+    // opens a fresh thread instead.
+    (
+        "codex_thread",
+        Class::Failure,
+        Action::Do("expect a fresh thread if the session restarts"),
     ),
     // The token chain does not agree with the ledger, or rows are missing from the
     // store's coverage, or a row a round reports was never announced to the head.
@@ -2391,15 +2411,15 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_157_routine_19_refused_and_146_failures() {
+    fn the_table_is_159_routine_19_refused_and_148_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 322, "the table's size");
-        // 157: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 157, "the limits are routine");
+        assert_eq!(TABLE.len(), 326, "the table's size");
+        // 159: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 159, "the limits are routine");
         assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
-        // 146, and 157 + 19 + 146 is the 322 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 146);
+        // 148, and 159 + 19 + 148 is the 326 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 148);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
