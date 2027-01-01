@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use letibot_harnessd::scheduler::config::{self, Action};
 use letibot_harnessd::scheduler::cron::{Zone, stamp};
 use letibot_harnessd::scheduler::state::{self, Request, State, Verb};
-use letibot_harnessd::scheduler::{self as sched, RunResult, RunSpec};
+use letibot_harnessd::scheduler::{self as sched, RunResult, RunSession, RunSpec};
 
 const USAGE: &str = "\
 letibot schedule ls [--json]          every schedule: trigger, next fire, last result, paused
@@ -22,6 +22,30 @@ letibot schedule resume NAME | --all  undo a pause
 
 /// How long before the engine's own kill a run stops its own work, so it can say why.
 const MARGIN: Duration = Duration::from_secs(20);
+
+/// The directory this process was started as a run in, set once by `exec`. The run's own cwd moves
+/// to the project folder as soon as the action starts, so the place the clock reads
+/// (`<run dir>/session.json`) cannot be found by asking the cwd.
+static RUN_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Say which session this run started, as soon as it has one: if this process dies, the clock has
+/// no `result.json` and no watcher left, and the session's daemon is the only witness to what
+/// became of the work. Written once, early, and never rewritten.
+fn record_session(session: &str, socket: &str) {
+    let Some(dir) = RUN_DIR.get() else { return };
+    if session.is_empty() {
+        return;
+    }
+    let _ = state::write_atomic(
+        &dir.join("session.json"),
+        &serde_json::to_vec_pretty(&RunSession {
+            session: session.to_string(),
+            socket: socket.to_string(),
+            sent_ms: sched::now_ms(),
+        })
+        .unwrap_or_default(),
+    );
+}
 
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -195,6 +219,7 @@ fn ls(json: bool) -> Result<(), String> {
 
 /// The run: the action, then `verify`, then `result.json`. Exit 0 only when both passed.
 fn exec(dir: &Path) -> ExitCode {
+    let _ = RUN_DIR.set(dir.to_path_buf());
     let res = match std::fs::read(dir.join("spec.json"))
         .map_err(|e| format!("{}: {e}", dir.join("spec.json").display()))
         .and_then(|b| serde_json::from_slice::<RunSpec>(&b).map_err(|e| e.to_string()))
@@ -695,6 +720,7 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
     let base_before = git_head(&folder).unwrap_or_default();
     let brief = fill(text, spec, &folder, &base_before);
     let bridge = letibot_bridge::tools::Bridge::new();
+    let mut socket = String::new();
     let (id, worktree, base, held) = match session {
         Some(name) => {
             let id = match bridge.resolve_session(name, Some(&folder)) {
@@ -749,6 +775,10 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
             };
             let id = v["session"].as_str().unwrap_or_default().to_string();
             let wt = v["worktree"].as_str().unwrap_or(&folder).to_string();
+            // Which daemon this session's prompt went to. For a session named by the row the answer
+            // is not here, and the witness reads the box's own records instead: the writer row's
+            // pid, and that pid's launcher record.
+            socket = v["socket"].as_str().unwrap_or_default().to_string();
             let base = v["base_sha"]
                 .as_str()
                 .map(str::to_string)
@@ -757,6 +787,7 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
         }
     };
     println!("session {id} in {worktree}");
+    record_session(&id, &socket);
     let socket = letibot_harnessd::room::socket_path();
     let first = letibot_bridge::tools::wait(&worktree, &id, until);
     let ride = ride_asks(
