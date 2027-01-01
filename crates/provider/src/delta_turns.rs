@@ -748,6 +748,53 @@ mod tests {
         );
     }
 
+    /// A `delta_state` that says nothing was kept, beside the id: darwin at a media seam answers
+    /// with the response's own id, `tier: "gone"` and `reason: "media_at_the_seam"`. The id names
+    /// a response with no record behind it, and a link that keeps it eats a 409 on every later
+    /// turn. The link must name no id, so the next turn goes full as `no_record` without the miss.
+    #[test]
+    fn an_answer_saying_no_record_names_no_id_for_the_next_turn() {
+        let body = serde_json::json!({
+            "model": "darwin",
+            "messages": [{"role": "user", "content": "look"}],
+        });
+        let payload = body.to_string();
+        let split = Split::of(&body, &payload).expect("the body splits at its message boundaries");
+        let reported = Reported {
+            response_id: Some("chatcmpl-7".into()),
+            tier: Some("gone".into()),
+            age_s: Some(0),
+            hit: Some("full".into()),
+            prefilled: None,
+            reused: None,
+            reason: Some("media_at_the_seam".into()),
+        };
+        let link = link_after(
+            &split,
+            &split,
+            ("darwin", "darwin", "http://x/v1/chat/completions"),
+            Some("chatcmpl-7".into()),
+            Some(&reported),
+        )
+        .expect("the response named an id");
+        assert!(
+            link.response_id.is_empty(),
+            "a response that says it kept no record left {} to delta from",
+            link.response_id
+        );
+        match plan(
+            &body,
+            Some(&split),
+            Some(&link),
+            false,
+            ("darwin", "darwin", "http://x/v1/chat/completions"),
+            || true,
+        ) {
+            Plan::Full(Why::NoRecord) => {}
+            _ => panic!("the next turn tried the id the server said it kept no record for"),
+        }
+    }
+
     /// A `/props` that answered NOTHING is not an answer about the door. Caching it as "no deltas
     /// here" for `PROPS_TTL` is exactly the wrong fact at the wrong moment: the probe fails when
     /// the door is down, and the round that goes out next - the resend after the restart - then

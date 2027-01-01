@@ -104,6 +104,11 @@ struct State {
     next: u64,
     /// The next answer keeps no record (`delta_state.response_id: null`), as for media.
     no_record: bool,
+    /// Every answer from now on names the response's OWN id beside the reason that says nothing
+    /// was kept (`tier: "gone"`, `reason: "media_at_the_seam"`) and records nothing under it -
+    /// darwin at a media seam, where every turn ends on a screenshot. Unlike `no_record` this
+    /// stays on until the test turns it off: the seam is a property of the session's turns.
+    no_record_named: bool,
     /// The next POST that names no previous response - a full body - gets one chunk and then the
     /// stream ends, as a door restarting under that request does: no `finish_reason`, no `[DONE]`,
     /// and no id kept. A delta asked before it is answered as the contract says.
@@ -260,6 +265,13 @@ fn answer(state: &Mutex<State>, mode: Mode, raw: &[u8]) -> (u16, String, String)
     let state = if std::mem::take(&mut st.no_record) {
         serde_json::json!({
             "response_id": null, "tier": "gone", "age_s": 0, "hit": hit, "reason": "media",
+        })
+    } else if st.no_record_named {
+        // The media-seam answer: the response's own id, and the same breath saying nothing was
+        // kept. Nothing goes into `kept` under that id, so any later delta naming it misses.
+        serde_json::json!({
+            "response_id": id, "tier": "gone", "age_s": 0, "hit": hit,
+            "reason": "media_at_the_seam",
         })
     } else {
         let kept = Kept {
@@ -865,6 +877,83 @@ fn a_response_without_a_record_is_not_continued() {
     );
     assert!(d.bodies()[1].get("previous_response_id").is_none());
     assert_eq!(d.last_conversation(), full_messages(&p, &tools, &t[2]));
+}
+
+#[test]
+fn an_answer_naming_its_id_with_a_no_record_reason_is_never_deltaed_from() {
+    // The media-seam storm, from the first turn: every answer names the response's own id and
+    // says in the same breath that nothing was kept (`tier: "gone"`, `reason:
+    // "media_at_the_seam"`). A link naming such an id costs a 409 on every later turn; the
+    // session must go full and remember that, turn after turn, without the miss.
+    let (d, chain, rows, heard) = setup(Mode::Delta);
+    let p = provider(&d, &chain, &rows, &heard);
+    let tools = tools();
+    let t = turns();
+    d.state.lock().unwrap().no_record_named = true;
+    run(&p, &tools, &t[0]);
+    run(&p, &tools, &t[1]);
+    run(&p, &tools, &t[2]);
+    assert_eq!(
+        outcomes(&rows),
+        ["no_state", "no_record", "no_record"],
+        "the seam is remembered: every turn goes full as `no_record`"
+    );
+    let bodies = d.bodies();
+    assert_eq!(bodies.len(), 3, "one request per turn: no 409 round trip");
+    for b in &bodies[1..] {
+        assert!(
+            b.get("previous_response_id").is_none(),
+            "a delta was tried from an id the server says it kept no record for"
+        );
+    }
+    assert!(heard.lock().unwrap().is_empty(), "expected, so not said");
+    // The seam passes: a turn the server records again resumes the deltas from THAT response.
+    d.state.lock().unwrap().no_record_named = false;
+    run(&p, &tools, &t[3]);
+    assert_eq!(
+        outcomes(&rows)[3],
+        "no_record",
+        "the chain still said no record"
+    );
+    let mut last = t[3].clone();
+    last.extend([said("Done.", &[]), user("And?")]);
+    run(&p, &tools, &last);
+    assert_eq!(
+        outcomes(&rows)[4],
+        "hit",
+        "the delta resumes from the recorded turn"
+    );
+    assert!(d.bodies()[4].get("previous_response_id").is_some());
+}
+
+#[test]
+fn one_gone_miss_costs_one_full_send_and_no_second_409() {
+    // The storm as measured: a delta misses 409 `gone`, the full body answers at a media seam -
+    // its own id beside `reason: "media_at_the_seam"` - and the client kept that fresh dead id,
+    // so every later turn ate another 409. One miss, one full send, and the next turn goes full
+    // without trying anything.
+    let (d, chain, rows, heard) = setup(Mode::Delta);
+    let p = provider(&d, &chain, &rows, &heard);
+    let tools = tools();
+    let t = turns();
+    run(&p, &tools, &t[0]);
+    run(&p, &tools, &t[1]);
+    d.restart(); // the record behind the id is gone.
+    d.state.lock().unwrap().no_record_named = true; // the full resend answers at a media seam.
+    run(&p, &tools, &t[2]);
+    run(&p, &tools, &t[3]);
+    assert_eq!(
+        outcomes(&rows),
+        ["no_state", "hit", "resend_full", "no_record"],
+        "the miss is eaten once, and the seam is remembered after it"
+    );
+    let bodies = d.bodies();
+    assert_eq!(
+        bodies.len(),
+        5,
+        "one delta, its 409, one full body, one full turn: no second delta was tried"
+    );
+    assert!(bodies[4].get("previous_response_id").is_none());
 }
 
 #[test]
