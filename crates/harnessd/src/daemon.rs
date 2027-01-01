@@ -543,7 +543,16 @@ impl Daemon {
                     }
                     // A bounded scope near its end: restart at this idle point, jobs kept, and
                     // the bridge reopens what it holds in a fresh scope.
+                    //
+                    // Past the forcing point this is no longer only an idle-point decision: the
+                    // turns were already asked to end at their own round boundary, so a WORKING
+                    // package reaches one and leaves under its own power rather than being
+                    // SIGTERMed mid-round by the scope's `RuntimeMaxSec`. A daemon whose round never
+                    // ends reaches no boundary and is still taken by the bound - that is the wedge
+                    // the bound exists for.
+                    sessions.ask_turns_to_break_for_age();
                     if let Some(age) = sessions.age_restart_due() {
+                        let said = sessions.scope_age_said(age);
                         eprintln!(
                             "  scope is {} min old and nothing runs - restarting so the next start \
                              gets a fresh scope; jobs are kept and every session is in the store",
@@ -553,7 +562,7 @@ impl Daemon {
                             "exit: restart, scope {} min old",
                             age.as_secs() / 60
                         ));
-                        self.registry().close_for_restart();
+                        self.registry().close_for_restart_saying(&said);
                         break;
                     }
                     if sessions.idle_exit_due() {

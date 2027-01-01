@@ -2997,6 +2997,16 @@ impl Harness {
         let mut retry = std::mem::take(&mut self.retry_round);
         let backstop = round_backstop(self.cfg.max_tool_rounds);
         for round in 0..backstop {
+            // The daemon this session runs in is leaving for its scope's age and asked every turn
+            // to end at its OWN next round boundary (see `Sessions::ask_turns_to_break_for_age`).
+            // This is that boundary: no call has gone out for this round, so nothing is cut in
+            // half, and the rows this turn wrote are already in the store. A round that never ends
+            // never reaches this line and is left to the scope's bound, which is the wedge it
+            // exists for.
+            if let Some(why) = self.session_registry.boundary_break() {
+                self.hub.warn("scope_age_break", why.clone());
+                return Err(HarnessError::DaemonRestart { said: why });
+            }
             let round_retry = retry.take();
             let retrying = round_retry.is_some();
             self.stop_the_turn_at_the_wall(round)?;
