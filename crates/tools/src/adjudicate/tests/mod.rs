@@ -135,6 +135,7 @@ fn pinned() -> crate::intent::Surroundings {
         shell_path: None,
         granted: Vec::new(),
         guest: false,
+        fleet_hosts: Default::default(),
     }
 }
 

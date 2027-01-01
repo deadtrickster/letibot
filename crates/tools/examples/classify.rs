@@ -26,6 +26,8 @@ fn main() {
         granted: Vec::new(),
         // This example runs on this box, so the store table stands.
         guest: false,
+        // No fleet: this example reads one command and names no hosts file.
+        fleet_hosts: Default::default(),
     };
 
     // Where a relative script path is resolved from, and whether to read at all.

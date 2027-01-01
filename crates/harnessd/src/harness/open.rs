@@ -6851,6 +6851,11 @@ pub fn surroundings_for(cfg: &Config) -> letibot_tools::Surroundings {
         letibot_tools::Surroundings::from_env(cfg.workspace.display().to_string())
             .with_known_hosts()
     };
+    // The operator's own fleet: `ssh <host> '<read>'` to a machine declared in `hosts.toml` is a
+    // read this session was given, not a use of the key to ask about. Both branches, because a
+    // child in a guest VM asks the host to run the command and the host's table is the one that
+    // knows the fleet. A box with no file declares no hosts, and keeps every ask.
+    env = env.with_fleet_hosts();
     // The gate places a path by region, and the scratch is its own region - see
     // `Region::Scratch`. Without this it reads as shared `/tmp`, and destruction
     // there is an ask. A guest has the host's scratch path in no sense at all.

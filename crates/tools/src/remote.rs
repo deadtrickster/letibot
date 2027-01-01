@@ -448,6 +448,28 @@ impl Hosts {
         self.hosts.keys().cloned().collect()
     }
 
+    /// Every spelling `ssh` can be given for a machine the operator declared here: the section
+    /// key (`lab1x1`), the `hostname` it points at (`192.168.1.54`), and `user@hostname`, which is
+    /// what [`Host::destination`] makes. The key is on the list because that is what the operator
+    /// types, and the hostname because that is where it points: neither is a stranger.
+    ///
+    /// Sorted and deduplicated, so the caller holds a set it can read a fact from.
+    pub fn declared_destinations(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (name, host) in &self.hosts {
+            out.push(name.clone());
+            out.push(host.hostname.clone());
+            out.push(host.destination());
+            if let Some(user) = &host.user {
+                out.push(format!("{user}@{name}"));
+            }
+        }
+        out.retain(|d| !d.trim().is_empty());
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Who owns which box's hardware and services, as the operator wrote it: `[local]` for the box
     /// the daemon runs on — keyed by `this_box`, the half of a seat id that box is named by, which
     /// this file cannot know — and every `[host.X]` that declares one. A box with no `owner` line is

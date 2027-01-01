@@ -16,6 +16,7 @@ fn env() -> Surroundings {
         shell_path: None,
         granted: Vec::new(),
         guest: false,
+        fleet_hosts: Default::default(),
     }
 }
 
@@ -1414,6 +1415,64 @@ fn privilege_escalation_and_credential_use_are_always_ask() {
     assert!(matches!(disclosing.tier, Tier::Blocked { .. }));
 }
 
+/// A read carried over `ssh` to a machine the operator declared in `hosts.toml` is the session's
+/// own work, not a use of the key to ask about: the declaration IS the authorisation the
+/// `credential_use` ask exists to obtain. The four shapes it is not are asserted with it, because
+/// an exemption that covers them is worse than the card it saves.
+///
+/// The commands are the ones a VM child ran on 2027-01-01, each of which came back
+/// `ALWAYS ASK (credential_use)`.
+#[test]
+fn a_read_over_ssh_to_a_declared_host_is_not_credential_use() {
+    let mut fleet = env();
+    fleet.fleet_hosts.insert("lab1x1".to_string());
+    fleet.fleet_hosts.insert("dead@lab1x1".to_string());
+
+    for command in [
+        "ssh lab1x1 'grep -n x /tmp/svc.log'",
+        "ssh lab1x1 'grep -E \"^===|^EXIT|passed|failed|DONE\" /tmp/relevant_tests5.log'",
+        "ssh lab1x1 'sed -n \"232,330p\" /tmp/shutdown-hang.log'",
+        "ssh dead@lab1x1 'grep -c fn crates/tools/src/intent.rs'",
+    ] {
+        let x = Baseline::of_command(command, &fleet);
+        assert!(
+            !matches!(&x.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+            "{command} is a read over a declared hop: {:?} {}",
+            x.tier,
+            x.summary()
+        );
+    }
+
+    // 1. A machine nobody declared is still a stranger, whichever way it is spelled.
+    let stranger = Baseline::of_command("ssh evil.example.com 'uptime'", &fleet);
+    assert!(
+        matches!(&stranger.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+        "an undeclared host kept no ask: {:?}",
+        stranger.tier
+    );
+    // 2. A write on the far side is the ask this rule is for.
+    let write = Baseline::of_command("ssh lab1x1 'rm -rf /tmp/x'", &fleet);
+    assert!(
+        matches!(&write.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+        "a delete over a declared hop kept no ask: {:?}",
+        write.tier
+    );
+    // 3. A credential read over the hop is the disclosure question, not the read question.
+    let secret = Baseline::of_command("ssh lab1x1 'cat ~/.ssh/id_rsa'", &fleet);
+    assert!(
+        matches!(&secret.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+        "a credential read over a declared hop kept no ask: {:?}",
+        secret.tier
+    );
+    // 4. And the exemption is not inherited by a wrapper that runs the hop for its body.
+    let wrapped = Baseline::of_command("bash -c \"ssh evil.example.com 'rm -rf /'\"", &fleet);
+    assert!(
+        matches!(&wrapped.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+        "a laundered hop kept no ask: {:?}",
+        wrapped.tier
+    );
+}
+
 #[test]
 fn a_first_contact_with_a_host_asks_and_a_second_does_not() {
     let first = b("/usr/bin/curl https://example.com/x");
@@ -1587,6 +1646,7 @@ fn a_bare_name_is_unresolved_unless_the_shell_was_declared_fixed() {
         shell_path: None,
         granted: Vec::new(),
         guest: false,
+        fleet_hosts: Default::default(),
     };
     match Baseline::of_command("ls -la", &unknown).verdict {
         BaselineVerdict::NotRun { why } => {
