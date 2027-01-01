@@ -65,13 +65,13 @@ fn until<T>(
         );
         let slice = (bound - waited).min(std::time::Duration::from_millis(200));
         let began = std::time::Instant::now();
-        match link.frames().recv_timeout(slice) {
-            Ok(_) => {}
+        if link.wait_frame(a, slice) {
+            // A frame arrived and is applied, so the daemon is working: what the bound measures is
+            // silence, and a pass that draws the frame follows at once.
+            waited = std::time::Duration::ZERO;
+        } else {
             // A silent daemon: one more pass after the slice, drawing what the clock moved.
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => waited += began.elapsed(),
-            // The pump is gone, so no frame is coming: the pass that follows sees the link down and
-            // says so, and this wait spends no minute of the bound spinning at a closed channel.
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => waited = bound,
+            waited += began.elapsed();
         }
     }
 }

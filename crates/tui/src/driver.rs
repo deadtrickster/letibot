@@ -76,6 +76,23 @@ pub struct Link {
     /// an unchanged frame, so an idle head costs no lexing at all.
     frame: Vec<String>,
     frame_size: (usize, usize),
+    /// The read mark a frame applied outside a tick (`Link::wait_frame`) left for the next ack.
+    /// A tick takes it as its own, so a frame is acked exactly once.
+    unacked_seq: u64,
+    /// And that the screen is owed a pass: a frame applied outside a tick never reached the drain
+    /// that sets `touched`, so the next tick builds the screen again rather than re-sending the
+    /// frame already on the glass.
+    pending: bool,
+}
+
+/// What one pass over the frames the pump read leaves behind: the two counters the `Ack` carries,
+/// the read mark, and whether the screen is owed a pass. `Control` frames move neither counter.
+#[derive(Default)]
+struct Drained {
+    rendered: u64,
+    filtered: u64,
+    last_seq: u64,
+    touched: bool,
 }
 
 /// Which process is at the other end of this socket: `SO_PEERCRED`, filled in from the `connect`, so it is
@@ -345,6 +362,8 @@ impl Link {
             signaller: kill_signaller(),
             frame: Vec::new(),
             frame_size: (0, 0),
+            unacked_seq: 0,
+            pending: false,
         }
     }
 
@@ -483,6 +502,60 @@ impl Link {
         }
     }
 
+    /// One thing the pump read off the socket, applied where a drain applies it: the seating a
+    /// `Hello` names, the read mark an `Event` carries, the frame itself, and what the app filed
+    /// it as. The counters an ack carries are gathered in `out`.
+    fn take(&mut self, app: &mut App, inbound: Inbound, out: &mut Drained) {
+        match inbound {
+            Inbound::Frame(frame) => {
+                out.touched = true;
+                if let ServerFrame::Event(env) = &frame {
+                    // The read mark, taken from what was *read*. There is no "last rendered seq"
+                    // variable here, on purpose.
+                    out.last_seq = env.seq;
+                    self.unacked_seq = env.seq;
+                }
+                // And where this head is, and what the daemon at the other end speaks: both from the
+                // frame that says so. See [`Link::note_seating`] for what leaving the version out cost.
+                self.note_seating(&frame);
+                match app.apply(frame) {
+                    Disposition::Rendered => out.rendered += 1,
+                    Disposition::Filtered => out.filtered += 1,
+                    Disposition::Control => {}
+                }
+            }
+            // A frame this head cannot read is said, counted and stepped over: it carries no seq, so
+            // it moves neither counter the `Ack` carries. It reaches the transcript and the
+            // `unreadable` counter, which is what makes a daemon this head cannot read
+            // distinguishable from a quiet one.
+            Inbound::Unreadable(u) => {
+                out.touched = true;
+                app.unreadable(u);
+            }
+        }
+    }
+
+    /// Wait up to `slice` for the next thing the pump read, and apply it as a drain does; `true`
+    /// when one arrived. A caller waiting for the daemon's answer waits on the daemon's own words
+    /// this way instead of asking the screen again: the frame is applied, never dropped, so the
+    /// `tick` that follows draws and acks it.
+    pub fn wait_frame(&mut self, app: &mut App, slice: std::time::Duration) -> bool {
+        match self.rx.recv_timeout(slice) {
+            Ok(inbound) => {
+                let mut out = Drained::default();
+                self.take(app, inbound, &mut out);
+                self.pending |= out.touched;
+                true
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+            // The pump is gone: the link is down and the next tick draws that, not this wait.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                app.link_down("the daemon closed the connection");
+                false
+            }
+        }
+    }
+
     /// One pass: drain, draw, ack, with every way the socket can fail turned into a fact the head draws rather
     /// than an error it dies of. It returns nothing, which is the requirement stated as a type: no failure of
     /// the connection is a failure of this loop.
@@ -515,49 +588,37 @@ impl Link {
         app.poll_clipboard();
 
         // 1. Drain. Nothing is sent in this phase.
+        let mut drained = Drained::default();
+        // A frame applied outside a tick - `Link::wait_frame` waiting for a daemon's answer - is
+        // acked by the tick that follows: the read mark is the link's until it is said.
+        let mut last_seq = std::mem::take(&mut self.unacked_seq);
         let mut rendered = 0u64;
         let mut filtered = 0u64;
-        let mut last_seq = 0u64;
-        // Anything read off the socket - a frame, a frame this build cannot read, the link going
-        // down - is a reason to compose the screen again. Tracked rather than inferred from the two
-        // counters, which count what reached the TRANSCRIPT and not what reached the head.
-        let mut touched = false;
         loop {
             match self.rx.try_recv() {
-                Ok(Inbound::Frame(frame)) => {
-                    touched = true;
-                    if let ServerFrame::Event(env) = &frame {
-                        // The read mark, taken from what was *read*. There is no
-                        // "last rendered seq" variable here, on purpose.
-                        last_seq = env.seq;
-                    }
-                    // And where this head is, and what the daemon at the other end speaks: both from the
-                    // frame that says so. See [`Link::note_seating`] for what leaving the version out cost.
-                    self.note_seating(&frame);
-                    match app.apply(frame) {
-                        Disposition::Rendered => rendered += 1,
-                        Disposition::Filtered => filtered += 1,
-                        Disposition::Control => {}
-                    }
-                }
-                // A frame this head cannot read is said, counted and stepped over: it carries no seq, so it
-                // moves neither counter the `Ack` carries. It reaches the transcript and the `unreadable`
-                // counter, which is what makes a daemon this head cannot read distinguishable from a quiet one.
-                Ok(Inbound::Unreadable(u)) => {
-                    touched = true;
-                    app.unreadable(u);
+                Ok(inbound) => {
+                    self.take(app, inbound, &mut drained);
+                    rendered += drained.rendered;
+                    filtered += drained.filtered;
+                    drained.rendered = 0;
+                    drained.filtered = 0;
+                    last_seq = drained.last_seq.max(last_seq);
                 }
                 Err(TryRecvError::Empty) => break,
                 // The reader is gone, and that is how a clean death is noticed: a daemon killed with a signal
                 // closes the socket, the pump reads EOF and the sender is dropped, with nothing failing to write.
                 // Without this arm the loop would tick for ever over a dead channel.
                 Err(TryRecvError::Disconnected) => {
-                    touched = true;
+                    drained.touched = true;
                     app.link_down("the daemon closed the connection");
                     break;
                 }
             }
         }
+        // Anything read off the socket - a frame, a frame this build cannot read, the link going
+        // down - is a reason to compose the screen again. Tracked rather than inferred from the two
+        // counters, which count what reached the TRANSCRIPT and not what reached the head.
+        let touched = drained.touched || std::mem::take(&mut self.pending);
 
         // A `Hello` in the drain above may have seated this connection as a different
         // head - that is what a session switch is - and a client still acking under the
