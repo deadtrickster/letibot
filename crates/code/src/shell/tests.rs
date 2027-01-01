@@ -75,7 +75,10 @@ fn a_loop_variable_can_be_taken_apart_by_the_four_removals() {
     );
     // A pattern that is a runtime value is not a removal this can evaluate: the word stays a hole.
     let x = n("for p in /w/a.rs; do echo ${p#$SEP}; done");
-    assert!(!x.is_resolved(), "a pattern from a variable was read as a literal");
+    assert!(
+        !x.is_resolved(),
+        "a pattern from a variable was read as a literal"
+    );
     // A parameter expansion this does not model - a default, a length - stays unresolved too.
     for command in [
         "for p in /w/a.rs; do echo ${p:-x}; done",
@@ -109,7 +112,10 @@ fn a_loop_that_names_its_own_parts_reads_as_the_sed_it_runs() {
     assert!(x.is_resolved(), "{:?}", x.unresolved);
     assert_eq!(x.stages.len(), 4, "{:?}", x.binaries());
     let argv = |i: usize| x.stages[i].argv.clone();
-    assert_eq!(argv(0), vec![Word::Literal("=== crates/x.rs 626-628".into())]);
+    assert_eq!(
+        argv(0),
+        vec![Word::Literal("=== crates/x.rs 626-628".into())]
+    );
     assert_eq!(
         argv(1),
         vec!["-n".into(), "626,628p".into(), "crates/x.rs".into()]
