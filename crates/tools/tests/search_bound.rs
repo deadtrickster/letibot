@@ -131,10 +131,10 @@ impl ExecBackend for Channel {
         paths: &[&str],
     ) -> Result<Vec<Result<Vec<u8>, BackendError>>, BackendError> {
         self.paid(&self.meter.pages)?;
-        if let Some((over, how_long)) = self.hang_over {
-            if paths.len() >= over {
-                std::thread::sleep(how_long);
-            }
+        if let Some((over, how_long)) = self.hang_over
+            && paths.len() >= over
+        {
+            std::thread::sleep(how_long);
         }
         if self.fail_page {
             return Err(BackendError::Io("the VM went away mid-page".into()));
