@@ -65,7 +65,11 @@ same way host rooms already do.
 
 - `say`/`ask`/`announce` with **no room** from a fleet member files to fleet (`own_room_or`
   gains the caller's seat). For packages and queue seats `""` stays the project room.
-- `rooms` lists **fleet first** for a member, above host.
+- `rooms` lists `fleet` for **every seat that may read it**. It leads the list only where it is
+  the caller's own room — an operator, an external, a package with no project, a seat the fleet
+  default files to. For a session with a project the order is `host`, its project rooms, then
+  `fleet` last: its own rooms are where its own business is, and `host` first for an operator is
+  what every head-api caller that reads `rooms[0]` already assumes.
 - The room tool description (bridge `rooms.rs` and builtins `room.rs`) leads with: *to reach
   other people's seats, use fleet — `@name` or dm by name. host is this box's own business;
   project is your project's.* The `room` param doc becomes
@@ -112,7 +116,8 @@ fleet's boundary is the peering mesh.
    two-coordinator fixture; an old-box drop (frame refused, link alive); `""` defaults per kind.
 2. **discovery** — fleet-only default roster for `who` / `roster fleet` on top of the sibling's
    fold; owner column when the key exists; the closing line.
-3. **tools** — bridge + builtins descriptions and `room` param docs; fleet-first `rooms`.
+3. **tools** — bridge + builtins descriptions and `room` param docs; `rooms` carries the fleet
+   row for every reader (see Defaults for the order).
 4. **acceptance replay** (behavioural, per the steer): a fixture fleet of two coordinators on
    loopback (`announce = false`, named peers) with a scripted owner seat — an `External`
    `cc@gpu-owner` on box B that records what it receives and owns box B's GPU in the fixture
