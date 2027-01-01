@@ -366,7 +366,11 @@ fn rooms_lists_fleet_for_the_operator_too() {
         other => panic!("rooms: {other:?}"),
     };
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(ids, vec![HOST_ROOM, FLEET_ROOM], "their box first: {rows:?}");
+    assert_eq!(
+        ids,
+        vec![HOST_ROOM, FLEET_ROOM],
+        "their box first: {rows:?}"
+    );
     let fleet = rows
         .iter()
         .find(|r| r.id == FLEET_ROOM)

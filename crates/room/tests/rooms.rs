@@ -175,7 +175,11 @@ fn an_external_in_a_is_in_as_roster_and_hosts_and_not_bs() {
 
     assert_eq!(
         cc.rooms(),
-        vec![HOST_ROOM.to_string(), project_room(A), FLEET_ROOM.to_string()],
+        vec![
+            HOST_ROOM.to_string(),
+            project_room(A),
+            FLEET_ROOM.to_string()
+        ],
         "the host room, its own project's, and the room across the boxes - never the third"
     );
     let a = cc.roster(&project_room(A));

@@ -26,17 +26,15 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use letibot_room::client::Client;
 use letibot_room::peer::handshake::{Dialer, nonce};
 use letibot_room::peer::{Cookie, Peer, PeerConfig, PeerFrame};
 use letibot_room::server::Server;
-use letibot_room::{
-    Event, FLEET_ROOM, Request, Response, Room, SayKind, Seat, Speaker, room_name,
-};
+use letibot_room::{Event, FLEET_ROOM, Request, Response, Room, SayKind, Seat, Speaker, room_name};
 
 const COOKIE: &str = "a word only this LAN knows";
 /// The root line, said in `fleet` by a seat of this box.
@@ -164,16 +162,16 @@ impl FakeBox {
             if let Some(at) = self.buffered.find('\n') {
                 let line: String = self.buffered.drain(..=at).collect();
                 let raw = line.trim_end();
-                if let Some(frame) = PeerFrame::of(raw) {
-                    if frame.word() == word {
-                        got.push(raw.to_string());
-                        // A box that files a line says so, so the sender stops holding it.
-                        if let PeerFrame::Broadcast { message } = &frame {
-                            self.say(&PeerFrame::Ack {
-                                author: message.author.clone(),
-                                seq: message.seq,
-                            });
-                        }
+                if let Some(frame) = PeerFrame::of(raw)
+                    && frame.word() == word
+                {
+                    got.push(raw.to_string());
+                    // A box that files a line says so, so the sender stops holding it.
+                    if let PeerFrame::Broadcast { message } = &frame {
+                        self.say(&PeerFrame::Ack {
+                            author: message.author.clone(),
+                            seq: message.seq,
+                        });
                     }
                 }
                 continue;
@@ -237,9 +235,7 @@ fn fleet_exchange() -> (Vec<String>, String) {
         matches!(answer, Response::Said { .. }),
         "the answer is filed: {answer:?}"
     );
-    let who = me
-        .request(&Request::Who { all: false })
-        .expect("an answer");
+    let who = me.request(&Request::Who { all: false }).expect("an answer");
     assert!(matches!(who, Response::Who { .. }), "who: {who:?}");
     let crossed = far.raw_until("broadcast", 2, 8_000);
     (
@@ -303,7 +299,8 @@ fn check_or_write(name: &str, text: &str) {
         )
     });
     assert_eq!(
-        want, text,
+        want,
+        text,
         "what this build writes on a link is not what is checked in at {}",
         path.display()
     );
@@ -398,7 +395,9 @@ fn a_client_at_nineteen_reads_the_captured_who_and_drops_the_note() {
 
     // Twenty reads its own sentence back.
     let answer = serde_json::from_str::<serde_json::Value>(&unstamp(&who)).expect("the who answer");
-    let note = answer["note"].as_str().expect("the fleet sentence is there");
+    let note = answer["note"]
+        .as_str()
+        .expect("the fleet sentence is there");
     assert!(
         note.starts_with("fleet:"),
         "the note is about the fleet room: {note}"
@@ -417,7 +416,10 @@ fn a_client_at_nineteen_reads_the_captured_who_and_drops_the_note() {
     }
     let old: NineteenWho =
         serde_json::from_str(&unstamp(&who)).expect("a client at nineteen decodes a v20 who");
-    assert!(old.you.contains("s-asker"), "the reader knows itself: {old:?}");
+    assert!(
+        old.you.contains("s-asker"),
+        "the reader knows itself: {old:?}"
+    );
     assert!(
         !old.rows.is_empty(),
         "the roster crossed: {}",

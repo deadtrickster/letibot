@@ -52,7 +52,13 @@ fn view(with_fleet: bool) -> App {
         super::rooms::history(
             "host",
             vec![
-                super::rooms::msg(1, "host", "s-a", "session", "the 4080 on xmg1 is off the bus"),
+                super::rooms::msg(
+                    1,
+                    "host",
+                    "s-a",
+                    "session",
+                    "the 4080 on xmg1 is off the bus",
+                ),
                 super::rooms::msg(2, "host", "s-b", "session", "re-enumerating the bus now"),
             ],
         ),

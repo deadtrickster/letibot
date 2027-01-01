@@ -143,11 +143,19 @@ fn two_projects_and_the_host_room_on_one_coordinator() {
     // fleet room after its own, which is the one room on every box it reads.
     assert_eq!(
         a1.rooms(),
-        vec![HOST_ROOM.to_string(), project_room(A), FLEET_ROOM.to_string()]
+        vec![
+            HOST_ROOM.to_string(),
+            project_room(A),
+            FLEET_ROOM.to_string()
+        ]
     );
     assert_eq!(
         b1.rooms(),
-        vec![HOST_ROOM.to_string(), project_room(B), FLEET_ROOM.to_string()]
+        vec![
+            HOST_ROOM.to_string(),
+            project_room(B),
+            FLEET_ROOM.to_string()
+        ]
     );
     // The operator lists all four: their own box, every project on it, and the room that reaches
     // the other boxes.
