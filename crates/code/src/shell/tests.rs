@@ -173,19 +173,23 @@ fn a_for_whose_list_is_not_in_the_text_stays_one_unread_pass() {
     assert_eq!(x.binaries(), vec!["grep"]);
 }
 
-/// A transform of the loop variable is not the variable - the same rule the
-/// intent layer keeps for `${#X}` (the grammar reports the name
+/// A loop variable's transform resolves only for the four pattern removals: `${f%.*}` is the
+/// shell's own answer over the bound value, while a length, an indirect name or a subscript is
+/// still a hole - the same rule the intent layer keeps for `${#X}` (the grammar reports the name
 /// `f` for all of `$f`, `${f}`, `${#f}` and `${!f}`).
 #[test]
-fn a_transform_of_a_loop_variable_is_not_the_variable() {
+fn a_loop_variable_transform_resolves_only_for_the_removals() {
     for cmd in [
         "for f in /w/a; do echo ${#f}; done",
-        "for f in /w/a; do echo ${f%.*}; done",
         "for f in /w/a; do echo ${!f}; done",
         "for f in /w/a; do echo ${f[0]}; done",
     ] {
         assert!(!n(cmd).is_resolved(), "{cmd} was read as the variable");
     }
+    // The removal IS the shell's answer: `/w/a` has no `.*` suffix, so bash leaves it whole.
+    let x = n("for f in /w/a; do echo ${f%.*}; done");
+    assert!(x.is_resolved(), "{:?}", x.unresolved);
+    assert_eq!(x.stages[0].argv, vec![Word::Literal("/w/a".into())]);
     // The braced spelling of the value itself is the value.
     assert!(n("for f in /w/a; do echo ${f}; done").is_resolved());
 }

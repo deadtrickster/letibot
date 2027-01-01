@@ -47,6 +47,18 @@ impl Span {
             column: node.start_point.column,
         }
     }
+
+    /// [`Span::of`] without the whitespace the bash grammar folds into the token it precedes: inside
+    /// a double-quoted string `"${a} ${b}"` gives the `${b}` node a leading space as its own `${`
+    /// token, so the node's text and span both start one byte too early.
+    fn of_folded(node: &Node, source: &str) -> Span {
+        let text = src(node, source);
+        let skip = text.len() - text.trim_start_matches([' ', '\t']).len();
+        let mut span = Span::of(node);
+        span.start += skip;
+        span.column += skip;
+        span
+    }
 }
 
 impl fmt::Display for Span {
@@ -1655,7 +1667,7 @@ fn word_of(
             out.unresolved.push(Unresolved {
                 construct,
                 decides,
-                span: Span::of(at),
+                span: Span::of_folded(at, source),
                 text: clip(src(node, source), 120),
                 known_prefix: prefix.filter(|p| !p.is_empty()),
                 stage,
@@ -1811,6 +1823,15 @@ fn resolve<'t>(node: &'t Node, source: &str, binds: &[(String, String)]) -> Reso
                         lit.push_str(&double_quoted(src(c, source)))
                     }
                     other => {
+                        // The bash grammar folds the whitespace before an expansion inside a
+                        // double-quoted string into the expansion's own `$`/`${` token
+                        // (`"${a} ${b}"` parses `${b}` as ` ${b}`), so it is string content
+                        // and goes back on the literal before the expansion's value is read.
+                        let raw = src(c, source);
+                        let folded = raw.len() - raw.trim_start_matches([' ', '\t']).len();
+                        if folded > 0 {
+                            lit.push_str(&raw[..folded]);
+                        }
                         // A loop variable the walk has bound: `for f in a b` makes `$f`
                         // THIS value on this pass, inside quotes as much as outside.
                         if let Some(v) = bound(c, source, binds) {
@@ -1945,7 +1966,7 @@ fn bound(node: &Node, source: &str, binds: &[(String, String)]) -> Option<String
     if binds.is_empty() {
         return None;
     }
-    let text = src(node, source);
+    let text = src(node, source).trim_start_matches([' ', '\t']);
     let value = match text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
         Some(inner) => bound_braced(inner, binds)?,
         None => bound_plain(text, binds)?,
@@ -2100,7 +2121,12 @@ fn named(construct: Construct, node: &Node, source: &str) -> Construct {
                     c.kind.as_str() == "variable_name" || c.kind.as_str() == "special_variable_name"
                 })
                 .map(|c| src(c, source).to_string())
-                .unwrap_or_else(|| src(node, source).trim_start_matches('$').to_string());
+                .unwrap_or_else(|| {
+                    src(node, source)
+                        .trim_start_matches([' ', '\t'])
+                        .trim_start_matches('$')
+                        .to_string()
+                });
             Construct::ParameterExpansion { name }
         }
         other => other,
