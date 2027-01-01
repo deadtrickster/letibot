@@ -634,9 +634,10 @@ fn an_unclassified_program_in_a_chain_of_reads_still_asks() {
 }
 
 /// A read carried over `ssh` to a machine the operator declared in `hosts.toml` is the session's
-/// own work in automode: the `host` door put a card up for four of these on 2027-01-01, and the
-/// only rule that fired was `credential_use` - `ssh` uses the operator's key, so it asked. A
-/// declared machine with a read behind it is what the operator meant the key to be used for.
+/// own work in automode: the `host` door put a card up for four of these on 2027-01-01. Two rules
+/// put it there - `credential_use`, because `ssh` uses the operator's key, and the ownership
+/// screen's refusal of every `network` intent. A declared machine with a literal read behind it is
+/// what the operator meant both of them for.
 #[test]
 fn a_read_over_ssh_to_a_declared_host_is_the_sessions() {
     let fleet = |command: &str| -> Result<String, String> {
@@ -655,15 +656,12 @@ fn a_read_over_ssh_to_a_declared_host_is_the_sessions() {
         "ssh lab1x1 'grep -n x /tmp/svc.log'",
         "ssh lab1x1 'sed -n \"232,330p\" /build/tmp/shutdown-hang-lu1.log'",
     ] {
-        // The card this removes was the always-ask floor, which no permission and no oracle can
-        // reach. What is left is an ordinary MayApprove call, and at automode that is the
-        // oracle's to decide - so a refusal says `not_run` and never `ALWAYS ASK`.
-        if let Err(why) = fleet(command) {
-            assert!(
-                !why.contains("ALWAYS ASK"),
-                "{command} still hits the always-ask floor: {why}"
-            );
-        }
+        // Admitted with NO ADJUDICATOR attached, so this proves both halves: no card, and no
+        // oracle call. The ownership screen owns the hop because the operator declared the host
+        // and the words behind it are a read.
+        let landed =
+            fleet(command).unwrap_or_else(|why| panic!("{command} still puts a card up: {why}"));
+        assert!(!landed.is_empty(), "{command} landed nowhere");
     }
     // The declaration is what the exemption stands on: a machine nobody declared, and a delete on
     // the far side, still ask on the floor whatever the oracle would have said.
