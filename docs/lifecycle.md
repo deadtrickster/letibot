@@ -921,6 +921,15 @@ Grace periods, in one place:
   every letibot process wedged — and it is skipped for a daemon whose owner row is `standing`,
   since a property the reaper no longer applies would close the monitor anyway. The launcher's own
   daemons are interactive and carry no bound unless `LETIBOT_SCOPE_RUNTIME_MAX` is set.
+- The bound is not how a WORKING package is meant to end. Past `restart_after` the daemon restarts
+  itself at an idle point; 45 minutes past that — when the bound is nearer than the next idle point
+  — it asks every turn of its own to end at its NEXT ROUND BOUNDARY and goes as soon as no round is
+  in flight, its `Bye` saying `package age bound` rather than the bare "daemon shutting down"
+  (`Sessions::ask_turns_to_break_for_age`, `Registry::ask_to_break_at_the_boundary`, and the read of
+  it at the top of the round loop). A round that never ends reaches no boundary and IS taken by the
+  bound: that is the wedge the bound exists for, and waiting for its boundary would be waiting for
+  nothing. A turn running through the Claude engine (`claude_rounds`) has no boundary letibot
+  controls between its rounds, so such a turn is left to the bound as a wedged one is.
 - Inside the delegated tree: `memory.high` on `session.<sid>` (the owner's share), and on
   each `job.<n>` the `memory.max` that exists today plus `memory.oom.group=1`, so a job that
   hits its cap dies whole instead of leaving half a test run.
@@ -1046,6 +1055,7 @@ first and never runs from a daemon's pass.
 | Archive step fails (repo locked, disk full) | Holding goes `stuck` after two attempts. Its removal never runs. Compute and caches of the same owner still go. |
 | Daemon crashed or was SIGKILLed | Its owners' compute is found by the next live daemon's pass, or `letibot gc --now`: stale beat, no `harnessd` at the pid, so `closing`. Until then a package's `RuntimeMaxSec` is the only bound. Cgroups are killed by path. The VM by `held::reap`. `Drop` is not relied on anywhere. |
 | Daemon wedged, still beating | Its owners' leases go stale, and past the idle TTL the hard TTL fires in another daemon's pass. The idle TTL does not: only the serving daemon judges idleness. `RuntimeMaxSec` is the last bound. |
+| Package daemon's scope at its age | The daemon leaves on its own and the bridge reopens what it holds in a fresh scope: at an idle point past `restart_after`, and 45 min past that at its turns' next round boundary, the `Bye` saying `package age bound`. Only a round that never ends — or a Claude-engine turn, which has no boundary here — is left to `RuntimeMaxSec`. |
 | Store cannot be opened | Fail closed for work and cache: nothing is removed. Compute bounds still hold through `RuntimeMaxSec` and, on the reaper's side, through `owner.json`: an owner root whose lease is past its hard TTL has its cgroup killed. Said in the room. |
 | Two reapers | `flock` per box, compare-and-set per holding, and `flock` on a daemon's runtime record while it is stopped, so it gets one SIGTERM. |
 | Pid reuse | Never signal a bare pid. Cgroup first; else `(pid, identity)` as the supervisor does; firecracker's `--id` rechecked (`held.rs:246-256`). |

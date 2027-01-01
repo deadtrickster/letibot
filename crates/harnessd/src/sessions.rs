@@ -132,6 +132,17 @@ const AGE_RESTART_RECHECK: Duration = Duration::from_secs(5);
 const AGE_RESTART_LOUD: Duration = Duration::from_secs(30 * 60);
 /// The bridge's scope bound past `restart_after`: the package hard TTL plus an hour.
 const AGE_RESTART_BOUND_LEFT: Duration = Duration::from_secs(3600);
+/// How far past `restart_after` the daemon stops waiting for a fully idle point. Past this the
+/// bound is nearer than the next idle point, so a working package would be killed mid-round by
+/// the age it is not at fault for: instead every turn is asked to end at its OWN round boundary
+/// ([`Registry::ask_to_break_at_the_boundary`]) and the daemon goes once none is in flight. What
+/// is left of the hour before the bound is the handoff: the restart, the bridge's reopen, the
+/// first round of the next turn. A round that never ends reaches no boundary and is left to the
+/// bound, which is the wedge this bound exists for.
+const AGE_RESTART_FORCING: Duration = Duration::from_secs(45 * 60);
+/// The words a daemon leaving for its scope's age says everywhere it is asked why it went: the
+/// turn's notice, the log, and the `Bye` every head hears. One phrase, so `grep` answers it.
+pub const SCOPE_AGE_BOUND: &str = "package age bound";
 
 /// The same number in seconds, for the reader that has no `Duration` - the merge queue's own
 /// grace is counted in PASSES rather than seconds, so a grace shorter than one pass cannot declare
@@ -469,6 +480,10 @@ pub struct Sessions<'a> {
     age_held: Option<String>,
     /// Whether the age restart has said it may miss the scope's bound.
     age_warned: bool,
+    /// Whether the turns have been asked to end at their round boundaries for the scope's age.
+    /// Asked once: the request stands for the life of the process, so saying it twice would
+    /// only be a second line in the log about one fact.
+    age_break_asked: bool,
     /// The operator's run, per session: whether one is in flight on its own thread and the
     /// lines queued behind it. See [`crate::bangrun::State`] - this map only holds the handle
     bangs: HashMap<String, Arc<crate::bangrun::State>>,
@@ -917,6 +932,7 @@ impl<'a> Sessions<'a> {
             reexec_held: None,
             age_held: None,
             age_warned: false,
+            age_break_asked: false,
             bangs: HashMap::new(),
             gatekeeper_said: None,
             relay_answered: Default::default(),
@@ -1305,6 +1321,7 @@ impl<'a> Sessions<'a> {
             reexec_held: None,
             age_held: None,
             age_warned: false,
+            age_break_asked: false,
             bangs: HashMap::new(),
             gatekeeper_said: None,
             relay_answered: Default::default(),
@@ -3456,6 +3473,12 @@ impl<'a> Sessions<'a> {
     /// nothing holds a restart off. The scope's wall-clock bound kills the daemon wherever it is;
     /// a restart at an idle point keeps the jobs, and the bridge reopens what it holds in a fresh
     /// scope. Held by what holds a re-exec, except that a daemon with no session still goes.
+    ///
+    /// Past [`AGE_RESTART_FORCING`] the hold is only a turn in flight — and that turn has been
+    /// asked by [`Sessions::ask_turns_to_break_for_age`] to end at its own round boundary, so the
+    /// wait is minutes and not the bound. Everything else (a head, a card, a pane, queue work) is
+    /// dropped: with the bound this close, the choice is between leaving with the jobs kept and
+    /// being killed where the work stands, and the second is what this daemon is here to avoid.
     pub fn age_restart_due(&mut self) -> Option<Duration> {
         let after = self.base.restart_after?;
         let born = self.base.scope_started_ms?;
@@ -3464,12 +3487,16 @@ impl<'a> Sessions<'a> {
         if age < after {
             return None;
         }
-        let held = self.quiet_refusal().or_else(|| {
-            self.base
-                .store
-                .as_deref()
-                .and_then(crate::mergequeue::busy_here)
-        });
+        let held = if age >= after + AGE_RESTART_FORCING {
+            self.turn_in_flight_said()
+        } else {
+            self.quiet_refusal().or_else(|| {
+                self.base
+                    .store
+                    .as_deref()
+                    .and_then(crate::mergequeue::busy_here)
+            })
+        };
         if held != self.age_held {
             match &held {
                 Some(why) => eprintln!(
@@ -3483,16 +3510,91 @@ impl<'a> Sessions<'a> {
         if held.is_some() && age >= after + AGE_RESTART_LOUD && !self.age_warned {
             self.age_warned = true;
             let line = format!(
-                "WARNING: scope is {} min old and no idle point came ({}); its bound, about {} \
-                 min, kills this daemon wherever it is",
+                "WARNING: scope is {} min old and no idle point came ({}); at {} min it stops \
+                 waiting for one and takes the round boundary, and its bound, about {} min, kills \
+                 this daemon wherever it is",
                 age.as_secs() / 60,
                 held.as_deref().unwrap_or_default(),
+                (after + AGE_RESTART_FORCING).as_secs() / 60,
                 (after + AGE_RESTART_BOUND_LEFT).as_secs() / 60
             );
             eprintln!("  {line}");
             crate::start_record::say(line);
         }
         held.is_none().then_some(age)
+    }
+
+    /// The first session with a turn in flight, as the age restart's hold names it, or `None`.
+    /// The one thing the forcing point still waits for: a round in flight is the only work the
+    /// scope's bound would cut in half. A round that never ends reaches no boundary and is left
+    /// to that bound — it is the wedge the bound exists for, and waiting for its boundary is not.
+    fn turn_in_flight_said(&self) -> Option<String> {
+        let closed = self.owners_with_no_compute();
+        self.registry
+            .ids()
+            .into_iter()
+            .find(|id| {
+                !closed.contains(id)
+                    && self
+                        .registry
+                        .get(id)
+                        .is_some_and(|hub| hub.turn_in_flight())
+            })
+            .map(|id| format!("{id} has a turn in flight"))
+    }
+
+    /// Past the forcing point ([`AGE_RESTART_FORCING`] after [`Config::restart_after`], the scope's
+    /// bound minus a quarter of the hour it was given), ask every session of this daemon to end its
+    /// turn at its OWN next round boundary rather than under the bound, once, in the log and in the
+    /// start record. Said once because it is one fact and the request stands for the process.
+    ///
+    /// This is the difference between a working package and a wedged one: the first reaches its
+    /// next boundary in minutes and is restarted with its rows kept; the second never does, and
+    /// the bound takes it, which is what keeps nothing running for ever.
+    pub fn ask_turns_to_break_for_age(&mut self) {
+        let (Some(after), Some(born)) = (self.base.restart_after, self.base.scope_started_ms)
+        else {
+            return;
+        };
+        let now_ms = letibot_sessionlog::registry::now_ms();
+        let age = Duration::from_millis(now_ms.saturating_sub(born));
+        if age < after + AGE_RESTART_FORCING || self.age_break_asked {
+            return;
+        }
+        self.age_break_asked = true;
+        let line = format!(
+            "{SCOPE_AGE_BOUND}: scope is {} min old and its bound, about {} min, is nearer than \
+             the next idle point — every turn ends at its own round boundary and the daemon \
+             restarts into a fresh scope, jobs kept, every session in the store",
+            age.as_secs() / 60,
+            (after + AGE_RESTART_BOUND_LEFT).as_secs() / 60
+        );
+        eprintln!("  {line}");
+        crate::start_record::say(line.clone());
+        self.registry.ask_to_break_at_the_boundary(line);
+    }
+
+    /// The sentence a daemon leaving for its scope's age leaves in its log and in every head's
+    /// `Bye`, with the scope's age and its bound in minutes.
+    pub fn scope_age_said(&self, age: Duration) -> String {
+        let bound = self
+            .base
+            .restart_after
+            .map(|after| (after + AGE_RESTART_BOUND_LEFT).as_secs() / 60);
+        match bound {
+            Some(bound) => format!(
+                "{SCOPE_AGE_BOUND}: its scope is {} min old against a bound of about {} min; it \
+                 is restarting into a fresh scope with the jobs kept, and the sessions are in the \
+                 store",
+                age.as_secs() / 60,
+                bound
+            ),
+            None => format!(
+                "{SCOPE_AGE_BOUND}: its scope is {} min old; restarting into a fresh scope with \
+                 the jobs kept, and the sessions are in the store",
+                age.as_secs() / 60
+            ),
+        }
     }
 
     /// What keeps this daemon from re-executing now, or `None`. Unlike the idle exit, an attached

@@ -853,7 +853,10 @@ pub struct Config {
     /// gives it (`scope_started_ms`). `None` outside such a scope.
     pub scope_started_ms: Option<u64>,
     /// How old that scope may get before the daemon restarts into a fresh one at an idle point
-    /// (`Sessions::age_restart_due`). The scope's bound is an hour past it.
+    /// (`Sessions::age_restart_due`). The scope's bound is an hour past it, and 45 minutes past
+    /// this the daemon stops waiting for an idle point: it asks every turn to end at its own round
+    /// boundary (`Sessions::ask_turns_to_break_for_age`) and goes as soon as none is in flight, so
+    /// a working package is never the thing the bound cuts in half.
     pub restart_after: Option<std::time::Duration>,
     /// What this daemon does when its executable is replaced by another build: re-execute onto
     /// it at the first idle moment, or keep running (`[daemon] reexec_on_update`). `Never` in
