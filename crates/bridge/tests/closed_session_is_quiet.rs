@@ -56,6 +56,10 @@ fn a_session_the_daemon_closed_says_it_ended_and_never_that_the_daemon_failed() 
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
         std::env::set_var("XDG_RUNTIME_DIR", root.join("run"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        );
         std::env::set_var("LETIBOT_SOCKET", &socket);
         std::env::remove_var("LETIBOT_STORE");
     }
