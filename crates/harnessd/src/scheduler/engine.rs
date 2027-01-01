@@ -327,38 +327,84 @@ impl Engine {
                 let result: Option<RunResult> = std::fs::read(dir.join("result.json"))
                     .ok()
                     .and_then(|b| serde_json::from_slice(&b).ok());
-                // The door is in place and asked, and its answer is only said. The outcome is still
-                // the watcher's exit code alone, which is the defect: measured 2027-01-01, a
-                // `letibot rooms restart` took the coordinator with it and the record said `ended
-                // with no exit code and no result` while the session it had prompted was still
-                // working. Keying the record on the session is the next commit.
+                // A watcher that ended with no result is not the end of the work when the run had
+                // started a session for it. The coordinator dies - an update, a kill, the unit that
+                // hosts it restarting - and the session it prompted goes on working: the record is
+                // keyed on the session, not on the pid that watched it.
+                let mut taken: Option<(&'static str, String)> = None;
+                let mut missing = String::new();
                 if result.is_none() && r.killed_ms.is_none() {
-                    if let Some(end) = self.witness(&id, &dir, now)
-                        && self.orphan_said.insert(id.clone())
-                    {
-                        said.push(format!("{id}: {} 's watcher is gone; {end:?}", r.run));
+                    match self.witness(&id, &dir, now) {
+                        None => {}
+                        // Still working: the row stays open on the session's own clock, and the
+                        // deadline below is what bounds it.
+                        Some(SessionEnd::Live) if now < r.deadline_ms => {
+                            if self.orphan_said.insert(id.clone()) {
+                                said.push(format!(
+                                    "{id}: {} 's watcher is gone; its session is still working, so \
+                                     the run stays open",
+                                    r.run
+                                ));
+                            }
+                            continue;
+                        }
+                        Some(SessionEnd::Live) => {
+                            taken = Some((
+                                "deadline",
+                                "the watcher is gone and its session was still working at the \
+                                 deadline; the session was left running"
+                                    .into(),
+                            ))
+                        }
+                        Some(SessionEnd::Ended { ok, said: words }) => {
+                            // The run dir keeps the end it took, for whoever reads the dir next.
+                            let _ = state::write_atomic(
+                                &dir.join("result.json"),
+                                &serde_json::to_vec_pretty(&RunResult {
+                                    ok,
+                                    stage: "session".into(),
+                                    said: words.clone(),
+                                    session: named_session(&dir),
+                                    worktree: None,
+                                })
+                                .unwrap_or_default(),
+                            );
+                            taken = Some((
+                                if ok { "ok" } else { "failed" },
+                                format!(
+                                    "the watcher ended without a result; the session ended: {words}"
+                                ),
+                            ));
+                        }
+                        // Which half is missing goes into the failure's own words.
+                        Some(SessionEnd::Unknown { why }) => missing = format!("; {why}"),
                     }
                 }
-                let (kind, words) = match (&r.killed_ms, result) {
-                    (Some(_), res) => (
-                        "deadline",
-                        format!(
-                            "killed at its deadline {}{}",
-                            stamp(r.deadline_ms),
-                            res.map(|x| format!(" - {}", x.said)).unwrap_or_default()
+                let (kind, words) = match taken {
+                    Some(kw) => kw,
+                    None => match (&r.killed_ms, result) {
+                        (Some(_), res) => (
+                            "deadline",
+                            format!(
+                                "killed at its deadline {}{}",
+                                stamp(r.deadline_ms),
+                                res.map(|x| format!(" - {}", x.said)).unwrap_or_default()
+                            ),
                         ),
-                    ),
-                    (None, Some(res)) if res.ok => ("ok", res.said),
-                    (None, Some(res)) if res.stage == "deadline" => ("deadline", res.said),
-                    (None, Some(res)) => ("failed", format!("{} failed: {}", res.stage, res.said)),
-                    (None, None) if exit.code == Some(0) => ("ok", "exited 0".into()),
-                    (None, None) => (
-                        "failed",
-                        match exit.code {
-                            Some(c) => format!("exited {c} and left no result"),
-                            None => "ended with no exit code and no result".into(),
-                        },
-                    ),
+                        (None, Some(res)) if res.ok => ("ok", res.said),
+                        (None, Some(res)) if res.stage == "deadline" => ("deadline", res.said),
+                        (None, Some(res)) => {
+                            ("failed", format!("{} failed: {}", res.stage, res.said))
+                        }
+                        (None, None) if exit.code == Some(0) => ("ok", "exited 0".into()),
+                        (None, None) => (
+                            "failed",
+                            match exit.code {
+                                Some(c) => format!("exited {c} and left no result{missing}"),
+                                None => format!("ended with no exit code and no result{missing}"),
+                            },
+                        ),
+                    },
                 };
                 self.asked.remove(&id);
                 self.orphan_said.remove(&id);
@@ -470,4 +516,14 @@ impl Engine {
         rows.truncate(BOARD_ROWS);
         self.board.write(rows);
     }
+}
+
+/// The session this run started, from the `session.json` the runner left. The end is recorded with
+/// the run, so whoever reads the dir sees which session the words came from.
+fn named_session(dir: &Path) -> Option<String> {
+    std::fs::read(dir.join("session.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<RunSession>(&b).ok())
+        .map(|n| n.session)
+        .filter(|s| !s.is_empty())
 }
