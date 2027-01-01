@@ -2085,6 +2085,12 @@ impl Ssh {
         self.bound
     }
 
+    /// The bound an ARRANGING step carries: what [`Ssh::must`] gives one. A step that has to name
+    /// its own `Retry` still owes the step this budget and not a read's - it is the same work.
+    pub fn arrange_bound(&self) -> Duration {
+        self.arrange
+    }
+
     /// Run every command of this session inside `vm`, the firecode guest booted on this host. Set once,
     /// after the boot: everything before it (`up` itself, the probe) is the host's, and everything after
     /// is the guest's.
@@ -4824,7 +4830,9 @@ impl SshBackend {
                 "checking the branch out",
                 &checkout,
                 Retry::Never,
-                ssh.bound(),
+                // Arranging work, so the arranging budget: writing the whole tree out is what a
+                // busy host makes wait, and this step gets no second attempt.
+                ssh.arrange_bound(),
             )
             .map_err(place)?;
         }

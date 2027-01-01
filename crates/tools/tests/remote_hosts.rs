@@ -2844,6 +2844,39 @@ fn concurrent_calls_to_one_host_open_one_connection_in_a_private_directory() {
     assert_eq!(mode & 0o777, 0o700, "{} is {mode:o}", dir.display());
 }
 
+/// The checkout is arranging work, so it carries the arranging budget even though it is never
+/// asked twice: `git worktree add` writes the whole tree on a machine that may be building, and a
+/// step with no second attempt that dies at a read's bound takes the placement with it.
+#[test]
+fn a_slow_checkout_step_is_given_the_arranging_budget() {
+    let fake = Fake::new(
+        "slow-checkout",
+        "case \"$last\" in *'worktree add'*) sleep 9;; esac\nexec sh -c \"$last\"",
+    );
+    let (repo, paths) = repo_and_paths(&fake.dir.join("rig"));
+    // Production's own two bounds, so the note names the budget the step was GIVEN. A 9 s sleep is
+    // past `Ssh::slow_after` under either of them, so only the number can differ.
+    let mut spec = spec_for(&fake, &repo, &paths, letibot_tools::remote::STEP_BOUND);
+    spec.place_bound = Some(letibot_tools::remote::PLACE_STEP_BOUND);
+    let b = SshBackend::place(&spec).expect("the checkout had the arranging budget");
+    let said = b
+        .placement_notes()
+        .iter()
+        .find(|n| n.contains("checking the branch out"))
+        .unwrap_or_else(|| panic!("the slow step left no note: {:?}", b.placement_notes()))
+        .clone();
+    let given = format!(
+        "given {:.0} s",
+        letibot_tools::remote::PLACE_STEP_BOUND.as_secs()
+    );
+    assert!(
+        said.contains(&given),
+        "the checkout is given a read's bound instead: {said}"
+    );
+    let back = b.read("README").expect("the placement is usable");
+    assert_eq!(back, b"the first commit\n");
+}
+
 /// A wait whose every status query the host left unanswered says it learnt nothing about the job,
 /// and never says the job is stuck: a loaded host's silence is not a stuck job.
 #[test]
