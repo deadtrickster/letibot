@@ -184,6 +184,7 @@ const EXERCISED: &[&str] = &[
     "transcript_prefix_id",
     "set_transcript_prefix",
     "current_transcript_id",
+    "current_transcript_mark",
     "append_item",
     "append_items",
     "append_items_with_context",
@@ -483,6 +484,11 @@ fn every_project_method_runs_on_a_split_set() {
     s.put_fork("t2", "s1", &pid, "t1", 1).unwrap();
     s.put_fork_unsealed("t3", "s1", &pid, "t1", 1).unwrap();
     s.seal_transcript("t3").unwrap();
+    assert_eq!(
+        s.current_transcript_mark("s1").unwrap(),
+        Some(("t3".to_string(), 3)),
+        "a fork's rows are numbered from where the transcript it replaced ended"
+    );
     s.put_session(&session("s2", Some("s1"))).unwrap();
     s.put_transcript("t4", "s2", &pid).unwrap();
     s.fork_session("s2", "s3", 0).unwrap();

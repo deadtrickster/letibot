@@ -277,7 +277,7 @@ pub(crate) fn page(
         let mut reader = LineReader::new();
         let rows = rows_of(id, &lines, &mut reader);
         let scan = rows.iter().take_while(|r| r.seq < start).count();
-        let items = history_items_of(&transcript, &as_rows(&rows), scan, rows.len() - scan);
+        let items = history_items_of(&transcript, 0, &as_rows(&rows), scan, rows.len() - scan);
         let top = start == 0;
         if items.len() >= limit || top || window >= WINDOW_MAX {
             let starts: Vec<u64> = lines.iter().map(|(o, _)| *o).collect();
@@ -385,6 +385,7 @@ impl Tail {
         all.extend(fresh);
         let items = history_items_of(
             &format!("cc-{}", self.id),
+            0,
             &as_rows(&all),
             scan,
             all.len() - scan,

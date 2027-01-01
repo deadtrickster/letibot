@@ -10748,6 +10748,133 @@ fn the_history_pages_back_from_the_newest_row() {
     );
 }
 
+/// The number a chat holds between reads has to grow with the session, not restart with its newest
+/// transcript. A reseat or a compaction writes a new transcript whose rows are numbered from 0, and
+/// a letichat chat that held `812` - a row of the transcript a 12-29 reseat replaced - read nothing
+/// for the two days after it, because every row written since was below the cursor it paged by.
+#[test]
+fn a_history_cursor_outlives_the_transcript_a_reseat_wrote() {
+    let _env = lock_env();
+    // Three turns before the fork, so the transcript it replaces is LONGER than the fork. That is
+    // the shape that freezes a chat: a cursor above every ordinal the new transcript can hand out.
+    let world = World::start(
+        "histfork",
+        vec![
+            Script::Text("first-the-record".into()),
+            Script::Text("second-the-record".into()),
+            Script::Text("last-before-the-fork".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    for (prompt, marker) in [
+        ("what is in the record so far", "first-the-record"),
+        ("and now", "second-the-record"),
+        ("and one more time", "last-before-the-fork"),
+    ] {
+        let (status, first) = chat(addr, &model, prompt);
+        assert_eq!(status, 200, "{first}");
+        wait_until("the turn is answered", || assistant_said(&world, marker));
+    }
+
+    // The cursor a chat keeps is the newest `seq` of the page it last read: what it asks "after"
+    // on every later read, for as long as the conversation runs.
+    let before = wait_history(addr, &model, "last-before-the-fork");
+    let held = before["items"]
+        .as_array()
+        .expect("items")
+        .last()
+        .expect("a row")["seq"]
+        .as_u64()
+        .expect("a row number");
+
+    // What a restart and a reseat leave in the record: a NEW transcript, the tail carried into it,
+    // the daemon's two rows, and the reply after them.
+    let store = Store::open(&world.store_path).expect("the store");
+    let parent = store
+        .current_transcript_id(&world.session)
+        .expect("the store answers")
+        .expect("the session has a transcript");
+    let rows_before = store.item_count(&parent).expect("the rows written so far");
+    assert!(
+        rows_before > 3,
+        "a fork shorter than the transcript it replaces is the only shape that freezes a chat: \
+         {rows_before} rows before it"
+    );
+    let tokens = vec![7u32, 8, 9];
+    let prefix_id = store
+        .put_stable_prefix(&letibot_tokencore::store::StablePrefixRecord {
+            dialect_sha: String::new(),
+            system: "you are letibot".into(),
+            tools_json: Vec::new(),
+            h_init: letibot_tokencore::hash_tokens(&tokens),
+            tokens: tokens.clone(),
+            vocab_source: "/m.gguf".into(),
+            effort: None,
+        })
+        .expect("a prefix to continue on");
+    let fork = format!("{}#reseat", world.session);
+    store
+        .put_fork(&fork, &world.session, &prefix_id, &parent, rows_before)
+        .expect("the reseat's transcript");
+    let carried: Vec<TranscriptItem> = vec![
+        // The daemon's own two rows, as the wall writes them when a restart is followed by a
+        // reseat, then the reply that closes the turn the restart opened.
+        TranscriptItem::User {
+            parts: vec![UserPart::Text {
+                text: "[restart] The daemon restarted (down 1s). Nothing was running.".into(),
+            }],
+            speaker: letibot_transcript::Speaker::Agent,
+        },
+        TranscriptItem::User {
+            parts: vec![UserPart::Text {
+                text: "[reseat] Your system prompt and tools were updated.".into(),
+            }],
+            speaker: letibot_transcript::Speaker::Agent,
+        },
+        TranscriptItem::Assistant {
+            text: "after-the-fork".into(),
+            tool_calls: vec![],
+            truncated: false,
+        },
+    ];
+    let mut ledger = letibot_tokencore::TokenLedger::new(&fork, &tokens).expect("a ledger");
+    for (seq, item) in carried.iter().enumerate() {
+        let row_tokens = vec![seq as u32 + 2];
+        let row = ledger
+            .append(&format!("r{seq}"), &row_tokens)
+            .expect("the chain")
+            .clone();
+        store
+            .append_item(&fork, seq as u32, item, &row, &row_tokens)
+            .expect("a row of the new transcript");
+    }
+
+    // The chat opens again. The newest row is the reply after the fork, newest last, and it is
+    // still above the cursor the chat holds - which is the whole of what a frozen chat lost.
+    let after = wait_history(addr, &model, "after-the-fork");
+    let items = after["items"].as_array().expect("items");
+    let newest = items.last().expect("a row");
+    assert_eq!(
+        newest["text"].as_str().expect("a row of text"),
+        "after-the-fork",
+        "{after}"
+    );
+    let seq = newest["seq"].as_u64().expect("a row number");
+    assert!(
+        seq > held,
+        "a chat that holds {held} reads nothing above it: {after}"
+    );
+    let grew = after["total"].as_u64().expect("a row count");
+    let was = before["total"].as_u64().expect("a row count");
+    assert!(grew > was, "the conversation grew; the page says it shrank");
+    // The three rows written after the last page are the session's next three, not the fork's 0, 1
+    // and 2: the count carries what the fork replaced, and the newest row is the newest ordinal.
+    assert_eq!(grew, was + 3, "{after}");
+    assert_eq!(seq, grew - 1, "{after}");
+}
+
 /// A board question is the dock's, not the conversation's: it rides a session's open decisions and
 /// is never written into its transcript, so a chat replaying the session draws no card for it and
 /// never sees the seat's id.
