@@ -57,20 +57,26 @@ fn is_support_module(rel: &str) -> bool {
 }
 
 /// The line that assigns `var`, through the three spellings a fixture uses: `std::env::set_var`,
-/// `Command::env` and `EnvGuard::set`. Read over the whole file so a call whose arguments sit on the
-/// next line is still seen. `env_remove` and a bare mention are not assignments.
+/// `Command::env` and `EnvGuard::set`. The name may sit on the lines below the open paren, which is
+/// what the formatter does to a call whose value is itself a call. `env_remove` and a bare mention
+/// are not assignments: neither puts a `(` against the name.
 fn assigns(src: &str, var: &str) -> Option<usize> {
+    let quoted = format!("\"{var}\"");
     let mut found: Option<usize> = None;
-    for call in ["set_var(", "env(", "set("] {
-        let needle = format!("{call}\"{var}\"");
-        let mut from = 0;
-        while let Some(p) = src[from..].find(&needle) {
-            let at = from + p;
-            from = at + needle.len();
-            let line = src[..at].matches('\n').count() + 1;
-            if found.is_none_or(|best| line < best) {
-                found = Some(line);
-            }
+    let mut from = 0;
+    while let Some(p) = src[from..].find(&quoted) {
+        let at = from + p;
+        from = at + quoted.len();
+        let before = src[..at].trim_end();
+        if !["set_var(", "env(", "set("]
+            .iter()
+            .any(|call| before.ends_with(call))
+        {
+            continue;
+        }
+        let line = src[..at].matches('\n').count() + 1;
+        if found.is_none_or(|best| line < best) {
+            found = Some(line);
         }
     }
     found
@@ -195,6 +201,27 @@ fn the_lint_sees_a_missing_door_and_both_exemptions() {
     assert!(
         missing("crates/demo/tests/x.rs", supervisor, true).is_empty(),
         "a fixture that replaces the launcher starts no real coordinator"
+    );
+
+    // The shape most of the tree has now: the door is its own statement after the data directory,
+    // and the shape the formatter makes of a call whose value is a call.
+    let after = "fn go(root: &Path) {\n    \
+                 std::env::set_var(\"XDG_DATA_HOME\", root.join(\"data\"));\n    \
+                 std::env::set_var(\"LETIBOT_ROOM_SHORT_DIR\", room_short_root(root));\n}\nuse \
+                 letibot_bridge::tools;\n";
+    assert!(
+        missing("crates/demo/tests/x.rs", after, true).is_empty(),
+        "a door after the data directory is the rule kept: {after:?}"
+    );
+
+    let wrapped = "fn go(root: &Path) {\n    \
+                   cmd.env(\"XDG_DATA_HOME\", root.join(\"data\"))\n        \
+                   .set(\n            \"LETIBOT_ROOM_SHORT_DIR\",\n            \
+                   letibot_sessionlog::testing::room_short_root(root),\n        );\n}\nuse \
+                   letibot_bridge::tools;\n";
+    assert!(
+        missing("crates/demo/tests/x.rs", wrapped, true).is_empty(),
+        "a door the formatter wrapped below its open paren is still the door: {wrapped:?}"
     );
 
     let in_process = "fn go() {\n    env.set(\"XDG_DATA_HOME\", &data);\n}\nuse \

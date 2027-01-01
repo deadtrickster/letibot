@@ -940,6 +940,10 @@ mod room_short_root_tests {
             socket.display(),
             bytes(&socket)
         );
+        // The door is the level above the per-directory digest dir, which `letibot_room` makes for
+        // itself before it binds. The test is the one that has to make it here.
+        std::fs::create_dir_all(socket.parent().expect("the socket has a parent"))
+            .expect("the digest dir");
         let listener = std::os::unix::net::UnixListener::bind(&socket).expect("it binds");
         assert!(
             scratch
