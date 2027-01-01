@@ -4204,6 +4204,8 @@ impl<'a> Sessions<'a> {
         // outlive its turn is what `background: true` means.
         // Its `claude -p`, when it runs on Claude Code: idle, it would wait for the reaper.
         crate::harness::release_claude(session_id);
+        // And its `codex app-server`, for the same reason.
+        crate::harness::release_codex(session_id);
         let ended = crate::supervise::teardown_session(session_id, "the session closing");
         if ended > 0 {
             eprintln!("  {session_id} · closed; {ended} supervised process(es) ended with it");

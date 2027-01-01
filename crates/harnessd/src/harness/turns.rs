@@ -2901,6 +2901,9 @@ impl Harness {
         if self.cfg.engine == crate::claude_engine::Engine::Claude {
             return self.claude_rounds();
         }
+        if self.cfg.engine == crate::claude_engine::Engine::Codex {
+            return self.codex_rounds();
+        }
         self.the_turn_has_somewhere_to_go()?;
         // Held for the whole turn: a tool call longer than the idle TTL is still a turn in flight.
         let _beat =

@@ -566,7 +566,7 @@ impl Harness {
         }
         // A server that is out says nothing in the transcript when it is back: the turn just goes on.
         if self.limit_park.as_ref().is_some_and(|p| p.door.is_some()) {
-            if self.context_is_claudes() {
+            if self.engine_holds_context() {
                 return self.resume_a_dropped_turn();
             }
             return self.the_parked_door_is_back().then(String::new);

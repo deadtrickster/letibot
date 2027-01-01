@@ -71,6 +71,8 @@ pub enum Engine {
     Letibot,
     /// A `claude -p` process this daemon owns.
     Claude,
+    /// A `codex app-server` process this daemon owns.
+    Codex,
 }
 
 impl Engine {
@@ -78,8 +80,9 @@ impl Engine {
         match word {
             "letibot" => Ok(Engine::Letibot),
             "claude" => Ok(Engine::Claude),
+            "codex" => Ok(Engine::Codex),
             other => Err(format!(
-                "--engine {other}: the engines are `letibot` and `claude`"
+                "--engine {other}: the engines are `letibot`, `claude` and `codex`"
             )),
         }
     }
@@ -1729,7 +1732,7 @@ pub struct StderrTail {
 
 impl StderrTail {
     /// One more line of the child's stderr, kept unless it may hold a credential.
-    fn keep(&self, line: String) {
+    pub(crate) fn keep(&self, line: String) {
         if looks_secret(&line) {
             return;
         }
@@ -1740,7 +1743,7 @@ impl StderrTail {
         lines.push_back(line);
     }
 
-    fn end(&self) {
+    pub(crate) fn end(&self) {
         self.ended.store(true, Ordering::SeqCst);
     }
 

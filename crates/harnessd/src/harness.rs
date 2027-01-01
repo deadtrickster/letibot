@@ -675,6 +675,8 @@ pub struct Harness {
     /// The context window Claude Code reported for the model it is running, which is the engine's
     /// number and not `cfg.context_window`; `None` until its stream names one.
     claude_window: Option<u64>,
+    /// The same for Codex: `modelContextWindow` from its `thread/tokenUsage/updated`.
+    codex_window: Option<u64>,
     /// The local server's own context window, kept from before the first switch to a provider so
     /// `/models local` can put it back. `Option<Option<u64>>`: never switched against switched away from
     /// a server with no window, and only one of those should restore anything.
@@ -2244,9 +2246,19 @@ impl Harness {
             use letibot_sessionlog::protocol::{
                 CONTEXT_ESTIMATED_KEY, CONTEXT_MARK_KEY, CONTEXT_WINDOW_KEY,
             };
-            let claude = self.cfg.engine == crate::claude_engine::Engine::Claude;
-            let (window, reserve) = if claude {
-                let window = self.claude_window.unwrap_or(0);
+            let engine_holds_the_window = matches!(
+                self.cfg.engine,
+                crate::claude_engine::Engine::Claude | crate::claude_engine::Engine::Codex
+            );
+            let (window, reserve) = if engine_holds_the_window {
+                // The engine's number or none: letibot's config window says nothing about a
+                // conversation the engine itself holds.
+                let window = match self.cfg.engine {
+                    crate::claude_engine::Engine::Claude => self.claude_window,
+                    crate::claude_engine::Engine::Codex => self.codex_window,
+                    crate::claude_engine::Engine::Letibot => None,
+                }
+                .unwrap_or(0);
                 (window, crate::config::headroom_of(window))
             } else {
                 let (window, _) = self.cfg.shown_wall();
@@ -3007,8 +3019,12 @@ impl Harness {
     /// Whether a count derived from this session's ledger is an estimate: a byte-vocabulary
     /// session counts bytes, and a provider nothing has measured yet is estimated until a round.
     pub fn counts_are_estimated(&self) -> bool {
-        // Claude Code reports its own provider token counts; no letibot ledger makes them estimates.
-        if self.cfg.engine == crate::claude_engine::Engine::Claude {
+        // Claude Code and Codex report their own provider token counts; no letibot ledger makes
+        // them estimates.
+        if matches!(
+            self.cfg.engine,
+            crate::claude_engine::Engine::Claude | crate::claude_engine::Engine::Codex
+        ) {
             return false;
         }
         match &self.provider {
@@ -3646,6 +3662,8 @@ pub(crate) mod seats;
 // Every tool result is bounded at write in BYTES by the cap its tool renders under.
 mod claude_turn;
 pub(crate) use claude_turn::release as release_claude;
+mod codex_turn;
+pub(crate) use codex_turn::release as release_codex;
 mod stored;
 mod trail;
 mod turns;

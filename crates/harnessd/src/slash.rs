@@ -581,14 +581,17 @@ pub fn split_model_name(spec: &str) -> (String, Option<String>) {
 }
 
 impl Slash {
-    /// Whether this moves the session itself onto Claude Code: a change of engine, which the
-    /// metered doors' cards and pending switches cannot carry.
-    pub fn onto_claude(&self) -> bool {
+    /// Whether this moves the session itself onto an engine of its own - Claude Code or Codex:
+    /// a change of engine, which the metered doors' cards and pending switches cannot carry.
+    pub fn onto_engine(&self) -> bool {
         matches!(self, Slash::ModelsSet { provider, model, subagents: false, .. }
-        if crate::claude_engine::Choice::names(&match model {
-            Some(m) => format!("{provider}/{m}"),
-            None => provider.clone(),
-        }))
+        if {
+            let word = match model {
+                Some(m) => format!("{provider}/{m}"),
+                None => provider.clone(),
+            };
+            crate::claude_engine::Choice::names(&word) || crate::codex_engine::Choice::names(&word)
+        })
     }
 
     /// Whether this verb's answer is a listing a head opens in its pane, rather than a note.
@@ -1823,7 +1826,7 @@ pub fn mid_turn_switch_ok_in(
 ) -> bool {
     match Slash::parse(line) {
         // The engine under a running turn cannot change: the line waits for the turn's end.
-        s if s.onto_claude() => false,
+        s if s.onto_engine() => false,
         Slash::ModelsSet {
             provider,
             subagents,

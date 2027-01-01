@@ -237,7 +237,7 @@ impl HubSteering {
         match kind {
             CommandKind::Slash { line } => {
                 let parsed = crate::slash::Slash::parse(line);
-                !parsed.onto_claude()
+                !parsed.onto_engine()
                     && matches!(
                         parsed,
                         crate::slash::Slash::ModelsSet {

@@ -228,7 +228,7 @@ impl Harness {
         self.cancel_warm_up();
         if self.prompt_in_flight.load(Ordering::SeqCst)
             || self.turn_open
-            || self.context_is_claudes()
+            || self.engine_holds_context()
         {
             return;
         }
@@ -251,7 +251,7 @@ impl Harness {
     pub(crate) fn keep_warm_now(&mut self) -> bool {
         if self.prompt_in_flight.load(Ordering::SeqCst)
             || self.turn_open
-            || self.context_is_claudes()
+            || self.engine_holds_context()
         {
             return false;
         }
@@ -271,7 +271,7 @@ impl Harness {
     /// Whether this session should hold its door's cache open, and how long from now the next
     /// keep-warm goes. See [`keep_warm_plan`]; `CacheGap::Nothing` is "do not".
     pub(crate) fn keep_warm_check(&self) -> CacheGap {
-        if self.context_is_claudes() {
+        if self.engine_holds_context() {
             return CacheGap::Nothing;
         }
         let Some(pc) = self.cfg.provider.as_ref() else {
@@ -296,7 +296,7 @@ impl Harness {
     /// under `bound`.
     pub(crate) fn cold_wake_fold(&mut self, bound: u64, ttl: Duration, wake_in: Duration) -> bool {
         if bound == 0
-            || self.context_is_claudes()
+            || self.engine_holds_context()
             || self.prompt_in_flight.load(Ordering::SeqCst)
             || self.turn_open
             || self.compacting

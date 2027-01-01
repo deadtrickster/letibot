@@ -961,7 +961,7 @@ impl Harness {
         let parsed = crate::slash::Slash::parse(line);
         // An engine change has no moment to choose between turns, and the resolver below reads
         // `claude` as the metered API.
-        if parsed.onto_claude() {
+        if parsed.onto_engine() {
             return BetweenTurns::Plain;
         }
         let crate::slash::Slash::ModelsSet { when, .. } = parsed else {

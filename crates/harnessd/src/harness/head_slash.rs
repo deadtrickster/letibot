@@ -311,7 +311,7 @@ impl Harness {
 /// standing in the queue in silence until the turn ends.
 pub(crate) fn announce_deferred_slashes(hub: &Hub) {
     let deferred: Vec<QueuedCommand> = hub.queued_commands_matching(|kind| match kind {
-        CommandKind::Slash { line } if Slash::parse(line).onto_claude() => true,
+        CommandKind::Slash { line } if Slash::parse(line).onto_engine() => true,
         CommandKind::Slash { line } => matches!(
             Slash::parse(line),
             Slash::Retry
@@ -710,7 +710,7 @@ impl HeadCommandSink for ImmediateHead {
         // picker's `when` is the same question before an answer streams - the first-byte wait has
         // no round boundary to pose it at. A program's line keeps its named moment.
         let asks_now = match &parsed {
-            s if s.onto_claude() => false,
+            s if s.onto_engine() => false,
             Slash::ModelsSet {
                 when: ModelsWhen::Unasked,
                 subagents: false,

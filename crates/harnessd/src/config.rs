@@ -958,6 +958,11 @@ pub struct Config {
     /// `[claude] max_turns`, or what this session's own `/models … max_turns=` last set. `None` is
     /// no cap.
     pub claude_max_turns: Option<u32>,
+    /// Codex's model and the thread this session's conversation runs in, as `thread/start` named it.
+    pub codex: crate::codex_engine::Choice,
+    /// `CODEX_HOME` for the app-server children: `None` is `~/.codex`, the one shared home, so
+    /// the ChatGPT login's refresh token is never forked by a copied `auth.json`.
+    pub codex_home: Option<std::path::PathBuf>,
     /// How long a metered provider may take to answer AT ALL - its response headers - before the
     /// round fails as a timeout. `None` is the provider's own ten minutes, which is right for a box
     /// that has no opinion; an operator who must react to a model API timeout sets its own patience.
@@ -2599,6 +2604,8 @@ impl Config {
             claude_args: Vec::new(),
             claude_room_name: None,
             claude_max_turns: None,
+            codex: Default::default(),
+            codex_home: None,
             // The provider's own ten minutes: a box that has an opinion sets it, and a fixture that
             // must measure a timeout sets a short one.
             provider_timeout: None,
@@ -3292,6 +3299,7 @@ impl Config {
             }
             let now = match self.engine {
                 crate::claude_engine::Engine::Claude => self.claude.word(),
+                crate::claude_engine::Engine::Codex => self.codex.word(),
                 crate::claude_engine::Engine::Letibot => now,
             };
             // A model the operator named that is not one of the defaults is still
@@ -3302,6 +3310,9 @@ impl Config {
                 let (line, label) = match self.engine {
                     crate::claude_engine::Engine::Claude => {
                         (crate::claude_engine::FACTS.to_string(), self.claude.shown())
+                    }
+                    crate::claude_engine::Engine::Codex => {
+                        (crate::codex_engine::FACTS.to_string(), self.codex.shown())
                     }
                     crate::claude_engine::Engine::Letibot => {
                         (named_model_facts(&self.provider, &cat, file), String::new())
@@ -3321,6 +3332,10 @@ impl Config {
                     format!("Claude Code session {id}")
                 }
                 _ => source.to_string(),
+            };
+            let source = match (&self.engine, &self.codex.thread) {
+                (crate::claude_engine::Engine::Codex, Some(id)) => format!("Codex thread {id}"),
+                _ => source,
             };
             let mut r = row("model", now, &source, "/models PROVIDER/MODEL");
             r.choices = names.clone();
@@ -3425,6 +3440,10 @@ impl Config {
             // Claude Code runs on the operator's own `claude` login, so no key is held for it.
             if crate::claude_engine::available() {
                 keyless.push("claude".to_string());
+            }
+            // Codex runs on the operator's own ChatGPT login, for the same reason.
+            if crate::codex_engine::available() {
+                keyless.push("codex".to_string());
             }
             out.push(row(
                 letibot_sessionlog::protocol::MODEL_KEYLESS_KEY,
@@ -3612,6 +3631,14 @@ impl Config {
                     &levels,
                 )
             }
+            // Codex decides its own reasoning effort; letibot has no knob to show until its
+            // config override is wired.
+            crate::claude_engine::Engine::Codex => row(
+                "effort",
+                "default".to_string(),
+                "Codex sets its own reasoning effort",
+                "",
+            ),
         });
         if let Some(p) = &self.provider {
             out.push(row(

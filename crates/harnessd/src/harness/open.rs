@@ -4834,17 +4834,22 @@ impl Harness {
         // The window this session plans its compaction against, written down: otherwise the number was knowable
         // only at the moment it was used, and a child that ran past its wall left nothing saying which wall it had.
         // Written for a root and a child alike. After the match above, because the row it updates is created there.
-        // A session whose engine is Claude Code plans against the window its engine reports, never
-        // letibot's config window; leave the stored one as Claude Code last reported it.
-        let claude_engine = cfg.engine == crate::claude_engine::Engine::Claude
-            || store.as_ref().is_some_and(|s| {
-                s.provider_choice(&cfg.session_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|c| crate::claude_engine::Choice::parse(&c).is_some())
-            });
+        // A session whose engine is Claude Code or Codex plans against the window its engine
+        // reports, never letibot's config window; leave the stored one as the engine last reported it.
+        let engine_holds_its_window = matches!(
+            cfg.engine,
+            crate::claude_engine::Engine::Claude | crate::claude_engine::Engine::Codex
+        ) || store.as_ref().is_some_and(|s| {
+            s.provider_choice(&cfg.session_id)
+                .ok()
+                .flatten()
+                .is_some_and(|c| {
+                    crate::claude_engine::Choice::parse(&c).is_some()
+                        || crate::codex_engine::Choice::parse(&c).is_some()
+                })
+        });
         if let Some(store) = &store
-            && !claude_engine
+            && !engine_holds_its_window
             && let Err(e) = store.set_window(&cfg.session_id, cfg.context_window)
         {
             // A bookkeeping write failing is not a reason to refuse a session, and it is
@@ -5220,6 +5225,7 @@ impl Harness {
             // `None` here says exactly that.
             local_window: None,
             claude_window: None,
+            codex_window: None,
             local_window_cell: local_window_cell.clone(),
             point_cell: point_cell.clone(),
             parent_point: parent_ceiling,

@@ -1422,6 +1422,16 @@ impl Harness {
             lines.push(why);
             return crate::slash::SlashReply { lines, ok: false };
         }
+        // Codex is an engine too: the word names it before any door does.
+        if let Some(choice) = crate::codex_engine::Choice::parse(&word) {
+            if subagents {
+                lines.push(
+                    "Codex runs this session's turns; the subagents' door is left as it is".into(),
+                );
+                return crate::slash::SlashReply { lines, ok: false };
+            }
+            return self.run_on_codex(choice, lines);
+        }
         let named = crate::claude_engine::Choice::parse(&word);
         if let Some(choice) = named {
             if subagents {
@@ -1439,6 +1449,18 @@ impl Harness {
             lines.push(
                 "turns leave Claude Code: its process is closed, and this conversation's \
                  rows stay"
+                    .into(),
+            );
+        }
+        if !subagents && self.cfg.engine == crate::claude_engine::Engine::Codex {
+            self.cfg.engine = crate::claude_engine::Engine::Letibot;
+            self.codex_window = None;
+            if let Some(store) = &self.store {
+                let _ = store.set_window(&self.cfg.session_id, self.cfg.context_window);
+            }
+            crate::harness::codex_turn::release(&self.cfg.session_id);
+            lines.push(
+                "turns leave Codex: its app-server is closed, and this conversation's rows stay"
                     .into(),
             );
         }
@@ -1643,6 +1665,15 @@ impl Harness {
     pub fn set_effort(&mut self, want: Option<&str>) -> crate::slash::SlashReply {
         if self.cfg.engine == crate::claude_engine::Engine::Claude {
             return self.set_claude_effort(want);
+        }
+        if self.cfg.engine == crate::claude_engine::Engine::Codex {
+            return crate::slash::SlashReply {
+                lines: vec![
+                    "/effort: Codex sets its own reasoning effort; letibot has no knob for it"
+                        .into(),
+                ],
+                ok: false,
+            };
         }
         let now = self.cfg.effort.clone().unwrap_or_else(|| "default".into());
         let Some(want) = want else {
@@ -2003,6 +2034,9 @@ impl Harness {
         if self.cfg.engine == crate::claude_engine::Engine::Claude {
             return self.cfg.claude.name();
         }
+        if self.cfg.engine == crate::claude_engine::Engine::Codex {
+            return self.cfg.codex.name();
+        }
         match &self.cfg.provider {
             None => "local".to_string(),
             Some(pc) => match &pc.model {
@@ -2332,6 +2366,14 @@ impl Harness {
             self.claude_window = None;
             self.publish_settings();
             return Some("restored on Claude Code".into());
+        }
+        if let Some(choice) = crate::codex_engine::Choice::parse(&stored) {
+            self.cfg.engine = crate::claude_engine::Engine::Codex;
+            self.cfg.codex = choice;
+            // The window is Codex's to report on the first turn; until then the header has none.
+            self.codex_window = None;
+            self.publish_settings();
+            return Some("restored on Codex".into());
         }
         if stored == "local" {
             self.cfg.provider.as_ref()?;

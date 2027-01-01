@@ -801,10 +801,11 @@ impl Harness {
         }
     }
 
-    /// Claude Code keeps this session's context: letibot's rows are for heads and are never sent,
-    /// so nothing folds, rolls or warms them on letibot's own door.
-    pub(crate) fn context_is_claudes(&self) -> bool {
-        self.cfg.engine == Engine::Claude
+    /// The engine (Claude Code's process, Codex's thread) keeps this session's context:
+    /// letibot's rows are for heads and are never sent, so nothing folds, rolls or warms them
+    /// on letibot's own door.
+    pub(crate) fn engine_holds_context(&self) -> bool {
+        matches!(self.cfg.engine, Engine::Claude | Engine::Codex)
     }
 
     /// The name the Claude Code session this one resumes had as its own seat (`<box>/cc-<id>`),
@@ -1498,7 +1499,7 @@ fn child_ids(session: &str, call: &str) -> (String, String) {
 }
 
 /// A call Claude Code ran, settled for the heads that drew it running.
-fn tool_finished(
+pub(crate) fn tool_finished(
     turn_id: &str,
     call_id: &str,
     outcome: letibot_transcript::ToolOutcome,
@@ -1690,7 +1691,7 @@ impl ChildSessions {
 
 /// The user rows after the last thing anyone else said: an agent row is context the daemon put
 /// there, every other row is somebody's words.
-fn trailing_rows(items: &[TranscriptItem]) -> (Vec<String>, String) {
+pub(crate) fn trailing_rows(items: &[TranscriptItem]) -> (Vec<String>, String) {
     let start = trailing_start(items);
     let mut context = Vec::new();
     let mut words = Vec::new();
@@ -1717,7 +1718,9 @@ fn trailing_rows(items: &[TranscriptItem]) -> (Vec<String>, String) {
 }
 
 /// Every part of the trailing user rows, for what they carry beside their text.
-fn trailing_parts(items: &[TranscriptItem]) -> impl Iterator<Item = &letibot_transcript::UserPart> {
+pub(crate) fn trailing_parts(
+    items: &[TranscriptItem],
+) -> impl Iterator<Item = &letibot_transcript::UserPart> {
     items[trailing_start(items)..]
         .iter()
         .filter_map(|i| match i {
@@ -1728,7 +1731,7 @@ fn trailing_parts(items: &[TranscriptItem]) -> impl Iterator<Item = &letibot_tra
 }
 
 /// The row that says which pictures were left out, or `None` when all of them go.
-fn refused_row(refused: &[String]) -> Option<TranscriptItem> {
+pub(crate) fn refused_row(refused: &[String]) -> Option<TranscriptItem> {
     (!refused.is_empty()).then(|| TranscriptItem::User {
         speaker: letibot_transcript::Speaker::Agent,
         parts: vec![letibot_transcript::UserPart::Text {
@@ -1740,7 +1743,7 @@ fn refused_row(refused: &[String]) -> Option<TranscriptItem> {
 /// Where the trailing rows begin. Everything before this index is the conversation a switch carries
 /// and everything from it on is what this turn is saying; one function owns the line because the two
 /// must not overlap, and a row sent twice in one message is a row the engine reads as said twice.
-fn trailing_start(items: &[TranscriptItem]) -> usize {
+pub(crate) fn trailing_start(items: &[TranscriptItem]) -> usize {
     items
         .iter()
         .rposition(|i| !matches!(i, TranscriptItem::User { .. }))

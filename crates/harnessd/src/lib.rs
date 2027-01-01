@@ -67,6 +67,7 @@ pub mod citations;
 pub mod claude_engine;
 pub mod cli;
 pub mod close_settle;
+pub mod codex_engine;
 pub mod commands;
 pub mod compaction_relevance;
 pub mod config;

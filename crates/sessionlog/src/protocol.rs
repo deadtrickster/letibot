@@ -215,8 +215,12 @@ pub const MODEL_LABELS_KEY: &str = "models.labels";
 /// What a person reads for the Claude Code engine.
 pub const CLAUDE_CODE: &str = "Claude Code";
 
+/// What a person reads for the Codex engine.
+pub const CODEX: &str = "Codex";
+
 /// A model's spelling as a person reads it: `claude/opus5.5#<session>` is `Claude Code · opus5.5`,
-/// and any other door's is itself. `claude/claude-…` with no session is the metered API's.
+/// `codex/gpt-5.3-codex#<thread>` is `Codex · gpt-5.3-codex`, and any other door's is itself.
+/// `claude/claude-…` with no session is the metered API's.
 pub fn model_shown(spelling: &str) -> String {
     let (word, session) = match spelling.split_once('#') {
         Some((w, _)) => (w, true),
@@ -224,18 +228,21 @@ pub fn model_shown(spelling: &str) -> String {
     };
     match word.split_once('/') {
         None if word == "claude" => CLAUDE_CODE.to_string(),
+        None if word == "codex" => CODEX.to_string(),
         Some(("claude", m)) if session || !m.starts_with("claude-") => {
             format!("{CLAUDE_CODE} · {m}")
         }
+        Some(("codex", m)) => format!("{CODEX} · {m}"),
         _ => spelling.to_string(),
     }
 }
 
-/// A Claude Code spelling without the session it resumes, which is the word a picker lists; any
-/// other door's spelling is itself.
+/// A Claude Code or Codex spelling without the session or thread it resumes, which is the word
+/// a picker lists; any other door's spelling is itself.
 pub fn model_word(spelling: &str) -> &str {
     match spelling.split_once('#') {
         Some((w, _)) if w == "claude" || w.starts_with("claude/") => w,
+        Some((w, _)) if w == "codex" || w.starts_with("codex/") => w,
         _ => spelling,
     }
 }

@@ -115,8 +115,11 @@ impl Harness {
     /// What moved since the model was last told, as the row to open a turn with, and the state to
     /// keep once that row is in the transcript.
     pub(crate) fn late_news(&self) -> Option<(String, Told)> {
-        // Claude Code reads its own notes and is sent no late tier.
-        if self.cfg.engine == crate::claude_engine::Engine::Claude {
+        // Claude Code and Codex read their own notes and are sent no late tier.
+        if matches!(
+            self.cfg.engine,
+            crate::claude_engine::Engine::Claude | crate::claude_engine::Engine::Codex
+        ) {
             return None;
         }
         let reader =
