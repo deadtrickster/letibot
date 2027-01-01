@@ -254,11 +254,15 @@ pub fn mark(
 /// The routine warning a mark is confirmed with: the heads draw it, and the tap skips it.
 pub const FEEDBACK_CODE: &str = "feedback";
 
+/// The register a warning row is filed under, which is what an artifacts view colours by. Every
+/// class is named rather than caught: the day a register is added, a silent fallthrough would
+/// file it as `refused` and the count of failures would keep its old meaning.
 fn class_word(code: &str) -> &'static str {
     match crate::warning::class(code) {
         crate::warning::Class::Routine => "routine",
+        crate::warning::Class::Refused => "refused",
+        crate::warning::Class::Warned => "warned",
         crate::warning::Class::Failure => "failure",
-        _ => "refused",
     }
 }
 
@@ -284,6 +288,17 @@ mod tests {
             item: None,
             body_bytes: 0,
         }
+    }
+
+    /// The `outcome` an artifacts view colours a warning by. `memory_creep` is not filed under
+    /// `failure`: the old creep rule wrote 18 598 failure rows against 445 for `memory_high`, and
+    /// a screen that reads `failed: memory_creep` twenty times a day teaches nobody to read it.
+    #[test]
+    fn a_memory_creep_row_is_not_recorded_as_a_failure() {
+        assert_eq!(class_word("memory_creep"), "warned");
+        assert_eq!(class_word("memory_high"), "failure");
+        assert_eq!(class_word("slash_refused"), "refused");
+        assert_eq!(class_word("compacted"), "routine");
     }
 
     /// One prompt's rounds are one turn, keyed by the first round's id; a new prompt is a new turn;

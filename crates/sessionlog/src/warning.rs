@@ -8,7 +8,7 @@
 // layer all name one set of words rather than three.
 use crate::pane;
 
-/// A warning's register, for how it is drawn. `Refused` sits between the two ends.
+/// A warning's register, for how it is drawn. `Refused` and `Warned` sit between the two ends.
 ///
 /// A mistyped `/qwe` must not draw the red of `ledger_chain_mismatch`. Seven codes are the reader
 /// asking for something that is not there, and they fire while the operator is typing:
@@ -28,6 +28,16 @@ use crate::pane;
 /// `mode_unpersisted` and `title_not_stored` are `Failure`: the line worked, the durable half
 /// did not. Nothing moved to `Routine`, because deleting a refusal leaves the reader believing
 /// a command took effect.
+///
+/// `Warned` is the fourth: a fact about the harness that is worth being seen and is not a thing
+/// that failed. `memory_creep` is its first member. It was a `Failure` while the rule behind it
+/// counted consecutive readings that rose, which every busy daemon does: 18 598 rows in the
+/// metrics database against 445 for `memory_high`, 86 of them inside six hours across 24 of 62
+/// daemons, on daemons whose live heap was flat while their resident fell back to the same
+/// 400 MiB every few minutes. A register that fires on normal work is not a signal, and a reader
+/// who sees a failure a day learns to ignore failures; deleting the notice was the other option
+/// and was refused, because a floor that really rises has to stay visible. So it is drawn in the
+/// warning register, kept out of the red, and still reaches the developer log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     /// Housekeeping, a command's own answer, or a hiccup being handled. Drawn in the
@@ -40,6 +50,10 @@ pub enum Class {
     /// Something did not work, did not happen, or could not be checked, and what is at
     /// risk is the session rather than the line. Drawn as a failure: red, prefixed `!`.
     Failure,
+    /// The harness measuring itself and the number is not where it should be: worth being
+    /// seen, drawn in the amber, and not a fault - no act of anybody's failed and no reader
+    /// has a move. `memory_creep`, the daemon's resident floor rising.
+    Warned,
 }
 
 impl Class {
@@ -59,14 +73,23 @@ impl Class {
         matches!(self, Class::Refused)
     }
 
+    /// Worth being seen, and not a fault. The register `memory_creep` sits in: the daemon's own
+    /// measurement of a floor that is rising, said as a warning because a daemon does not fail
+    /// by holding memory it has not given back, and said at all because a floor that keeps
+    /// rising is how a daemon ends up killed by the kernel.
+    pub fn is_warned(self) -> bool {
+        matches!(self, Class::Warned)
+    }
+
     /// The role this register is drawn in - the one place a warning's class picks a colour.
-    /// `Routine` asks nothing of the reader, so it is [`pane::Role::Info`]; `Refused` is the
-    /// reader's own line coming back, which is worth knowing and is not a fault; only a real
-    /// failure spends the red.
+    /// `Routine` asks nothing of the reader, so it is [`pane::Role::Info`]; `Refused` and
+    /// `Warned` are both worth knowing and neither is a fault, so both take the amber; only a
+    /// real failure spends the red.
     pub fn role(self) -> pane::Role {
         match self {
             Class::Routine => pane::Role::Info,
             Class::Refused => pane::Role::Warning,
+            Class::Warned => pane::Role::Warning,
             Class::Failure => pane::Role::Failure,
         }
     }
@@ -1513,9 +1536,11 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("restart: `letibot --stop`"),
     ),
-    // A resident that grew with nothing in the census to account for it: the daemon measuring
-    // itself, and no reader has a move - the numbers are in its log.
-    ("memory_creep", Class::Failure, Action::Developer),
+    // A floor that will not come back down: the daemon's own measurement, no reader has a move,
+    // and no act of anybody's failed - which is why this is a warning and not the red. It was a
+    // `Failure` while the rule counted consecutive rising readings, a rule that fired 18 598
+    // times in the metrics database on daemons whose heap was flat; see `Class::Warned`.
+    ("memory_creep", Class::Warned, Action::Developer),
     // A bound the daemon relies on to keep its memory flat did not hold. The same shape as
     // `memory_high` and reported beside it: the harness, not the session, is what is failing.
     ("memory_bound_broken", Class::Failure, Action::Developer),
@@ -2383,21 +2408,57 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_156_routine_19_refused_and_146_failures() {
+    fn the_table_is_156_routine_19_refused_1_warned_and_145_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
         assert_eq!(TABLE.len(), 321, "the table's size");
         // 156: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 156, "the limits are routine");
         assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
-        // 146, and 156 + 19 + 146 is the 321 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 146);
+        // 1: `memory_creep`, the one code that is a measurement of the harness rather than a
+        // fault. It came out of the failures below, which is why that number is 145 now.
+        assert_eq!(count(Class::Warned), 1, "the one warning");
+        // 145, and 156 + 19 + 1 + 145 is the 321 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 145);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
         // The ratio the ruling turned on: the red register is most of the table and the middle
         // is a correction rather than a redefinition - most failures were already the right
         // kind of thing.
+    }
+
+    /// The register `memory_creep` moved to, and why it is not the red and not the dim one: a
+    /// rising floor must stay visible (Routine would bury it, and the shape that took a daemon
+    /// to 113 GB was found by exactly this notice's numbers), and a measurement of the harness
+    /// is not a failure of anybody's act.
+    #[test]
+    fn a_rising_memory_floor_is_a_warning_and_not_a_failure() {
+        assert_eq!(class("memory_creep"), Class::Warned);
+        assert!(
+            !class("memory_creep").is_failure(),
+            "a resident that has not come back down is not a failed act"
+        );
+        assert!(
+            !class("memory_creep").is_routine(),
+            "and not housekeeping either: a real rising floor has to be seen"
+        );
+        assert!(class("memory_creep").is_warned());
+        // It is drawn in the same amber a refusal is, never the red.
+        assert_eq!(
+            class("memory_creep").role(),
+            crate::pane::Role::Warning,
+            "the warning register is drawn in the amber, not the red"
+        );
+        // Still the developer's to read, in the developer's log - the class change did not
+        // silence it.
+        assert!(is_developer("memory_creep"));
+        let said = developer_log("memory_creep", "the floor rose on 3 windows").expect("a line");
+        assert!(said.contains("memory_creep"), "{said}");
+        // The step over the high-water mark stays a failure: that one says the daemon is on its
+        // way to being killed, which is a fact a reader can act on by restarting it.
+        assert!(class("memory_high").is_failure());
+        assert!(class("memory_bound_broken").is_failure());
     }
 
     /// A provider's trouble is weather while the ladder is handling it and a failure only when

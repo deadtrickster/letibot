@@ -53,6 +53,11 @@ pub(crate) fn note_view(n: &Note) -> view::Note {
                 class: match letibot_sessionlog::warning::class(&w.code) {
                     Class::Routine => NoteClass::Routine,
                     Class::Refused => NoteClass::Refused,
+                    // The widget has three registers (rano 3309583: Routine, Refused, Failure),
+                    // so the log's fourth lands in the middle one - neither the dim register nor
+                    // the red. The head's own card and edge row carry the distinction: `class_mark`
+                    // reads the class, not this.
+                    Class::Warned => NoteClass::Refused,
                     Class::Failure => NoteClass::Failure,
                 },
             }
@@ -130,13 +135,17 @@ pub(crate) fn note_lines(cfg: &RenderConfig, n: &Note) -> Vec<String> {
 }
 
 /// The mark and the role a warning's lead is drawn in, both from the log's own class: the mark is
-/// the register's glyph and the role is `Class::role`'s, through the head's one mapping.
+/// the register's glyph and the role is `Class::role`'s, through the head's one mapping. The marks
+/// are ASCII or one-cell whatever the theme, because they survive a pipe and a light terminal
+/// where a colour does not.
 pub(crate) fn class_mark(code: &str) -> (&'static str, rano::style::Role) {
     use letibot_sessionlog::warning::Class;
     let class = letibot_sessionlog::warning::class(code);
     let mark = match class {
         Class::Routine => "·",
         Class::Refused => "×",
+        // Worth seeing, and nobody's fault: `memory_creep`, the daemon's own measurement.
+        Class::Warned => "*",
         Class::Failure => "!",
     };
     (mark, crate::ui::severity::role(Some(class.role())))

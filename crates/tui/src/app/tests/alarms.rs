@@ -72,11 +72,8 @@ fn an_answer_ends_the_endpoints_fault() {
         "the edge still points at a fault that is over: {:?}",
         a.alarm_word()
     );
-    assert!(
-        a.fault_codes(true).is_empty(),
-        "/status still names the fault: {:?}",
-        a.fault_codes(true)
-    );
+    let named = a.fault_codes(letibot_sessionlog::warning::Class::Failure);
+    assert!(named.is_empty(), "/status still names the fault: {named:?}");
 }
 
 /// A fresh snapshot is the daemon's own list of what still stands: the notice it no longer carries

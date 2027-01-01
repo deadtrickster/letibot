@@ -812,10 +812,14 @@ pub struct App {
     /// rather than a row. See `letibot_sessionlog::warning::ALARM_ONLY`.
     pub slow_first_byte: u64,
     /// Refusals and failures the daemon raised, each filed beside the conversation with its sentence
-    /// in `/notes`. The EDGE points at these two numbers, so a fault is never only in a list nobody
+    /// in `/notes`. The EDGE points at these numbers, so a fault is never only in a list nobody
     /// opened. See `Counters::exceeds`.
     pub(crate) refused: u64,
     pub(crate) failed: u64,
+    /// The third register, and the one that is not anybody's fault: `memory_creep`, the daemon's
+    /// own measurement of a floor that will not come back down. Drawn on the edge as a `warning`
+    /// and never as a `failed`, because the red has to stay rare enough to mean something.
+    pub(crate) warned: u64,
     /// The faults behind those two numbers that still describe NOW: one row per standing condition,
     /// with the daemon's own sentence. A condition that ends takes its row with it, so the edge is a
     /// live alarm rather than a scar. See `App::note_fault` and `App::end_fault`.
@@ -1944,6 +1948,7 @@ impl App {
             slow_first_byte: 0,
             refused: 0,
             failed: 0,
+            warned: 0,
             faults: Vec::new(),
             acked: Counters::default(),
             scroll: 0,

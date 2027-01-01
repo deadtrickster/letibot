@@ -2227,8 +2227,8 @@ fn the_fault_on_the_edge_names_the_fault() {
     a.apply(ServerFrame::Event(env(
         1,
         SessionEvent::Warning {
-            code: "memory_creep".into(),
-            detail: "this daemon's resident memory has grown on 3 readings".into(),
+            code: "memory_high".into(),
+            detail: "the daemon now holds 6 GiB resident (heap 1 GiB)".into(),
             compaction: None,
         },
     )));
@@ -2236,8 +2236,7 @@ fn the_fault_on_the_edge_names_the_fault() {
     assert_eq!(a.failed, 1, "a failure the model was not told");
     let screen = a.screen(120, 24).join("\n");
     assert!(
-        screen
-            .contains("⚠ failed: this daemon's resident memory has grown on 3 readings · /status"),
+        screen.contains("⚠ failed: the daemon now holds 6 GiB resident · /status"),
         "the edge points at a fault without naming it:\n{screen}"
     );
 
@@ -2250,8 +2249,65 @@ fn the_fault_on_the_edge_names_the_fault() {
         .find(|l| without_control_lines(l).trim_start().starts_with("failed"))
         .unwrap_or_else(|| panic!("`/status` has no `failed` row:\n{stats}"));
     assert!(
-        row.contains("memory_creep"),
+        row.contains("memory_high"),
         "the `failed` row counts without naming: {row:?}"
+    );
+}
+
+/// The register between the red and the dim one, where the operator actually sees it. This line
+/// used to read `⚠ failed: memory_creep`, and it read that way twenty times a day on a daemon
+/// whose live heap was flat: a fault register that fires on normal work is a register nobody
+/// reads, so the creep is a `warning` now - still on the edge, still named, still counted, and not
+/// in the red. See `warning::Class::Warned` and `memwatch::Floor`.
+#[test]
+fn a_rising_memory_floor_is_a_warning_on_the_edge_and_not_a_failure() {
+    let mut a = App::new(plain_cfg(120));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Warning {
+            code: "memory_creep".into(),
+            detail: "the floor has risen on 3 windows".into(),
+            compaction: None,
+        },
+    )));
+    let _ = a.screen(120, 24);
+    assert_eq!(a.warned, 1, "the warning register is counted");
+    assert_eq!(a.failed, 0, "and it is not counted as a failure");
+    assert_eq!(a.refused, 0, "and it is not the reader's own line");
+    let screen = a.screen(120, 24).join("\n");
+    assert!(
+        screen.contains("⚠ warning: the floor has risen on 3 windows · /status"),
+        "the edge must say `warning` and name it:\n{screen}"
+    );
+    let edge = screen
+        .lines()
+        .find(|l| l.contains("/status"))
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        !edge.contains("failed"),
+        "the red word is said for a measurement of the harness: {edge:?}"
+    );
+
+    // `/status` carries the same register, with the code beside it, and its `failed` row stays
+    // at zero - the count that was this code's is not owed to the red any more.
+    a.command("status");
+    let stats = a.screen(120, 96).join("\n");
+    let row = stats
+        .lines()
+        .find(|l| without_control_lines(l).trim_start().starts_with("warning"))
+        .unwrap_or_else(|| panic!("`/status` has no `warning` row:\n{stats}"));
+    assert!(
+        row.contains("memory_creep"),
+        "the `warning` row counts without naming: {row:?}"
+    );
+    let failed = stats
+        .lines()
+        .find(|l| without_control_lines(l).trim_start().starts_with("failed"))
+        .unwrap_or_else(|| panic!("`/status` has no `failed` row:\n{stats}"));
+    assert!(
+        failed.contains('0') && !failed.contains("memory_creep"),
+        "the red row must not carry the warning's code: {failed:?}"
     );
 }
 
