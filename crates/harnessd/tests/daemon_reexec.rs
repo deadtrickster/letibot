@@ -21,10 +21,13 @@ use support::stub::{answer_probe, is_probe};
 const SESSION: &str = "s-reexec";
 
 /// A fake provider whose answers wait while `hold` is set: the turn it serves stays in flight.
+/// `answered` counts the answers actually written, so a test can name the moment a turn ended
+/// instead of guessing at it from a pause.
 struct Fake {
     url: String,
     hold: Arc<AtomicBool>,
     seen: Arc<AtomicUsize>,
+    answered: Arc<AtomicUsize>,
 }
 
 fn fake() -> Fake {
@@ -35,23 +38,30 @@ fn fake() -> Fake {
     );
     let hold = Arc::new(AtomicBool::new(false));
     let seen = Arc::new(AtomicUsize::new(0));
-    let (h, n) = (hold.clone(), seen.clone());
+    let answered = Arc::new(AtomicUsize::new(0));
+    let (h, n, a) = (hold.clone(), seen.clone(), answered.clone());
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(conn) = conn else { continue };
-            let (h, n) = (h.clone(), n.clone());
+            let (h, n, a) = (h.clone(), n.clone(), a.clone());
             std::thread::spawn(move || {
-                let _ = answer(conn, &h, &n);
+                let _ = answer(conn, &h, &n, &a);
             });
         }
     });
-    Fake { url, hold, seen }
+    Fake {
+        url,
+        hold,
+        seen,
+        answered,
+    }
 }
 
 fn answer(
     mut conn: std::net::TcpStream,
     hold: &AtomicBool,
     seen: &AtomicUsize,
+    answered: &AtomicUsize,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(conn.try_clone()?);
     let mut line = String::new();
@@ -90,11 +100,17 @@ fn answer(
         sse.push_str(&format!("data: {e}\n\n"));
     }
     sse.push_str("data: [DONE]\n\n");
-    write!(
+    let written = write!(
         conn,
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}",
         sse.len()
-    )
+    );
+    // The turn is over for the fake the moment its answer is out, and that moment is the event a
+    // re-exec is measured against: nothing may take a new build up before it.
+    if written.is_ok() {
+        answered.fetch_add(1, Ordering::SeqCst);
+    }
+    written
 }
 
 struct Daemon(std::process::Child);
@@ -249,6 +265,65 @@ fn exe_of(pid: u32) -> String {
         .unwrap_or_default()
 }
 
+/// Watches one fact while the test waits for something else: whether the daemon's executable stops
+/// being the deleted file. `/proc/<pid>/exe` follows an `exec`, so that change IS the re-exec, and
+/// sampling it across a whole interval is what proves a re-exec did not happen DURING it — a pause
+/// followed by one look proves nothing about the time it slept through. The watch runs between two
+/// events the test controls and ends on either of them; a daemon that is simply gone answers "not
+/// re-executed", which is the same reading `exe_of` gives elsewhere here.
+struct ExeWatch {
+    stop: Arc<AtomicBool>,
+    saw: Arc<std::sync::Mutex<Option<String>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// The sampler's loop, between two events the test controls: end on the test's word, end when the
+/// pid is gone (the process the box handed that number to is not our daemon), and record the first
+/// executable that is not the deleted file.
+fn sample_exe(pid: u32, stop: Arc<AtomicBool>, saw: Arc<std::sync::Mutex<Option<String>>>) {
+    loop {
+        if stop.load(Ordering::SeqCst) || !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            return;
+        }
+        let now = exe_of(pid);
+        if !now.is_empty() && !now.ends_with("(deleted)") {
+            *saw.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+impl ExeWatch {
+    fn start(pid: u32) -> ExeWatch {
+        let stop = Arc::new(AtomicBool::new(false));
+        let saw = Arc::new(std::sync::Mutex::new(None));
+        let (s, w) = (stop.clone(), saw.clone());
+        let thread = std::thread::spawn(move || sample_exe(pid, s, w));
+        ExeWatch {
+            stop,
+            saw,
+            thread: Some(thread),
+        }
+    }
+
+    /// Stop, join, and say what crossed: `Some(path)` is a re-exec the test did not expect.
+    fn into_violation(mut self) -> Option<String> {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        self.saw.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+impl Drop for ExeWatch {
+    /// A panic on the way out must not leave the sampler spinning on a pid that is nobody's.
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
 fn log(home: &Path) -> String {
     std::fs::read_to_string(home.join("daemon.log")).unwrap_or_default()
 }
@@ -336,20 +411,30 @@ fn a_replaced_build_is_taken_up_when_idle_and_the_session_keeps_its_exposure_and
         &next,
         Some(&build),
     );
+    let answered_at = fake.answered.load(Ordering::SeqCst);
+    let watch = ExeWatch::start(pid);
     std::fs::rename(&next, &exe).unwrap();
+    // The daemon's own look is the event: it read the file, found another build, and refused it
+    // because the turn runs. Asserting at that moment says nothing about the looks after it, so
+    // the interval is watched rather than slept through.
     wait_for("the busy daemon saying it waits", &home, || {
         log(&home).contains("re-exec waits")
     });
-    std::thread::sleep(Duration::from_millis(1500));
-    assert!(
-        exe_of(pid).ends_with("(deleted)"),
-        "a daemon with a turn in flight re-executed: {}\n{}",
-        exe_of(pid),
-        log(&home)
-    );
-
-    // The turn ends: the daemon takes the new build up, in the same process.
+    // The turn ends and the fake writes its answer. Everything between the install and that answer
+    // is a turn in flight, so the proof is an ORDER — no re-exec before the turn is over — rather
+    // than a pause that happened to be longer than the check period.
     fake.hold.store(false, Ordering::SeqCst);
+    wait_for("the held turn's answer", &home, || {
+        fake.answered.load(Ordering::SeqCst) > answered_at
+    });
+    if let Some(now) = watch.into_violation() {
+        panic!(
+            "a daemon re-executed while its turn was in flight: {now}\n{}",
+            log(&home)
+        );
+    }
+
+    // The turn is over: the daemon takes the new build up, in the same process.
     wait_for("the re-exec", &home, || {
         let now = exe_of(pid);
         !now.is_empty() && !now.ends_with("(deleted)")
