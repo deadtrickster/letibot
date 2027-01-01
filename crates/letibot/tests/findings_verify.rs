@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use letibot_tokencore::apparatus;
 use letibot_tokencore::store::{
     EvidenceVerdict, FindingEvidence, FindingRow, FindingStatus, Store,
 };
@@ -220,17 +221,19 @@ impl Fixture {
 }
 
 /// Whether a VM can be started here at all: the runner refuses where `/dev/kvm` is missing, and a
-/// fixture cannot make the device node.
-fn vm_here() -> bool {
-    !cfg!(target_os = "linux") || std::fs::metadata("/dev/kvm").is_ok()
+/// fixture cannot make the device node. The skip is the one door's to announce: `apparatus::present`
+/// names the device, says out loud that a skip is not a pass, and refuses the skip when
+/// `LETIBOT_REQUIRE_APPARATUS` is set, which a printed sentence of our own never did.
+fn vm_here() -> Option<()> {
+    let here = !cfg!(target_os = "linux") || std::fs::metadata("/dev/kvm").is_ok();
+    apparatus::present("/dev/kvm, which the repro's VM needs", here)
 }
 
 #[test]
 fn a_repro_that_exits_zero_records_not_reproduced_for_that_sha() {
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("not-reproduced");
     let sha = f.commit_repro("R1", "#!/bin/sh\nexit 0\n");
     f.put_finding("R1", FindingStatus::Open);
@@ -253,10 +256,9 @@ fn a_repro_that_exits_zero_records_not_reproduced_for_that_sha() {
 
 #[test]
 fn a_repro_that_exits_nonzero_records_reproduced() {
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("reproduced");
     let sha = f.commit_repro("R1", "#!/bin/sh\necho still broken\nexit 3\n");
     f.put_finding("R1", FindingStatus::Fixed);
@@ -281,10 +283,9 @@ fn a_repro_that_exits_nonzero_records_reproduced() {
 
 #[test]
 fn the_repro_runs_in_the_vm_on_that_sha_and_never_on_the_host() {
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("vm-not-host");
     // Where the repro ran is what is claimed, and the tree it ran in is gone before this is read:
     // the script marks a file OUTSIDE the tree, and the `cwd=` the fake left says the run was in it.
@@ -360,10 +361,9 @@ fn the_vm_is_discarded_when_the_verdict_is_in() {
         // `firecode sh` there is a throwaway layer over the directory: there is no VM to discard.
         return;
     }
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("discard-vm");
     let sha = f.commit_repro("R1", "#!/bin/sh\nexit 1\n");
     f.put_finding("R1", FindingStatus::Open);
@@ -381,10 +381,9 @@ fn the_vm_is_discarded_when_the_verdict_is_in() {
 
 #[test]
 fn a_kept_tree_is_left_where_it_was_and_named() {
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("keep-tree");
     let sha = f.commit_repro("R1", "#!/bin/sh\ntouch RAN-HERE\nexit 1\n");
     f.put_finding("R1", FindingStatus::Open);
@@ -457,10 +456,9 @@ fn an_unknown_sha_is_refused_by_name() {
 
 #[test]
 fn a_run_that_never_answers_records_error_and_keeps_its_run_id() {
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("timeout");
     let sha = f.commit_repro("R1", "#!/bin/sh\nsleep 120\n");
     f.put_finding("R1", FindingStatus::Open);
@@ -484,10 +482,9 @@ fn a_run_that_never_answers_records_error_and_keeps_its_run_id() {
 
 #[test]
 fn a_vm_that_never_reached_the_repro_records_error_not_reproduced() {
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("no-step");
     // A repro that would have said `reproduced`: what the fake refuses to do is the point.
     let sha = f.commit_repro("R1", "#!/bin/sh\nexit 1\n");
@@ -512,10 +509,9 @@ fn a_vm_that_never_reached_the_repro_records_error_not_reproduced() {
 
 #[test]
 fn verify_files_the_finding_when_the_table_has_none() {
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("files-it");
     let sha = f.commit_repro("R2", "#!/bin/sh\nexit 0\n");
     let store = f.store().display().to_string();
@@ -532,10 +528,9 @@ fn verify_files_the_finding_when_the_table_has_none() {
 
 #[test]
 fn the_log_keeps_one_row_per_run_and_per_sha() {
-    if !vm_here() {
-        eprintln!("skip: no /dev/kvm here, so no VM to run the repro in");
+    let Some(_) = vm_here() else {
         return;
-    }
+    };
     let f = Fixture::new("two-shas");
     let first = f.commit_repro("R1", "#!/bin/sh\nexit 1\n");
     f.put_finding("R1", FindingStatus::Open);
