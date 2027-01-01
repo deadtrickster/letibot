@@ -1,0 +1,226 @@
+//! A turn under the Codex engine, end to end against the fixture's fake app-server: the words
+//! go out as a `turn/start`, the rows land in this session's transcript as they arrive, the
+//! thread id is stored before anything can lose it, and a new process resumes that thread. The
+//! fake logs beside itself, so `CODEX_HOME`, the stripped billing variables and the argv are
+//! all read from the fixture's own tree - never the operator's `~/.codex`.
+
+use super::*;
+use crate::claude_engine::Engine;
+use crate::codex_engine::Choice;
+use letibot_tools::mode::Mode;
+
+const FAKE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/codex_engine/fixtures/fake-codex-app-server"
+);
+
+/// The thread id the fake names for every thread it starts.
+const THREAD: &str = "019c1f5e-0000-7000-8000-000000000f4c";
+
+/// The fixture's box, with the fake as the first `codex` on PATH. The fake logs beside itself.
+fn a_box_with_codex(tag: &str) -> (OwnBox, std::path::PathBuf) {
+    let mut own = OwnBox::new(tag, "");
+    let bin = own.workspace().join("bin");
+    std::fs::create_dir_all(&bin).expect("the fake's directory");
+    std::fs::copy(FAKE, bin.join("codex")).expect("the fake codex");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = vec![bin.clone()];
+    dirs.extend(std::env::split_paths(&path));
+    own.env().set(
+        "PATH",
+        std::env::join_paths(dirs).expect("a PATH from the fixture's directories"),
+    );
+    (own, bin)
+}
+
+fn a_cfg(own: &OwnBox) -> Config {
+    let mut cfg = Config::for_this_box(own.workspace());
+    cfg.mode = Mode::ALLOW_ALL_HERE;
+    cfg.session_id = "s-codex".into();
+    cfg.store = Some(own.workspace().join("sessions.db"));
+    cfg.notes_home = Some(own.notes().to_path_buf());
+    cfg.providers_file = Some(own.providers().to_path_buf());
+    cfg.web_search = None;
+    // The shared home, pointed at the fixture: a test never writes the operator's `~/.codex`.
+    cfg.codex_home = Some(own.workspace().join("codex-home"));
+    cfg
+}
+
+fn open(cfg: &Config) -> Harness {
+    let parts = Parts::load(cfg).expect("the byte vocabulary needs no file");
+    Harness::open(
+        &parts,
+        cfg.clone(),
+        letibot_sessionlog::Hub::new(&cfg.session_id),
+    )
+    .expect("the session opens")
+}
+
+fn said(h: &Harness, text: &str) -> usize {
+    h.items()
+        .iter()
+        .filter(|i| match i {
+            TranscriptItem::User { parts, .. } => parts
+                .iter()
+                .any(|p| matches!(p, UserPart::Text { text: t } if t.contains(text))),
+            TranscriptItem::Assistant { text: t, .. } => t.contains(text),
+            TranscriptItem::ToolResult { payload, .. } => payload.contains(text),
+            _ => false,
+        })
+        .count()
+}
+
+fn turn(h: &mut Harness, words: &str) -> Result<Reply, HarnessError> {
+    h.session
+        .append_items(
+            &h.engine,
+            &[TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![UserPart::Text { text: words.into() }],
+            }],
+            &mut letibot_turn::events::NullSink,
+        )
+        .expect("the words append");
+    h.codex_rounds()
+}
+
+#[test]
+fn a_codex_turn_rounds_once_and_lands_every_row_while_it_streams() {
+    let (mut own, bin) = a_box_with_codex("turn");
+    // The daemon's own key, if a live one were here, must not ride into the child.
+    own.env().set("OPENAI_API_KEY", "sk-must-not-pass");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let moved = h.run_on_codex(Choice::default(), Vec::new());
+    assert!(moved.ok, "the session moves onto Codex: {:?}", moved.lines);
+    assert_eq!(h.config().engine, Engine::Codex);
+    let out = turn(&mut h, "run FAKE-CODEX-TOOL and answer").expect("the fake answers the turn");
+    assert_eq!(out.text, "FAKE-CODEX-ANSWER");
+    assert_eq!(out.rounds, 1);
+    assert_eq!(out.tool_calls, 1);
+    // The answer row and the tool's rows are in the transcript, paired by the item id.
+    assert_eq!(said(&h, "FAKE-CODEX-ANSWER"), 1, "{:?}", h.items());
+    assert_eq!(said(&h, "FAKE-TOOL-OUTPUT"), 1, "{:?}", h.items());
+    let calls = h
+        .items()
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::Assistant { tool_calls, .. } => Some(tool_calls.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    assert!(calls.iter().any(|c| c.name == "shell"), "{calls:?}");
+    // The process it ran: the stdio transport, the fixture's own home, no billing key.
+    let argv = std::fs::read_to_string(bin.join("argv")).expect("codex ran");
+    assert_eq!(argv.trim(), "app-server --listen stdio://");
+    let env = std::fs::read_to_string(bin.join("env")).expect("the fake logged its env");
+    assert!(
+        env.contains(&format!(
+            "CODEX_HOME={}",
+            own.workspace().join("codex-home").display()
+        )),
+        "{env}"
+    );
+    assert!(env.contains("OPENAI_API_KEY=unset"), "{env}");
+    // The thread Codex named is stored the moment it exists, and the window is Codex's own.
+    let store = Store::open(cfg.store.as_ref().unwrap()).expect("the store");
+    assert_eq!(
+        store.provider_choice("s-codex").expect("a choice read"),
+        Some(format!("codex#{THREAD}"))
+    );
+    assert_eq!(
+        store
+            .session("s-codex")
+            .expect("the session row read")
+            .expect("the session row")
+            .context_window,
+        Some(272_000),
+        "the window Codex reported, not letibot's"
+    );
+    crate::harness::release_codex("s-codex");
+}
+
+#[test]
+fn a_failed_codex_turn_fails_the_turn_with_codexs_own_message() {
+    let (own, _bin) = a_box_with_codex("fail");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    let err = turn(&mut h, "FAKE-CODEX-FAIL").expect_err("the turn fails as Codex said");
+    let words = err.to_string();
+    assert!(words.contains("FAKE-CODEX-FAILED"), "{words}");
+    // What the turn said before it failed stays: it is the record of a turn that ran.
+    assert_eq!(said(&h, "FAKE-CODEX-ANSWER"), 1, "{:?}", h.items());
+    crate::harness::release_codex("s-codex");
+}
+
+#[test]
+fn an_approval_codex_asks_is_declined_for_now_and_the_turn_goes_on() {
+    let (own, bin) = a_box_with_codex("ask");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    let out =
+        turn(&mut h, "FAKE-CODEX-ASK then answer").expect("the turn goes on after the decline");
+    assert_eq!(out.text, "FAKE-CODEX-ANSWER");
+    // The decline went back over the wire; slice 3 turns it into a card.
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("codex was asked");
+    assert!(
+        stdin.contains("no approval cards for Codex yet"),
+        "the ask was declined: {stdin}"
+    );
+    crate::harness::release_codex("s-codex");
+}
+
+#[test]
+fn the_thread_survives_the_process_a_new_harness_resumes_it_by_id() {
+    let (own, bin) = a_box_with_codex("resume");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "the first turn").expect("the fake answers");
+    drop(h);
+    crate::harness::release_codex("s-codex");
+    // The next daemon reads the stored choice and continues the same Codex thread.
+    let mut h = open(&cfg);
+    let restored = h.restore_provider_choice();
+    assert_eq!(restored.as_deref(), Some("restored on Codex"));
+    assert_eq!(h.config().engine, Engine::Codex);
+    assert_eq!(h.config().codex.thread.as_deref(), Some(THREAD));
+    turn(&mut h, "still there?").expect("the second turn answers");
+    assert_eq!(said(&h, "the first turn"), 1, "the rows stay");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("codex was told");
+    assert!(
+        stdin.contains(r#""method":"thread/resume"#)
+            && stdin.contains(&format!("\"threadId\":\"{THREAD}\"")),
+        "the new process resumed the stored thread: {stdin}"
+    );
+    crate::harness::release_codex("s-codex");
+}
+
+#[test]
+fn a_thread_codex_will_not_resume_is_said_and_the_session_keeps_the_name() {
+    let (own, bin) = a_box_with_codex("no-resume");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "the first turn").expect("the fake answers");
+    drop(h);
+    crate::harness::release_codex("s-codex");
+    // The fake refuses every resume from here on: the failure names the thread, and the
+    // stored name survives so nothing is silently started over.
+    std::fs::write(bin.join("resume-fail"), "").expect("the fake refuses resumes");
+    let mut h = open(&cfg);
+    let _ = h.restore_provider_choice();
+    let err = turn(&mut h, "second turn").expect_err("the resume is refused");
+    let words = err.to_string();
+    assert!(words.contains(THREAD), "{words}");
+    let store = Store::open(cfg.store.as_ref().unwrap()).expect("the store");
+    assert_eq!(
+        store.provider_choice("s-codex").expect("a choice read"),
+        Some(format!("codex#{THREAD}")),
+        "the refused resume did not overwrite the thread it named"
+    );
+    crate::harness::release_codex("s-codex");
+}

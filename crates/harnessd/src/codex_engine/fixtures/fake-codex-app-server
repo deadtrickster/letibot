@@ -1,0 +1,106 @@
+#!/bin/sh
+# A stand-in `codex app-server` for tests: logs its argv, environment and every stdin line
+# beside itself, and speaks enough JSON-RPC to answer the handshake, a thread, and a turn whose
+# text is FAKE-CODEX-ANSWER. Never the real Codex, and never the network.
+# Markers in a turn's words:
+#   FAKE-CODEX-TOOL  a commandExecution item (output FAKE-TOOL-OUTPUT) before the answer.
+#   FAKE-CODEX-ASK   a server→client approval request (numeric id 0); the turn's rows wait for
+#                    letibot's answer, the way the real server waits on its host.
+#   FAKE-CODEX-FAIL  the turn ends with status failed and the message FAKE-CODEX-FAILED.
+#   FAKE-CODEX-REFUSE turn/start itself is refused (a JSON-RPC error answer, FAKE-CODEX-REFUSED).
+#   FAKE-CODEX-WARN  a warning notification rides the turn.
+#   FAKE-CODEX-DIE   two lines on stderr (one shaped like a key) and exit 1.
+# A file `resume-fail` beside the fake makes every thread/resume answer with an error.
+dir=$(dirname "$0")
+printf '%s\n' "$*" >>"$dir/argv"
+printf '%s\n' "$$" >>"$dir/pids"
+# Which of the variables a test reads were set, never their values; CODEX_HOME and HOME are
+# paths, and are logged as such.
+{
+	for v in OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL OPENAI_ORG_ID; do
+		if printenv "$v" >/dev/null 2>&1; then
+			printf '%s=set\n' "$v"
+		else
+			printf '%s=unset\n' "$v"
+		fi
+	done
+	printf 'HOME=%s\n' "${HOME:-}"
+	printf 'CODEX_HOME=%s\n' "${CODEX_HOME:-}"
+} >"$dir/env"
+tid=019c1f5e-0000-7000-8000-000000000f4c
+n=0
+id_of() { printf '%s' "$1" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p'; }
+method_of() { printf '%s' "$1" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p'; }
+thread_id_of() { printf '%s' "$1" | sed -n 's/.*"threadId":"\([^"]*\)".*/\1/p'; }
+while IFS= read -r line; do
+	n=$((n + 1))
+	printf '%s\n' "$line" >>"$dir/stdin"
+	id=$(id_of "$line")
+	case $(method_of "$line") in
+	initialize)
+		printf '{"jsonrpc":"2.0","id":"%s","result":{"userAgent":"fake-codex/0.180.0","codexHome":"%s","platformFamily":"unix","platformOs":"linux"}}\n' "$id" "${CODEX_HOME:-}"
+		;;
+	thread/start)
+		printf '{"jsonrpc":"2.0","method":"thread/started","params":{"thread":{"id":"%s"}}}\n' "$tid"
+		printf '{"jsonrpc":"2.0","id":"%s","result":{"thread":{"id":"%s"}}}\n' "$id" "$tid"
+		;;
+	thread/resume)
+		if [ -e "$dir/resume-fail" ]; then
+			printf '{"jsonrpc":"2.0","id":"%s","error":{"code":-32600,"message":"FAKE-CODEX-NO-THREAD"}}\n' "$id"
+		else
+			asked=$(thread_id_of "$line")
+			printf '{"jsonrpc":"2.0","method":"thread/started","params":{"thread":{"id":"%s"}}}\n' "$asked"
+			printf '{"jsonrpc":"2.0","id":"%s","result":{"thread":{"id":"%s"}}}\n' "$id" "$asked"
+		fi
+		;;
+	turn/start)
+		case $line in
+		*FAKE-CODEX-DIE*)
+			printf "Error: unknown option '--fake-die'\n" >&2
+			printf 'OPENAI_API_KEY=sk-fake-never-shown\n' >&2
+			exit 1
+			;;
+		esac
+		case $line in
+		*FAKE-CODEX-REFUSE*)
+			printf '{"jsonrpc":"2.0","id":"%s","error":{"code":-32600,"message":"FAKE-CODEX-REFUSED"}}\n' "$id"
+			continue
+			;;
+		esac
+		turn=turn-fake-$n
+		printf '{"jsonrpc":"2.0","id":"%s","result":{"turn":{"id":"%s","status":"inProgress"}}}\n' "$id" "$turn"
+		printf '{"jsonrpc":"2.0","method":"turn/started","params":{"turn":{"id":"%s"}}}\n' "$turn"
+		case $line in
+		*FAKE-CODEX-WARN*)
+			printf '{"jsonrpc":"2.0","method":"warning","params":{"message":"FAKE-CODEX-WARNED"}}\n'
+			;;
+		esac
+		case $line in
+		*FAKE-CODEX-TOOL*)
+			printf '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"commandExecution","id":"cmd-fake-%s","command":"echo FAKE-TOOL-OUTPUT","status":"completed","exitCode":0,"aggregatedOutput":"FAKE-TOOL-OUTPUT\\n"}}}\n' "$n"
+			;;
+		esac
+		case $line in
+		*FAKE-CODEX-ASK*)
+			# The real server asks with a numeric id: a different id space from letibot's strings.
+			printf '{"jsonrpc":"2.0","id":0,"method":"execCommandApproval","params":{"command":"rm -rf /fake","reason":"FAKE-CODEX-ASKED"}}\n'
+			# It waits on its host's answer before the rows go on.
+			IFS= read -r answer || exit 0
+			printf '%s\n' "$answer" >>"$dir/stdin"
+			;;
+		esac
+		printf '{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"itemId":"msg-fake-%s","delta":"FAKE-"}}\n' "$n"
+		printf '{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"itemId":"msg-fake-%s","delta":"CODEX-ANSWER"}}\n' "$n"
+		printf '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-fake-%s","text":"FAKE-CODEX-ANSWER"}}}\n' "$n"
+		printf '{"jsonrpc":"2.0","method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":240,"cachedInputTokens":80,"cacheWriteInputTokens":10,"outputTokens":34,"reasoningOutputTokens":6},"last":{"inputTokens":120,"cachedInputTokens":40,"cacheWriteInputTokens":5,"outputTokens":17,"reasoningOutputTokens":3},"modelContextWindow":272000}}}\n'
+		case $line in
+		*FAKE-CODEX-FAIL*)
+			printf '{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"%s","status":"failed","error":{"message":"FAKE-CODEX-FAILED"},"durationMs":25}}}\n' "$turn"
+			;;
+		*)
+			printf '{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"%s","status":"completed","error":null,"durationMs":25}}}\n' "$turn"
+			;;
+		esac
+		;;
+	esac
+done

@@ -211,6 +211,7 @@ mod claude_tasks;
 mod claude_view;
 mod clear;
 mod cloud_sampling;
+mod codex_turn;
 mod compaction_cancel;
 mod context;
 mod delivery;
