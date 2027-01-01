@@ -6,10 +6,17 @@
 //! `Registry::follow_settings`. It was rung as a WAKE, so every idle session walked the turn door
 //! about 17k times a day and each one was metered as `wake|none`: a delivery with nothing to
 //! deliver. The job is still asked, still answered, and the wake door is not touched.
+//!
+//! Every wait here is an arrival, and every arrival is one the round asked for by name. A round
+//! appends a provider no earlier write named and waits for the `Settings` frame carrying it: only a
+//! follow job that read the file after that write can put it there. The follow job runs on the
+//! session's own thread, and the wake door pops before that thread reaches its job queue, so a wake
+//! the door rang is in the account BEFORE the frame that proves the round. Reading the account at
+//! that frame is the whole proof; no deadline decides anything.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use letibot_harnessd::config::{Config, ProviderConfig};
@@ -21,17 +28,26 @@ use letibot_sessionlog::protocol::{Caps, ServerFrame, SettingRow};
 use letibot_sessionlog::registry::Registry;
 use letibot_tools::mode::Mode;
 
-/// How long a frame, a job or a wake on its way may take. Generous: this only has to outlast a
-/// loaded box, and a thread that is never told would wait for ever.
-const PATIENCE: Duration = Duration::from_secs(30);
-/// Rounds of the ringer's question with nothing moved, and the gap between them: long enough that
-/// the session's thread had every chance to walk the wake door, short enough to run under load.
+/// Rounds of the ringer's question, each moving the file first. The rounds are the subject.
 const ROUNDS: usize = 6;
-const BETWEEN: Duration = Duration::from_millis(200);
 
 const GOOD: &str = "[deepseek]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n";
 const ADDED: &str = "\n[provider.x]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n\
                      key = \"none\"\nmodel = \"x-model\"\n";
+
+/// The provider round `n` appends, and the `model` choice that names it. Nothing published before
+/// that write can carry it, which is what makes the frame the event of THIS round's follow job
+/// rather than one more answer off a queue.
+fn round_block(n: usize) -> String {
+    format!(
+        "\n[provider.r{n}]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:9/v1/chat/completions\"\nkey = \"none\"\nmodel = \"r{n}-model\"\n"
+    )
+}
+
+fn round_marker(n: usize) -> String {
+    format!("r{n}/r{n}-model")
+}
 
 struct TempDir {
     path: PathBuf,
@@ -84,6 +100,62 @@ fn config(store: &Path, session: &str, workspace: &Path, providers: &Path) -> Co
     cfg
 }
 
+/// Every wake the daemon said, readable from the thread that runs the daemon and from the thread
+/// that runs the rounds. Only one session's rows are this test's account: the same daemon rings
+/// its review queue while the rounds run.
+#[derive(Default)]
+struct WakeAccount {
+    rows: Mutex<Vec<(String, u128)>>,
+    came: Condvar,
+}
+
+impl WakeAccount {
+    fn say(&self, session: &str, at_ms: u128) {
+        self.rows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((session.to_string(), at_ms));
+        self.came.notify_all();
+    }
+
+    /// This session's rows, taken out: the round's reading, and the start of the next one's.
+    fn take(&self, session: &str) -> Vec<(String, u128)> {
+        let mut rung = Vec::new();
+        self.rows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(sid, at)| {
+                if sid == session {
+                    rung.push((sid.clone(), *at));
+                    false
+                } else {
+                    true
+                }
+            });
+        rung
+    }
+
+    /// This session's rows, leaving the account as it is.
+    fn of(&self, session: &str) -> Vec<(String, u128)> {
+        self.rows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(sid, _)| sid == session)
+            .cloned()
+            .collect()
+    }
+
+    /// Block until a wake names this session: the door that IS a wake, proven to reach this sink
+    /// by an arrival rather than by a deadline passing.
+    fn wait_for(&self, session: &str) {
+        let mut g = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        while !g.iter().any(|(sid, _)| sid == session) {
+            g = self.came.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
 /// Closing the registry is what ends `Daemon::run`. A guard rather than a call at the end of the
 /// driver, because the thread that panics is exactly the one that must still stop the daemon.
 struct EndsTheDaemon(Arc<Registry>);
@@ -103,21 +175,22 @@ fn models(rows: &[SettingRow]) -> Vec<String> {
 }
 
 /// The next `Settings` frame whose rows `want`. Anything that is not settings is passed over: a
-/// second head, a wake, the log's own rows are not this test's subject.
+/// second head, a wake, the log's own rows are not this test's subject. The frame IS the wait:
+/// a box that needs a minute is not a box that failed, and a stream that CLOSES without one is the
+/// failure. A daemon that hangs without answering is nextest's to notice - `slow-timeout` kills a
+/// hung test at 60 s x 10 - not a timer inside the test that a slow machine would trip.
 fn settings_where(
     rx: &std::sync::mpsc::Receiver<ServerFrame>,
     want: impl Fn(&[SettingRow]) -> bool,
     why: &str,
 ) {
-    let began = Instant::now();
-    while let Some(left) = PATIENCE.checked_sub(began.elapsed()) {
-        match rx.recv_timeout(left) {
+    loop {
+        match rx.recv() {
             Ok(ServerFrame::Settings { rows }) if want(&rows) => return,
             Ok(_) => {}
-            Err(e) => panic!("no such settings frame arrived in {PATIENCE:?} ({why}): {e}"),
+            Err(e) => panic!("the head's frame stream ended before {why}: {e}"),
         }
     }
-    panic!("no such settings frame arrived in {PATIENCE:?} ({why})");
 }
 
 /// The mtime a second edit leaves, whatever the clock's resolution.
@@ -154,20 +227,13 @@ fn a_head_asking_a_question_runs_its_job_and_rings_no_wake() {
     let daemon = Daemon::serve(registry.clone(), &socket).expect("the socket binds");
     let mut sessions = Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("opens");
 
-    // The wake door, counted where a wake is said: the session's own thread says every wake it
-    // took through this sink. Only THIS session's are counted: the same daemon opens its
-    // review-queue session while the rounds run and puts it to work, and every wake is logged so
-    // a red names whose it was.
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let count = wakes.clone();
-    let wake_log = Arc::new(std::sync::Mutex::new(Vec::<(String, u128)>::new()));
+    let account = Arc::new(WakeAccount::default());
     let driver = {
         let socket = socket.clone();
         let registry = registry.clone();
         let session = session.to_string();
         let providers = providers.clone();
-        let counted = wakes.clone();
-        let logged = wake_log.clone();
+        let account = account.clone();
         std::thread::spawn(move || {
             let _ends = EndsTheDaemon(registry.clone());
             let (mut head, _hello, mut r) =
@@ -182,14 +248,19 @@ fn a_head_asking_a_question_runs_its_job_and_rings_no_wake() {
                 }
             });
 
-            // The premise: the rows are the file's as the session opened on it, and no `x/` door
-            // is in them yet.
+            // The positive control, rung before anything is denied: the door that IS a wake still
+            // reaches this sink. The nudge did not become the only thing that can release a parked
+            // reader, and what follows is not a test that passes because nothing is ever said.
+            registry.bell().ring_wake(&session);
+            account.wait_for(&session);
+            let the_rings_own = account.take(&session);
+
+            // Premise one: a head's question is answered at all.
             head.settings().expect("the request goes out");
             settings_where(&rx, |rows| !models(rows).is_empty(), "the first answer");
 
-            // The file moves under the running session. The next question brings the answer that
-            // the follow job republished, so the DOOR is proven live before the wake is denied:
-            // this is not a test that passes because nothing reached the session at all.
+            // Premise two: the door is live. `x/x-model` is in no row published before this write,
+            // so the frame that names it came from the follow job THIS request asked for.
             std::fs::write(&providers, format!("{GOOD}{ADDED}")).expect("the door is appended");
             touch_later(&providers);
             head.settings().expect("the request goes out");
@@ -200,52 +271,60 @@ fn a_head_asking_a_question_runs_its_job_and_rings_no_wake() {
             );
 
             // Whatever the daemon rang on its way in is not this test's subject - an opened
-            // session is put to work, and that wake is the daemon's own - so the measurement
-            // starts from a count that has settled.
-            std::thread::sleep(BETWEEN);
-            let began_wakes = counted.load(Ordering::SeqCst);
+            // session is put to work, and that wake is the daemon's own. It is all HERE now: the
+            // ring popped at the session thread's own take, and a take is what stands between the
+            // open and the follow job that just published. Dropped; the rounds start clear.
+            let woke_on_the_way_in = account.take(&session);
 
-            // The ringer's rounds, with nothing moved: each is answered, and none of them is a
-            // wake. At the base every one of these rang the session's own reader, and each ring
-            // was said here and metered as a delivery that delivered nothing.
+            // The rounds. Each moves the file with a provider no earlier round wrote, so the frame
+            // naming that round's marker is the event of THIS round's follow job - and at the base
+            // the wake the door rang was said on that same thread BEFORE the push, not after it.
+            let mut file = format!("{GOOD}{ADDED}");
             for round in 0..ROUNDS {
+                file.push_str(&round_block(round));
+                std::fs::write(&providers, &file).expect("the round's door is appended");
+                touch_later(&providers);
                 head.settings()
                     .unwrap_or_else(|e| panic!("round {round}: the request goes out: {e}"));
-                settings_where(&rx, |rows| !models(rows).is_empty(), "an answer to a round");
-                std::thread::sleep(BETWEEN);
+                let marker = round_marker(round);
+                settings_where(
+                    &rx,
+                    move |rows| models(rows).iter().any(|m| m == &marker),
+                    "this round's own rows",
+                );
+                let rung = account.take(&session);
+                assert!(
+                    rung.is_empty(),
+                    "round {round} of a head's question opened {} wake(s) on an idle session \
+                     (this session's rings: {rung:?}; its own control ring: {the_rings_own:?}; \
+                     on its way in: {woke_on_the_way_in:?})",
+                    rung.len(),
+                );
             }
-            let opened = counted.load(Ordering::SeqCst) - began_wakes;
-            let every_wake = logged.lock().unwrap().clone();
-            assert_eq!(
-                opened, 0,
-                "six rounds of a head's question opened {opened} wake(s) on an idle session \
-                 (every wake this daemon said since it opened, at ms: {every_wake:?})"
-            );
-
-            // And the door that IS a wake still reaches the same thread, at once: the nudge did
-            // not become the only thing that can release a parked reader.
-            registry.bell().ring_wake(&session);
-            let began = Instant::now();
-            while counted.load(Ordering::SeqCst) == began_wakes && began.elapsed() < PATIENCE {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let woke = counted.load(Ordering::SeqCst) - began_wakes;
-            assert!(
-                woke >= 1,
-                "a real ring did not reach the session's own thread within {PATIENCE:?}"
-            );
         })
     };
-    daemon.run(&mut sessions, move |sid, outcome| {
-        if matches!(outcome, OutcomeSaid::Wake(_)) {
-            let at = the_start.elapsed().as_millis();
-            wake_log.lock().unwrap().push((sid.to_string(), at));
-            if sid == session {
-                count.fetch_add(1, Ordering::SeqCst);
+    {
+        let account = account.clone();
+        daemon.run(&mut sessions, move |sid, outcome| {
+            if matches!(outcome, OutcomeSaid::Wake(_)) {
+                account.say(sid, the_start.elapsed().as_millis());
             }
-        }
-    });
+        });
+    }
+    // The driver is over - ended or panicked - and its guard closed the registry, so this drop
+    // JOINS the session's own thread. A wake rung by a round and popped only on the way out is
+    // said before that thread leaves, so what the account does not hold here was never rung. The
+    // join closes the account; the last round's arrival does not, because the door pops at the
+    // take after it.
+    drop(sessions);
     if let Err(payload) = driver.join() {
         std::panic::resume_unwind(payload);
     }
+    let rung = account.of(session);
+    assert!(
+        rung.is_empty(),
+        "the settings-follow walked the wake door: {} wake(s) were said for the idle session by \
+         the time its own thread left (rings: {rung:?})",
+        rung.len(),
+    );
 }
