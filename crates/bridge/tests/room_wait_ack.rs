@@ -23,6 +23,10 @@ fn a_wait_prints_a_message_once_and_an_ack_stops_it() {
     unsafe {
         std::env::set_var(NAME_ENV, "cc@wait-once");
         std::env::set_var("XDG_DATA_HOME", &dir);
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&dir),
+        );
     }
     let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a coordinator");
     let bridge = RoomLink::at(server.path());

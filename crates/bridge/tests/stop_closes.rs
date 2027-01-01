@@ -51,6 +51,10 @@ fn a_stop_closes_the_session_here_so_its_placement_can_settle() {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        );
         std::env::set_var("LETIBOT_SOCKET", &socket);
         std::env::remove_var("LETIBOT_STORE");
     }

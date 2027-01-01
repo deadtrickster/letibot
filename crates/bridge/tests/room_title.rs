@@ -67,6 +67,10 @@ fn a_seat_is_named_after_the_title_its_session_gave_itself() {
         std::env::set_var(rooms::SESSION_ENV, session);
         std::env::set_var("CLAUDE_CONFIG_DIR", &config);
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&dir),
+        );
     }
     std::env::set_current_dir(&work).unwrap();
 

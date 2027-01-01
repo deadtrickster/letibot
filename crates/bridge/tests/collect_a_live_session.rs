@@ -124,6 +124,10 @@ fn a_collect_of_a_session_this_box_still_holds_live_is_refused_before_the_host()
         std::env::set_var("HOME", root);
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        );
         std::env::set_var("LETIBOT_STORE", &store);
         std::env::set_var("LETIBOT_HOSTS", &hosts);
         std::env::set_var("LETIBOT_SSH", bin.join("ssh"));

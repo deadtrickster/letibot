@@ -85,6 +85,10 @@ fn a_seat_read_by_a_waiter_stands_where_it_was_left() {
     unsafe {
         std::env::set_var(NAME_ENV, "cc@wait-cursor");
         std::env::set_var("XDG_DATA_HOME", &dir);
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&dir),
+        );
     }
     let store = dir.join("room.chat");
     let socket = dir.join("room.sock");

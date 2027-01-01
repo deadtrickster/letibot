@@ -47,6 +47,10 @@ fn fixture() -> PathBuf {
         std::env::set_var("LETIBOT_BIN", scratch.join("bin"));
         std::env::set_var("LETIBOT_STORE", scratch.join("store"));
         std::env::set_var("XDG_DATA_HOME", scratch.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&scratch),
+        );
         std::env::set_var("XDG_RUNTIME_DIR", scratch.join("run"));
         std::env::remove_var("LETIBOT_SOCKET");
     }

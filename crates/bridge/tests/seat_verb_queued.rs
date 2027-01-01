@@ -57,6 +57,10 @@ fn a_verb_the_session_has_not_answered_is_queued_at_once() {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        );
         std::env::set_var("LETIBOT_SOCKET", &socket);
         std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));
         std::env::remove_var("LETIBOT_HOSTS");

@@ -42,6 +42,10 @@ fn waiter(socket: &Path, folder: &Path, data: &Path, timeout: &str) -> Child {
         .arg(timeout)
         .env("LETIBOT_ROOM_SOCKET", socket)
         .env("XDG_DATA_HOME", data)
+        .env(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(data),
+        )
         .env(rooms::SESSION_ENV, SESSION)
         .env_remove(rooms::NAME_ENV)
         .current_dir(folder)
@@ -138,6 +142,10 @@ fn a_bridge_reads_the_seat_its_session_already_settled() {
     // the sibling tests of this binary never read them half-set; the guard puts them back on drop.
     let mut env = letibot_testenv::EnvGuard::lock();
     env.set("XDG_DATA_HOME", &data)
+        .set(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&data),
+        )
         .set(rooms::SESSION_ENV, SESSION)
         .set(rooms::NAME_ENV, "cc@my-own-folder");
     rooms::remember_session(&data.join("letibot"), SESSION, "cc@letibot", "")

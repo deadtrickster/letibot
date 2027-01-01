@@ -119,6 +119,10 @@ fn a_stop_of_a_placement_no_daemon_settled_still_collects_the_branch() {
         std::env::set_var("HOME", root.join("home"));
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        );
         std::env::set_var("XDG_CACHE_HOME", root.join("cache"));
         std::env::set_var("LETIBOT_HOSTS", &hosts);
         std::env::set_var("LETIBOT_SSH", &ssh);

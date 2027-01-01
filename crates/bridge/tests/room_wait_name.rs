@@ -86,6 +86,10 @@ fn scratch(tag: &str) -> PathBuf {
     // SAFETY: this test binary has one test, and it sets these before the bridge reads a name.
     unsafe {
         std::env::set_var("XDG_DATA_HOME", &root);
+        std::env::set_var(
+            "LETIBOT_ROOM_SHORT_DIR",
+            letibot_sessionlog::testing::room_short_root(&root),
+        );
         std::env::remove_var(rooms::NAME_ENV);
     }
     root
