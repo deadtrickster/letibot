@@ -195,7 +195,18 @@ mod arenas {
 
         // The alarm's own words: it says how much is not counted live, instead of "nothing the census
         // holds" and no number for the reader to act on.
-        let detail = memwatch::creep_detail(3, rss1, rss1, live1 as usize, "");
+        let detail = memwatch::creep_detail(
+            &memwatch::Rose {
+                run: 3,
+                from: live1,
+                to: rss1,
+                was: Default::default(),
+            },
+            rss1,
+            rss1,
+            live1 as usize,
+            "",
+        );
         assert!(
             detail.contains("the allocator does not count live")
                 && detail.contains(&human_bytes(rss1.saturating_sub(live1))),

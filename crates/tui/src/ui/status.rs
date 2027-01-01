@@ -3,6 +3,7 @@
 use crate::app::*;
 use crate::ui::render::{dur_human, row, text_rows};
 use crate::ui::*;
+use letibot_sessionlog::warning::Class;
 use rano::agent::status as facts;
 
 impl App {
@@ -252,13 +253,18 @@ impl App {
         }
         // A fault is the reason the mark is up more often than a dropped frame, and the class word
         // alone is not an answer: name the code, which is the word `/notes` lists and the session
-        // log is grepped with.
-        for (n, failure) in [(self.failed, true), (self.refused, false)] {
+        // log is grepped with. Three registers, in the order a reader should meet them: the red
+        // first, then the harness measuring itself, then their own refusals.
+        use letibot_sessionlog::warning::Class;
+        for (n, want, word) in [
+            (self.failed, Class::Failure, "failed"),
+            (self.warned, Class::Warned, "warning"),
+            (self.refused, Class::Refused, "refused"),
+        ] {
             if n == 0 {
                 continue;
             }
-            let word = if failure { "failed" } else { "refused" };
-            match self.fault_codes(failure).first() {
+            match self.fault_codes(want).first() {
                 Some(code) => said.push_str(&format!(" · {word} {n}: {code}")),
                 None => said.push_str(&format!(" · {word} {n}")),
             }
@@ -418,18 +424,24 @@ impl App {
              `/notes restore` brings the retired back. Not drawn: it came with a snapshot, or it is a \
              warning, which is never a row.",
         );
-        // The two numbers the edge points at. A fault filed only in `/notes` is a fault nobody
-        // read, so every refusal and every failure the daemon raises is counted here and the `⚠`
-        // on the composer's edge is drawn while either has moved since the last read.
+        // The numbers the edge points at. A fault filed only in `/notes` is a fault nobody
+        // read, so every refusal, warning and failure the daemon raises is counted here and the `⚠`
+        // on the composer's edge is drawn while any of them has moved since the last read.
         row(
             "refused",
-            self.fault_line(false),
+            self.fault_line(Class::Refused),
             "Refusals of something somebody typed, with their codes; `/notes` has each sentence.",
         );
         row(
             "failed",
-            self.fault_line(true),
+            self.fault_line(Class::Failure),
             "Things that did not work, with their codes; `/notes` has each sentence.",
+        );
+        row(
+            "warning",
+            self.fault_line(Class::Warned),
+            "The harness measuring itself - a memory floor that will not come back down. Worth \
+             seeing, and nobody's fault; `/notes` has each sentence.",
         );
         row(
             "dropped",

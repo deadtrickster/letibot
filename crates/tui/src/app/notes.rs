@@ -2,6 +2,7 @@
 
 use super::*;
 use letibot_sessionlog::view::{SettledDecision, Warned};
+use letibot_sessionlog::warning::Class;
 
 /// How many notes this head holds. One list serves two doors - the conversation's own and the
 /// edge's - so the cap belongs to the list, and a door that forgot it would grow for the life of the
@@ -260,8 +261,8 @@ impl App {
 
     /// The first disclosure counter that moved past what was acknowledged, by name, so the edge's
     /// triangle is explained. The count is `/status`'s, so the edge does not change every tick. For
-    /// the two fault counters the word is the CODE of the newest fault the note list holds, not its
-    /// class.
+    /// the three fault counters the word is the words of the newest fault of that register the note
+    /// list holds, not the register's name alone.
     pub(crate) fn alarm_word(&self) -> Option<String> {
         let (now, seen) = (self.counters(), self.acked);
         let (name, _, _) = [
@@ -274,12 +275,17 @@ impl App {
             ("slow", now.slow_first_byte, seen.slow_first_byte),
             ("refused", now.refused, seen.refused),
             ("failed", now.failed, seen.failed),
+            // The register between the two, and last of the three so a real fault is the one the
+            // triangle explains first. It is on the edge because a rising memory floor has to be
+            // seen; it is not the red because a daemon holding memory is nobody's failed act.
+            ("warning", now.warned, seen.warned),
         ]
         .into_iter()
         .find(|(_, n, s)| n > s)?;
         let named = match name {
-            "failed" => self.fault_words(true),
-            "refused" => self.fault_words(false),
+            "failed" => self.fault_words(Class::Failure),
+            "refused" => self.fault_words(Class::Refused),
+            "warning" => self.fault_words(Class::Warned),
             _ => None,
         };
         Some(match named {
@@ -288,46 +294,48 @@ impl App {
         })
     }
 
-    /// The newest STANDING fault of one class, in plain words cut for the edge: the daemon's own
-    /// sentence's first clause, its backticks gone. Never the internal code - the code is what
+    /// The newest STANDING fault of one register, in plain words cut for the edge: the daemon's
+    /// own sentence's first clause, its backticks gone. Never the internal code - the code is what
     /// `/notes` and `/status` list, and the edge is for a person. `None` with no fault standing.
-    fn fault_words(&self, failure: bool) -> Option<String> {
-        let f = self.faults.iter().rev().find(|f| {
-            let c = letibot_sessionlog::warning::class(&f.code);
-            match failure {
-                true => c.is_failure(),
-                false => c.is_refused(),
-            }
-        })?;
+    fn fault_words(&self, want: Class) -> Option<String> {
+        let f = self
+            .faults
+            .iter()
+            .rev()
+            .find(|f| letibot_sessionlog::warning::class(&f.code) == want)?;
         plain_words(&f.detail, 56)
     }
 
     /// The codes behind a fault counter, newest first and deduped, read off the STANDING faults:
     /// a fault whose condition has ended is no longer a fact about now and is not named. This is the
     /// list `/notes` draws its rows from, so a named fault is one a reader can still find there.
-    pub(crate) fn fault_codes(&self, failure: bool) -> Vec<String> {
+    pub(crate) fn fault_codes(&self, want: Class) -> Vec<String> {
         use letibot_sessionlog::warning::class;
         let mut out: Vec<String> = Vec::new();
         for f in self.faults.iter().rev() {
-            let class = class(&f.code);
-            let hit = if failure {
-                class.is_failure()
-            } else {
-                class.is_refused()
-            };
-            if hit && !out.contains(&f.code) {
+            if class(&f.code) == want && !out.contains(&f.code) {
                 out.push(f.code.clone());
             }
         }
         out
     }
 
+    /// The counter one register moves. `Routine` has none: it is not a fault, so it is not counted.
+    pub(crate) fn count_of(&self, want: Class) -> u64 {
+        match want {
+            Class::Failure => self.failed,
+            Class::Refused => self.refused,
+            Class::Warned => self.warned,
+            Class::Routine => 0,
+        }
+    }
+
     /// A fault counter as `/status` shows it: the number the edge points at, and the codes behind
     /// it named. A bare `failed 1` makes the reader open `/notes` to learn what the head already
     /// knows; the codes are the words a session log is grepped with.
-    pub(crate) fn fault_line(&self, failure: bool) -> String {
-        let n = if failure { self.failed } else { self.refused };
-        let codes = self.fault_codes(failure);
+    pub(crate) fn fault_line(&self, want: Class) -> String {
+        let n = self.count_of(want);
+        let codes = self.fault_codes(want);
         // A zero with codes beside it would be a count and a list that disagree: the codes are the
         // counted faults', and a failure the daemon routes to the status line is counted nowhere.
         if n == 0 || codes.is_empty() {
@@ -360,6 +368,7 @@ impl App {
             slow_first_byte: self.slow_first_byte,
             refused: self.refused,
             failed: self.failed,
+            warned: self.warned,
         }
     }
 
@@ -390,12 +399,13 @@ impl App {
         self.notice_until = None;
     }
 
-    /// File a fault: a failure or a refusal the daemon raised, kept while it still describes NOW.
-    /// One standing row per code - a second saying of the same fault is the same condition, and the
-    /// newest sentence is the one that is true now. Counted on the edge as `failed`/`refused`.
+    /// File a fault: a failure, a warning or a refusal the daemon raised, kept while it still
+    /// describes NOW. One standing row per code - a second saying of the same fault is the same
+    /// condition, and the newest sentence is the one that is true now. Counted on the edge as
+    /// `failed`/`warning`/`refused`, each in its own register.
     pub(crate) fn note_fault(&mut self, code: &str, detail: &str) {
         let class = letibot_sessionlog::warning::class(code);
-        if !class.is_failure() && !class.is_refused() {
+        if class.is_routine() {
             return;
         }
         self.faults.retain(|f| f.code != code);
@@ -403,10 +413,11 @@ impl App {
             code: code.to_string(),
             detail: detail.to_string(),
         });
-        if class.is_refused() {
-            self.refused += 1;
-        } else {
-            self.failed += 1;
+        match class {
+            Class::Refused => self.refused += 1,
+            Class::Warned => self.warned += 1,
+            Class::Failure => self.failed += 1,
+            Class::Routine => {}
         }
     }
 
@@ -418,13 +429,15 @@ impl App {
             return;
         };
         let f = self.faults.remove(at);
-        if letibot_sessionlog::warning::class(&f.code).is_refused() {
-            self.refused = self.refused.saturating_sub(1);
-        } else {
-            self.failed = self.failed.saturating_sub(1);
+        match letibot_sessionlog::warning::class(&f.code) {
+            Class::Refused => self.refused = self.refused.saturating_sub(1),
+            Class::Warned => self.warned = self.warned.saturating_sub(1),
+            Class::Failure => self.failed = self.failed.saturating_sub(1),
+            Class::Routine => {}
         }
         // An ack past the count is not a debt the edge collects later.
         self.acked.refused = self.acked.refused.min(self.refused);
+        self.acked.warned = self.acked.warned.min(self.warned);
         self.acked.failed = self.acked.failed.min(self.failed);
     }
 
@@ -526,6 +539,10 @@ pub(crate) struct Counters {
     /// nobody opened is a fault nobody read.
     pub(crate) refused: u64,
     pub(crate) failed: u64,
+    /// The register between them: `memory_creep`, the daemon measuring itself. Counted and drawn,
+    /// because a floor that really rises has to be seen, and counted apart from `failed` because
+    /// no act of anybody's failed.
+    pub(crate) warned: u64,
 }
 
 impl Counters {
@@ -542,6 +559,7 @@ impl Counters {
             || self.slow_first_byte > seen.slow_first_byte
             || self.refused > seen.refused
             || self.failed > seen.failed
+            || self.warned > seen.warned
     }
 }
 

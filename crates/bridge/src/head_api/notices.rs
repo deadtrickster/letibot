@@ -324,10 +324,14 @@ fn lift_wait(event: &SessionEvent) -> Option<Notice> {
 }
 
 /// A note the log files beside the conversation: said once, in the stream, and never the chip. A
-/// failure is drawn as one; the rest are `info`.
+/// failure is drawn as one, a warning (`memory_creep`: the harness measuring itself) as the middle
+/// register, and the rest are `info`.
 fn noted(n: &LineNote) -> Notice {
-    let level = if letibot_sessionlog::warning::class(&n.code).is_failure() {
+    let class = letibot_sessionlog::warning::class(&n.code);
+    let level = if class.is_failure() {
         ERROR
+    } else if class.is_warned() {
+        WARN
     } else {
         INFO
     };

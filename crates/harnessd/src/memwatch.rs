@@ -276,7 +276,7 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
     let mut throttled_seen = 0u64;
     let mut tick = 0u64;
     let mut before: Option<BTreeMap<String, i64>> = None;
-    let mut creeping = 0u32;
+    let mut floor = Floor::default();
     let mut creep_alarm = Creep::default();
     loop {
         std::thread::sleep(every);
@@ -328,18 +328,30 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
             if !grew.is_empty() {
                 log_debug!("memwatch: grew {grew}");
             }
-            creeping =
-                if now.get("rss").copied().unwrap_or(0) > was.get("rss").copied().unwrap_or(0) {
-                    creeping + 1
-                } else {
-                    0
-                };
-            // Three lines running with nothing in the census to account for the resident growth:
-            // the shape that took a daemon to 113 GB and left no line in its log about it.
-            if creep_alarm.says(creeping, unaccounted(was, &now), tick) {
-                let detail = creep_detail(creeping, rss, held.anon, live, &grew);
-                eprintln!("memwatch: MEMORY CREEP - {detail}");
-                registry.broadcast(SessionEvent::warning("memory_creep", detail));
+        }
+        // The creep is judged on the FLOOR, not on this reading. The trim above has already given
+        // back whatever the allocator was holding free, so a resident that climbs and falls back
+        // to the same place is a working set - and that sawtooth is what a busy daemon looks
+        // like. The rule this replaces counted consecutive readings higher than the one before,
+        // which said a creep 18 598 times in this box's metrics database against 445 for the
+        // high-water mark, on daemons whose live heap was flat. What is said now is the bottom
+        // rising window over window with nothing in the census to account for it: the shape that
+        // took a daemon to 113 GB and left no line in its log about it.
+        match floor
+            .reading(rss, &now)
+            .filter(|rose| unaccounted(&rose.was, &now))
+        {
+            Some(rose) => {
+                if creep_alarm.says(rose.run, true, tick) {
+                    let detail = creep_detail(&rose, rss, held.anon, live, &creep(&rose.was, &now));
+                    eprintln!("memwatch: MEMORY CREEP - {detail}");
+                    registry.broadcast(SessionEvent::warning("memory_creep", detail));
+                }
+            }
+            // A floor that came back down, or a rise the census accounts for: the episode is
+            // over, and the next one earns its notices from the start.
+            None => {
+                creep_alarm.says(0, false, tick);
             }
         }
         before = Some(now);
@@ -548,10 +560,10 @@ pub struct Creep {
 }
 
 impl Creep {
-    /// Whether `creeping` consecutive growing readings, with the census unable to account for
-    /// them, are worth another notice. A reading that does not grow ends the episode, and a daemon
+    /// Whether `creeping` rising floors in a row, with the census unable to account for them, are
+    /// worth another notice. A window whose floor came back down ends the episode, and a daemon
     /// younger than [`WARMUP_READINGS`] has none to give: `tick` is the reading's number since the
-    /// watchdog started.
+    /// watchdog started, and `creeping` counts [`Floor`] windows, not readings.
     pub fn says(&mut self, creeping: u32, unaccounted: bool, tick: u64) -> bool {
         if creeping == 0 {
             self.said_at = 0;
@@ -570,16 +582,116 @@ impl Creep {
     }
 }
 
-/// The sentence a creep says on every session and in the daemon's log: how long it has run, and
-/// the part of the resident the census cannot name. Before this the alarm said "nothing it can
-/// account for" and gave a reader no number and no term to go with it.
-pub fn creep_detail(creeping: u32, rss: u64, anon: u64, live: usize, grew: &str) -> String {
+/// How many readings make a window the floor is judged over. One reading is a minute at the
+/// default, so ten is long enough for a busy daemon's sawtooth to show both its peak and its
+/// bottom, and short enough that a real climb is named inside the hour.
+pub const FLOOR_WINDOW: u64 = 10;
+
+/// The rise in the bottom of one window over the bottom of the last that is worth saying. Below
+/// this, a floor that moved is one arena's worth of ordinary traffic: the daemon measured here
+/// moved its bottom by hundreds of MiB a minute and came back, and a watch that called that a
+/// creep is the one this file is about.
+pub const FLOOR_STEP: u64 = 64 << 20;
+
+/// The floor rose: the bottom of the window before, the bottom of this one, how many windows in a
+/// row that has happened, and the census terms as they stood at the earlier bottom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rose {
+    /// Windows running the floor has climbed in, 1 for the first.
+    pub run: u32,
+    /// What the resident fell back to in the window before this one.
+    pub from: u64,
+    /// What it has not gone below since.
+    pub to: u64,
+    /// The census at the earlier bottom, so the rise is compared with what the daemon held then
+    /// and not with the minute the notice happens to be said in.
+    pub was: BTreeMap<String, i64>,
+}
+
+/// The judge: the lowest resident of each window of [`FLOOR_WINDOW`] readings, against the lowest
+/// of the window before.
+///
+/// Why the bottom and not the reading. A daemon's resident is the working set plus what glibc has
+/// not handed back, and the working set of a box running twenty sessions is hundreds of MiB of
+/// swing - the trim below already returns the freed pages every minute, so a reading higher than
+/// the last one says the daemon was busy. A leak is the part that never comes back, and the only
+/// reading of it that survives the swing is the low point: it climbs and stays climbed.
+#[derive(Default)]
+pub struct Floor {
+    /// The lowest reading of the window being filled, with the census that came with it.
+    low: Option<(u64, BTreeMap<String, i64>)>,
+    /// Readings taken into the window being filled.
+    seen: u64,
+    /// The bottom of the last closed window.
+    before: Option<(u64, BTreeMap<String, i64>)>,
+    /// Windows running the bottom has risen in.
+    rising: u32,
+}
+
+impl Floor {
+    /// Take one reading. `Some` when a window has just closed and its bottom is at least
+    /// [`FLOOR_STEP`] above the bottom of the window before; `None` every other time, including
+    /// the first window, which has nothing to be compared with.
+    pub fn reading(&mut self, rss: u64, census: &BTreeMap<String, i64>) -> Option<Rose> {
+        if rss == 0 {
+            // A reading the kernel did not give. Filing it as a floor would make the next real
+            // reading look like a climb of the whole resident.
+            return None;
+        }
+        match &mut self.low {
+            None => self.low = Some((rss, census.clone())),
+            Some((was, terms)) => {
+                if rss < *was {
+                    *was = rss;
+                    *terms = census.clone();
+                }
+            }
+        }
+        self.seen += 1;
+        if self.seen < FLOOR_WINDOW {
+            return None;
+        }
+        self.seen = 0;
+        let (low, terms) = self.low.take()?;
+        let prev = self.before.replace((low, terms));
+        let Some((from, was)) = prev else {
+            self.rising = 0;
+            return None;
+        };
+        if low < from.saturating_add(FLOOR_STEP) {
+            // The floor held, or came down: the episode is over.
+            self.rising = 0;
+            return None;
+        }
+        self.rising += 1;
+        Some(Rose {
+            run: self.rising,
+            from,
+            to: low,
+            was,
+        })
+    }
+}
+
+/// The sentence a rising floor says on every session and in the daemon's log. It names the two
+/// numbers the floor moved between, because "grown on N readings" with no floor in it is the line
+/// the 12-28 sweep got all day and could do nothing with. It says measurement and not fault - the
+/// register the code is filed under, `Class::Warned`, says the same - and it ends with the one
+/// move that frees the memory.
+pub fn creep_detail(rose: &Rose, rss: u64, anon: u64, live: usize, grew: &str) -> String {
     let stranded = rss.saturating_sub(live as u64);
     format!(
-        "this daemon's resident memory has grown on {creeping} readings running and nothing the \
-         census holds has grown with it: rss {} of which {} is anonymous, against a heap count of \
-         {} - so {} is memory the allocator does not count live (freed arena pages and what the C \
-         libraries hold). {}The census is in its log. Restarting the daemon frees it",
+        "the floor this daemon's resident falls back to has risen on {} window{} of {} readings \
+         running: it bottomed out at {} and has not gone below {} since, and nothing the census \
+         holds has grown with it. rss {} of which {} is anonymous, against a heap count of {} - so \
+         {} is memory the allocator does not count live (freed arena pages and what the C \
+         libraries hold). {}This is the daemon's own measurement and not a fault. The census is in \
+         its log, and restarting the daemon frees it",
+        rose.run,
+        if rose.run == 1 { "" } else { "s" },
+        FLOOR_WINDOW,
+        human_bytes(rose.from),
+        human_bytes(rose.to),
         human_bytes(rss),
         human_bytes(anon),
         human_bytes(live as u64),
@@ -587,7 +699,7 @@ pub fn creep_detail(creeping: u32, rss: u64, anon: u64, live: usize, grew: &str)
         if grew.is_empty() {
             String::new()
         } else {
-            format!("What moved: {grew}. ")
+            format!("What moved over that span: {grew}. ")
         },
     )
 }
@@ -1108,25 +1220,220 @@ mod tests {
         assert!(!unaccounted(&before, &before.clone()));
     }
 
-    /// The alarm names what it cannot account for: the resident against the live heap, and the
-    /// anonymous part of it. "Nothing it can account for" with no number beside it is the line the
-    /// 12-28 sweep got all day and could do nothing with.
+    /// One window of readings on a base of `base` MiB: the same sawtooth every time, so the only
+    /// thing that changes from window to window is where the daemon bottoms out.
+    fn a_window(floor: &mut Floor, base: u64, census: &BTreeMap<String, i64>) -> Option<Rose> {
+        let mut rose = None;
+        for k in 0..FLOOR_WINDOW {
+            let lift = [0u64, 120, 240, 120][(k % 4) as usize];
+            if let Some(r) = floor.reading((base + lift) << 20, census) {
+                rose = Some(r);
+            }
+        }
+        rose
+    }
+
+    /// The defect, as the shape it mistook: a busy daemon's resident is a sawtooth, and the old
+    /// rule counted consecutive readings higher than the one before, so it said a creep every
+    /// three minutes over it - 18 598 rows in this box's metrics database, against 445 for the
+    /// high-water mark, on daemons whose live heap was flat. A bottom that never moves is a
+    /// working set and says nothing.
     #[test]
-    fn the_creep_names_the_memory_the_allocator_does_not_count() {
-        let said = creep_detail(9, 725 << 20, 700 << 20, 123 << 20, "stranded +590 MiB");
+    fn a_resident_that_climbs_and_comes_back_to_the_same_floor_is_not_a_creep() {
+        let mut floor = Floor::default();
+        let census = terms(
+            400 << 20,
+            380 << 20,
+            100 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
+        for _ in 0..8 {
+            for lift in [0u64, 120, 240, 300, 160, 40] {
+                let rss = (400 + lift) << 20;
+                assert!(
+                    floor.reading(rss, &census).is_none(),
+                    "a daemon that never fell below 400 MiB said a rise at {}",
+                    human_bytes(rss)
+                );
+            }
+        }
+    }
+
+    /// The shape that IS the leak: the resident still swings, and the bottom of each window sits
+    /// higher than the last. The notice names both numbers, because "grown on N readings" is a
+    /// thing a reader can do nothing with and "it used to fall back to 400 MiB and now will not
+    /// go below 500 MiB" is a thing they can check.
+    #[test]
+    fn a_floor_that_rises_every_window_is_said_and_names_both_numbers() {
+        let mut floor = Floor::default();
+        let census = terms(
+            500 << 20,
+            480 << 20,
+            100 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
+        assert_eq!(
+            a_window(&mut floor, 400, &census),
+            None,
+            "the first window has nothing to be compared with"
+        );
+        let mut runs = Vec::new();
+        for base in [500u64, 600, 700, 800] {
+            let rose = a_window(&mut floor, base, &census).expect("a rising floor is said");
+            runs.push((rose.run, rose.from >> 20, rose.to >> 20));
+        }
+        assert_eq!(
+            runs,
+            vec![(1, 400, 500), (2, 500, 600), (3, 600, 700), (4, 700, 800)],
+            "the run counts windows, and each pair is the bottom it left and the one it holds"
+        );
+    }
+
+    /// A floor that lifts once and then holds is one step, not a leak: the run stops, and the
+    /// next rise starts at one again. Without this the counter would climb forever on a daemon
+    /// that grew once and has been steady since.
+    #[test]
+    fn a_floor_that_rises_once_and_then_holds_stops_being_said() {
+        let mut floor = Floor::default();
+        let census = terms(
+            500 << 20,
+            480 << 20,
+            100 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
+        a_window(&mut floor, 400, &census);
+        assert!(
+            a_window(&mut floor, 500, &census).is_some(),
+            "the first rise is said"
+        );
+        assert!(
+            a_window(&mut floor, 500, &census).is_none(),
+            "the floor held at 500 MiB: there is nothing to say about a daemon that is steady"
+        );
+        let rose = a_window(&mut floor, 600, &census).expect("a new rise is a new episode");
+        assert_eq!(rose.run, 1, "the episode counts from one, not from two");
+    }
+
+    /// The two judges together, which is what `watch` runs: three rising windows is the first
+    /// notice, and the next one waits for the run to double. Three windows is thirty minutes and
+    /// at least 192 MiB of floor that will not come back - the price of a notice, on a box where
+    /// the old rule paid one every three minutes.
+    #[test]
+    fn three_rising_windows_is_the_first_notice_and_the_next_waits_for_the_run_to_double() {
+        let mut floor = Floor::default();
+        let mut alarm = Creep::default();
+        let census = terms(
+            500 << 20,
+            480 << 20,
+            100 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
+        a_window(&mut floor, 400, &census);
+        let mut said = Vec::new();
+        for (n, base) in [500u64, 600, 700, 800, 900, 1000, 1100, 1200, 1300]
+            .iter()
+            .enumerate()
+        {
+            // The reading's number since the watchdog started: the window that just closed is
+            // the (n+2)nd, ten readings each.
+            let tick = (n as u64 + 2) * FLOOR_WINDOW;
+            match a_window(&mut floor, *base, &census) {
+                Some(rose) => {
+                    if alarm.says(rose.run, true, tick) {
+                        said.push(rose.run);
+                    }
+                }
+                None => {
+                    alarm.says(0, false, tick);
+                }
+            }
+        }
+        assert_eq!(
+            said,
+            vec![3, 6],
+            "the first notice is at three windows and the next at six, not at every one"
+        );
+    }
+
+    /// A floor rise the census explains is not a creep: the same judge and the same rise, with a
+    /// hub whose log grew with it. `watch` filters on `unaccounted` before it asks the cadence,
+    /// and the comparison is with the census at the earlier bottom, which is what `Rose` carries.
+    #[test]
+    fn a_floor_rise_the_census_explains_is_not_said() {
+        let at = |base: u64, log: usize| {
+            terms(
+                base << 20,
+                base << 20,
+                100 << 20,
+                14,
+                &[a_hub("s-1", log, 40)],
+            )
+        };
+        let mut floor = Floor::default();
+        a_window(&mut floor, 400, &at(400, 1 << 20));
+        let rose = a_window(&mut floor, 600, &at(600, 60 << 20)).expect("the floor rose");
+        // The bottom lifted 200 MiB and the census holds 59 MiB more than it did: past the
+        // quarter `unaccounted` accepts, so the daemon can say where the memory went.
+        assert!(
+            !unaccounted(&rose.was, &at(600, 60 << 20)),
+            "a log that grew with the floor explains it"
+        );
+        // The same rise over a census that did not move is not explained, and is said.
+        assert!(
+            unaccounted(&rose.was, &at(600, 1 << 20)),
+            "the same rise with nothing held back is the defect"
+        );
+    }
+
+    /// The alarm names the floor it rose from, the floor it holds, and the memory the allocator
+    /// does not count. It does not say the daemon failed: the register the code is filed under is
+    /// `Warned`, and a line that reads `failed: memory_creep` on the edge twenty times a day is
+    /// the thing this change is about.
+    #[test]
+    fn the_creep_names_the_floor_and_the_memory_the_allocator_does_not_count() {
+        let rose = Rose {
+            run: 3,
+            from: 400 << 20,
+            to: 620 << 20,
+            was: BTreeMap::new(),
+        };
+        let said = creep_detail(&rose, 725 << 20, 700 << 20, 123 << 20, "stranded +590 MiB");
         for want in [
-            "9 readings running",
+            "3 windows of 10 readings running",
+            "bottomed out at 400 MiB",
+            "has not gone below 620 MiB since",
             "rss 725 MiB",
             "700 MiB is anonymous",
             "heap count of 123 MiB",
             "602 MiB is memory the allocator does not count live",
-            "What moved: stranded +590 MiB",
+            "What moved over that span: stranded +590 MiB",
             "The census is in its log",
+            "restarting the daemon frees it",
         ] {
             assert!(said.contains(want), "the alarm must say {want}:\n{said}");
         }
-        // And a reading where the census did name a grower says which one moved.
-        let quiet = creep_detail(3, 400 << 20, 380 << 20, 100 << 20, "");
+        for not in ["failed", "failure"] {
+            assert!(!said.contains(not), "the alarm must not say {not}:\n{said}");
+        }
+        // One window reads as one, and a span where the census named no grower says nothing
+        // about what moved.
+        let quiet = creep_detail(
+            &Rose {
+                run: 1,
+                from: 300 << 20,
+                to: 400 << 20,
+                was: BTreeMap::new(),
+            },
+            400 << 20,
+            380 << 20,
+            100 << 20,
+            "",
+        );
+        assert!(quiet.contains("1 window of 10 readings"), "{quiet}");
         assert!(!quiet.contains("What moved"), "nothing moved:\n{quiet}");
         assert!(quiet.contains("300 MiB is memory the allocator does not count live"));
     }
