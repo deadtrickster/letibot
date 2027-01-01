@@ -32,7 +32,8 @@ the library. A folder with no built module says so; the CLI never builds.
 | `workflow ls [--json]` | every run on this box, newest first |
 | `workflow install DIR` | put a built workflow in the library, where its name finds it |
 
-Exit status: 0 done, 1 failed, 2 not run, 3 stopped without an end.
+Exit status: 0 done, 1 failed, 2 not run, 3 stopped without an end, 4 still running — and only
+`watch --once` answers 4, about a run in flight.
 
 ## What it may do
 
@@ -217,7 +218,9 @@ branch-triage-20270101-120000-4f2a  branch-triage  running  2/9 done
 It prints the block again whenever the picture changes and stops when the journal says the run has
 ended — nothing is cleared or moved, so it reads the same in a plain window, in a pipe and in a log.
 `--once` prints it as it stands; `--json` prints the file itself. Exit status is the run's: 0 done,
-1 failed, 3 stopped or interrupted. `ls` is the same truth about every run at once.
+1 failed, 3 stopped or interrupted, and 4 for a run that is still going — a case only `--once` can
+answer, since without it the watcher stays until the run has ended. `ls` is the same truth about
+every run at once.
 
 ## After a crash
 
