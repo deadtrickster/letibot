@@ -584,9 +584,10 @@ pub fn bound_within(reading: &Baseline, owned: &Owned, workspace: &Path) -> Resu
 }
 
 /// The names this command binds for itself: `read`'s operands (its input is a file the command
-/// opened, so the values it reads in are the session's own data) and every `VAR=` it makes. A `for`
-/// list the grammar could unroll is already substituted into the stages, so no variable of it is
-/// left to judge; a list built from a glob is not unrolled, and stays a widening.
+/// opened, so the values it reads in are the session's own data), every `VAR=` it makes, and the
+/// variable of a `for` whose list the command spelled out. A list that was not unrolled - a glob,
+/// an expansion, a command's output - binds nothing here, because what it holds is not this
+/// command's text, and that stays a widening.
 fn bound_names(n: &Normalised) -> BTreeSet<&str> {
     let mut out = BTreeSet::new();
     for a in n
@@ -607,6 +608,10 @@ fn bound_names(n: &Normalised) -> BTreeSet<&str> {
                 .filter(|t| !t.starts_with('-')),
         );
     }
+    // An unrolled loop variable is substituted on its own pass, so nothing is left of it to judge -
+    // except a transform this grammar cannot evaluate, which names a variable the command itself
+    // made out of words it spelled. A loop that was NOT unrolled is not on this list.
+    out.extend(n.loop_vars.iter().map(String::as_str));
     out
 }
 

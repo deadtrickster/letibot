@@ -505,6 +505,11 @@ pub struct Normalised {
     /// shell gives it on that pass - see [`unrolled_for`]. A state of the WALK rather than a fact
     /// about the command, which is why it is private and empty when [`normalise`] returns.
     binds: Vec<(String, String)>,
+    /// The name each unrolled loop bound, once per loop: the names this command makes for itself
+    /// out of words its own text spelled. Kept after the walk because a caller judging an unresolved
+    /// word asks whether the command bound that name ([`crate::shell::Normalised::loop_vars`]), and
+    /// the pass that gave it a value has already been popped.
+    pub loop_vars: Vec<String>,
 }
 
 impl Normalised {
@@ -618,6 +623,7 @@ pub fn normalise(source: &str) -> Normalised {
         partial: false,
         bytes: source.len(),
         binds: Vec::new(),
+        loop_vars: Vec::new(),
     };
 
     let mut stream = Stream::new(Lang::Bash);
@@ -943,6 +949,9 @@ fn unrolled_for(node: &Node, source: &str, ctx: &mut Vec<Context>, out: &mut Nor
     }
     if values.is_empty() || values.len() > MOST_ITERATIONS {
         return false;
+    }
+    if !out.loop_vars.contains(&var) {
+        out.loop_vars.push(var.clone());
     }
     for v in values {
         out.binds.push((var.clone(), v));
@@ -1906,24 +1915,117 @@ fn resolve<'t>(node: &'t Node, source: &str, binds: &[(String, String)]) -> Reso
     }
 }
 
-/// The value a bound loop variable gives this expansion, when the expansion is exactly that
-/// variable and nothing is done to it. The name is read from the TEXT because the grammar's
-/// `variable_name` cannot tell `${f}` from `${#f}`: a transform then simply does not match.
+/// The value a bound loop variable gives this expansion: `$f`, `${f}`, and the four pattern
+/// removals over a bound value - `${r%%:*}`, `${r#*:}` - which is how a loop splits a list like
+/// `for r in "path:626:628"` back into the parts it needs. The name is read from the TEXT because
+/// the grammar's `variable_name` cannot tell `${f}` from `${#f}`.
+///
+/// A removal is evaluated only over a pattern of literals, `*` and `?`. A pattern holding an
+/// expansion, a bracket or a substitution is a runtime value and stays unresolved, which is the
+/// direction every ask here stands in.
 fn bound(node: &Node, source: &str, binds: &[(String, String)]) -> Option<String> {
     if binds.is_empty() {
         return None;
     }
     let text = src(node, source);
-    let name = match text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
-        Some(inner) => inner,
-        None => text.strip_prefix('$')?,
+    let value = match text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
+        Some(inner) => bound_braced(inner, binds)?,
+        None => {
+            let name = text.strip_prefix('$')?;
+            let (_, v) = binds.iter().rev().find(|(b, _)| b == name)?;
+            v.clone()
+        }
     };
-    binds
-        .iter()
-        .rev()
-        .find(|(b, _)| b == name)
-        .map(|(_, v)| v.clone())
-        .filter(|v| one_word(v))
+    one_word(&value).then_some(value)
+}
+
+/// `${name}` and `${name<op><pattern>}` over a bound value. `None` for everything else the braces
+/// can hold - a length, a default, a slice, a substitution - so that word widens and asks.
+fn bound_braced(inner: &str, binds: &[(String, String)]) -> Option<String> {
+    let end = inner
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(inner.len());
+    let (name, rest) = inner.split_at(end);
+    let (_, value) = binds.iter().rev().find(|(b, _)| b == name)?;
+    let value = value.as_str();
+    if rest.is_empty() {
+        return Some(value.to_string());
+    }
+    let (longest, suffix, pattern) = if let Some(p) = rest.strip_prefix("##") {
+        (true, false, p)
+    } else if let Some(p) = rest.strip_prefix('#') {
+        (false, false, p)
+    } else if let Some(p) = rest.strip_prefix("%%") {
+        (true, true, p)
+    } else if let Some(p) = rest.strip_prefix('%') {
+        (false, true, p)
+    } else {
+        return None;
+    };
+    if !plain_pattern(pattern) {
+        return None;
+    }
+    let mut cuts: Vec<usize> = (0..=value.len())
+        .filter(|i| value.is_char_boundary(*i))
+        .collect();
+    // The shortest cut is the first one the shell tries, the longest the last, and the two
+    // operators are the two directions.
+    if longest {
+        cuts.reverse();
+    }
+    for i in cuts {
+        let matched = if suffix {
+            glob_matches(pattern, &value[i..])
+        } else {
+            glob_matches(pattern, &value[..i])
+        };
+        if matched {
+            return Some(if suffix {
+                value[..i].to_string()
+            } else {
+                value[i..].to_string()
+            });
+        }
+    }
+    // No part of the value matched: the shell leaves it whole.
+    Some(value.to_string())
+}
+
+/// A removal pattern this evaluator models: literals, `*` and `?`. Everything the shell gives
+/// another meaning - an expansion, a bracket, a backslash, a quote - is refused, so no pattern is
+/// read as narrower than the shell would read it.
+fn plain_pattern(p: &str) -> bool {
+    !p.is_empty() && !p.contains(|c| "$\\[]{}()|&;'\"`~<>#%!\n".contains(c))
+}
+
+/// Whether `text` matches `pattern` as a shell glob: `*` any run, `?` one character, everything
+/// else itself. The backtracking form, because a pattern with two stars is not greedily decidable.
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut retry = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            retry = ti;
+            pi += 1;
+        } else if let Some(at) = star {
+            pi = at + 1;
+            retry += 1;
+            ti = retry;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 /// The construct a node kind stands for, or `None` for "this code does not know
