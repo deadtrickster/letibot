@@ -26,9 +26,11 @@ All names are in `crates/provider/src/delta_turns.rs`.
 - `conversation_hash`: sha256 hex of the previous request's bytes as SENT - full or delta - from
   byte 0 through the closing `}` of its last message.
 - Response: `delta_state` on the `finish_reason` chunk carries `response_id` (the next turn's
-  `previous_response_id`; `null` when the server kept no record), `tier`, `age_s`, `hit`,
-  `prefilled`, `reused`. A server in delta mode sends `x-llama-delta-hit` on every 200: where it
-  found the previous state, or `full`.
+  `previous_response_id`) and, when the server kept no record, a `reason` saying why - and a
+  `reason` beside an id still says NO record was kept: darwin at a media seam names the
+  response's own id with `tier: "gone"` and `reason: "media_at_the_seam"` and stores nothing
+  under it. Also `tier`, `age_s`, `hit`, `prefilled`, `reused`. A server in delta mode sends
+  `x-llama-delta-hit` on every 200: where it found the previous state, or `full`.
 - Miss: `409 {"error":{"code":"resend_full","type":"delta_miss","reason":...,"message":...}}`.
   Refusals read off the body (`unknown_id`, `hash_mismatch`, `media`, `template_unsafe`,
   `disabled`) are always that 409. Those that need a render or a cache probe (`params_changed`,
@@ -54,7 +56,7 @@ A delta is sent only when all of these hold, else the turn goes full and the row
 | `full_after_swap` | the first send after a fold, a rolling swap or `/compact`: expected, not a miss, says nothing to a head |
 | `other_door` | the chain is another door's, model's or URL's |
 | `unconfirmed` | the previous response carried no `delta_state` |
-| `no_record` | its `delta_state.response_id` was null (media, unsafe template) |
+| `no_record` | its `delta_state` said no record was kept: `response_id` null, or a `reason` (`media_at_the_seam`, `not_text_only`) beside the id - and the empty id is kept in the chain, so every later turn goes full without the 409 a delta for that id would eat |
 | `prefix_changed` | the full body no longer starts with the history the link stood for (fold, spill, system prompt, tools, a door rule learned from a refusal) |
 | `params_changed` | a prompt-shaping field after `messages` changed; the server would answer `params_changed` |
 | `no_tail` | nothing new since the previous request |
