@@ -3372,8 +3372,10 @@ fn rows_in_a_cycle(blocked: &[(&TodoItem, Vec<(String, NeedFate)>)]) -> BTreeSet
 /// Whether the check still says this row in full: something on it is the model's to repair
 /// (an edge naming nothing, said twice, struck off, or of a kind this build cannot read; or a
 /// place in a cycle of row-to-row waits), its wait has just ENDED (an unread completion), or
-/// it is OVERDUE (an outside wait past its window, a child running with nothing published).
-/// A wait that simply holds is counted by [`waits_counted`] instead.
+/// it is OVERDUE (an outside wait past its window, a child running with nothing published, or
+/// a child this build cannot read at all - a hole in the reading belongs with the named
+/// classes, never on the count line). A wait that simply holds is counted by [`waits_counted`]
+/// instead.
 fn names_in_full(row: &TodoItem, unmet: &[(String, NeedFate)], cycles: &BTreeSet<String>) -> bool {
     cycles.contains(row.content.trim())
         || unmet.iter().any(|(_, fate)| match fate {
@@ -3386,7 +3388,7 @@ fn names_in_full(row: &TodoItem, unmet: &[(String, NeedFate)], cycles: &BTreeSet
             NeedFate::ChildRunning(child) => {
                 matches!(
                     child_doing(child),
-                    ChildDoing::Quiet | ChildDoing::NoEvidence
+                    ChildDoing::Quiet | ChildDoing::NoEvidence | ChildDoing::Unknown
                 )
             }
             _ => false,
