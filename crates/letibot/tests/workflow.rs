@@ -630,9 +630,9 @@ fn watch_reads_a_run_that_another_process_is_driving() {
     );
     assert!(view.contains("running"), "the run is going: {view}");
     assert!(view.contains("commits"), "one line per step: {view}");
-    // The exit status is the run's, and a run that is going has not ended: `--once` answers 3 and
-    // says so in the picture, which is the thing that was asked for.
-    assert_eq!(seen.status.code(), Some(3), "{view} | {err}");
+    // Running is neither done (0) nor stopped (3): `--once` on a run that is still going answers 4,
+    // so a script cannot read "it stopped" out of a run that is merely not finished.
+    assert_eq!(seen.status.code(), Some(4), "{view} | {err}");
 
     // And the watcher left the run alone: the driver drove it to its own end.
     let end = driver.wait().unwrap();
