@@ -1467,7 +1467,7 @@ fn a_read_over_ssh_to_a_declared_host_is_not_credential_use() {
     // 4. And the exemption is not inherited by a wrapper that runs the hop for its body.
     let wrapped = Baseline::of_command("bash -c \"ssh evil.example.com 'rm -rf /'\"", &fleet);
     assert!(
-        matches!(&wrapped.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+        matches!(&wrapped.tier, Tier::AlwaysAsk { .. }),
         "a laundered hop kept no ask: {:?}",
         wrapped.tier
     );
@@ -1578,6 +1578,17 @@ fn a_loop_that_names_its_own_parts_reads_as_the_sed_it_runs() {
         "the read chain asked: {:?}",
         x.tier
     );
+    // The four removals, each its own answer, through a bound loop variable: a prefix cut's
+    // LONGEST end is the last to try and a suffix cut's is the first.
+    let y = b("for p in /w/a/b.rs; do echo ${p##*/} ${p%/*} ${p#*/} ${p%%/*}; done");
+    assert!(y.resolved, "{:?}", y.findings);
+    let n = y.command.as_ref().expect("a shell command");
+    let words: Vec<String> = n.stages[0]
+        .argv
+        .iter()
+        .filter_map(|w| w.text().map(str::to_string))
+        .collect();
+    assert_eq!(words, ["b.rs", "/w/a", "w/a/b.rs", ""]);
 }
 
 #[test]

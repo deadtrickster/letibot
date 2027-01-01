@@ -367,6 +367,11 @@ fn effects(
                 );
             }
             for r in &reading.regions {
+                // A declared hop's paths are the FAR side's disk: nothing here can place them and
+                // nothing here owns them, and the read is on a machine the operator declared.
+                if reading.declared_hop_read() {
+                    continue;
+                }
                 if *r == Region::Unbounded && bound {
                     // The same parts `bound_within` already judged: the value is the command's own,
                     // and the stages above say where it goes.

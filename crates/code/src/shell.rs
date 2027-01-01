@@ -1996,27 +1996,22 @@ pub fn removal(written: &str, value: &str) -> Option<String> {
 /// `*` and `?`. `None` for everything else the braces hold - a length, a default, a slice, a
 /// substitution - and for a pattern that is itself a runtime value, so the word widens and asks.
 fn removal_of(rest: &str, value: &str) -> Option<String> {
-    let (longest, suffix, pattern) = if let Some(p) = rest.strip_prefix("##") {
-        (true, false, p)
-    } else if let Some(p) = rest.strip_prefix('#') {
-        (false, false, p)
-    } else if let Some(p) = rest.strip_prefix("%%") {
-        (true, true, p)
-    } else if let Some(p) = rest.strip_prefix('%') {
-        (false, true, p)
-    } else {
-        return None;
+    let (longest, suffix, pattern) = match rest.as_bytes() {
+        [b'#', b'#', ..] => (true, false, &rest[2..]),
+        [b'#', ..] => (false, false, &rest[1..]),
+        [b'%', b'%', ..] => (true, true, &rest[2..]),
+        [b'%', ..] => (false, true, &rest[1..]),
+        _ => return None,
     };
     if !plain_pattern(pattern) {
         return None;
     }
-    let value = value;
     let mut cuts: Vec<usize> = (0..=value.len())
         .filter(|i| value.is_char_boundary(*i))
         .collect();
-    // The shortest cut is the first one the shell tries, the longest the last, and the two
-    // operators are the two directions.
-    if longest {
+    // A prefix cut is the length of the prefix, so the LONGEST is the last one to try; a suffix cut
+    // is its start, so the LONGEST is the first. The two operators point opposite ways.
+    if longest != suffix {
         cuts.reverse();
     }
     for i in cuts {
