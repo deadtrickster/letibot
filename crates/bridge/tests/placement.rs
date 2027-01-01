@@ -69,7 +69,7 @@ fn a_package_is_placed_on_a_host_only_when_the_host_and_the_daemon_agree() {
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
         std::env::set_var(
             "LETIBOT_ROOM_SHORT_DIR",
-            letibot_sessionlog::testing::room_short_root(&root),
+            letibot_sessionlog::testing::room_short_root(root),
         );
     }
 
