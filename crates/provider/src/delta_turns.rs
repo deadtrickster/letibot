@@ -56,7 +56,8 @@ pub struct Link {
     pub model: String,
     pub url: String,
     /// The `id` the next delta names. Empty when the server kept no record for the response
-    /// (`delta_state.response_id: null`), and then the next turn goes full.
+    /// (`delta_state` said `response_id: null`, or named a `reason` beside the id), and then the
+    /// next turn goes full.
     pub response_id: String,
     /// The contract's hash: the bytes that request SENT, up to its last message's closing `}`.
     pub wire_hash: String,
@@ -224,7 +225,9 @@ pub struct Reported {
     pub hit: Option<String>,
     pub prefilled: Option<u64>,
     pub reused: Option<u64>,
-    /// Why the response has no record, when `response_id` is null.
+    /// Why the response has no record. A reason beside a non-null `response_id` still says NO
+    /// record was kept: darwin at a media seam names the response's own id with
+    /// `reason: "media_at_the_seam"` and stores nothing under it.
     pub reason: Option<String>,
 }
 
@@ -245,6 +248,14 @@ impl Reported {
             reused: num("reused"),
             reason: text("reason"),
         })
+    }
+
+    /// Whether the answer says the server kept NO record for this response: `reason` names why,
+    /// and a null or empty `response_id` names nothing to continue from. A reason beside an id is
+    /// still no record - the id names a response nothing can be continued from, and a chain that
+    /// keeps it pays a 409 on every later turn for it.
+    pub fn no_record(&self) -> bool {
+        self.reason.is_some() || self.response_id.as_deref().is_none_or(str::is_empty)
     }
 }
 
@@ -551,6 +562,12 @@ pub fn link_after(
     reported: Option<&Reported>,
 ) -> Option<Link> {
     let response_id = match reported {
+        // The server says it kept no record: whatever id the body names beside the reason, the
+        // next turn must not try it. Darwin at a media seam answers with its own id, `tier:
+        // "gone"` and `reason: "media_at_the_seam"`, and keeps nothing under it - a link naming
+        // it eats a 409 on every later turn. The empty id is what the chain file remembers, so
+        // the next turn goes full as `no_record` without the miss.
+        Some(r) if r.no_record() => String::new(),
         Some(r) => r.response_id.clone().unwrap_or_default(),
         None => response_id?,
     };
