@@ -984,7 +984,7 @@ mod room_short_root_tests {
             std::fs::read_link(&b).unwrap(),
             "and both reach the one room directory of that scratch"
         );
-        let other = scratch("letibot-room-short-two-other");
+        let other = super::scratch("letibot-room-short-two-other");
         let c = room_short_root(&other);
         assert_ne!(
             std::fs::read_link(&c).unwrap(),
@@ -1014,8 +1014,14 @@ mod room_short_root_tests {
             std::os::unix::fs::symlink(std::path::Path::new("/tmp"), link).unwrap();
         }
         sweep_dead_links("letibot-rs-");
-        assert!(!gone.symlink_exists(), "the dead process's link is swept");
-        assert!(live.symlink_exists(), "a live process's link is not");
+        assert!(
+            std::fs::symlink_metadata(&gone).is_err(),
+            "the dead process's link is swept"
+        );
+        assert!(
+            std::fs::symlink_metadata(&live).is_ok(),
+            "a live process's link is not"
+        );
         for link in [&gone, &live] {
             let _ = std::fs::remove_file(link);
         }

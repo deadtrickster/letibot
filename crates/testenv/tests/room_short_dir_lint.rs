@@ -133,12 +133,11 @@ fn every_fixture_that_reaches_the_room_names_its_own_room_directory() {
         .collect();
     let mut reaching: Vec<&str> = Vec::new();
     for (rel, src) in &read {
-        if reaches_the_room(src) {
-            if let Some(c) = crate_of(rel) {
-                if !reaching.contains(&c) {
-                    reaching.push(c);
-                }
-            }
+        if reaches_the_room(src)
+            && let Some(c) = crate_of(rel)
+            && !reaching.contains(&c)
+        {
+            reaching.push(c);
         }
     }
 
