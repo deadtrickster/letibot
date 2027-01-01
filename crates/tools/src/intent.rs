@@ -1884,6 +1884,91 @@ pub fn declared_ssh_read(effective: &str, argv: &[Word], env: &Surroundings) -> 
             .any(|r| matches!(r, Region::Secret(_) | Region::Remote(_) | Region::Unbounded))
 }
 
+/// Whether this `rsync` stage only PULLS: from a machine the operator declared, into this
+/// session's own tree or scratch, deleting nothing. `rsync` uses the operator's key the way `ssh`
+/// does, so the same declaration answers the same question - and a copy OUT of the box, a
+/// destination the gate cannot place, a machine nobody declared, or a `--delete` anywhere is not
+/// that answer and keeps the ask.
+///
+/// The flag values are skipped whole: `-e "ssh -i …"` names a transport program and a filter names
+/// a pattern, and neither is a place this copies to. Anything that leaves other than two operands
+/// is refused rather than read out of order.
+fn declared_rsync_pull(argv: &[Word], env: &Surroundings) -> bool {
+    // The flags that eat the word after them. A flag not listed is read as a switch - the
+    // direction the ask stands in, because a value left in the operand list refuses the call.
+    const VALUED: &[&str] = &[
+        "-f",
+        "-T",
+        "-B",
+        "--exclude",
+        "--include",
+        "--filter",
+        "--exclude-from",
+        "--include-from",
+        "--files-from",
+        "--temp-dir",
+        "--partial-dir",
+        "--backup-dir",
+        "--compare-dest",
+        "--copy-dest",
+        "--link-dest",
+        "--log-file",
+        "--password-file",
+        "--port",
+        "--chmod",
+        "--chown",
+        "--suffix",
+        "--timeout",
+        "--bwlimit",
+        "--max-size",
+        "--min-size",
+    ];
+    let mut operands: Vec<&str> = Vec::new();
+    let mut value_next = false;
+    for word in argv {
+        let Some(text) = word.text() else {
+            return false;
+        };
+        if value_next {
+            value_next = false;
+            continue;
+        }
+        if text.starts_with('-') {
+            // A copy that deletes anything is not the copy this answers for.
+            if text.starts_with("--delete") || text == "--del" {
+                return false;
+            }
+            if text == "--remove-source-files" {
+                return false;
+            }
+            value_next = VALUED.contains(&text) || takes_the_transport(text);
+            continue;
+        }
+        operands.push(text);
+    }
+    if operands.len() != 2 {
+        return false;
+    }
+    let (source, dest) = (operands[0], operands[1]);
+    if !looks_remote(source) || !env.is_declared_host(&remote_host(source)) {
+        return false;
+    }
+    // The destination has to be this session's own: a copy to the far side is the OUTBOUND
+    // question, and a path the gate cannot place is a place nobody named.
+    if looks_remote(dest) {
+        return false;
+    }
+    let placed = if dest.starts_with('/') || dest.starts_with('~') {
+        dest.to_string()
+    } else {
+        let Some(ws) = &env.workspace else {
+            return false;
+        };
+        format!("{}/{dest}", ws.trim_end_matches('/'))
+    };
+    matches!(env.region_of(&placed), Region::Workspace | Region::Scratch)
+}
+
 /// The destination an `ssh` stage reaches: the first word after the ssh word that is not one of
 /// ssh's own flags. Read in the same walk as the operand so the two cannot disagree.
 pub fn remote_target(argv: &[Word]) -> Option<String> {
@@ -4315,7 +4400,12 @@ impl Baseline {
             .regions
             .iter()
             .filter_map(|r| match r {
-                Region::Remote(h) if !env.seen_hosts.contains(h) => Some(h.clone()),
+                // A machine the operator declared in `hosts.toml` is not a stranger: the
+                // declaration says this box is meant to reach it. An undeclared one still asks
+                // on its first contact.
+                Region::Remote(h) if !env.seen_hosts.contains(h) && !env.is_declared_host(h) => {
+                    Some(h.clone())
+                }
                 _ => None,
             })
             .collect();
@@ -4324,11 +4414,12 @@ impl Baseline {
             ask("network_egress_to_an_unseen_host", d, self);
         }
         if let Some(prog) = self.authenticating.clone() {
-            // A read carried over a hop to a declared machine is not this ask: the operator's
+            // Two credential uses are this session's own work: a read carried over `ssh` to a
+            // declared machine, and a copy FROM one into the session's own tree. The operator's
             // declaration of that host is the authorisation the ask exists to obtain. See
-            // [`declared_ssh_read`] for what it will not cover - a write, an unknown machine, a
-            // program nobody can name, or a credential store.
-            if !(prog == "ssh" && self.declared_hop_reads) {
+            // [`declared_ssh_read`] and [`declared_rsync_pull`] for what neither covers - a
+            // write, a copy out, an unknown machine, a program nobody can name, a credential.
+            if !(matches!(prog.as_str(), "ssh" | "rsync") && self.declared_hop_reads) {
                 let d = format!("`{prog}` authenticates as the operator");
                 ask("credential_use", d, self);
             }
@@ -4739,10 +4830,15 @@ impl Baseline {
         // credential DISCLOSURE, which is blocked below: using the key is fine when the
         // operator said so.
         if AUTHENTICATES.contains(&effective.as_str()) {
-            // The one credential use that is this session's own work: `ssh` to a host the operator
-            // declared, carrying nothing but a read. One stage that is anything else takes the
-            // exemption back for the whole call.
-            self.declared_hop_reads &= declared_ssh_read(effective.as_str(), effective_argv, env);
+            // The two credential uses that are this session's own work: `ssh` to a declared host
+            // carrying nothing but a read, and `rsync` pulling a declared host's file into the
+            // session's own tree. One stage that is anything else takes the exemption back for
+            // the whole call.
+            self.declared_hop_reads &= if effective == "rsync" {
+                declared_rsync_pull(effective_argv, env)
+            } else {
+                declared_ssh_read(effective.as_str(), effective_argv, env)
+            };
             self.authenticating = Some(effective.clone());
         }
 

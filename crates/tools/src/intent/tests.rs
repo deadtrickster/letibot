@@ -1506,6 +1506,48 @@ fn a_tmpdir_read_is_the_sessions_own_scratch() {
     );
 }
 
+/// A copy FROM a machine the operator declared INTO this session's own tree is a write inside the
+/// boundary, not a use of the key to be asked about - and the declared machine is not a stranger
+/// either. A push, a destination nobody can place, an undeclared machine and a delete all keep the
+/// ask.
+#[test]
+fn a_pull_from_a_declared_host_into_the_tree_is_not_credential_use() {
+    let mut fleet = env();
+    fleet.fleet_hosts.insert("lab1x1".to_string());
+    for command in [
+        "rsync -a lab1x1:/tmp/svc.log ./",
+        "rsync -av lab1x1:/tmp/evidence/ /home/dead/Projects/letibot/scratch/",
+        "rsync -a -e \"ssh -i /home/dead/.ssh/k\" lab1x1:/tmp/x.log ./",
+        "rsync -a --exclude '*.tmp' lab1x1:/tmp/dir/ ./evidence/",
+    ] {
+        let x = Baseline::of_command(command, &fleet);
+        if let Tier::AlwaysAsk { rule, .. } = &x.tier {
+            assert!(
+                *rule != "credential_use" && *rule != "network_egress_to_an_unseen_host",
+                "{command} is a pull from a declared machine: {rule} {}",
+                x.summary()
+            );
+        }
+    }
+    for command in [
+        // A push is the copy out of the box.
+        "rsync -a ./out.log lab1x1:/tmp/",
+        // A machine nobody declared.
+        "rsync -a evil.example.com:/tmp/x.log ./",
+        // A delete, wherever it points.
+        "rsync -a --delete lab1x1:/tmp/dir/ ./",
+        // A destination the gate cannot place inside the boundary.
+        "rsync -a lab1x1:/tmp/x.log /etc/x.log",
+    ] {
+        let x = Baseline::of_command(command, &fleet);
+        assert!(
+            matches!(&x.tier, Tier::AlwaysAsk { rule, .. } if *rule == "credential_use"),
+            "{command} kept no credential ask: {:?} {}",
+            x.tier,
+            x.summary()
+        );
+    }
+}
 
 #[test]
 fn a_first_contact_with_a_host_asks_and_a_second_does_not() {
