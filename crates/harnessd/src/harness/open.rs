@@ -4197,9 +4197,10 @@ impl Harness {
                             .is_some()
                             .then(|| cfg.session_id.clone()),
                     )
-                    // A call that LEAVES a VM seat is judged as a host seat's: `host` runs one
-                    // command on this box, and the guest's `allow-all` is the boundary for what
-                    // runs inside it. Nothing on a host seat, where the shell is already here.
+                    // The door out of a VM seat: `host` runs one command on this box, and work that
+                    // needs the host is not for a VM - at allow-all the gate refuses it with the
+                    // placement it needs rather than putting it to a person. Nothing on a host seat,
+                    // where the shell is already here.
                     .with_host_seat_tool(
                         cfg.in_a_guest()
                             .then(|| letibot_tools::builtins::host::HOST_TOOL.to_string()),

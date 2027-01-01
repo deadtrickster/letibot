@@ -1233,10 +1233,13 @@ default = "vm"      # vm (the default) or host
   with `vm: false` as the way out. A daemon already holding the folder decides for a start that
   asked for nothing, so joining one is never refused over this default - a session joining a VM
   that is already up needs no tap of its own.
-- **The way back is `host`**: a VM seat carries one tool that runs ONE command on this machine,
-  under a host seat's own adjudication - `automode` is that point, so the card that a host seat
-  would raise is raised. That is how "help me set up ssh" or a shell profile keeps working from
-  inside a guest. A whole session of host work is `leticode_start { vm: false }`.
+- **The way out is a host placement, and `host` is its one door**: a VM seat carries one tool
+  that runs ONE command on this machine. At a point that admits everything the call is REFUSED -
+  no card, the reason naming the host placement - because work that needs the host's perimeter (an
+  `ssh` to another box included) is not for a VM, and a session's perimeter cannot widen mid-run.
+  At `automode` it is judged at the host seat's point, so the card that a host seat would raise is
+  raised. A whole session of host work is `leticode_start { vm: false }`, or `task { where: "host" }`
+  for a child.
 
 ### `firecode_only`: a program that runs only inside firecode
 

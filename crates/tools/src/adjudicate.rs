@@ -1688,8 +1688,8 @@ pub struct AdjudicatedGate {
     /// another card, and without telling the operator again, until the row is revoked. Read from
     /// the ledger at each call, so a lift reaches a live session.
     refusals: Vec<(String, String, String)>,
-    /// The one tool whose calls are judged at a HOST seat's point instead of this session's -
-    /// `host` on a VM seat. See [`AdjudicatedGate::with_host_seat_tool`].
+    /// The door out of a VM seat: `host`, which runs one command on this box. See
+    /// [`AdjudicatedGate::with_host_seat_tool`].
     host_seat_tool: Option<String>,
     /// Whose run is whose on this box: the ledger every spawn writes and every gate reads. `None`
     /// in a gate nobody wired - see [`Self::with_run_ledger`].
@@ -2262,10 +2262,11 @@ impl AdjudicatedGate {
         self
     }
 
-    /// The one tool whose calls are judged at a HOST seat's point rather than this session's:
-    /// `host` on a VM seat, whose own point is `allow-all` and would admit it unasked. The VM is
-    /// the boundary for what runs INSIDE it; a command that runs on this box crosses it, and the
-    /// card is what says so. `None` is every other session, and then this gate decides as before.
+    /// The door out of a VM seat: `host`, which runs ONE command on this box rather than in the
+    /// guest. The VM is the boundary for what runs inside it, and work that needs this box is not
+    /// for a VM: at a point that admits everything the call is refused with the placement it
+    /// needs, and never put to a person. `None` is every other session, and then this gate decides
+    /// as before.
     pub fn with_host_seat_tool(mut self, tool: Option<String>) -> Self {
         self.host_seat_tool = tool;
         self
@@ -4314,17 +4315,6 @@ impl Gate for AdjudicatedGate {
     }
 
     fn admit(&mut self, call: &GateCall<'_>) -> GateDecision {
-        // A call that leaves this seat is judged at the HOST seat's point: `host` on a VM seat runs
-        // a command on this box, and the VM's own `allow-all` is the boundary for what runs inside
-        // it, not for what crosses out of it. `automode` is that point - a card wherever a host
-        // seat would raise one. The recursion is one deep: `AUTO` does not admit everything, so the
-        // second call runs the ladder itself.
-        if self.host_seat_tool.as_deref() == Some(call.name) && self.mode.admits_everything() {
-            let own = std::mem::replace(&mut self.mode, crate::mode::Mode::AUTO);
-            let decision = self.admit(call);
-            self.mode = own;
-            return decision;
-        }
         use crate::authorise::{BreakerState, TaskDirection};
         use crate::intent::BaselineVerdict;
         self.refresh_grants();
@@ -4344,6 +4334,39 @@ impl Gate for AdjudicatedGate {
         let mut req = self.request_from(call, &baseline, floor);
         let direction = TaskDirection::of(&req, &baseline);
         let breaker_state = self.breaker.state(&direction);
+
+        // A call through the door out of a VM seat runs on THIS box, in the host's perimeter, and a
+        // VM session at a point that admits everything has none to widen: work that needs the host
+        // is not for a VM. Refused by the harness itself, with the placement it needs, and never put
+        // to a person. No breaker: three attempts must not open the loop for the work inside the
+        // guest, which is unchanged, and no other point changes either.
+        if self.host_seat_tool.as_deref() == Some(call.name) && self.mode.admits_everything() {
+            let basis = format!(
+                "`{}` runs one command on this machine, outside the VM this session's tools run \
+                 in: that is work in the host's perimeter, and a VM session at `{}` has none. Work \
+                 that needs the host - a command on this box, an `ssh` to another box included - is \
+                 not for a VM, and a session's perimeter cannot widen mid-run. The session that \
+                 started this one restarts the work with a host placement (`vm: false` on \
+                 `leticode_start`, or `where: \"host\"` on `task`) and runs the command there. \
+                 Nothing was executed.",
+                call.name, self.mode.name
+            );
+            let d = AdjudicationDecision {
+                request_id: req.id.clone(),
+                outcome: DecisionOutcome::Selected {
+                    option_id: "deny_and_tell".into(),
+                },
+                by: "boundary:vm-placement".into(),
+                basis,
+                latency_ms: 0,
+                grant_at: None,
+            };
+            let tell = self.surface(&req, &d, "denied", breaker_state.clone());
+            let id = req.id.clone();
+            self.advise_on_a_settled_call(&req, "work that needs the host is not for a VM".into());
+            self.record(req, d, "refuse", direction.key());
+            return GateDecision::refuse_and_tell(ToolOutcome::Denied { req_id: id }, tell);
+        }
 
         // 0. The breaker, before anything else asks anything. Three consecutive refusals in one
         //    direction and the loop stops: the fallback is a human, and another verdict would be
