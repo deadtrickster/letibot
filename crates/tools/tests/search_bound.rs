@@ -71,6 +71,10 @@ struct Channel {
     fail_page: bool,
     /// Every single-file read fails: the channel is gone, not the files.
     fail_reads: bool,
+    /// A page of this many paths sleeps this long before it is answered. A whole tree pages in
+    /// runs of 64 and a narrowed call does not, so this is a call that cannot finish - on an idle
+    /// box as on a loaded one - which is the only honest way to make a bound bite.
+    hang_over: Option<(usize, Duration)>,
 }
 
 impl Channel {
@@ -81,6 +85,7 @@ impl Channel {
             sleep: Duration::ZERO,
             fail_page: false,
             fail_reads: false,
+            hang_over: None,
         }
     }
     fn sleeping(mut self, sleep: Duration) -> Self {
@@ -93,6 +98,10 @@ impl Channel {
     }
     fn failing_reads(mut self) -> Self {
         self.fail_reads = true;
+        self
+    }
+    fn hanging_pages_over(mut self, paths: usize, how_long: Duration) -> Self {
+        self.hang_over = Some((paths, how_long));
         self
     }
     /// One round trip, priced: the sleep is what a sick channel costs per call, and the count is
@@ -122,6 +131,11 @@ impl ExecBackend for Channel {
         paths: &[&str],
     ) -> Result<Vec<Result<Vec<u8>, BackendError>>, BackendError> {
         self.paid(&self.meter.pages)?;
+        if let Some((over, how_long)) = self.hang_over {
+            if paths.len() >= over {
+                std::thread::sleep(how_long);
+            }
+        }
         if self.fail_page {
             return Err(BackendError::Io("the VM went away mid-page".into()));
         }
@@ -321,6 +335,10 @@ fn a_slow_channel_returns_a_partial_result_inside_the_bound() {
 }
 
 /// And the turn goes on: a call that hit its bound leaves the runtime able to run the next one.
+/// The timeout is made, not raced: the channel hangs on a page of the whole tree, so the first
+/// call cannot finish however idle the box is, while the narrowed one asks no such page and has a
+/// bound no check box can miss. It used to be 250 ms against a 40 ms round trip, which timed out
+/// the SECOND call at load (lab1x1, load 273, 2026-02) and tested nothing but the machine.
 #[test]
 fn the_next_call_runs_after_one_has_timed_out() {
     let dir = TempDir::new();
@@ -328,10 +346,12 @@ fn the_next_call_runs_after_one_has_timed_out() {
     let registry = letibot_tools::read_only_tools(Arc::new(Unavailable)).expect("built-ins");
     let rt = ToolRuntime::new(
         registry,
-        Box::new(Channel::new(dir.path()).sleeping(Duration::from_millis(40))),
+        Box::new(Channel::new(dir.path()).hanging_pages_over(32, Duration::from_secs(3))),
     )
     .with_limits(Limits {
-        call_timeout: Duration::from_millis(250),
+        // Below the hang, so the whole-tree call is over it before its second page is asked; far
+        // above what five files in one directory cost, so the narrowed call is under it anywhere.
+        call_timeout: Duration::from_secs(1),
         ..Limits::default()
     });
     let mut sink = RecordingToolSink::new();
