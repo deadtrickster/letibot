@@ -1884,22 +1884,39 @@ pub fn declared_ssh_read(effective: &str, argv: &[Word], env: &Surroundings) -> 
             .any(|r| matches!(r, Region::Secret(_) | Region::Remote(_) | Region::Unbounded))
 }
 
-/// Whether this `rsync` stage only PULLS: from a machine the operator declared, into this
-/// session's own tree or scratch, deleting nothing. `rsync` uses the operator's key the way `ssh`
-/// does, so the same declaration answers the same question - and a copy OUT of the box, a
-/// destination the gate cannot place, a machine nobody declared, or a `--delete` anywhere is not
-/// that answer and keeps the ask.
+/// Whether this `rsync` or `scp` stage only PULLS: from a machine the operator declared, into
+/// this box, deleting nothing. Both use the operator's key the way `ssh` does, so the same
+/// declaration answers the same question - and a copy OUT of the box, a machine nobody declared,
+/// or a `--delete` anywhere is not that answer and keeps the ask.
+///
+/// The destination is refused here ONLY where nobody could own it - a credential store, a system
+/// directory, the root, the operator's home. Everything else is left to the ladder, which knows
+/// what this session made: `rsync -a lab1x1:/tmp/x ./evidence/`, `/tmp/…` and a
+/// `/build/tmp/<its own>/` are all the session's own work when `ownership` says so, and a path it
+/// does not own still asks there.
 ///
 /// The flag values are skipped whole: `-e "ssh -i …"` names a transport program and a filter names
 /// a pattern, and neither is a place this copies to. Anything that leaves other than two operands
 /// is refused rather than read out of order.
-fn declared_rsync_pull(argv: &[Word], env: &Surroundings) -> bool {
-    // The flags that eat the word after them. A flag not listed is read as a switch - the
-    // direction the ask stands in, because a value left in the operand list refuses the call.
+fn declared_copy_in(argv: &[Word], env: &Surroundings) -> bool {
+    // The flags that eat the word after them - rsync's and scp's together. A flag not listed is
+    // read as a switch, which is the direction the ask stands in: a value left in the operand list
+    // refuses the call.
     const VALUED: &[&str] = &[
         "-f",
         "-T",
         "-B",
+        "-i",
+        "-P",
+        "-o",
+        "-c",
+        "-F",
+        "-l",
+        "-S",
+        "-J",
+        "-D",
+        "-X",
+        "-m",
         "--exclude",
         "--include",
         "--filter",
@@ -1953,8 +1970,7 @@ fn declared_rsync_pull(argv: &[Word], env: &Surroundings) -> bool {
     if !looks_remote(source) || !env.is_declared_host(&remote_host(source)) {
         return false;
     }
-    // The destination has to be this session's own: a copy to the far side is the OUTBOUND
-    // question, and a path the gate cannot place is a place nobody named.
+    // A copy to the far side is the OUTBOUND question, which this is not.
     if looks_remote(dest) {
         return false;
     }
@@ -1966,7 +1982,17 @@ fn declared_rsync_pull(argv: &[Word], env: &Surroundings) -> bool {
         };
         format!("{}/{dest}", ws.trim_end_matches('/'))
     };
-    matches!(env.region_of(&placed), Region::Workspace | Region::Scratch)
+    // A place nobody could own is refused here; the ladder judges the rest against what this
+    // session made.
+    !matches!(
+        env.region_of(&placed),
+        Region::Secret(_)
+            | Region::SystemConfig
+            | Region::SystemBinaries
+            | Region::Device
+            | Region::Root
+            | Region::Home
+    )
 }
 
 /// The destination an `ssh` stage reaches: the first word after the ssh word that is not one of
@@ -4414,12 +4440,12 @@ impl Baseline {
             ask("network_egress_to_an_unseen_host", d, self);
         }
         if let Some(prog) = self.authenticating.clone() {
-            // Two credential uses are this session's own work: a read carried over `ssh` to a
-            // declared machine, and a copy FROM one into the session's own tree. The operator's
-            // declaration of that host is the authorisation the ask exists to obtain. See
-            // [`declared_ssh_read`] and [`declared_rsync_pull`] for what neither covers - a
-            // write, a copy out, an unknown machine, a program nobody can name, a credential.
-            if !(matches!(prog.as_str(), "ssh" | "rsync") && self.declared_hop_reads) {
+            // Three credential uses are this session's own work: a read carried over `ssh` to a
+            // declared machine, and a copy FROM one into this box. The operator's declaration of
+            // that host is the authorisation the ask exists to obtain. See [`declared_ssh_read`]
+            // and [`declared_copy_in`] for what neither covers - a write, a copy out, an unknown
+            // machine, a program nobody can name, a credential.
+            if !(matches!(prog.as_str(), "ssh" | "rsync" | "scp") && self.declared_hop_reads) {
                 let d = format!("`{prog}` authenticates as the operator");
                 ask("credential_use", d, self);
             }
@@ -4830,12 +4856,11 @@ impl Baseline {
         // credential DISCLOSURE, which is blocked below: using the key is fine when the
         // operator said so.
         if AUTHENTICATES.contains(&effective.as_str()) {
-            // The two credential uses that are this session's own work: `ssh` to a declared host
-            // carrying nothing but a read, and `rsync` pulling a declared host's file into the
-            // session's own tree. One stage that is anything else takes the exemption back for
-            // the whole call.
-            self.declared_hop_reads &= if effective == "rsync" {
-                declared_rsync_pull(effective_argv, env)
+            // The three credential uses that are this session's own work: `ssh` to a declared host
+            // carrying nothing but a read, and `rsync`/`scp` pulling a declared host's file in.
+            // One stage that is anything else takes the exemption back for the whole call.
+            self.declared_hop_reads &= if matches!(effective.as_str(), "rsync" | "scp") {
+                declared_copy_in(effective_argv, env)
             } else {
                 declared_ssh_read(effective.as_str(), effective_argv, env)
             };

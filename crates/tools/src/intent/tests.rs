@@ -1519,6 +1519,11 @@ fn a_pull_from_a_declared_host_into_the_tree_is_not_credential_use() {
         "rsync -av lab1x1:/tmp/evidence/ /home/dead/Projects/letibot/scratch/",
         "rsync -a -e \"ssh -i /home/dead/.ssh/k\" lab1x1:/tmp/x.log ./",
         "rsync -a --exclude '*.tmp' lab1x1:/tmp/dir/ ./evidence/",
+        // A child's own build temp, which the ladder owns by what the session made.
+        "rsync -a lab1x1:/tmp/x.log /build/tmp/media-lost-409-evidence/",
+        // And the same copy spelled with scp.
+        "scp lab1x1:/tmp/svc.log ./",
+        "scp -r lab1x1:/tmp/evidence/ /build/tmp/r445/",
     ] {
         let x = Baseline::of_command(command, &fleet);
         if let Tier::AlwaysAsk { rule, .. } = &x.tier {
@@ -1532,12 +1537,15 @@ fn a_pull_from_a_declared_host_into_the_tree_is_not_credential_use() {
     for command in [
         // A push is the copy out of the box.
         "rsync -a ./out.log lab1x1:/tmp/",
+        "scp ./out.log lab1x1:/tmp/",
         // A machine nobody declared.
         "rsync -a evil.example.com:/tmp/x.log ./",
         // A delete, wherever it points.
         "rsync -a --delete lab1x1:/tmp/dir/ ./",
-        // A destination the gate cannot place inside the boundary.
+        // A destination nobody could own.
         "rsync -a lab1x1:/tmp/x.log /etc/x.log",
+        "scp lab1x1:/tmp/x.log /etc/x.log",
+        "rsync -a lab1x1:/tmp/x.log /home/dead/notes.md",
     ] {
         let x = Baseline::of_command(command, &fleet);
         assert!(
