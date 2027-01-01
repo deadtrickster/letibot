@@ -115,52 +115,24 @@ fn the_guest_exemption_is_the_filesystem_and_not_the_placement() {
     }
 }
 
-/// The one door out of a VM is judged HERE: `host` runs a command on this box, so the guest's
-/// `allow-all` - right about a command inside the guest - must not admit it in silence. The
-/// command is one whose answer DEPENDS on the point: a network call, admitted at `allow-all` and
-/// a card at `automode`.
-#[test]
-fn the_host_tool_is_judged_as_a_host_seat_and_not_as_the_guest() {
-    let args = json!({ "command": "curl -sS https://example.com" });
-    let guest = || {
-        gate_in(in_a_guest(), crate::mode::Mode::ALLOW_ALL)
-            .with_host_seat_tool(Some(crate::builtins::host::HOST_TOOL.to_string()))
-    };
-    assert_eq!(
-        guest().admit(&bash(&args)),
-        GateDecision::Admit,
-        "a command inside the guest is the guest's"
-    );
-    let leaving = GateCall {
-        name: crate::builtins::host::HOST_TOOL,
-        access: Access::Exec,
-        ..bash(&args)
-    };
-    // `automode` is the point read for it, and this gate has nobody to ask, so the answer is not
-    // `Admit`. What the test is about is WHICH point was read.
-    assert_ne!(
-        guest().admit(&leaving),
-        GateDecision::Admit,
-        "a command on THIS box is not covered by the guest's allow-all"
-    );
-    // A host seat carries no such door, and its own point is unchanged.
-    assert_eq!(
-        gate_in(pinned(), crate::mode::Mode::ALLOW_ALL).admit(&leaving),
-        GateDecision::Admit,
-        "nothing about a host seat changed"
-    );
-}
-
-/// The operator's refined ruling (2027-01-01): a VM session at allow-all raises no card, and a
-/// call through the door out of the VM is refused outright - work that needs the host's perimeter
-/// (an `ssh` to another box included) is not for a VM, and the reason names the placement it needs.
+/// The one door out of a VM at `allow-all`: the operator's refined ruling (2027-01-01) is that a
+/// VM session at such a point raises no card, and a `host` call is refused outright - work that
+/// needs the host's perimeter (an `ssh` to another box included) is not for a VM, and the reason
+/// names the placement it needs. A command inside the guest is still the guest's, and a host seat
+/// carries no such door.
 #[test]
 fn a_host_call_from_a_vm_at_allow_all_is_refused_with_no_card() {
+    let args = json!({ "command": "curl -sS https://example.com" });
     let asked = Counted::default();
     let mut g = AdjudicatedGate::new(Box::new(asked.clone()))
         .with_surroundings(in_a_guest())
         .with_mode(crate::mode::Mode::ALLOW_ALL)
         .with_host_seat_tool(Some(crate::builtins::host::HOST_TOOL.to_string()));
+    assert_eq!(
+        g.admit(&bash(&args)),
+        GateDecision::Admit,
+        "a command inside the guest is the guest's"
+    );
     for command in [
         "ssh lab1x1 'grep x /tmp/a.log'",
         "cat /etc/hostname",
@@ -199,6 +171,22 @@ fn a_host_call_from_a_vm_at_allow_all_is_refused_with_no_card() {
         Some("boundary:vm-placement"),
         "the refusal is the harness's own rule, not an adjudicator's"
     );
+    // A host seat carries no such door, and its own point is unchanged.
+    let leaving = GateCall {
+        name: crate::builtins::host::HOST_TOOL,
+        access: Access::Exec,
+        ..bash(&args)
+    };
+    let host_asked = Counted::default();
+    let mut host = AdjudicatedGate::new(Box::new(host_asked.clone()))
+        .with_surroundings(pinned())
+        .with_mode(crate::mode::Mode::ALLOW_ALL);
+    assert_eq!(
+        host.admit(&leaving),
+        GateDecision::Admit,
+        "nothing about a host seat changed"
+    );
+    assert_eq!(host_asked.0.load(Ordering::SeqCst), 0, "a card was raised");
 }
 
 /// A VM seat at `automode` is unchanged: the door is judged at the session's own point, which is
@@ -227,25 +215,4 @@ fn a_host_call_from_a_vm_at_automode_still_asks() {
         Some("human:test"),
         "the card answered it, not the allow-all rule"
     );
-}
-
-/// A host seat at allow-all is unchanged: it carries no door, and its own point admits the call.
-#[test]
-fn a_host_seat_at_allow_all_admits_the_same_call() {
-    let asked = Counted::default();
-    let mut g = AdjudicatedGate::new(Box::new(asked.clone()))
-        .with_surroundings(pinned())
-        .with_mode(crate::mode::Mode::ALLOW_ALL);
-    let args = json!({ "command": "curl -sS https://example.com" });
-    let leaving = GateCall {
-        name: crate::builtins::host::HOST_TOOL,
-        access: Access::Exec,
-        ..bash(&args)
-    };
-    assert_eq!(
-        g.admit(&leaving),
-        GateDecision::Admit,
-        "nothing about a host seat changed"
-    );
-    assert_eq!(asked.0.load(Ordering::SeqCst), 0, "a card was raised");
 }
