@@ -296,14 +296,22 @@ fn a_page_that_fails_does_not_become_a_read_per_file() {
     assert!(spent < Duration::from_secs(20), "it took {spent:?}");
 }
 
-/// The bound itself: every call sleeps, the page call works, and the call stops at its wall clock
-/// with what it had. The number asserted is the bound plus ONE call - the call in flight is the
-/// only thing a cooperative stop cannot interrupt, and it is bounded by the substrate's own timeout.
+/// The bound itself: the first page of the whole tree hangs past the bound, the cooperative stop
+/// notices at the next page, and what comes back is a partial search that says so in full. The old
+/// shape raced 40 ms round trips against a 120 ms bound, and a loaded check box loses a race: the
+/// sibling test below fell at load 273 on lab1x1 (2026-02) for exactly that reason. The count is
+/// what proves it stopped early; the clock only has to cover the one call in flight, which is a
+/// known number here rather than whatever the scheduler felt like.
 #[test]
 fn a_slow_channel_returns_a_partial_result_inside_the_bound() {
     let bound = Duration::from_millis(120);
+    let hang = Duration::from_secs(2);
     let (result, meter, spent) = over_a_repository(
-        |root| Channel::new(root).sleeping(Duration::from_millis(40)),
+        |root| {
+            Channel::new(root)
+                .sleeping(Duration::from_millis(40))
+                .hanging_pages_over(32, hang)
+        },
         Limits {
             call_timeout: bound,
             ..Limits::default()
@@ -322,9 +330,13 @@ fn a_slow_channel_returns_a_partial_result_inside_the_bound() {
         seen.contains("Narrow `path`"),
         "a timed-out search must say how to finish:\n{seen}"
     );
+    // The stop is cooperative, so the page already in flight is the one thing it cannot cut, and
+    // that page is the hang. The slack is the fixture's own work - 1 500 files walked and paged on
+    // a box that may be busy - and the count below is what says it did not do all of them.
     assert!(
-        spent < bound + Duration::from_millis(400),
-        "the bound is {bound:?} and the call took {spent:?} over {} round trips",
+        spent < bound + hang + Duration::from_secs(5),
+        "the bound is {bound:?}, the page in flight hangs {hang:?}, and the call took {spent:?} \
+         over {} round trips",
         meter.round_trips()
     );
     // It stopped early rather than reading all 1 500 files: the point of the bound.
