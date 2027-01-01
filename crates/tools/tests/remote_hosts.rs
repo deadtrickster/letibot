@@ -2767,10 +2767,15 @@ fn concurrent_calls_to_one_host_queue_at_the_session_bound() {
 /// three packages' calls at once - and the directory that path is in is 0700.
 #[test]
 fn concurrent_calls_to_one_host_open_one_connection_in_a_private_directory() {
-    let fake = Fake::new("one-connection", "exec bash -lc \"$last\"");
+    // The fake is sshd, and sshd runs the command string with `sh -c`. The login shell is
+    // already in the text the product sends (`Ssh::remote_command` wraps it in `bash -lc`), so
+    // a `bash -l` here is a second one per call: eight login shells a loaded box spends spawning.
+    let fake = Fake::new("one-connection", "exec sh -c \"$last\"");
     let (repo, paths) = repo_and_paths(&fake.dir.join("rig"));
     let b = std::sync::Arc::new(
-        place_patiently(&spec_for(&fake, &repo, &paths, Duration::from_secs(10))).expect("placed"),
+        // Nothing in this test measures a wall clock - the assertions are one socket and its mode
+        // - so the bound is how long the fixture may take, not what is claimed about it.
+        place_patiently(&spec_for(&fake, &repo, &paths, Duration::from_secs(120))).expect("placed"),
     );
 
     let before = fake.calls().len();
