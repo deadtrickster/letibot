@@ -1580,7 +1580,7 @@ fn a_loop_that_names_its_own_parts_reads_as_the_sed_it_runs() {
     );
     // The four removals, each its own answer, through a bound loop variable: a prefix cut's
     // LONGEST end is the last to try and a suffix cut's is the first.
-    let y = b("for p in /w/a/b.rs; do echo ${p##*/} ${p%/*} ${p#*/} ${p%%/*}; done");
+    let y = b("for p in a/b/c; do echo ${p##*/} ${p%/*} ${p#*/} ${p%%/*}; done");
     assert!(y.resolved, "{:?}", y.findings);
     let n = y.command.as_ref().expect("a shell command");
     let words: Vec<String> = n.stages[0]
@@ -1588,7 +1588,7 @@ fn a_loop_that_names_its_own_parts_reads_as_the_sed_it_runs() {
         .iter()
         .filter_map(|w| w.text().map(str::to_string))
         .collect();
-    assert_eq!(words, ["b.rs", "/w/a", "w/a/b.rs", ""]);
+    assert_eq!(words, ["c", "a/b", "b/c", "a"]);
 }
 
 #[test]
