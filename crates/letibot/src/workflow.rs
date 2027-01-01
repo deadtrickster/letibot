@@ -25,7 +25,8 @@ letibot workflow install DIR  put a built workflow where its NAME finds it
   MODULE is a .wasm file. NAME is a folder holding NAME.wasm and workflow.toml, looked for in
   $LETIBOT_WORKFLOWS, in ./plugins/workflows, and in the box's library. What a workflow may run is
   `[grant]` in `workflow.toml` beside it, or in FILE.
-  Exit: 0 done, 1 failed, 2 not run, 3 stopped without an end (see `ls`).";
+  Exit: 0 done, 1 failed, 2 not run, 3 stopped without an end, 4 still running; only
+  `watch --once` answers 4, about a run in flight (see `ls`).";
 
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -288,6 +289,9 @@ fn watch(args: &[&str]) -> Result<ExitCode, String> {
             return Ok(match state {
                 "done" => ExitCode::SUCCESS,
                 "failed" => ExitCode::from(1),
+                // Only `--once` reaches here with the run going, and a run in flight has not
+                // stopped: answering 3 would tell a script the run ended when it is still moving.
+                "running" => ExitCode::from(4),
                 _ => ExitCode::from(3),
             });
         }
