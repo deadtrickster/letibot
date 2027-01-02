@@ -48,8 +48,44 @@ pub fn child_env(
 /// The sandbox a Codex session starts in: the `codex exec` default, and the lead's pick -
 /// every write and escalation asks, and the ask is a letibot card.
 pub const DEFAULT_SANDBOX: &str = "read-only";
+/// The sandbox a session in a worktree runs in: Codex writes inside that tree and its scratch
+/// and nowhere else, so a package can edit and commit without reaching the operator's home.
+pub const WORKSPACE_WRITE: &str = "workspace-write";
 /// The approval policy a Codex session starts under: Codex asks its host, the host is letibot.
 pub const DEFAULT_APPROVAL: &str = "on-request";
+
+/// The sandbox a session runs in and the dotted config keys that scope it. A session in a
+/// worktree gets `workspace-write` limited to that tree, its scratch and its repository's common
+/// git dir (without which `git commit` writes read-only); one with no worktree stays
+/// `read-only`, and neither ever widens to the whole home.
+pub fn sandbox_policy(
+    worktree: Option<&Path>,
+    scratch: Option<&Path>,
+) -> (String, Vec<(String, Value)>) {
+    let Some(tree) = worktree else {
+        return (DEFAULT_SANDBOX.to_string(), Vec::new());
+    };
+    let mut roots = vec![tree.display().to_string()];
+    if let Some(scratch) = scratch {
+        let path = scratch.display().to_string();
+        if !roots.contains(&path) {
+            roots.push(path);
+        }
+    }
+    for grant in letibot_tools::exec::seat::worktree_git_grants(tree) {
+        let path = grant.path().display().to_string();
+        if !roots.contains(&path) {
+            roots.push(path);
+        }
+    }
+    (
+        WORKSPACE_WRITE.to_string(),
+        vec![(
+            "sandbox_workspace_write.writable_roots".to_string(),
+            json!(roots),
+        )],
+    )
+}
 
 /// One row a picker lists for Codex, and the box-wide availability check. Codex is only
 /// usable where the operator installed it (`scripts/install-codex.sh`) and logged in.
@@ -592,6 +628,14 @@ impl Launch {
             }
             params["config"] = Value::Object(cfg);
         }
+        params
+    }
+
+    /// The `thread/resume` params for a stored thread: the same cwd, sandbox, approval and
+    /// config the thread would start with, so a resumed session keeps its boundary.
+    pub fn resume_params(&self, id: &str, cwd: &Path) -> Value {
+        let mut params = self.thread_params(cwd);
+        params["threadId"] = json!(id);
         params
     }
 }

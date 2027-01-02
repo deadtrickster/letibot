@@ -2668,6 +2668,12 @@ fn check_start(mode: &str, model: Option<&str>) -> Result<Option<String>, String
     {
         return Ok(Some(choice.name()));
     }
+    // Codex is an engine too: the word goes to the session's `/models` as it is.
+    if let Some(choice) =
+        model.and_then(|m| letibot_harnessd::codex_engine::Choice::parse(m.trim()))
+    {
+        return Ok(Some(choice.name()));
+    }
     if let Some(model) = model
         && let Some(said) = Bridge::account_refusal(model)
     {
@@ -2721,24 +2727,29 @@ fn place_start(
     Ok((placement, fell_back))
 }
 
-/// A Claude Code start's placement: this box, since Claude Code runs its own tools where its
-/// daemon runs. A VM or another host is refused rather than silently ignored, and the seat
+/// An engine start's placement: this box, since Claude Code and Codex run their own tools where
+/// their daemon runs. A VM or another host is refused rather than silently ignored, and the seat
 /// default (a VM for a package) is not consulted. `None` for any other model.
 fn claude_placement(
     model: Option<&str>,
     host: Option<&str>,
     vm: Option<bool>,
 ) -> Result<Option<Placement>, String> {
-    let Some(choice) = model.and_then(|m| letibot_harnessd::claude_engine::Choice::parse(m.trim()))
-    else {
+    let named = model.map(str::trim).and_then(|m| {
+        letibot_harnessd::claude_engine::Choice::parse(m)
+            .map(|c| (c.name(), "Claude Code"))
+            .or_else(|| {
+                letibot_harnessd::codex_engine::Choice::parse(m).map(|c| (c.name(), "Codex"))
+            })
+    });
+    let Some((name, engine)) = named else {
         return Ok(None);
     };
     let elsewhere = host.map(str::trim).filter(|h| !h.is_empty());
     if vm == Some(true) || elsewhere.is_some() {
         return Err(format!(
-            "nothing was started: `{}` runs Claude Code, which runs its own tools on this box, so \
+            "nothing was started: `{name}` runs {engine}, which runs its own tools on this box, so \
              it cannot be placed {}. Leave `host` and `vm` out.",
-            choice.name(),
             match elsewhere {
                 Some(h) => format!("on `{h}`"),
                 None => "in a VM".to_string(),
@@ -4431,6 +4442,30 @@ mod tests {
             claude_placement(Some("deepseek"), None, Some(true)),
             Ok(None)
         );
+    }
+
+    /// The same for Codex: the bridge's model check accepts the engine word, keeps it as it is
+    /// for the session's `/models`, and places it on this box.
+    #[test]
+    fn a_codex_start_keeps_its_word_and_runs_here() {
+        assert_eq!(
+            check_start("read-only", Some("codex")),
+            Ok(Some("codex".to_string()))
+        );
+        assert_eq!(
+            check_start("allow-all", Some(" codex/gpt-5.3-codex ")),
+            Ok(Some("codex/gpt-5.3-codex".to_string()))
+        );
+        assert_eq!(
+            claude_placement(Some("codex"), None, None),
+            Ok(Some(Placement::Host)),
+            "Codex runs its own tools on this box"
+        );
+        let vm = claude_placement(Some("codex"), None, Some(true)).unwrap_err();
+        assert!(vm.contains("in a VM") && vm.contains("Codex"), "{vm}");
+        let there =
+            claude_placement(Some("codex/gpt-5.3-codex"), Some("lab1x2"), None).unwrap_err();
+        assert!(there.contains("on `lab1x2`"), "{there}");
     }
 
     /// The session a bridge speaks for is the local half of its own seat, and nothing else: a seat

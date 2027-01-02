@@ -248,3 +248,61 @@ fn the_thread_starts_with_the_bridge_named_for_this_seat() {
         "the bridge speaks as this seat: {stdin}"
     );
 }
+
+#[test]
+fn a_worktree_starts_codex_workspace_write_scoped_to_it_and_stays_read_only_without_one() {
+    // A linked worktree's `.git` is a file naming the main repository's gitdir.
+    let (own, bin) = a_box_with_codex("sandbox-wt");
+    let scratch = own.workspace().join("session-scratch");
+    std::fs::create_dir_all(&scratch).expect("the session's scratch");
+    std::fs::write(own.workspace().join(".git"), "gitdir: /tmp/not-used\n")
+        .expect("the worktree marker");
+    let mut cfg = a_cfg(&own);
+    cfg.session_id = "s-codex-sandbox-wt".into();
+    cfg.session_scratch = Some(scratch.clone());
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "hi").expect("the fake answers");
+    crate::harness::release_codex("s-codex-sandbox-wt");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("the fake logged its stdin");
+    assert!(
+        stdin.contains(r#""sandbox":"workspace-write""#),
+        "a worktree session runs workspace-write: {stdin}"
+    );
+    assert!(
+        stdin.contains("sandbox_workspace_write.writable_roots"),
+        "its writable roots are named: {stdin}"
+    );
+    assert!(
+        stdin.contains(&scratch.display().to_string()),
+        "the session's scratch is one of its roots: {stdin}"
+    );
+    assert!(
+        stdin.contains(&own.workspace().display().to_string()),
+        "the worktree is one of its roots: {stdin}"
+    );
+    assert!(
+        !stdin.contains(r#""sandbox":"read-only""#),
+        "the worktree session is not read-only: {stdin}"
+    );
+
+    // A session whose workspace is not a worktree keeps read-only and names no writable roots.
+    drop(h);
+    let (own_ro, bin_ro) = a_box_with_codex("sandbox-ro");
+    let mut cfg_ro = a_cfg(&own_ro);
+    cfg_ro.session_id = "s-codex-sandbox-ro".into();
+    let mut h_ro = open(&cfg_ro);
+    let _ = h_ro.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h_ro, "hi").expect("the fake answers");
+    crate::harness::release_codex("s-codex-sandbox-ro");
+    let stdin_ro =
+        std::fs::read_to_string(bin_ro.join("stdin")).expect("the fake logged its stdin");
+    assert!(
+        stdin_ro.contains(r#""sandbox":"read-only""#),
+        "no worktree stays read-only: {stdin_ro}"
+    );
+    assert!(
+        !stdin_ro.contains("writable_roots"),
+        "read-only names no writable roots: {stdin_ro}"
+    );
+}
