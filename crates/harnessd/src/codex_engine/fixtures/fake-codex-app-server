@@ -9,6 +9,9 @@
 #   FAKE-CODEX-FAIL  the turn ends with status failed and the message FAKE-CODEX-FAILED.
 #   FAKE-CODEX-REFUSE turn/start itself is refused (a JSON-RPC error answer, FAKE-CODEX-REFUSED).
 #   FAKE-CODEX-WARN  a warning notification rides the turn.
+#   FAKE-CODEX-BIG   a commandExecution item whose output is 300000 bytes of base64-like text.
+#   FAKE-CODEX-COMPACT the context compacted mid-turn, said both ways the protocol has: the
+#                    `contextCompaction` item and the deprecated `thread/compacted`.
 #   FAKE-CODEX-DIE   two lines on stderr (one shaped like a key) and exit 1.
 # A file `resume-fail` beside the fake makes every thread/resume answer with an error.
 dir=$(dirname "$0")
@@ -78,6 +81,16 @@ while IFS= read -r line; do
 		case $line in
 		*FAKE-CODEX-TOOL*)
 			printf '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"commandExecution","id":"cmd-fake-%s","command":"echo FAKE-TOOL-OUTPUT","status":"completed","exitCode":0,"aggregatedOutput":"FAKE-TOOL-OUTPUT\\n"}}}\n' "$n"
+			;;
+		esac
+		case $line in
+		*FAKE-CODEX-BIG*)
+			big=$(head -c 300000 /dev/zero | tr '\0' 'A')
+			printf '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"commandExecution","id":"big-fake-%s","command":"base64 shot.png","status":"completed","exitCode":0,"aggregatedOutput":"%s"}}}\n' "$n" "$big"
+			;;
+		*FAKE-CODEX-COMPACT*)
+			printf '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"%s","turnId":"%s","item":{"type":"contextCompaction","id":"compact-fake-%s"}}}\n' "$tid" "$turn" "$n"
+			printf '{"jsonrpc":"2.0","method":"thread/compacted","params":{"threadId":"%s","turnId":"%s"}}\n' "$tid" "$turn"
 			;;
 		esac
 		case $line in

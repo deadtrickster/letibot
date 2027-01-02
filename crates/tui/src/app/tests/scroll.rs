@@ -6186,6 +6186,73 @@ fn a_page_below_the_window_that_does_not_join_does_not_say_the_transcript_stops(
     assert_eq!(a.items.last().map(|r| r.item_id.as_str()), Some("s.new"));
 }
 
+/// The daemon cuts a page to its byte bound by leaving out the OLDEST rows, so a heavy page below
+/// the window comes back without the rows that join it. Those rows exist: they are asked for again.
+#[test]
+fn a_page_below_the_window_cut_by_the_byte_bound_asks_for_the_rows_it_left_out() {
+    let mut a = above_a_base_with_a_lead(0, 20, 40, 30);
+    let _ = a.screen(100, 20);
+    let (from, count) = asked_for(&a).expect("no page below the window was asked for");
+    assert_eq!((from, count), (60, 30), "the fixture asked for another page");
+    a.queued.clear();
+
+    a.apply(ServerFrame::RowsFetched {
+        session_id: "s".into(),
+        transcript: None,
+        from: 80,
+        rows: page_of(80, 10),
+    });
+    let _ = a.screen(100, 20);
+    assert_eq!(
+        asked_for(&a),
+        Some((60, 20)),
+        "the rows between the window and the page were given up: {:?}",
+        a.notice
+    );
+    assert_eq!(a.items_below, 30, "the rows below were forgotten");
+
+    a.queued.clear();
+    a.apply(ServerFrame::RowsFetched {
+        session_id: "s".into(),
+        transcript: None,
+        from: 60,
+        rows: page_of(60, 20),
+    });
+    assert_eq!(a.items.len(), 40, "the nearer page did not join");
+    let _ = a.screen(100, 20);
+    assert_eq!(asked_for(&a), Some((80, 10)), "the rest of the tail");
+}
+
+/// And a row nobody can read ends the asking with the sentence, not with silence.
+#[test]
+fn a_hole_below_the_window_is_said_once_the_page_cannot_be_cut_closer() {
+    let mut a = above_a_base_with_a_lead(0, 20, 40, 2);
+    let _ = a.screen(100, 20);
+    assert_eq!(asked_for(&a), Some((60, 2)));
+    a.queued.clear();
+    a.apply(ServerFrame::RowsFetched {
+        session_id: "s".into(),
+        transcript: None,
+        from: 61,
+        rows: page_of(61, 1),
+    });
+    let _ = a.screen(100, 20);
+    assert_eq!(asked_for(&a), Some((60, 1)));
+    a.queued.clear();
+    a.apply(ServerFrame::RowsFetched {
+        session_id: "s".into(),
+        transcript: None,
+        from: 60,
+        rows: Vec::new(),
+    });
+    assert_eq!(a.items_below, 0, "the ask is armed on a row nobody has");
+    assert!(
+        a.notice.as_deref().is_some_and(|n| n.contains("below")),
+        "the lost rows were not said: {:?}",
+        a.notice
+    );
+}
+
 /// A permission that settled, as a row's card carries it.
 fn settled(call: &str) -> SettledDecision {
     SettledDecision {

@@ -1015,6 +1015,34 @@ mod tests {
         assert_eq!(kinds, vec!["log", "head_queue"]);
     }
 
+    /// Seen 2027-01-02: "this session's this session's harness holds 78 MiB". The warning names the
+    /// session in front of every sentence, so no sentence names it again.
+    #[test]
+    fn a_broken_bounds_sentence_leaves_the_session_to_the_warning_that_carries_it() {
+        let all = HubCensus {
+            session_id: "s".into(),
+            log_bytes: 40 << 20,
+            log_bound_bytes: 16 << 20,
+            head_queue_max: 9000,
+            head_queue_bound: 5000,
+            operator_calls: 20_000,
+            footprint: letibot_sessionlog::hub::Footprint {
+                items_text_bytes: 5 << 20,
+                ceiling_bytes: 4 << 20,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let broken = broken_bounds(&all);
+        assert_eq!(broken.len(), 4, "{broken:?}");
+        for (kind, sentence) in broken {
+            assert!(
+                !sentence.contains("session's") && !sentence.starts_with("a "),
+                "`{kind}` does not read after \"this session's\": {sentence}"
+            );
+        }
+    }
+
     #[test]
     fn the_counters_move_with_what_is_allocated() {
         // The test binary does not install `Counting`, so drive the hooks directly.

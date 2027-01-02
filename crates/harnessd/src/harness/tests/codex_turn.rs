@@ -500,3 +500,107 @@ fn a_worktree_starts_codex_workspace_write_scoped_to_it_and_stays_read_only_with
         "read-only names no writable roots: {stdin_ro}"
     );
 }
+
+/// Seen 2027-01-02: base64 screenshots landed whole, a megabyte a row, and eleven of them pushed
+/// the rest of the conversation out of every window that is bounded in bytes.
+#[test]
+fn a_codex_commands_output_is_bounded_like_any_tool_row() {
+    let (own, _bin) = a_box_with_codex("big");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "run FAKE-CODEX-BIG").expect("the fake answers");
+    let payload = h
+        .items()
+        .iter()
+        .find_map(|i| match i {
+            TranscriptItem::ToolResult { payload, .. } => Some(payload.clone()),
+            _ => None,
+        })
+        .expect("the command's row");
+    let cap = letibot_transcript::stored::cap_for("shell");
+    assert!(
+        payload.len() <= cap,
+        "the row holds {} bytes over the {cap} a stored row may",
+        payload.len()
+    );
+    assert!(payload.starts_with("AAAA"), "the head of the output stays");
+    assert!(
+        !h.hub
+            .warnings()
+            .iter()
+            .any(|w| w.code == "record_item_pairing"),
+        "the bounded row is the one announced: {:?}",
+        h.hub.warnings()
+    );
+    crate::harness::release_codex("s-codex");
+}
+
+/// Seen 2027-01-02: a Codex head compacted and nothing on the screen said so. Codex folds its own
+/// thread, so letibot's rows are all still the record: the notice marks the place, no row goes.
+#[test]
+fn codex_compacting_its_context_is_said_once_and_keeps_every_row() {
+    let (own, _bin) = a_box_with_codex("compact");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "the first turn, FAKE-CODEX-TOOL").expect("the fake answers");
+    let before = h.items().to_vec();
+    let transcript = h.transcript_id().to_string();
+    let compactions = |h: &Harness| {
+        h.hub
+            .warnings()
+            .iter()
+            .filter(|w| w.code == "compacted")
+            .count()
+    };
+    assert_eq!(compactions(&h), 0);
+
+    turn(&mut h, "the second turn, FAKE-CODEX-COMPACT").expect("the fake answers");
+    assert_eq!(
+        compactions(&h),
+        1,
+        "one compaction is one notice: {:?}",
+        h.hub.warnings()
+    );
+    assert_eq!(h.transcript_id(), transcript, "the transcript was replaced");
+    assert_eq!(
+        &h.items()[..before.len()],
+        &before[..],
+        "a row from before the compaction is gone"
+    );
+    let snap = h.hub.snapshot();
+    assert_eq!(snap.items_dropped, 0, "the head's rows were dropped");
+    assert!(
+        snap.items.iter().any(|r| matches!(
+            &r.item,
+            Some(TranscriptItem::ToolResult { payload, .. }) if payload.contains("FAKE-TOOL-OUTPUT")
+        )),
+        "a fresh head is not given the first turn's rows"
+    );
+
+    turn(&mut h, "the third turn, FAKE-CODEX-COMPACT").expect("the fake answers");
+    assert_eq!(compactions(&h), 2, "a second compaction is a second notice");
+    crate::harness::release_codex("s-codex");
+}
+
+/// The memory ceiling is arithmetic on the window that bounds the conversation, which for a Codex
+/// session is the one Codex reports.
+#[test]
+fn a_codex_sessions_ceiling_follows_the_window_codex_reports() {
+    let (own, _bin) = a_box_with_codex("ceiling");
+    let mut cfg = a_cfg(&own);
+    cfg.context_window = None;
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    assert_eq!(
+        h.footprint().ceiling_bytes,
+        crate::footprint::NO_WALL_CEILING
+    );
+    // Past the floor, so the window is what decides.
+    h.codex_window_reported(6_000_000);
+    assert_eq!(
+        h.footprint().ceiling_bytes,
+        crate::footprint::ceiling_for(Some(6_000_000))
+    );
+}

@@ -1523,6 +1523,7 @@ mod chat_plugin;
 mod chip_thumbs;
 mod cite;
 mod clickables;
+mod codex_rows;
 mod command_layer;
 mod commands;
 mod compaction_switch;
