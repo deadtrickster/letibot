@@ -35,6 +35,8 @@ letibot-room.workspace = true
 letibot-tokencore.workspace = true
 # head-api's `claude-code` session kind reads Claude Code transcripts through the importer.
 letibot-claude.workspace = true
+# head-api's `codex` session kind reads Codex rollouts through the same shape.
+letibot-codex.workspace = true
 serde_json.workspace = true
 # The browser bridge's `/ask` body.
 serde.workspace = true

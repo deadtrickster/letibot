@@ -32,6 +32,7 @@ impl Target {
 pub(crate) enum Word<'a> {
     Claude(&'a str),
     Opencode(&'a str),
+    Codex(&'a str),
 }
 
 pub(crate) fn parse(word: &str) -> Option<Word<'_>> {
@@ -44,6 +45,11 @@ pub(crate) fn parse(word: &str) -> Option<Word<'_>> {
     for p in ["opencode-", "oc-"] {
         if let Some(rest) = w.strip_prefix(p) {
             return Some(Word::Opencode(rest));
+        }
+    }
+    for p in ["codex-", "cx-"] {
+        if let Some(rest) = w.strip_prefix(p) {
+            return Some(Word::Codex(rest));
         }
     }
     None
@@ -168,6 +174,124 @@ fn no_transcript(want: &str, transcripts: &[SessionMeta], dir: &std::path::Path)
     )
 }
 
+/// The session continuing Codex rollout `typed` (a whole uuid or a unique prefix): a
+/// `codex-<id>` session, else one switched to `codex#<id>`, else a `cx-<id>` import; else a new
+/// `codex-<id>`. An unknown or ambiguous id is refused with the rollouts it could have meant.
+pub(crate) fn codex_target(
+    transcripts: &[letibot_codex::SessionMeta],
+    stored: &[StoredSession],
+    typed: &str,
+    home: &std::path::Path,
+) -> Result<Target, String> {
+    let want = typed.trim().to_ascii_lowercase();
+    if !letibot_codex::is_session_id(&want) {
+        return Err(no_codex_transcript(&want, transcripts, home));
+    }
+    let meta = match transcripts.iter().find(|m| m.id == want) {
+        Some(m) => m,
+        None => {
+            let hits: Vec<&letibot_codex::SessionMeta> = transcripts
+                .iter()
+                .filter(|m| m.id.starts_with(&want))
+                .collect();
+            match hits.as_slice() {
+                [one] => *one,
+                [] => return Err(no_codex_transcript(&want, transcripts, home)),
+                many => {
+                    let lines: Vec<String> = many
+                        .iter()
+                        .take(10)
+                        .map(|m| format!("  {}", m.line()))
+                        .collect();
+                    return Err(format!(
+                        "`{want}` begins {} Codex rollouts; type more of the id:\n{}",
+                        many.len(),
+                        lines.join("\n")
+                    ));
+                }
+            }
+        }
+    };
+    let id = meta.id.as_str();
+    let continued = format!("{}{id}", letibot_codex::CONTINUE_PREFIX);
+    let switched = |s: &&StoredSession| {
+        s.provider_choice
+            .as_deref()
+            .and_then(crate::codex_engine::Choice::parse)
+            .and_then(|c| c.thread)
+            .is_some_and(|c| c == id)
+    };
+    let imported = format!("{}{id}", letibot_codex::IMPORT_PREFIX);
+    let mut by_choice: Vec<&StoredSession> = stored.iter().filter(switched).collect();
+    by_choice.sort_by_key(|s| std::cmp::Reverse(s.last_activity_ms));
+    let held = stored
+        .iter()
+        .find(|s| s.id == continued)
+        .or_else(|| by_choice.first().copied())
+        .or_else(|| stored.iter().find(|s| s.id == imported));
+    if let Some(s) = held {
+        return Ok(Target {
+            id: s.id.clone(),
+            fresh: false,
+            folder: super::session_workspace_canon(s)
+                .to_string_lossy()
+                .into_owned(),
+            title: s
+                .title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| s.id.clone()),
+        });
+    }
+    let folder = meta
+        .cwd
+        .clone()
+        .filter(|c| std::path::Path::new(c).is_dir())
+        .unwrap_or_default();
+    let title: String = meta.first.chars().take(60).collect();
+    Ok(Target {
+        id: continued,
+        fresh: true,
+        folder,
+        title,
+    })
+}
+
+/// No rollout answers to `want`: the closest ones by shared prefix, then the newest, in the
+/// listing's own lines.
+fn no_codex_transcript(
+    want: &str,
+    transcripts: &[letibot_codex::SessionMeta],
+    home: &std::path::Path,
+) -> String {
+    if transcripts.is_empty() {
+        return format!(
+            "no Codex rollout `{want}`: there are no rollouts under {}",
+            home.display()
+        );
+    }
+    let shared = |id: &str| {
+        id.bytes()
+            .zip(want.bytes())
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    let mut ranked: Vec<&letibot_codex::SessionMeta> = transcripts.iter().collect();
+    // `sessions()` is newest first, and a stable sort keeps that order within one prefix length.
+    ranked.sort_by_key(|m| std::cmp::Reverse(shared(&m.id)));
+    let lines: Vec<String> = ranked
+        .iter()
+        .take(8)
+        .map(|m| format!("  {}", m.line()))
+        .collect();
+    format!(
+        "no Codex rollout `{want}` under {}. The closest:\n{}\n`letibot --list-codex` lists all {}.",
+        home.display(),
+        lines.join("\n"),
+        transcripts.len()
+    )
+}
+
 /// The session continuing opencode session `typed`: an `oc-<id>` import already in the store, else
 /// a new one. opencode has no engine here, so its turns run on letibot's own model.
 pub(crate) fn opencode_target(stored: &[StoredSession], typed: &str) -> Result<Target, String> {
@@ -207,10 +331,11 @@ pub(crate) fn forget_target(stored: &[StoredSession], word: &str) -> Result<Stri
     let (marks, typed): (&[&str], &str) = match parse(word) {
         Some(Word::Claude(t)) => (&["claude-", "cc-"], t),
         Some(Word::Opencode(t)) => (&["oc-"], t),
+        Some(Word::Codex(t)) => (&["codex-", "cx-"], t),
         None => {
             return Err(format!(
                 "`{word}` names no imported conversation: `claude-<id>`, `cc-<id>`, \
-                 `opencode-<id>` or `oc-<id>`"
+                 `opencode-<id>`, `oc-<id>`, `codex-<id>` or `cx-<id>`"
             ));
         }
     };
@@ -250,10 +375,22 @@ pub(crate) fn forget_target(stored: &[StoredSession], word: &str) -> Result<Stri
     }
 }
 
-/// Whether a Claude Code transcript was written after its session last was: what was said there
+/// Whether a foreign transcript was written after its session last was: what was said there
 /// since is not in letibot's copy. A minute of slack covers the session's own last write.
 pub(crate) fn grown_since(meta: &SessionMeta, session: &StoredSession) -> bool {
-    meta.mtime_ms as i64 > session.last_activity_ms.max(session.created_ms) + 60_000
+    grown_at(meta.mtime_ms, session)
+}
+
+/// The same fact for a Codex rollout, whose listing carries the same `mtime_ms`.
+pub(crate) fn grown_since_codex(
+    meta: &letibot_codex::SessionMeta,
+    session: &StoredSession,
+) -> bool {
+    grown_at(meta.mtime_ms, session)
+}
+
+fn grown_at(mtime_ms: u64, session: &StoredSession) -> bool {
+    mtime_ms as i64 > session.last_activity_ms.max(session.created_ms) + 60_000
 }
 
 #[cfg(test)]
@@ -426,5 +563,73 @@ mod tests {
         ));
         assert!(matches!(parse("oc-ses_1"), Some(Word::Opencode("ses_1"))));
         assert!(parse("s-123").is_none());
+    }
+
+    #[test]
+    fn a_codex_word_continues_a_rollout_and_forgets_only_an_import() {
+        assert!(matches!(parse("codex-ab"), Some(Word::Codex("ab"))));
+        assert!(matches!(parse("cx-ab"), Some(Word::Codex("ab"))));
+
+        let here = std::env::temp_dir();
+        let meta = |id: &str, cwd: &str| letibot_codex::SessionMeta {
+            id: id.into(),
+            path: format!("/x/rollout-{id}.jsonl").into(),
+            cwd: Some(cwd.into()),
+            first: "hello".into(),
+            ..Default::default()
+        };
+        let list = [
+            meta(ID, &here.to_string_lossy()),
+            meta(TWIN, "/gone/folder"),
+        ];
+        let home = std::path::Path::new("/x");
+
+        let fresh = codex_target(&list, &[], "E9032", home).unwrap();
+        assert_eq!(fresh.id, format!("codex-{ID}"));
+        assert!(fresh.fresh);
+        assert_eq!(fresh.folder, here.to_string_lossy());
+        assert_eq!(fresh.title, "hello");
+        assert_eq!(
+            codex_target(&list, &[], TWIN, home).unwrap().folder,
+            "",
+            "a gone cwd opens here"
+        );
+
+        let ours = stored(&[(format!("codex-{ID}").as_str(), None)]);
+        let again = codex_target(&list, &ours, ID, home).unwrap();
+        assert_eq!(
+            (again.id.as_str(), again.fresh),
+            (format!("codex-{ID}").as_str(), false)
+        );
+
+        let imported = stored(&[(format!("cx-{ID}").as_str(), None)]);
+        assert_eq!(
+            codex_target(&list, &imported, ID, home).unwrap().id,
+            format!("cx-{ID}")
+        );
+
+        // A session switched onto the rollout names Codex's own thread id.
+        let switched = stored(&[("s-9", Some(format!("codex#{ID}").as_str()))]);
+        assert_eq!(codex_target(&list, &switched, ID, home).unwrap().id, "s-9");
+
+        let err = codex_target(&list, &[], "dead", home).unwrap_err();
+        assert!(err.contains("--list-codex"), "{err}");
+        let err = codex_target(&[], &[], "beef", home).unwrap_err();
+        assert!(err.contains("there are no rollouts"), "{err}");
+
+        let forgivable = stored(&[
+            (format!("codex-{ID}").as_str(), None),
+            (format!("cx-{TWIN}").as_str(), None),
+        ]);
+        assert_eq!(
+            forget_target(&forgivable, &format!("cx-{ID}")).unwrap(),
+            format!("codex-{ID}")
+        );
+        assert!(
+            forget_target(&forgivable, "codex-c")
+                .unwrap_err()
+                .contains("nothing to forget"),
+            "a word that marks no import is not a candidate"
+        );
     }
 }

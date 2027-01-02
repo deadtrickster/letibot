@@ -1173,6 +1173,25 @@ the file's mtime, which an idle CLI also moves, so it orders the list and says n
 history. Credential-shaped words (`sk-ant-…`, `ghp_…`, `Bearer …`, private key blocks) are served
 as `[redacted]`. An id that is not a uuid is `400 bad_id`, an unknown one `404 no_session`.
 
+## Codex sessions
+
+Codex's own rollouts on this box (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, else
+`~/.codex/sessions/…`) are a session kind of their own, `codex`, under the same shape of routes
+as `claude-code`. Read-only: nothing here writes a rollout or starts `codex`. Owner-only like
+every session route.
+
+| route | what it answers |
+|---|---|
+| `GET /v1/codex/sessions` | `{"sessions":[…]}` , newest first, each `{"kind":"codex","id","model_id","host","title","first","cwd","git_branch","model","version","provider","bytes","last_activity_ms","live"}`. `model_id` is `cx-<id>`, the `--session` spelling. A box without Codex lists nothing. |
+| `GET /v1/codex/sessions/{id}/history?limit=&before=` | `{"items","before","end","total_bytes"}`, the same item shape and byte-offset `seq` as `/v1/claude-code/sessions/{id}/history`. |
+| `GET /v1/codex/sessions/{id}/events?since=` | SSE from `since` (default `end` now), as for Claude Code. |
+
+`live` is always `false`: a Codex rollout is a file this daemon holds no process for. Thinking
+rows stay thinking, tool calls and their outputs are paired into tool rows, and harness-injected
+messages (`<environment_context>`, skills and permissions instructions) are not conversation rows
+and are left out. Credential-shaped words are served as `[redacted]`. An id that is not a uuid is
+`400 bad_id`, an unknown one `404 no_session`.
+
 ## The record
 
 A completion is an ephemeral head attached over the head protocol (`Attach`, `Prompt`,

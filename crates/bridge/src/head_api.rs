@@ -156,7 +156,9 @@
 //! `<label> <token> [YYYY-MM-DD] [owner]`. Only an `owner` line may list, start or wake sessions.
 //!
 //! Claude Code conversations on this box are a read-only session kind of their own,
-//! `/v1/claude-code/sessions[/{id}/history|/events]`, owner-only (`claude_code`).
+//! `/v1/claude-code/sessions[/{id}/history|/events]`, owner-only (`claude_code`). Codex rollouts
+//! are the same kind of door at `/v1/codex/sessions` (`codex`), over the shared paging engine
+//! (`foreign`).
 //!
 //! `GET /v1/term` (off unless `--term`, owner only) is a websocket terminal on the box: byobu or
 //! the TUI on one session (`term`, `docs/protocol/terminal.md`). A coded error gains
@@ -297,8 +299,10 @@ pub const PATH_WK_AS: &str = "/.well-known/oauth-authorization-server";
 mod attention;
 pub mod capability;
 pub mod claude_code;
+pub mod codex;
 mod earlier_names;
 pub mod folder_check;
+mod foreign;
 pub mod hub;
 pub mod known_issues;
 pub mod marks;
@@ -3977,11 +3981,15 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
         || path.starts_with(PATH_ROOMS)
         || path.starts_with("/v1/seats/")
         || path.starts_with(PATH_ATTENTION)
-        || path.starts_with(claude_code::PATH_CLAUDE_CODE_SESSIONS);
+        || path.starts_with(claude_code::PATH_CLAUDE_CODE_SESSIONS)
+        || path.starts_with(codex::PATH_CODEX_SESSIONS);
     if owner_path && !require_owner(stream, owner) {
         return;
     }
     if claude_code::route(stream, server, &req.method, path, &req.path) {
+        return;
+    }
+    if codex::route(stream, server, &req.method, path, &req.path) {
         return;
     }
     if let Some(route) = projects::route_of(path) {

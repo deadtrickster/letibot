@@ -926,6 +926,18 @@ letibot --list-claude
     letibot --list-claude
 EOF
       ;;
+    --list-codex)
+      cat <<'EOF'
+letibot --list-codex
+  What Codex has on this box: the id `letibot --session cx-<id>` takes, its model,
+  its directory and its first line. Reading one in makes it an ordinary session.
+
+  no arguments; `--tsv` is the plain data form
+
+  example:
+    letibot --list-codex
+EOF
+      ;;
     --handover)
       cat <<'EOF'
 letibot --handover SESSION DIR
@@ -937,6 +949,19 @@ letibot --handover SESSION DIR
 
   example:
     letibot --handover s-1789919514688401228 ~/tmp/handover
+EOF
+      ;;
+    --handover-codex)
+      cat <<'EOF'
+letibot --handover-codex SESSION HOME
+  Write a letibot session out as a Codex rollout `codex resume <uuid>` opens under HOME
+  (a CODEX_HOME), plus a Markdown copy a person can read.
+
+  SESSION   the session to write out
+  HOME      the CODEX_HOME to write into (created if missing)
+
+  example:
+    letibot --handover-codex s-1789919514688401228 ~/.codex
 EOF
       ;;
     --note)
@@ -1000,7 +1025,7 @@ EOF
 flags_table() {
   cat <<'EOF'
 --help -h help         |daily |       |this page; `--help all` for every other flag
--c --continue          |daily |       |reopen the newest session in THIS workspace; `--continue claude-<id>` continues a Claude Code one
+-c --continue          |daily |       |reopen the newest session in THIS workspace; `--continue claude-<id>`/`codex-<id>` continues a Claude Code or Codex one
 --stop                 |daily |N/DIR  |stop this folder's daemon; `--force` kills one that stays, `--all` every folder
 --restart              |daily |       |restart this folder's daemon keeping its background jobs, then reopen the sessions it served
 --status               |daily |       |is it up, and on what
@@ -1009,9 +1034,11 @@ flags_table() {
 --sessions --list      |more  |       |old spelling of `session list`
 --tsv                  |more  |       |a listing in its plain form, one line each with no grouping
 --list-claude --claude-sessions |more |  |what Claude Code has on this box, and the id `--session cc-<id>` takes
---forget               |more  |WORD   |remove the session an import of `claude-<id>`/`oc-<id>` made; the next `--continue` imports it again
+--list-codex           |more  |       |what Codex has on this box, and the id `--session cx-<id>` takes
+--forget               |more  |WORD   |remove the session an import of `claude-<id>`/`oc-<id>`/`codex-<id>` made; the next `--continue` imports it again
 --providers            |more  |       |every provider: built-ins, `[provider.NAME]` entries, env base URLs
 --handover             |more  |SESSION DIR |write a session out as a `claude --resume` transcript, plus Markdown
+--handover-codex       |more  |SESSION HOME |write a session out as a Codex rollout, plus Markdown
 --note                 |more  |TRANSCRIPT TEXT |append one line to a Claude Code transcript, after a backup
 --note-continued       |more  |SESSION FILE |the same line, composed, plus the Markdown handover
 --revert               |more  |TRANSCRIPT BACKUP |put that transcript back from the backup, byte for byte
@@ -2227,8 +2254,8 @@ open_in() { # open_in ID TITLE FOLDER [WHY]
   echo "letibot: opening $title in $(tilde "$WORKSPACE")${why}. A program cannot change its parent shell's directory, so yours stays put. To follow: cd $(printf '%q' "$WORKSPACE")" >&2
 }
 # continue_foreign WORD -- sets SESSION to the session continuing a Claude Code (`claude-ID`,
-# `cc-ID`) or opencode (`oc-ID`) conversation: the one that holds it, else a new id whose open
-# imports it. Opens in that session's folder, or the transcript's.
+# `cc-ID`), opencode (`oc-ID`) or Codex (`codex-ID`, `cx-ID`) conversation: the one that holds
+# it, else a new id whose open imports it. Opens in that session's folder, or the transcript's.
 continue_foreign() {
   local word="$1" out kind id title folder why
   out="$("${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --find-foreign "$word")" || exit 1
@@ -2236,6 +2263,7 @@ continue_foreign() {
   [ -n "${id:-}" ] || die "no session for '$word': the lookup said nothing"
   case "$kind:$id" in
     new:claude-*) why=" (new: its history imported, turns on Claude Code)" ;;
+    new:codex-*) why=" (new: its history imported, turns on Codex)" ;;
     new:*) why=" (new: its history imported, turns on letibot's own model)" ;;
     *) why=" (it continues $word)" ;;
   esac
@@ -3030,10 +3058,15 @@ case "${1:-}" in
     shift
     exec "${NOGPU[@]}" "$BIN/harnessd" --list-claude "$@"
     ;;
+  # What Codex has on this box: the rollouts `letibot --session cx-<id>` takes in.
+  --list-codex)
+    shift
+    exec "${NOGPU[@]}" "$BIN/harnessd" --list-codex "$@"
+    ;;
   # Drop the session an import made, so the next `--continue` imports the conversation again.
   # The source transcript is never touched; a session a daemon holds open is refused.
   --forget)
-    [ $# -ge 2 ] || need "claude-ID|oc-ID" --forget
+    [ $# -ge 2 ] || need "claude-ID|oc-ID|codex-ID" --forget
     forget_word="$2"
     if [ "${3:-}" != --yes ]; then
       [ -t 0 ] || die "--forget removes letibot's copy of $forget_word; with no terminal to ask on, pass --yes"
@@ -3058,6 +3091,11 @@ case "${1:-}" in
   --handover)
     [ $# -ge 3 ] || need "SESSION DIR" --handover
     exec "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --handover "$2" "$3"
+    ;;
+  # The same trip to Codex: a rollout `codex resume <uuid>` opens under HOME (a CODEX_HOME).
+  --handover-codex)
+    [ $# -ge 3 ] || need "SESSION HOME" --handover-codex
+    exec "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --handover-codex "$2" "$3"
     ;;
   --note)
     [ $# -ge 3 ] || need "TRANSCRIPT TEXT" --note
@@ -3824,7 +3862,7 @@ case "${1:-}" in
     REOPEN=1
     REOPEN_CMD="--continue"
     # Another tool's conversation: continued in the session that holds it, or a new one.
-    if [ $# -gt 0 ] && [[ "$1" =~ ^(claude|cc|opencode|oc)-. ]]; then
+    if [ $# -gt 0 ] && [[ "$1" =~ ^(claude|cc|opencode|oc|codex|cx)-. ]]; then
       continue_foreign "$1"
       REOPEN_CMD="--continue $1"
       shift

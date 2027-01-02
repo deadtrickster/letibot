@@ -3,7 +3,8 @@
 //! Nothing here reads the operator's `~/.codex`: every fixture is a directory in the temp dir.
 
 use super::*;
-use serde_json::json;
+use letibot_transcript::{ReasoningField, ToolOutcome};
+use serde_json::{Value, json};
 
 const UUID: &str = "019c1f5e-0f4c-7000-8000-000000000001";
 const OTHER: &str = "019c1f5e-0f4c-7000-8000-0000000000ff";

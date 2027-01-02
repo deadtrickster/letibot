@@ -364,6 +364,47 @@ fn the_claude_listing_names_the_id_the_model_and_the_first_ask() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The Codex listing: the id a person types (`cx-` mark), the model, and the first ask.
+#[test]
+fn the_codex_listing_names_the_id_the_model_and_the_first_ask() {
+    let home = std::env::temp_dir().join(format!("letibot-cli-codex-{}-{}", std::process::id(), {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        N.fetch_add(1, Ordering::Relaxed)
+    }));
+    let _ = std::fs::remove_dir_all(&home);
+    let day = home.join("sessions/2026/12/26");
+    std::fs::create_dir_all(&day).unwrap();
+    let id = "019c1f5e-0f4c-7000-8000-0000000000aa";
+    std::fs::write(
+        day.join(format!("rollout-2026-12-26T10-00-00-{id}.jsonl")),
+        concat!(
+            r#"{"timestamp":"2026-12-26T10:00:00.000Z","type":"session_meta","payload":{"session_id":"019c1f5e-0f4c-7000-8000-0000000000aa","id":"019c1f5e-0f4c-7000-8000-0000000000aa","timestamp":"2026-12-26T10:00:00.000Z","cwd":"/w","originator":"codex_exec","cli_version":"0.180.0","source":"exec"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-26T10:00:00.500Z","type":"turn_context","payload":{"cwd":"/w","model":"gpt-5.3-codex"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-26T10:00:01.000Z","type":"response_item","payload":{"type":"message","id":"m1","role":"user","content":[{"type":"input_text","text":"make the tests pass"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"],"content_item_metadata":[{"provenance":{"type":"user"}}]}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+
+    // The tsv form and the readable one both read the directory, and a missing one is a
+    // sentence naming it rather than an empty listing.
+    assert_eq!(list_codex_in(&home, true).unwrap(), 0);
+    assert_eq!(list_codex_in(&home, false).unwrap(), 0);
+
+    let absent = home.join("not-there");
+    let err = list_codex_in(&absent, false).unwrap_err();
+    assert!(err.contains("no Codex sessions directory"), "{err}");
+    assert!(
+        err.contains("not-there"),
+        "the sentence names the path: {err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The header names the model that ANSWERS the turns, and says the local binding is only the
 /// binding.
 #[test]

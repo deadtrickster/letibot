@@ -174,7 +174,8 @@ impl SessionMeta {
     }
 }
 
-fn bytes_human(n: u64) -> String {
+/// Byte count as a short picker-row spelling: `512B`, `4.2K`, `1.0M`.
+pub fn bytes_human(n: u64) -> String {
     if n >= 1 << 30 {
         format!("{:.1}G", n as f64 / (1u64 << 30) as f64)
     } else if n >= 1 << 20 {
@@ -701,7 +702,7 @@ fn head_scan(path: &Path) -> Head {
 }
 
 /// The first line of a message, bounded - a picker row is one line.
-fn first_line_of(text: &str) -> String {
+pub fn first_line_of(text: &str) -> String {
     let first = text.lines().next().unwrap_or("").trim();
     const CAP: usize = 160;
     if first.chars().count() <= CAP {

@@ -328,7 +328,7 @@ fn line_for(
 }
 
 /// The readable half: one collapsed block per row, and a tool call on one line.
-fn markdown_for(item: &TranscriptItem) -> String {
+pub fn markdown_for(item: &TranscriptItem) -> String {
     match item {
         TranscriptItem::User { parts, speaker } => {
             let mut text = String::new();

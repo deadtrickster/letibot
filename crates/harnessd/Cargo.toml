@@ -57,6 +57,8 @@ letibot-mcp-client.workspace = true
 letibot-opencode.workspace = true
 # Package H: the same for a Claude Code transcript — reading it in, and writing one out.
 letibot-claude.workspace = true
+# The same for a Codex rollout — reading it in, and writing one a `codex resume` opens.
+letibot-codex.workspace = true
 letibot-sessionlog = { workspace = true, features = ["turn", "tools"] }
 # **The room** (slice 2): the host's tagged queues — the socket, the state machine, the
 # coordinator's lease and the session's client. `crate::room` is the daemon's side of it.

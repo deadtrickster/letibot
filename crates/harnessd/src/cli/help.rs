@@ -492,13 +492,13 @@ pub(super) const FLAGS: &[Flag] = &[
     flag(
         &["--find-foreign"],
         Some("WORD"),
-        "the session that continues `claude-<id>`/`oc-<id>`, or a new one",
+        "the session that continues `claude-<id>`/`oc-<id>`/`codex-<id>`, or a new one",
         None,
     ),
     flag(
         &["--forget-foreign"],
         Some("WORD"),
-        "drop the session an import of `claude-<id>` made (--yes)",
+        "drop the session an import of `claude-<id>`/`codex-<id>` made (--yes)",
         None,
     ),
     flag(&["--yes"], None, "confirm a verb that removes rows", None),
@@ -551,6 +551,12 @@ pub(super) const FLAGS: &[Flag] = &[
         None,
     ),
     flag(
+        &["--list-codex"],
+        None,
+        "what Codex has under its home (`--session cx-<id>` takes it)",
+        None,
+    ),
+    flag(
         &["--providers"],
         None,
         "every provider: built-in, `[provider.NAME]` and env, marked",
@@ -560,6 +566,12 @@ pub(super) const FLAGS: &[Flag] = &[
         &["--handover"],
         Some("SESSION DIR"),
         "write a session out as a `claude --resume` transcript",
+        None,
+    ),
+    flag(
+        &["--handover-codex"],
+        Some("SESSION HOME"),
+        "write a session out as a rollout `codex resume` opens",
         None,
     ),
     flag(

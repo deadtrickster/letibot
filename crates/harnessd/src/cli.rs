@@ -872,6 +872,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             // What Claude Code has on this box - the ids `--session cc-<id>` takes
             // with the model, the directory and the first thing that was said.
             "--list-claude" => query = Some(Query::ListClaude),
+            // What Codex has under its home - the rollouts `--session cx-<id>` takes in.
+            "--list-codex" => query = Some(Query::ListCodex),
             "--providers" => query = Some(Query::Providers),
             // The return trip: this session's conversation as a transcript
             // `claude --resume <path>` opens, plus a Markdown copy a person can read.
@@ -879,6 +881,13 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 let session = next()?;
                 let to = PathBuf::from(next()?);
                 query = Some(Query::Handover { session, to });
+            }
+            // The same for Codex: a rollout `codex resume <uuid>` opens under the given
+            // `CODEX_HOME`, plus the Markdown copy beside it.
+            "--handover-codex" => {
+                let session = next()?;
+                let to = PathBuf::from(next()?);
+                query = Some(Query::HandoverCodex { session, to });
             }
             // The lighter shape the operator chose: one line on the ORIGINAL transcript saying the
             // session was continued here, plus the Markdown handover for the fallback. The line's own
@@ -2828,6 +2837,40 @@ fn list_claude_in(dir: &std::path::Path, tsv: bool) -> Result<i32, String> {
     Ok(0)
 }
 
+/// What Codex has under its home, one line per rollout - the id `--session cx-<id>`
+/// takes, when it was last written, how big it is, the model that answered, and the first
+/// thing that was said.
+fn list_codex(tsv: bool) -> Result<i32, String> {
+    let Some(home) = letibot_codex::default_codex_home() else {
+        return Err("no $CODEX_HOME and no $HOME, so no Codex rollout directory to list".into());
+    };
+    list_codex_in(&home, tsv)
+}
+
+/// The listing itself, against a named home - so a test can point it at a fixture instead of
+/// at the operator's own Codex directory.
+fn list_codex_in(home: &std::path::Path, tsv: bool) -> Result<i32, String> {
+    let src = letibot_codex::Source::open(home).map_err(|e| e.to_string())?;
+    let list = src.sessions().map_err(|e| e.to_string())?;
+    if list.is_empty() {
+        println!("no Codex rollouts under {}", home.display());
+        return Ok(0);
+    }
+    for s in &list {
+        println!("{}", if tsv { s.tsv() } else { s.line() });
+    }
+    if !tsv {
+        println!(
+            "\n{} rollout(s) under {}. `letibot --session cx-<id>` reads one in and makes it an \
+             ordinary session — resumable, promptable, and continued by `--continue` from \
+             then on.",
+            list.len(),
+            home.display()
+        );
+    }
+    Ok(0)
+}
+
 /// `--find-foreign WORD`: one line for the launcher (`open|new`, id, title, folder), or the
 /// refusal with the transcripts the word could have meant. A box with no store yet holds nothing.
 fn find_foreign(cfg: &Config, word: &str) -> Result<i32, String> {
@@ -2864,9 +2907,35 @@ fn find_foreign(cfg: &Config, word: &str) -> Result<i32, String> {
             target
         }
         Some(Word::Opencode(typed)) => continue_foreign::opencode_target(&stored, typed)?,
+        Some(Word::Codex(typed)) => {
+            let home = letibot_codex::default_codex_home()
+                .ok_or("no $CODEX_HOME and no $HOME, so no Codex rollout directory to read")?;
+            let src = letibot_codex::Source::open(&home).map_err(|e| e.to_string())?;
+            let list = src.sessions().map_err(|e| e.to_string())?;
+            let target = continue_foreign::codex_target(&list, &stored, typed, &home)?;
+            let grown = (!target.fresh && !target.id.starts_with("s-"))
+                .then(|| stored.iter().find(|s| s.id == target.id))
+                .flatten()
+                .and_then(|s| {
+                    let id = s.id.split_once('-').map(|(_, id)| id)?;
+                    list.iter()
+                        .find(|m| m.id == id)
+                        .filter(|m| continue_foreign::grown_since_codex(m, s))
+                });
+            if grown.is_some() {
+                eprintln!(
+                    "letibot: the Codex rollout was written after {} last was, so what was said \
+                     there since is not in letibot's copy. `letibot --forget {word}` then \
+                     `letibot --continue {word}` imports it fresh.",
+                    target.id
+                );
+            }
+            target
+        }
         None => {
             return Err(format!(
-                "`{word}` names no conversation: `claude-<id>`, `cc-<id>`, `opencode-<id>` or                  `oc-<id>`"
+                "`{word}` names no conversation: `claude-<id>`, `cc-<id>`, `opencode-<id>`, \
+                 `oc-<id>`, `codex-<id>` or `cx-<id>`"
             ));
         }
     };
@@ -2957,6 +3026,52 @@ fn handover(
         w.markdown.display()
     );
     println!("resume it with: claude --resume {}", w.jsonl.display());
+    println!("{}", w.skipped.said());
+    Ok(0)
+}
+
+/// Write this session's conversation out as a Codex rollout and a Markdown copy, under the
+/// `CODEX_HOME` the caller names. A row's own time comes from the store; a row it never dated
+/// is `0` and the handover says whose time its line carries instead.
+pub(crate) fn handover_codex(
+    store: letibot_tokencore::store::Store,
+    session: &str,
+    to: &std::path::Path,
+) -> Result<i32, String> {
+    let row = store
+        .session(session)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("the store has no session `{session}`"))?;
+    let transcript_id = store
+        .current_transcript_id(session)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!("session `{session}` has no transcript to hand over — it has no rows yet")
+        })?;
+    let loaded = store
+        .load_transcript(&transcript_id)
+        .map_err(|e| e.to_string())?;
+    let times = store.item_times(&transcript_id).unwrap_or_default();
+    let items: Vec<(u64, letibot_transcript::TranscriptItem)> = loaded
+        .items
+        .iter()
+        .map(|(i, r, _)| (times.get(&r.item_id).copied().unwrap_or(0), i.clone()))
+        .collect();
+    let meta =
+        letibot_codex::handover::Meta::fresh(std::path::Path::new(&row.workspace_root), None);
+    let w =
+        letibot_codex::handover::write_handover(&items, &meta, to).map_err(|e| e.to_string())?;
+    println!(
+        "wrote {} ({} line(s)) and {}",
+        w.rollout.display(),
+        w.lines,
+        w.markdown.display()
+    );
+    println!(
+        "resume it with: CODEX_HOME={} codex resume {}",
+        to.display(),
+        w.session_id
+    );
     println!("{}", w.skipped.said());
     Ok(0)
 }
@@ -3210,6 +3325,13 @@ enum Query {
     ListClaude,
     /// This session's conversation as a Claude Code transcript and a Markdown copy.
     Handover {
+        session: String,
+        to: PathBuf,
+    },
+    /// What Codex has under its home - the rollouts `--session cx-<id>` reads in.
+    ListCodex,
+    /// This session's conversation as a Codex rollout and a Markdown copy, in a `CODEX_HOME`.
+    HandoverCodex {
         session: String,
         to: PathBuf,
     },
@@ -3483,6 +3605,7 @@ fn run_query(
     // `--note`/`--revert` act on a file rather than on a session. Package H.
     match &q {
         Query::ListClaude => return list_claude(tsv),
+        Query::ListCodex => return list_codex(tsv),
         Query::Providers => return list_providers(cfg.providers_file.as_deref()),
         Query::Note { transcript, text } => return append_note(transcript, text),
         Query::Revert { transcript, backup } => return revert_transcript(transcript, backup),
@@ -3498,9 +3621,9 @@ fn run_query(
     // A query that names ONE session reads that session's project file, whose key the shared index
     // records - not this folder's, which for a verb run from elsewhere is another file entirely.
     let at = match &q {
-        Query::Handover { session, .. } | Query::NoteContinued { session, .. } => {
-            session_project(&at, session).unwrap_or(at)
-        }
+        Query::Handover { session, .. }
+        | Query::HandoverCodex { session, .. }
+        | Query::NoteContinued { session, .. } => session_project(&at, session).unwrap_or(at),
         Query::Delete(id) | Query::Show(id) => session_project(&at, id).unwrap_or(at),
         _ => at,
     };
@@ -3522,6 +3645,7 @@ fn run_query(
         // Answered above, before the store was asked for. Here only because a `match` must be
         // exhaustive
         Query::ListClaude
+        | Query::ListCodex
         | Query::Providers
         | Query::Note { .. }
         | Query::Revert { .. }
@@ -3531,6 +3655,8 @@ fn run_query(
         // Markdown copy (Package H). The rows come from the store, which is the only place
         // a finished conversation exists whole.
         Query::Handover { session, to } => handover(store, &session, &to),
+        // The same trip to Codex: a rollout `codex resume <uuid>` opens, and the Markdown copy.
+        Query::HandoverCodex { session, to } => handover_codex(store, &session, &to),
         // The lighter shape the operator chose: a composed line on the ORIGINAL
         // transcript, and the Markdown handover beside it.
         Query::NoteContinued {

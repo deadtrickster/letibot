@@ -803,6 +803,35 @@ impl Harness {
                 session: Some(cc_id.to_ascii_lowercase()),
             };
         }
+
+        // And the same for a Codex rollout: its `cwd` seats the session, but only when that
+        // directory is still there, for the reason the Claude Code transcript gives.
+        if stored.is_none()
+            && let Some(cx_id) =
+                letibot_codex::import_target(false, &cfg.session_id).map(str::to_string)
+            && let Some(home) = cfg
+                .codex_home
+                .clone()
+                .or_else(letibot_codex::default_codex_home)
+            && let Ok(src) = letibot_codex::Source::open(&home)
+            && let Ok(cwd) = src.directory(&cx_id)
+            && !cwd.is_empty()
+            && std::path::Path::new(&cwd).is_dir()
+        {
+            cfg.workspace = PathBuf::from(cwd);
+        }
+
+        // A `codex-<id>` session runs on Codex from its first turn, resuming that thread, so the
+        // model keeps the context Codex already holds for it.
+        if stored.is_none()
+            && let Some(cx_id) = letibot_codex::continued(&cfg.session_id)
+        {
+            cfg.engine = crate::claude_engine::Engine::Codex;
+            cfg.codex = crate::codex_engine::Choice {
+                model: None,
+                thread: Some(cx_id.to_ascii_lowercase()),
+            };
+        }
         Ok(Opening {
             store,
             corpus_sink,
@@ -5542,6 +5571,22 @@ impl Harness {
                 );
             }
         }
+        // And a `cx-` session reads a Codex rollout in, by the same rule in one place
+        // (`letibot_codex::import_target`), and a `codex-` one continues it on the engine.
+        if let Some(cx_id) =
+            letibot_codex::import_target(self.resumed.is_some(), &self.cfg.session_id)
+                .map(str::to_string)
+        {
+            self.import_codex(&cx_id);
+            if letibot_codex::continued(&self.cfg.session_id).is_some()
+                && let Err(why) = self.persist_provider_choice()
+            {
+                self.hub.warn(
+                    "child_door_unrecorded",
+                    format!("{why}. A restart reopens this session on letibot's own model."),
+                );
+            }
+        }
     }
 
     /// Read an opencode conversation into this session: the half that turns the source's rows into THIS
@@ -5746,6 +5791,113 @@ impl Harness {
                 format!(
                     "reading the Claude Code transcript stopped part-way: {e}. What arrived is \
                      on the screen and in the store; the rest did not."
+                ),
+            ),
+            (None, Ok(report)) => {
+                let _ = self.persist();
+                self.filling(WHAT, "bytes", total, total);
+                self.import_note("imported_summary", report.summary());
+            }
+        }
+    }
+
+    /// Read a Codex rollout into this session: the same split and the same refusal to fail the
+    /// session as `import_claude`. The counter is BYTES for the same reason: the rollout's own
+    /// length is known from `stat`, so the bar is a fact about the file.
+    fn import_codex(&mut self, cx_id: &str) {
+        let Some(home) = self
+            .cfg
+            .codex_home
+            .clone()
+            .or_else(letibot_codex::default_codex_home)
+        else {
+            self.import_note(
+                "import_no_db",
+                "no $CODEX_HOME and no $HOME, so no Codex rollout directory to read. The session \
+                 stays up and empty."
+                    .into(),
+            );
+            return;
+        };
+        let source = match letibot_codex::Source::open(&home) {
+            Ok(s) => s,
+            Err(e) => {
+                self.import_note(
+                    "import_no_db",
+                    format!(
+                        "{e}\n\nThe session stays up: prompt it like any other and it runs on \
+                         this head's own model."
+                    ),
+                );
+                return;
+            }
+        };
+        let tree = match source.tree(cx_id) {
+            Ok(t) => t,
+            Err(e) => {
+                self.import_note(
+                    "import_no_session",
+                    format!("{e}\n\nThe session stays up and empty."),
+                );
+                return;
+            }
+        };
+
+        // Rule 1, said where a reader will see it - the uuid, the directory, the branch, the
+        // model and Codex's version. Another agent's rows under another vendor's model.
+        self.import_note("imported", tree.root.origin());
+        let total = tree.root.bytes;
+        const WHAT: &str = "importing a Codex conversation";
+        self.filling(WHAT, "bytes", 0, total);
+
+        let mut failure: Option<String> = None;
+        let mut since_persist = 0u64;
+        // A run of tool results is one batch, for the reason the opencode import gives.
+        let mut held: Vec<TranscriptItem> = Vec::new();
+        let report = source.read(cx_id, &mut |ev| match ev {
+            letibot_codex::Event::Progress { bytes, .. } => {
+                // Throttled to about one tick a megabyte, as the Claude Code import is.
+                if bytes / (1 << 20) != (bytes.saturating_sub(64 * 1024)) / (1 << 20) {
+                    self.filling(WHAT, "bytes", bytes, total);
+                }
+            }
+            letibot_codex::Event::Row(r) => {
+                if failure.is_some() {
+                    return;
+                }
+                if let Err(e) = self.import_row(r.item, &mut held) {
+                    failure = Some(e.to_string());
+                    return;
+                }
+                since_persist += 1;
+                if since_persist >= 512 {
+                    since_persist = 0;
+                    if let Err(e) = self.persist() {
+                        failure = Some(e.to_string());
+                    }
+                }
+            }
+            letibot_codex::Event::Scrap(s) => self.import_note("import_scrap", s.said),
+        });
+        if failure.is_none()
+            && let Err(e) = self.flush_imported(&mut held)
+        {
+            failure = Some(e.to_string());
+        }
+
+        match (failure, report) {
+            (Some(e), _) => self.import_note(
+                "import_failed",
+                format!(
+                    "the import stopped part-way: {e}. What arrived is on the screen and in \
+                     the store; the rest did not."
+                ),
+            ),
+            (None, Err(e)) => self.import_note(
+                "import_failed",
+                format!(
+                    "reading the Codex rollout stopped part-way: {e}. What arrived is on the \
+                     screen and in the store; the rest did not."
                 ),
             ),
             (None, Ok(report)) => {
