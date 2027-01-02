@@ -129,6 +129,10 @@ letibot-mcp head-api --listen 192.168.1.163:8792 --token-file ~/.config/letibot/
 - Each decision is announced once. The POST is sent with `Authorization: Bearer <secret>` and
   retried with backoff on a transport failure or a 5xx; a 4xx is not retried. The secret is never
   printed (not in the startup line, not in an error).
+- Cards already open are never one POST each. Turning `/remote-control on` over a session with
+  open cards sends one POST, for the newest card, with `open_cards: N` when there are more. Cards
+  open in a session that was already exposed when head-api started (a restart, a deploy) were
+  announced before and are not posted again. A turn's deferred cards are flushed as one POST too.
 - The body is `{type: "card", label, session_id, model_id, title, decision_id, markdown, aliases}`:
   `label` is the token label that last drove the session (which LibreChat account), `model_id` is
   the current `/v1/models` id, `markdown` is exactly the card block a completion would stream,

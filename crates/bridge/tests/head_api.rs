@@ -3705,7 +3705,13 @@ fn start_server_notifying_with(
     let addr = listener.local_addr().unwrap();
     let stop = server.clone();
     world.on_drop(move || stop.stop(addr));
+    let scanned = server.clone();
     std::thread::spawn(move || head_api::serve(listener, server));
+    // What the first scan finds exposed was exposed before head-api started: a test that exposes
+    // after this returns is turning remote control on.
+    wait_until("the watch supervisor's first scan", || {
+        scanned.watch_scans() >= 1
+    });
     addr
 }
 
@@ -5328,7 +5334,6 @@ fn a_board_question_is_pushed_as_a_board_card() {
         SEAT,
         vec![asking_row()],
     );
-    expose(&world);
     let stub = NotifyStub::start();
     let (roster, _room, _asker) = asking_room(&world);
     start_server_notifying_with(
@@ -5338,6 +5343,7 @@ fn a_board_question_is_pushed_as_a_board_card() {
         "notify-secret-six",
         Some(roster),
     );
+    expose(&world);
     wait_until("one notify POST", || stub.seen().len() == 1);
     let got = stub.seen().remove(0);
     assert_eq!(got.body["type"], "card", "{}", got.body);
@@ -5441,8 +5447,6 @@ fn a_board_question_names_its_seat_by_its_printed_handle() {
         SEAT,
         vec![asking_row()],
     );
-    expose(&world);
-    let req_id = wait_for_seat_ask(&world);
     let stub = NotifyStub::start();
     let addr = start_server_notifying(
         &world,
@@ -5450,6 +5454,8 @@ fn a_board_question_names_its_seat_by_its_printed_handle() {
         &format!("alice {TOKEN_A} 2026-12-21 owner\n"),
         "notify-secret-six",
     );
+    expose(&world);
+    let req_id = wait_for_seat_ask(&world);
     let model = model_id(&world);
     let (status, listed) = cards_of(addr, &model);
     assert_eq!(status, 200, "{listed}");

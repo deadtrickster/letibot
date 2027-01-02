@@ -2309,6 +2309,8 @@ pub struct Server {
     /// The watch heads attached, by session id: their stop flag and the generation that owns it.
     watches: std::sync::Mutex<HashMap<String, (u64, Arc<AtomicBool>)>>,
     next_watch: AtomicU64,
+    /// Finished watch scans. Sessions exposed at the first one are treated as exposed before.
+    watch_scans: AtomicU64,
     /// How long a completion waits for the turn's first token before the stream ends with
     /// an error - a down or stuck model endpoint may not hold the client open for half an hour.
     first_token: Duration,
@@ -2337,6 +2339,11 @@ pub struct Server {
 }
 
 impl Server {
+    /// How many times the watch supervisor has looked at the exposed sessions.
+    pub fn watch_scans(&self) -> u64 {
+        self.watch_scans.load(Ordering::SeqCst)
+    }
+
     /// End [`serve`] on `at`, its listener, and the notifier and watches it started, so every
     /// descriptor the server holds is closed. The connect wakes the blocked accept.
     pub fn stop(&self, at: SocketAddr) {
@@ -2371,6 +2378,7 @@ impl Server {
             stopped: AtomicBool::new(false),
             watches: std::sync::Mutex::new(HashMap::new()),
             next_watch: AtomicU64::new(1),
+            watch_scans: AtomicU64::new(0),
             first_token: FIRST_TOKEN_PATIENCE,
             turn_patience: TURN_PATIENCE,
             rooms: rooms::Rooms::at(crate::rooms::socket_path()),
@@ -2548,9 +2556,7 @@ impl Server {
                 d.keys().filter(|(s, _)| s == session).cloned().collect();
             keys.into_iter().filter_map(|k| d.remove(&k)).collect()
         };
-        for card in cards {
-            self.notify_card(session, &card);
-        }
+        self.notify_cards(session, cards);
     }
 
     /// A completion stream wrote this card to its client: that message is where it lives.
@@ -2761,93 +2767,34 @@ impl Server {
 
     /// The watch saw a card this session is waiting on.
     fn watch_card(&self, session: &str, card: PendingCard) {
-        let key = (session.to_string(), card.req_id.clone());
-        if self
-            .delivered
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&key)
-            || self
-                .answered
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains(&key)
-        {
-            return;
-        }
-        if self
-            .notified
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(&key)
-        {
-            return;
-        }
-        if self
-            .active
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(session)
-            .copied()
-            .unwrap_or(0)
-            > 0
-            // A value card is never written into a completion's text, so a stream can be
-            // waiting on one and showing nothing. Deferring it would wait for the turn the
-            // missing password is holding up.
-            && card.value.is_none()
-        {
-            self.deferred
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key, card);
-            return;
-        }
-        self.notify_card(session, &card);
+        self.notify_cards(session, vec![card]);
     }
 
-    /// Announce one card to LibreChat, unless somebody already did or a request is attached.
-    fn notify_card(&self, session: &str, card: &PendingCard) {
-        let key = (session.to_string(), card.req_id.clone());
-        if self
+    /// Whether a card was never announced, delivered by a stream, or answered.
+    fn is_fresh(&self, key: &(String, String)) -> bool {
+        !self
             .delivered
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .contains(&key)
-            || self
+            .contains(key)
+            && !self
                 .answered
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .contains(&key)
-            || self
+                .contains(key)
+            && !self
                 .notified
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .contains_key(&key)
-        {
-            return;
-        }
-        if self
-            .active
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(session)
-            .copied()
-            .unwrap_or(0)
-            > 0
-        {
-            self.deferred
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key, card.clone());
-            return;
-        }
-        let rows = match exposed(&self.store, &self.rundir, &self.host) {
-            Ok(r) => r,
-            Err(_) => return,
-        };
-        let Some(row) = rows.into_iter().find(|r| r.session_id == session) else {
-            return;
-        };
+                .contains_key(key)
+    }
+
+    /// Who a session's cards are announced to and under which names, while it is exposed.
+    fn notified_info(&self, session: &str, owner: &CardOwner) -> Option<Notified> {
+        let row = exposed(&self.store, &self.rundir, &self.host)
+            .ok()?
+            .into_iter()
+            .find(|r| r.session_id == session)?;
         let title = row
             .model_id
             .rsplit_once('@')
@@ -2868,35 +2815,108 @@ impl Server {
                 unique.push(a);
             }
         }
-        let aliases = unique;
-        let info = Notified {
+        Some(Notified {
             labels: self.labels_for(session),
-            session_id: row.session_id.clone(),
-            model_id: row.model_id.clone(),
-            title: title.clone(),
-            aliases: aliases.clone(),
-            owner: card.owner.clone(),
+            session_id: row.session_id,
+            model_id: row.model_id,
+            title,
+            aliases: unique,
+            owner: owner.clone(),
+        })
+    }
+
+    /// Cards already open when the watch attached to a session that stayed exposed (head-api or
+    /// the daemon restarted): recorded as announced so their answers still settle the dock, never
+    /// pushed, because the person was told about them before.
+    fn seed_seen(&self, session: &str, cards: Vec<PendingCard>) {
+        for card in cards {
+            let key = (session.to_string(), card.req_id.clone());
+            if !self.is_fresh(&key) {
+                continue;
+            }
+            self.deferred
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+            let Some(info) = self.notified_info(session, &card.owner) else {
+                return;
+            };
+            self.notified
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(key)
+                .or_insert(info);
+        }
+    }
+
+    /// Announce cards to LibreChat as ONE push: the newest card, with `open_cards` counting the
+    /// batch when it holds more than one. A backlog is one notification, never one per card.
+    fn notify_cards(&self, session: &str, cards: Vec<PendingCard>) {
+        let busy = self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .copied()
+            .unwrap_or(0)
+            > 0;
+        let mut fresh: Vec<PendingCard> = Vec::new();
+        for card in cards {
+            let key = (session.to_string(), card.req_id.clone());
+            if !self.is_fresh(&key) || fresh.iter().any(|c| c.req_id == card.req_id) {
+                continue;
+            }
+            // A running completion may write the card into its own text. A value card never is,
+            // so deferring it would wait for the turn the missing value is holding up.
+            if busy && card.value.is_none() {
+                self.deferred
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key, card);
+                continue;
+            }
+            fresh.push(card);
+        }
+        let Some(card) = fresh.last().cloned() else {
+            return;
         };
+        let Some(info) = self.notified_info(session, &card.owner) else {
+            return;
+        };
+        let mut count = 0;
         {
             let mut n = self.notified.lock().unwrap_or_else(|e| e.into_inner());
-            if n.contains_key(&key) {
-                return;
+            for c in &fresh {
+                let key = (session.to_string(), c.req_id.clone());
+                if n.contains_key(&key) {
+                    continue;
+                }
+                let mut one = info.clone();
+                one.owner = c.owner.clone();
+                n.insert(key, one);
+                count += 1;
             }
-            n.insert(key, info.clone());
         }
+        if count == 0 {
+            return;
+        }
+        let card = &card;
         let markdown = card_block(card);
-        for label in info.labels {
+        for label in &info.labels {
             let mut body = json!({
                 "type": "card",
                 "label": label,
-                "session_id": row.session_id,
-                "model_id": row.model_id,
-                "title": title,
+                "session_id": info.session_id,
+                "model_id": info.model_id,
+                "title": info.title,
                 "decision_id": card.req_id,
                 "req_id": card.req_id,
                 "markdown": markdown,
-                "aliases": aliases,
+                "aliases": info.aliases,
             });
+            if count > 1 {
+                body["open_cards"] = json!(count);
+            }
             card.owner.add_to(&mut body);
             self.queue(body);
         }
@@ -3651,6 +3671,9 @@ fn notify_failure_line(body: &Value, why: &str) -> String {
 
 /// Keeps one watch head on every exposed session, and takes it off when exposure ends.
 fn watch_supervisor(server: Arc<Server>) {
+    // Sessions exposed at the previous scan. `None` before the first: what is exposed when
+    // head-api starts was exposed before it, and its open cards were announced then.
+    let mut before: Option<HashSet<String>> = None;
     loop {
         if server.stopped.load(Ordering::SeqCst) {
             for (_, (_, stop)) in server
@@ -3695,16 +3718,19 @@ fn watch_supervisor(server: Arc<Server>) {
             let s = server.clone();
             let session = row.session_id.clone();
             let socket = row.socket.clone();
+            let announce = before.as_ref().is_some_and(|b| !b.contains(&session));
             let _ = std::thread::Builder::new()
                 .name("head-api-watch-one".into())
                 .spawn(move || {
-                    watch_session(&s, &socket, &session, &stop);
+                    watch_session(&s, &socket, &session, &stop, announce);
                     let mut w = s.watches.lock().unwrap_or_else(|e| e.into_inner());
                     if w.get(&session).is_some_and(|(g, _)| *g == generation) {
                         w.remove(&session);
                     }
                 });
         }
+        before = Some(live);
+        server.watch_scans.fetch_add(1, Ordering::SeqCst);
         std::thread::sleep(WATCH_SCAN);
     }
 }
@@ -3712,7 +3738,15 @@ fn watch_supervisor(server: Arc<Server>) {
 /// One exposed session's watch: acks every event and turns cards and their answers into notices.
 /// A deciding head that never answers - without one, a permission or question raised with no
 /// completion request attached is refused rather than posed, and LibreChat would never see it.
-fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<AtomicBool>) {
+/// `announce`: the session was just exposed, so the cards already open are one push; otherwise
+/// they were announced before this watch and are only recorded.
+fn watch_session(
+    server: &Arc<Server>,
+    socket: &Path,
+    session: &str,
+    stop: &Arc<AtomicBool>,
+    announce: bool,
+) {
     let caps = Caps {
         can_decide: true,
         row_bodies: true,
@@ -3749,15 +3783,17 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
         let _ = client.detach();
         return;
     }
-    for d in &open {
-        if let Some(card) = card_from_open(d, session, &server.seat_names) {
-            server.watch_card(session, card);
-        }
-    }
     // A value ask raised before this watch attached: the event that raised it is stripped from
     // every replay, so the snapshot is the only place it can still be found.
-    for ask in &asks {
-        server.watch_card(session, value_card(ask));
+    let backlog: Vec<PendingCard> = open
+        .iter()
+        .filter_map(|d| card_from_open(d, session, &server.seat_names))
+        .chain(asks.iter().map(value_card))
+        .collect();
+    if announce {
+        server.notify_cards(session, backlog);
+    } else {
+        server.seed_seen(session, backlog);
     }
     loop {
         if stop.load(Ordering::SeqCst) {
