@@ -45,7 +45,7 @@ jstr() {
 
 # One field of a tab-separated state line, empty when there is no line.
 field() {
-  local line=${1-} want=$2 have i=1 part
+  local line=${1-} want=$2 parts
   [ -n "$line" ] || {
     printf ''
     return 0
@@ -83,16 +83,46 @@ sha=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --state) state=$2; shift 2 ;;
-    --out) out=$2; shift 2 ;;
-    --run) run=$2; shift 2 ;;
-    --node) node=$2; shift 2 ;;
-    --node-label) node_label=$2; shift 2 ;;
-    --keyword) keyword=$2; shift 2 ;;
-    --all) report_all=true; shift ;;
-    --repo) repos+=("$2"); shift 2 ;;
-    --key) key=$2; shift 2 ;;
-    --sha) sha=$2; shift 2 ;;
+    --state)
+      state=$2
+      shift 2
+      ;;
+    --out)
+      out=$2
+      shift 2
+      ;;
+    --run)
+      run=$2
+      shift 2
+      ;;
+    --node)
+      node=$2
+      shift 2
+      ;;
+    --node-label)
+      node_label=$2
+      shift 2
+      ;;
+    --keyword)
+      keyword=$2
+      shift 2
+      ;;
+    --all)
+      report_all=true
+      shift
+      ;;
+    --repo)
+      repos+=("$2")
+      shift 2
+      ;;
+    --key)
+      key=$2
+      shift 2
+      ;;
+    --sha)
+      sha=$2
+      shift 2
+      ;;
     *)
       echo "intake.sh: $1 is not one of its words" >&2
       exit 2
@@ -103,7 +133,10 @@ done
 # The file is named by the slug; the evidence names the node the way the run's result does.
 [ -n "$node_label" ] || node_label=$node
 
-[ -n "$state" ] || { echo "intake.sh: --state is required" >&2; exit 2; }
+[ -n "$state" ] || {
+  echo "intake.sh: --state is required" >&2
+  exit 2
+}
 { [ -n "$out" ] && [ -n "$run" ]; } || {
   echo "intake.sh: --out and --run are required" >&2
   exit 2

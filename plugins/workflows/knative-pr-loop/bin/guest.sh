@@ -118,11 +118,26 @@ base=main
 script=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --dir) dir=$2; shift 2 ;;
-    --pr) pr=$2; shift 2 ;;
-    --repo) repo=$2; shift 2 ;;
-    --base) base=$2; shift 2 ;;
-    --script) script=$2; shift 2 ;;
+    --dir)
+      dir=$2
+      shift 2
+      ;;
+    --pr)
+      pr=$2
+      shift 2
+      ;;
+    --repo)
+      repo=$2
+      shift 2
+      ;;
+    --base)
+      base=$2
+      shift 2
+      ;;
+    --script)
+      script=$2
+      shift 2
+      ;;
     env | checkout | unit | act | e2e | proof)
       [ -z "$stage" ] || refuse "guest.sh takes one stage"
       stage=$1
@@ -148,7 +163,7 @@ fi
 
 kernel_release=$(uname -r 2>/dev/null || echo unknown)
 go_version=$(go version 2>/dev/null | head -1 || echo none)
-emit "{\"event\":\"env\",\"untrusted\":true,\"kernel\":\"$(jesc "$kernel_release")\",\"go\":\"$(jesc "$go_version")\",\"stage\":\"$(jesc "$stage")\"}"
+emit "{\"event\":\"env\",\"untrusted\":true,\"repo\":\"$(jesc "$repo")\",\"kernel\":\"$(jesc "$kernel_release")\",\"go\":\"$(jesc "$go_version")\",\"stage\":\"$(jesc "$stage")\"}"
 
 # The cluster kernel is what makes a single-node kind work at all: kube-proxy needs the netfilter
 # modules. A guest that reports another kernel is not the machine this loop was written for, and the

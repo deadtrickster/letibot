@@ -1,7 +1,7 @@
 //! The shell half of the tree is judged by shell, so it is run from here: `tests/launcher.sh` and
 //! `tests/rrun.sh` judge `scripts/letibot` and `scripts/rrun`, and likewise `install.sh`,
-//! `install-gate-build.sh` and the plugin manifests. Inside `cargo test` they run in the step every
-//! gate already has.
+//! `install-gate-build.sh`, the plugin manifests and the Knative review loop's own scripts. Inside
+//! `cargo test` they run in the step every gate already has.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,10 @@ const SUITES: &[&str] = &[
     "tests/install-gate-build.sh",
     // The fake daemons of the suites above, judged on one property: they cannot outlive the run.
     "tests/fixture-leak.sh",
+    // The Knative review loop's bash: the guest's refusal of a trusted VM, the one place the firecode
+    // flags are written, the draft check and the state file. It starts no VM and reaches no GitHub;
+    // the `gh` one case needs is a stub that fails.
+    "tests/knative-pr-loop.sh",
 ];
 
 /// What a suite is written in. Without both it cannot run at all, so an absence is said out loud

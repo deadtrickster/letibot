@@ -39,12 +39,30 @@ node_label=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --path) path=$2; shift 2 ;;
-    --min-bytes) min_bytes=$2; shift 2 ;;
-    --out) out=$2; shift 2 ;;
-    --run) run=$2; shift 2 ;;
-    --node) node=$2; shift 2 ;;
-    --node-label) node_label=$2; shift 2 ;;
+    --path)
+      path=$2
+      shift 2
+      ;;
+    --min-bytes)
+      min_bytes=$2
+      shift 2
+      ;;
+    --out)
+      out=$2
+      shift 2
+      ;;
+    --run)
+      run=$2
+      shift 2
+      ;;
+    --node)
+      node=$2
+      shift 2
+      ;;
+    --node-label)
+      node_label=$2
+      shift 2
+      ;;
     *)
       echo "review-check.sh: $1 is not one of its words" >&2
       exit 2
