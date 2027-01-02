@@ -108,6 +108,9 @@ fn row(i: usize) -> TranscriptItem {
     }
 }
 
+/// The log's clock at row 0; each row is a millisecond after the one before it.
+const TS: u64 = 1_000;
+
 fn kind(item: &TranscriptItem) -> &'static str {
     match item {
         TranscriptItem::User { .. } => "user",
@@ -123,7 +126,7 @@ fn stored(i: usize) -> SnapshotItem {
         item_id: format!("s#t0.{i}"),
         kind: kind(&item).into(),
         ledger_head: String::new(),
-        ts: 0,
+        ts: TS + i as u64,
         item: Some(item),
     }
 }
@@ -132,11 +135,11 @@ fn stored(i: usize) -> SnapshotItem {
 fn the_daemons_view() -> SessionView {
     let mut view = SessionView::new("s", ViewBounds::default());
     let mut seq = 0u64;
-    let mut say = |view: &mut SessionView, event: SessionEvent| {
-        seq += 1;
-        view.apply(&env(seq, event));
-    };
     for i in 0..ROWS {
+        let mut say = |view: &mut SessionView, event: SessionEvent| {
+            seq += 1;
+            view.apply(&env_at(seq, TS + i as u64, event));
+        };
         if i == LAST_TURN {
             say(&mut view, testing::turn_started("t"));
         }
@@ -181,8 +184,10 @@ fn the_daemons_view() -> SessionView {
             },
         );
     }
-    say(&mut view, testing::turn_finished("t"));
-    say(&mut view, testing::turn_ended("t"));
+    for event in [testing::turn_finished("t"), testing::turn_ended("t")] {
+        seq += 1;
+        view.apply(&env_at(seq, TS + ROWS as u64, event));
+    }
     view
 }
 
@@ -235,7 +240,11 @@ fn settle(a: &mut App) -> String {
 }
 
 fn attached() -> App {
-    let snap = the_daemons_view().snapshot(1_000, 0);
+    attached_to(the_daemons_view())
+}
+
+fn attached_to(view: SessionView) -> App {
+    let snap = view.snapshot(1_000, 0);
     assert!(
         snap.items_dropped > 0,
         "the premise: the rows weigh more than the daemon's view holds"
@@ -345,4 +354,114 @@ fn a_payload_past_the_stored_cap_is_held_cut_to_it() {
             );
         }
     }
+}
+
+const NOTICE: &str = "compacted here - Codex goes on from its own summary";
+
+fn compacted(seq: u64, ts: u64) -> letibot_sessionlog::event::Envelope {
+    env_at(
+        seq,
+        ts,
+        SessionEvent::warning(
+            "codex_compacted",
+            format!("{NOTICE}; the rows above stay as history"),
+        ),
+    )
+}
+
+/// The notice is on the screen once, and `above` and `below` are on their own sides of it.
+fn assert_marks(screen: &str, above: &str, below: &str) {
+    assert_eq!(screen.matches(NOTICE).count(), 1, "one notice:\n{screen}");
+    let at = |what: &str| {
+        screen
+            .find(what)
+            .unwrap_or_else(|| panic!("{what:?} is not on the screen:\n{screen}"))
+    };
+    assert!(
+        at(above) < at(NOTICE) && at(NOTICE) < at(below),
+        "the notice is not between {above:?} and {below:?}:\n{screen}"
+    );
+}
+
+/// Seen 2027-01-02: a Codex session compacted under an open head and the conversation said nothing.
+#[test]
+fn a_codex_compaction_is_marked_where_it_happened_and_keeps_its_place() {
+    let mut a = attached();
+    let _ = settle(&mut a);
+    let rows = a.items.len();
+    a.apply(ServerFrame::Event(compacted(1_001, TS + ROWS as u64)));
+    let screen = settle(&mut a);
+    assert_eq!(screen.matches(NOTICE).count(), 1, "no notice:\n{screen}");
+    assert_eq!(a.items.len(), rows, "a compaction moved the head's rows");
+
+    a.apply(ServerFrame::Event(env_at(
+        1_002,
+        TS + ROWS as u64 + 1,
+        SessionEvent::TranscriptAppended {
+            item_id: format!("s#t0.{ROWS}"),
+            kind: "assistant".into(),
+            ledger_head: String::new(),
+            body_bytes: 0,
+            item: Some(Box::new(TranscriptItem::Assistant {
+                text: "the next turn answers".into(),
+                tool_calls: vec![],
+                truncated: false,
+            })),
+        },
+    )));
+    assert_marks(&settle(&mut a), "reply 117 says", "the next turn answers");
+    // The history is rendered again from the end, which is the other of the two walks.
+    a.reanchor_at_tail(40);
+    assert_marks(&settle(&mut a), "reply 117 says", "the next turn answers");
+}
+
+/// A head that attaches later draws the notice at its row, and one from above the window is drawn
+/// when the reader pages up to it.
+#[test]
+fn a_codex_compaction_above_the_window_is_met_on_the_way_up() {
+    let mut view = the_daemons_view();
+    // After row 24, a prompt, and before row 25, a reply: both above the window.
+    view.apply(&compacted(900, TS + 24));
+    let mut a = attached_to(view);
+    let mut screen = settle(&mut a);
+    for _ in 0..40 {
+        if screen.contains("prompt 24 asks") {
+            break;
+        }
+        a.key(Key::PageUp);
+        screen = settle(&mut a);
+    }
+    assert_marks(&screen, "prompt 24 asks", "reply 25 says");
+}
+
+/// A session short enough to draw from its first row places the notice by the same rule.
+#[test]
+fn a_codex_compaction_a_snapshot_carries_is_drawn_at_its_row() {
+    let mut view = SessionView::new("s", ViewBounds::default());
+    for i in 0..3u64 {
+        view.apply(&env_at(
+            i + 1,
+            TS + i,
+            SessionEvent::TranscriptAppended {
+                item_id: format!("s#t0.{i}"),
+                kind: "assistant".into(),
+                ledger_head: String::new(),
+                body_bytes: 0,
+                item: Some(Box::new(TranscriptItem::Assistant {
+                    text: format!("line {i} says"),
+                    tool_calls: vec![],
+                    truncated: false,
+                })),
+            },
+        ));
+    }
+    view.apply(&compacted(4, TS + 1));
+    let mut a = app();
+    a.visibility = Visibility::of(Profile::READ_EDITS);
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        view.snapshot(4, 0),
+    ));
+    assert_marks(&a.screen(94, 30).join("\n"), "line 1 says", "line 2 says");
 }
