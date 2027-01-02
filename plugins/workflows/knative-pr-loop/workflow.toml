@@ -12,8 +12,10 @@ purpose = "Take each new Knative PR and issue from intake to a draft first look:
 # audited path to it is the script, not a bare step.
 #
 # `session` lists the doors a session step may name; `--model` has to be one of them. `glm-coding`
-# is the door the operator runs the current first-look session on.
+# is the door the operator runs the current first-look session on, and `mia` is the door a 2-hourly
+# cron answers on: a run that fires all day reaches weekday peak, where the cloud doors are
+# off-limits or rationed, and the drafts do not need them.
 [grant]
 exec = ["bash", "gh"]
-session = ["glm-coding", "deepseek", "darwin"]
+session = ["glm-coding", "deepseek", "darwin", "mia"]
 progress = "progress.json"

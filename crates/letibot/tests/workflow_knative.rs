@@ -1162,6 +1162,14 @@ fn the_grant_names_gh_and_bash_and_nothing_else() {
             .is_some_and(|m| m.iter().any(|v| v.as_str() == Some("glm-coding"))),
         "the reviewer answers on the door the operator runs it on: {manifest}"
     );
+    // The schedule entry names `--model mia`, and `--model` has to be a door the grant names, so a
+    // grant without it is a run whose every session node is refused.
+    assert!(
+        parsed["grant"]["session"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|v| v.as_str() == Some("mia"))),
+        "a 2-hourly cron answers through weekday peak on a local door: {manifest}"
+    );
     assert_eq!(parsed["grant"]["progress"].as_str(), Some("progress.json"));
 }
 

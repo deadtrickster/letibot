@@ -225,25 +225,54 @@ when = "cron 0 */2 * * *"
 missed = "skip"
 deadline = "6h"
 owner = "cc@letibot"
-box = ["lab2x1"]
-run = { command = ["/home/dead/bin/letibot", "workflow", "run", "knative-pr-loop", "--repo", "knative-extensions/eventing-rabbitmq", "--bin", "/home/dead/letibot-build/workflows/knative-pr-loop/bin", "--state", "/home/dead/.local/state/letibot/knative-pr-loop/seen.tsv", "--out", "/home/dead/letibot-build/reviews/loop", "--review-dir", "/home/dead/letibot-build/reviews", "--checkout", "/home/dead/Projects/knative/pr", "--max", "2", "--model", "glm-coding"] }
+run = { command = ["/home/dead/.local/bin/letibot", "workflow", "run", "knative-pr-loop", "--repo", "knative-extensions/eventing-rabbitmq", "--bin", "/home/dead/letibot-build/workflows/knative-pr-loop/bin", "--state", "/home/dead/.local/state/letibot/knative-pr-loop/seen.tsv", "--out", "/home/dead/letibot-build/reviews/loop", "--review-dir", "/home/dead/letibot-build/reviews", "--checkout", "/home/dead/Projects/knative/pr", "--max", "2", "--model", "mia"], box = ["lab2x1"] }
 ```
 
-- `box = ["lab2x1"]`, and **not** `vm = true`: the workflow starts its own firecode VMs, and a run
-  inside a firecode VM would be a jail inside a jail. `vm` is reserved and unread in any case.
+- `box = ["lab2x1"]` is a key **of the `run` table**, not of the schedule row. The scheduler accepts
+  `when`, `run`, `verify`, `missed`, `overlap`, `deadline` and `owner` and refuses a row for anything
+  else — a first version of this entry that put `box` at the row level was refused with
+  `unknown field 'box'` and simply never armed, which is the one failure mode `schedule ls` shows and
+  a parse check does not. The workflow starts its own firecode VMs, so it runs on the box, not in a
+  VM: `vm` is not a field at all.
+- `--model mia`, and `mia` is in the grant's `session` list. A loop that fires every two hours runs
+  through the weekday peak, where the cloud doors are rationed or off-limits, and the drafts do not
+  need them; `glm-coding` also carries a weekly limit. `--model` has to be a door the grant names, so
+  the grant had to gain `mia` for the entry to be able to ask.
 - `deadline = "6h"` bounds the whole run. The `decision` node waits up to 4h for an answer; a tick
   that runs over 6h is stopped with its journal intact and `letibot workflow resume RUN` takes it up.
 - `missed = "skip"`: a box that was asleep does not need three back-to-back cluster loops.
 - To watch a second repository, add a second entry with a second `--repo` and its own `--state`, or
   pass `--repo` twice and give them one state file (it keys on `owner/repo#N`).
 
+### Swapping the live schedule
+
+The two rows the loop replaces (`review-intake`, `review-firstlook`) are the tail of
+`~/.config/letibot/projects.toml`. The swap is: back it up first, replace those rows with the entry
+above, and prove the new file differs from the backup only there:
+
+```sh
+cd ~/.config/letibot
+cp -a projects.toml "projects.toml.bak-pre-review-loop-$(date +%Y%m%d-%H%M%S)"
+# edit: the two rows out, the entry above in
+python3 -c "import tomllib;d=tomllib.load(open('projects.toml','rb'));\
+print(sorted(d['project']['knative']['schedule']))"      # must print ['review-loop']
+diff "projects.toml.bak-pre-review-loop-"* projects.toml  # must touch the knative rows and nothing else
+```
+
+The diff is the step that matters. `projects.toml` holds every project's schedule, and a candidate
+built from a copy taken hours earlier will silently drop whatever the operator changed since — it did
+here, and only the backup-to-new diff showed it. There is no reload verb: the scheduler reads the
+file, so `letibot schedule ls` is both the check and the answer — it lists `knative/review-loop` with
+its next fire, and prints `refused: schedule …` for a row it could not parse.
+
 Before the entry is armed, once on lab2x1:
 
 ```sh
-# 0. a launcher that knows the verb. Measured on lab2x1 2027-01-03: ~/bin/letibot is a symlink to
-#    ~/Projects/letibot/letibot/scripts/letibot, and that copy has no `workflow` arm, so it refuses:
-#    "`workflow` is a verb of .../letibot-multi and this launcher has no arm for it". The installed
-#    launcher has to come up with the module, or the cron entry never reaches the host.
+# 0. the launcher to name: ~/.local/bin/letibot. deploy.sh rsyncs `scripts/letibot` into
+#    ~/.local/bin (its own comment: "`letibot` is the launcher the `dep` above has just written
+#    into ~/.local/bin"), and that one has the `workflow` arm and forwards to letibot-multi.
+#    Do NOT put ~/bin/letibot in the entry: it is a symlink to the live checkout's scripts/letibot,
+#    which sits on whatever branch the operator has checked out and had no `workflow` arm at all.
 # 1. the module, beside its manifest, under the name `run` looks for
 ~/letibot-build/bin/deploy.sh workflows <worktree>          # builds on the build box, rsyncs the .wasm
 letibot workflow install ~/letibot-build/wasm/knative-pr-loop
