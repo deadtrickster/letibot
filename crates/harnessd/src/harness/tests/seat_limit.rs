@@ -127,7 +127,7 @@ model = \"m-spare\"
 }
 
 fn opened_on(tag: &str, table: &str) -> (Harness, OwnBox) {
-    let bx = OwnBox::new(tag, table);
+    let bx = OwnBox::reading(tag, table);
     let session = format!("{tag}-session");
     let mut cfg = Config::for_this_box(bx.workspace());
     cfg.session_id = session.clone();

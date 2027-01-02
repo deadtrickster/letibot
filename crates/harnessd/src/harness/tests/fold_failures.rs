@@ -404,7 +404,7 @@ fn switched(
 #[test]
 fn an_oversized_ledger_after_a_switch_is_folded_in_passes_the_door_holds() {
     let door = Door::start();
-    let bx = OwnBox::new("fold-failures-oversized", &providers(&door));
+    let bx = OwnBox::reading("fold-failures-oversized", &providers(&door));
     let narrow = 262_144u64;
     let mut h = switched(&bx, &door, "s-fold-failures-oversized", 20, narrow, 1_300);
     let before = h.ledger_len();
@@ -480,7 +480,7 @@ fn an_oversized_ledger_after_a_switch_is_folded_in_passes_the_door_holds() {
 #[test]
 fn a_door_with_no_room_for_a_slice_refuses_the_fold_before_asking_it() {
     let door = Door::start();
-    let bx = OwnBox::new("fold-failures-no-room", &providers(&door));
+    let bx = OwnBox::reading("fold-failures-no-room", &providers(&door));
     // The prefix is this box's own, measured through the door rather than assumed.
     door.switch_to(50_000_000, 1_000);
     let probe = opened(&bx, "s-fold-failures-prefix-probe", 2_000_000);
@@ -524,7 +524,7 @@ fn a_door_with_no_room_for_a_slice_refuses_the_fold_before_asking_it() {
 #[test]
 fn a_door_that_keeps_refusing_ends_the_fold_at_its_bound_with_the_numbers() {
     let door = Door::start();
-    let bx = OwnBox::new("fold-failures-stubborn", &providers(&door));
+    let bx = OwnBox::reading("fold-failures-stubborn", &providers(&door));
     let narrow = 262_144u64;
     let mut h = switched(&bx, &door, "s-fold-failures-stubborn", 20, narrow, 1_300);
     let before = h.ledger_len();
@@ -566,7 +566,7 @@ fn a_door_that_keeps_refusing_ends_the_fold_at_its_bound_with_the_numbers() {
 #[test]
 fn a_summary_that_proposes_a_tool_call_is_asked_once_more_and_the_fold_lands() {
     let door = Door::start();
-    let bx = OwnBox::new("fold-failures-tool-call", &providers(&door));
+    let bx = OwnBox::reading("fold-failures-tool-call", &providers(&door));
     door.switch_to(2_000_000, 1_000);
     let mut h = opened(&bx, "s-fold-failures-tool-call", 1_000_000);
     history(&mut h, 6);
@@ -622,7 +622,7 @@ fn a_summary_that_proposes_a_tool_call_is_asked_once_more_and_the_fold_lands() {
 #[test]
 fn a_pass_that_answers_empty_twice_is_asked_a_third_time_and_the_fold_lands() {
     let door = Door::start();
-    let bx = OwnBox::new("fold-failures-salvage", &providers(&door));
+    let bx = OwnBox::reading("fold-failures-salvage", &providers(&door));
     door.switch_to(50_000_000, 1_000);
     // Six rows are two halves of three on this window, and no fold in place.
     let mut h = opened(&bx, "s-fold-failures-salvage", 160_000);
@@ -673,7 +673,7 @@ fn a_pass_that_answers_empty_twice_is_asked_a_third_time_and_the_fold_lands() {
 #[test]
 fn a_cold_wake_fold_is_metered_on_the_sent_prompt_on_both_sides() {
     let door = Door::start();
-    let bx = OwnBox::new("fold-failures-cold-wake", &providers(&door));
+    let bx = OwnBox::reading("fold-failures-cold-wake", &providers(&door));
     door.switch_to(50_000_000, 1_000);
     let mut h = opened(&bx, "s-fold-failures-cold-wake", 2_000_000);
     history(&mut h, 6);
@@ -723,7 +723,7 @@ fn a_cold_wake_fold_is_metered_on_the_sent_prompt_on_both_sides() {
 #[test]
 fn the_shortest_record_is_held_back_at_its_ledger_cost() {
     let door = Door::start();
-    let bx = OwnBox::new("fold-failures-shortest", &providers(&door));
+    let bx = OwnBox::reading("fold-failures-shortest", &providers(&door));
     let h = switched(&bx, &door, "s-fold-failures-shortest", 6, 262_144, 1_000);
     let (ledger, provider) = h
         .cfg
@@ -759,7 +759,7 @@ fn the_shortest_record_is_held_back_at_its_ledger_cost() {
 #[test]
 fn a_fold_the_window_admits_in_place_stays_in_place_when_the_door_holds_the_request() {
     let door = Door::start();
-    let bx = OwnBox::new("fold-failures-in-place", &providers(&door));
+    let bx = OwnBox::reading("fold-failures-in-place", &providers(&door));
     // One token a byte: the ledger's count and the door's are one, so the reserves are arithmetic.
     door.switch_to(50_000_000, 4_000);
     let mut h = opened(&bx, "s-fold-failures-in-place", 50_000_000);

@@ -131,8 +131,8 @@ fn a_reviewer_at_the_operators_allow_all_asks_nothing_at_all() {
 /// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
 /// seat, so a test that runs a command or opens one needs the tree. Held with the environment
 /// still: the boundary binds paths under `$HOME`, which another test may move and delete meanwhile.
-fn a_scope_tree() -> Option<letibot_testenv::EnvGuard> {
-    let env = letibot_testenv::EnvGuard::lock();
+fn a_scope_tree() -> Option<letibot_testenv::EnvRead> {
+    let env = letibot_testenv::EnvGuard::read();
     letibot_tokencore::apparatus::present(
         "a process-lifetime tree (cgroup v2; process groups on macOS)",
         letibot_tools::host_tree().map(|t| t.prune()).is_ok(),

@@ -1960,7 +1960,7 @@ fn closing_a_session_cancels_a_pending_mode_confirmation() {
 #[test]
 fn a_vouched_move_says_the_confinement_the_substrate_holds() {
     // The move measures the boundary, which reads `$HOME`.
-    let _env = letibot_testenv::EnvGuard::lock();
+    let _env = letibot_testenv::EnvGuard::read();
     let dir = Scratch::new("move-point-says-the-substrate");
     let cards: Cards = Default::default();
     // Opened at `writes allowed`, so whatever boundary this box builds for a shell WAS built, and a
@@ -1998,8 +1998,8 @@ fn a_vouched_move_says_the_confinement_the_substrate_holds() {
 /// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
 /// seat, so a test that runs a command or opens one needs the tree. Held with the environment
 /// still: the boundary binds paths under `$HOME`, which another test may move and delete meanwhile.
-fn a_scope_tree() -> Option<letibot_testenv::EnvGuard> {
-    let env = letibot_testenv::EnvGuard::lock();
+fn a_scope_tree() -> Option<letibot_testenv::EnvRead> {
+    let env = letibot_testenv::EnvGuard::read();
     letibot_tokencore::apparatus::present(
         "a process-lifetime tree (cgroup v2; process groups on macOS)",
         letibot_tools::host_tree().map(|t| t.prune()).is_ok(),

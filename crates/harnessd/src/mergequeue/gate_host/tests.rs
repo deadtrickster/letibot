@@ -826,7 +826,7 @@ fn an_undeclared_host_is_unjudged_with_a_sentence_that_names_the_file() {
 fn an_unset_host_runs_the_gate_here_and_a_set_one_does_not() {
     // The local gate's apparatus probe reaches the user manager through `XDG_RUNTIME_DIR`, which a
     // parallel fixture may have moved: held, the probe reads this box's own.
-    let _env = letibot_testenv::EnvGuard::lock();
+    let _env = letibot_testenv::EnvGuard::read();
     assert_eq!(gate_host(), None, "nothing set this process's host");
     let wt = std::env::temp_dir().join(format!("letibot-gate-host-seam-{}", std::process::id()));
     std::fs::create_dir_all(&wt).expect("a tree");

@@ -328,7 +328,7 @@ fn moved_and_goes_on(h: &mut Harness, doors: &Doors) {
 #[test]
 fn a_switch_to_a_smaller_window_is_folded_by_the_old_door_and_goes_on() {
     let doors = Doors::start();
-    let bx = OwnBox::new("move-fold-old", &doors.providers());
+    let bx = OwnBox::reading("move-fold-old", &doors.providers());
     let mut h = grown(&bx, &doors, "s-move-fold-old");
     let line = h
         .set_provider(Some(on("narrow")))
@@ -356,7 +356,7 @@ fn a_switch_to_a_smaller_window_is_folded_by_the_old_door_and_goes_on() {
 #[test]
 fn a_switch_whose_old_door_is_down_is_folded_by_the_new_door_in_pieces() {
     let doors = Doors::start();
-    let bx = OwnBox::new("move-fold-new", &doors.providers());
+    let bx = OwnBox::reading("move-fold-new", &doors.providers());
     let mut h = grown(&bx, &doors, "s-move-fold-new");
     doors.wide.down.store(true, Ordering::SeqCst);
     let line = h
@@ -380,7 +380,7 @@ fn a_switch_whose_old_door_is_down_is_folded_by_the_new_door_in_pieces() {
 #[test]
 fn a_switch_with_no_door_to_fold_on_stays_where_it_is_and_says_why() {
     let doors = Doors::start();
-    let bx = OwnBox::new("move-fold-none", &doors.providers());
+    let bx = OwnBox::reading("move-fold-none", &doors.providers());
     let mut h = grown(&bx, &doors, "s-move-fold-none");
     doors.wide.down.store(true, Ordering::SeqCst);
     doors.narrow.down.store(true, Ordering::SeqCst);
@@ -404,7 +404,7 @@ fn a_switch_with_no_door_to_fold_on_stays_where_it_is_and_says_why() {
 #[test]
 fn a_fallback_onto_a_smaller_window_folds_on_the_door_it_moves_to() {
     let doors = Doors::start();
-    let bx = OwnBox::new("move-fold-fallback", &doors.providers());
+    let bx = OwnBox::reading("move-fold-fallback", &doors.providers());
     let mut h = grown(&bx, &doors, "s-move-fold-fallback");
     h.cfg.fallback = vec!["narrow/narrow-model".into()];
     let e = letibot_turn::HttpError::Status {
@@ -431,7 +431,7 @@ fn a_fallback_onto_a_smaller_window_folds_on_the_door_it_moves_to() {
 #[test]
 fn a_switch_to_a_bigger_window_does_not_fold() {
     let doors = Doors::start();
-    let bx = OwnBox::new("move-fold-bigger", &doors.providers());
+    let bx = OwnBox::reading("move-fold-bigger", &doors.providers());
     let mut h = grown(&bx, &doors, "s-move-fold-bigger");
     let line = h
         .set_provider(Some(on("wider")))
@@ -448,7 +448,7 @@ fn a_switch_to_a_bigger_window_does_not_fold() {
 #[test]
 fn a_session_moves_onto_a_smaller_window_by_folding() {
     let doors = Doors::start();
-    let bx = OwnBox::new("move-fold-e2e", &doors.providers());
+    let bx = OwnBox::reading("move-fold-e2e", &doors.providers());
     let id = "s-move-fold-e2e";
     let cfg = config(&bx, id);
     let parts = Parts::load(&cfg).expect("a provider session opens on the byte vocabulary");

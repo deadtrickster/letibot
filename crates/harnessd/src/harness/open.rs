@@ -7538,7 +7538,7 @@ mod no_boundary_tests {
         use letibot_tools::exec::seat::Level;
         // The test reads `$HOME` and so does the backend it places: held still, or a test that
         // moves it between the two reads fences another home than the one asserted.
-        let _env = letibot_testenv::EnvGuard::lock();
+        let _env = letibot_testenv::EnvGuard::read();
         let dir = std::env::temp_dir().join(format!("letibot-noshell-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a fixture workspace");

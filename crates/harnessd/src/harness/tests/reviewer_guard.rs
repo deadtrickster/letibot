@@ -196,7 +196,7 @@ fn an_attended_sessions_card_for_a_guard_that_does_not_answer_is_unchanged() {
 #[test]
 fn a_reviewer_whose_guard_does_not_answer_is_refused_and_nobody_is_asked() {
     // The reviewer's boundary binds paths under `$HOME` and `$XDG_CACHE_HOME`.
-    let _env = letibot_testenv::EnvGuard::lock();
+    let _env = letibot_testenv::EnvGuard::read();
     let dir = Scratch::new("reviewer-guard-reviewer");
     let guard = a_dead_guard();
     let parts = Parts::load(&Config::for_this_box(&dir.0)).expect("the tokeniser loads");
@@ -282,8 +282,8 @@ fn a_reviewer_whose_guard_does_not_answer_is_refused_and_nobody_is_asked() {
 /// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
 /// seat, so a test that runs a command or opens one needs the tree. Held with the environment
 /// still: the boundary binds paths under `$HOME`, which another test may move and delete meanwhile.
-fn a_scope_tree() -> Option<letibot_testenv::EnvGuard> {
-    let env = letibot_testenv::EnvGuard::lock();
+fn a_scope_tree() -> Option<letibot_testenv::EnvRead> {
+    let env = letibot_testenv::EnvGuard::read();
     letibot_tokencore::apparatus::present(
         "a process-lifetime tree (cgroup v2; process groups on macOS)",
         letibot_tools::host_tree().map(|t| t.prune()).is_ok(),

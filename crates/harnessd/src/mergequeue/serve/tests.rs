@@ -7780,7 +7780,7 @@ fn an_undone_landing_is_not_left_in_the_targets_reflog() {
 fn a_firecode_only_step_is_found_through_its_script() {
     // The project's `[boundary]` is joined with the user's file, found through `$XDG_CONFIG_HOME`,
     // which a test that moves it may point at a file that does not parse.
-    let _env = letibot_testenv::EnvGuard::lock();
+    let _env = letibot_testenv::EnvGuard::read();
     let dir = TempDir::new("firecode-only-step");
     std::fs::write(
         dir.0.join("leticode.toml"),

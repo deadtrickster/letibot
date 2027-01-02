@@ -319,7 +319,7 @@ fn server(cut: Cut, times: usize, down: Duration) -> Server {
 }
 
 fn own_box(tag: &str, port: u16) -> OwnBox {
-    OwnBox::new(
+    OwnBox::reading(
         tag,
         &format!(
             "[provider.halo]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\nmodel = \"m\"\n\
@@ -834,7 +834,7 @@ fn a_restart_that_lost_the_delta_state_is_sent_the_full_body_once() {
             let _ = s.flush();
         }
     });
-    let own = OwnBox::new(
+    let own = OwnBox::reading(
         "restart-delta",
         &format!(
             "[provider.halo]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\nmodel = \"m\"\n\

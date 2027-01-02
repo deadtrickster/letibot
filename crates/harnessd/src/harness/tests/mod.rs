@@ -59,45 +59,36 @@ fn fixture_providers(dir: &std::path::Path) -> std::path::PathBuf {
 /// store, the runtime scratch) is read from here, so the operator's box is out of reach.
 struct OwnBox {
     /// `None` only inside `drop`: the env goes back before the tree it named is removed.
-    _env: Option<letibot_testenv::EnvGuard>,
+    _env: Option<HeldEnv>,
     root: std::path::PathBuf,
     providers: std::path::PathBuf,
     notes: std::path::PathBuf,
 }
 
+/// Which side of the binary's one env lock a box holds. A box that SETS `HOME`/the XDG dirs is a
+/// writer and excludes every other test; a box whose config names its own paths only needs the
+/// environment held still, so it takes the shared side and overlaps the other readers. The lib
+/// suite's wall time is the serial sum of the writers, so a test that needs no env of its own
+/// belongs here.
+enum HeldEnv {
+    Write(letibot_testenv::EnvGuard),
+    /// Held, not read: the guard IS the shared side of the lock, dropped when the box drops.
+    #[allow(dead_code)]
+    Read(letibot_testenv::EnvRead),
+}
+
 impl OwnBox {
     fn new(tag: &str, providers_body: &str) -> OwnBox {
-        let mut env = letibot_testenv::EnvGuard::lock();
-        let root = letibot_sessionlog::testing::scratch_root().join(format!(
-            "letibot-own-box-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let home = root.join("home");
-        let config = root.join("config");
-        let notes = root.join("notes");
-        for dir in [
-            home.clone(),
-            config.join("letibot"),
-            root.join("data"),
-            root.join("state"),
-            root.join("cache"),
-            root.join("runtime"),
-            notes.clone(),
-        ] {
-            std::fs::create_dir_all(&dir).expect("the fixture's own directory");
-        }
-        let providers = config.join("letibot").join("providers.toml");
-        std::fs::write(&providers, providers_body).expect("the fixture's providers");
+        let env = letibot_testenv::EnvGuard::lock();
+        let (root, providers, notes) = box_dirs(tag, providers_body);
+        let mut env = env;
         // No door of a live daemon reaches into this test, and every path the config resolves is
         // the fixture's own.
         for door in letibot_testenv::doors() {
             env.remove(&door);
         }
+        let home = root.join("home");
+        let config = root.join("config");
         env.set("HOME", &home);
         env.set("XDG_CONFIG_HOME", &config);
         env.set("XDG_DATA_HOME", root.join("data"));
@@ -105,7 +96,22 @@ impl OwnBox {
         env.set("XDG_CACHE_HOME", root.join("cache"));
         env.set("XDG_RUNTIME_DIR", root.join("runtime"));
         OwnBox {
-            _env: Some(env),
+            _env: Some(HeldEnv::Write(env)),
+            root,
+            providers,
+            notes,
+        }
+    }
+
+    /// A box whose config names its own paths and which reads nothing of the operator's: the
+    /// binary's shared scratch (`isolate`) is the XDG base, and only the shared side of the env
+    /// lock is held, so it overlaps every other reader instead of serialising the suite.
+    fn reading(tag: &str, providers_body: &str) -> OwnBox {
+        letibot_testenv::isolate();
+        let env = letibot_testenv::EnvGuard::read();
+        let (root, providers, notes) = box_dirs(tag, providers_body);
+        OwnBox {
+            _env: Some(HeldEnv::Read(env)),
             root,
             providers,
             notes,
@@ -114,7 +120,10 @@ impl OwnBox {
 
     /// The fixture's env, to set one more variable under its lock.
     fn env(&mut self) -> &mut letibot_testenv::EnvGuard {
-        self._env.as_mut().expect("the env is held until drop")
+        match self._env.as_mut().expect("the env is held until drop") {
+            HeldEnv::Write(env) => env,
+            HeldEnv::Read(_) => panic!("a reading box writes no environment variable"),
+        }
     }
 
     /// The workspace the session opens in, inside the fixture's own tree.
@@ -129,6 +138,39 @@ impl OwnBox {
     fn notes(&self) -> &std::path::Path {
         &self.notes
     }
+}
+
+/// The box's own tree, its providers file and its notes root, made under the process's scratch.
+fn box_dirs(
+    tag: &str,
+    providers_body: &str,
+) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let root = letibot_sessionlog::testing::scratch_root().join(format!(
+        "letibot-own-box-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let config = root.join("config");
+    let notes = root.join("notes");
+    for dir in [
+        home,
+        config.join("letibot"),
+        root.join("data"),
+        root.join("state"),
+        root.join("cache"),
+        root.join("runtime"),
+        notes.clone(),
+    ] {
+        std::fs::create_dir_all(&dir).expect("the fixture's own directory");
+    }
+    let providers = config.join("letibot").join("providers.toml");
+    std::fs::write(&providers, providers_body).expect("the fixture's providers");
+    (root, providers, notes)
 }
 
 impl Drop for OwnBox {

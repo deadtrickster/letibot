@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 /// test that points `HOME` at its own tree must not change it under this one.
 struct Scratch {
     path: std::path::PathBuf,
-    _env: letibot_testenv::EnvGuard,
+    _env: letibot_testenv::EnvRead,
 }
 
 impl Scratch {
     fn new(tag: &str) -> Self {
-        let env = letibot_testenv::EnvGuard::lock();
+        let env = letibot_testenv::EnvGuard::read();
         let p = letibot_sessionlog::testing::scratch_root().join(format!(
             "{tag}-{}-{}",
             std::process::id(),

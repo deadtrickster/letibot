@@ -45,12 +45,12 @@ pub(crate) fn serial_stamps() -> std::sync::MutexGuard<'static, ()> {
 
 /// [`serial_stamps`] with the environment held still for as long: a harness opened here places a
 /// job's output file under `$XDG_DATA_HOME` as read at open, and a test moving that meanwhile puts
-/// it under a root that test deletes, so the restart keeps nothing. Locks in one order: stamps, env.
-pub(crate) fn serial_stamps_still_env() -> (
-    std::sync::MutexGuard<'static, ()>,
-    letibot_testenv::EnvGuard,
-) {
-    (serial_stamps(), letibot_testenv::EnvGuard::lock())
+/// it under a root that test deletes, so the restart keeps nothing. The shared side of the env
+/// lock is enough - these tests read it and write nothing - so they overlap the other readers
+/// instead of serialising the suite behind a write lock. Locks in one order: stamps, env.
+pub(crate) fn serial_stamps_still_env()
+-> (std::sync::MutexGuard<'static, ()>, letibot_testenv::EnvRead) {
+    (serial_stamps(), letibot_testenv::EnvGuard::read())
 }
 
 /// A job as the daemon's listings see it: running, under the child's own scope, with nothing behind
