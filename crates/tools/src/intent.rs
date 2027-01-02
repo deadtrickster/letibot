@@ -1130,10 +1130,26 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // not describe.
         | "nm" | "objdump" | "readelf" | "size" | "addr2line" | "c++filt" | "ldd"
         | "nm-new" | "elfedit" | "dwarfdump" | "otool" => vec![ReadFile],
-        // An interpreter, not a filter: an awk program has `system()` and
-        // `print | "cmd"`, and the program text arrives as the first POSITIONAL as
-        // readily as via `-f`, so no flag test could catch it.
-        "awk" | "gawk" | "mawk" | "nawk" => vec![ReadFile, ExecuteCode],
+        // An interpreter, not a filter: `system()` and `print | "cmd"` live in the program,
+        // which arrives as the first positional as readily as via `-f`, so no flag test could
+        // catch it. What the text IS decides it - see [`awk_reads_only`].
+        "awk" | "gawk" | "mawk" | "nawk" => {
+            let mut v = vec![ReadFile];
+            if !awk_reads_only(argv) {
+                v.push(ExecuteCode);
+            }
+            v
+        }
+        // The deslop prover: lexes every file changed since <base> with its comments dropped and
+        // prints what differs. Its only subprocesses are fixed `git` plumbing calls and it opens
+        // nothing for writing, so a flag this table has not read is `Unknown`, as the program's.
+        "same-code" => {
+            if same_code_reads_only(argv) {
+                vec![ReadFile]
+            } else {
+                vec![Unknown]
+            }
+        }
         // A `sed` script can write (`w`, `W`), edit in place (`-i`) or run a shell (`e`), and it
         // arrives as the first positional as readily as via `-e`. One reader answers whether it only
         // prints - `permission::sed_prints`, which the durable rules' allow-list reads too.
@@ -1477,6 +1493,279 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         "vi" | "vim" | "nvim" | "nano" | "emacs" => vec![ReadFile, WriteFile],
         _ => vec![Unknown],
     }
+}
+
+/// Whether `same-code` runs with only the flags its own parser has, each of which changes only
+/// what is printed, plus the separate `--strip FILE` form - which is the whole command. A dash
+/// word that is none of them is a flag the program itself refuses.
+fn same_code_reads_only(argv: &[Word]) -> bool {
+    let Some(words) = argv.iter().map(|w| w.text()).collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    // `same-code --strip FILE` and nothing else: the program's own `args.len() == 3` shape.
+    if words.len() == 2 && words[0] == "--strip" {
+        return true;
+    }
+    words.iter().all(|t| {
+        !t.starts_with('-')
+            || matches!(
+                *t,
+                "--all" | "--keep-docs" | "--verbose" | "-v" | "-h" | "--help"
+            )
+    })
+}
+
+/// Whether an awk-family call can only read: every flag one that names neither a program nor a
+/// file (`-F`, `-v`, and `-e`/`--source`, whose value is program text and is read as such), and
+/// every program text in the command accepted by [`awk_program_reads_only`]. `-f` is not one of
+/// the read flags: a program in a file nobody opened is the vehicle, as `sed -f` is.
+fn awk_reads_only(argv: &[Word]) -> bool {
+    let words: Vec<Option<&str>> = argv.iter().map(|w| w.text()).collect();
+    // Program text from `-e`/`--source`, and the positionals, of which only the FIRST is a program.
+    let mut programs: Vec<&str> = Vec::new();
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut options_done = false;
+    let mut i = 0usize;
+    while i < words.len() {
+        let Some(t) = words[i] else {
+            return false;
+        };
+        i += 1;
+        if options_done || !t.starts_with('-') || t == "-" {
+            positionals.push(t);
+            continue;
+        }
+        if t == "--" {
+            options_done = true;
+            continue;
+        }
+        if let Some(long) = t.strip_prefix("--") {
+            let (name, inline) = match long.split_once('=') {
+                Some((n, v)) => (n, Some(v)),
+                None => (long, None),
+            };
+            match name {
+                // The field separator and the assignment: a string in either case, never a path
+                // or a program, so its value is passed over rather than placed.
+                "field-separator" | "assign" => {
+                    if inline.is_none() {
+                        i += 1;
+                    }
+                }
+                "source" => {
+                    let v = match inline {
+                        Some(v) => Some(v),
+                        None => {
+                            let v = words.get(i).copied().flatten();
+                            i += 1;
+                            v
+                        }
+                    };
+                    match v {
+                        Some(v) => programs.push(v),
+                        None => return false,
+                    }
+                }
+                _ => return false,
+            }
+            continue;
+        }
+        // Short flags, with the value attached (`-F:`, `-vx=1`, `-e{print $1}`) or in the word
+        // after. A cluster like `-bk` is a flag this reader has not read.
+        let body = &t[1..];
+        match body.chars().next() {
+            Some('F') | Some('v') => {
+                if body.chars().count() == 1 {
+                    i += 1;
+                }
+            }
+            Some('e') => {
+                let rest = &body[1..];
+                let v = if rest.is_empty() {
+                    let v = words.get(i).copied().flatten();
+                    i += 1;
+                    v
+                } else {
+                    Some(rest)
+                };
+                match v {
+                    Some(v) => programs.push(v),
+                    None => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    // What the run executes is one program: every `-e`/`--source` value, or the first positional
+    // when the flags gave none. What follows that positional is the input, not code - a file named
+    // `a>b.tsv` is a read. And no program at all is no read: `awk -f counts.awk f.tsv` runs a
+    // script nobody opened.
+    let chosen: Vec<&str> = if programs.is_empty() {
+        positionals.into_iter().take(1).collect()
+    } else {
+        programs
+    };
+    !chosen.is_empty() && chosen.iter().all(|p| awk_program_reads_only(p))
+}
+
+/// Where a `/` can only open a regex: after an operator, an opener or a separator, never after an
+/// operand. `+` and `-` stay out because `a++ / 2` divides, and a `/` wrongly called a regex hides
+/// what it skips; wrongly called a division only risks one more ask.
+fn regex_operand(prev: Option<char>) -> bool {
+    prev.is_none_or(|c| {
+        matches!(
+            c,
+            '(' | ',' | '=' | '~' | '!' | '&' | '|' | '?' | ':' | ';' | '{' | '}' | '['
+        )
+    })
+}
+
+/// The index just past a regex literal opened at `i`, or `None` when it does not close on this
+/// line - in which case the `/` is read as ordinary code, the direction that asks.
+fn regex_end(c: &[char], i: usize) -> Option<usize> {
+    let mut j = i + 1;
+    while j < c.len() {
+        match c[j] {
+            '\\' => j += 2,
+            '/' => return Some(j + 1),
+            '\n' => return None,
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+/// Whether one awk program can only read. Four things in the text say it cannot: `system(...)`, a
+/// pipe to a command (`|` or `|&` either way; `||` is the boolean), an output redirect - a `>` or
+/// `>>` a `print`/`printf` owns outside parentheses, since `>=` is one token and anywhere else `>`
+/// compares - and `getline < "file"`, a second file the command never named, so its path cannot be
+/// placed, as `sed`'s `r` keeps for the same reason. Strings, `/regex/` operands and `#` comments
+/// are not code, so `/error|warn/` alternates and `print "a > b"` is text.
+fn awk_program_reads_only(src: &str) -> bool {
+    let c: Vec<char> = src.chars().collect();
+    let mut i = 0usize;
+    // The last character that decides what the next one means. Whitespace never changes it.
+    let mut prev: Option<char> = None;
+    let mut depth = 0usize;
+    // Inside a `print`/`printf` statement, where `>` redirects instead of comparing. A `;`, a
+    // newline or a `}` ends the statement; a backslash-newline continues it.
+    let mut printing = false;
+    // After `getline`, a `<` redirects FROM a file rather than comparing.
+    let mut getline = false;
+    while i < c.len() {
+        let ch = c[i];
+        if ch.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        match ch {
+            '"' => {
+                i += 1;
+                while i < c.len() {
+                    if c[i] == '\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if c[i] == '"' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                prev = Some('"');
+                continue;
+            }
+            '#' => {
+                while i < c.len() && c[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            '\\' if c.get(i + 1) == Some(&'\n') => {
+                i += 2;
+                continue;
+            }
+            '(' => {
+                depth += 1;
+                prev = Some('(');
+                i += 1;
+                continue;
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                prev = Some(')');
+                i += 1;
+                continue;
+            }
+            '|' => {
+                // `||` is the boolean; any other `|` moves bytes to a command.
+                if c.get(i + 1) == Some(&'|') {
+                    i += 2;
+                    prev = Some('|');
+                    continue;
+                }
+                return false;
+            }
+            '>' => {
+                if printing && depth == 0 && c.get(i + 1) != Some(&'=') {
+                    return false;
+                }
+                prev = Some('>');
+                i += 1;
+                continue;
+            }
+            '<' => {
+                if getline && c.get(i + 1) != Some(&'=') {
+                    return false;
+                }
+                prev = Some('<');
+                i += 1;
+                continue;
+            }
+            '@' | '`' => return false,
+            ';' | '\n' | '{' | '}' => {
+                printing = false;
+                getline = false;
+                prev = Some(ch);
+                i += 1;
+                continue;
+            }
+            '/' if regex_operand(prev) => {
+                match regex_end(&c, i) {
+                    Some(end) => i = end,
+                    None => i += 1,
+                }
+                prev = Some('/');
+                continue;
+            }
+            _ => {}
+        }
+        if ch.is_alphabetic() || ch == '_' {
+            let start = i;
+            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
+                i += 1;
+            }
+            match c[start..i].iter().collect::<String>().as_str() {
+                "print" | "printf" => printing = true,
+                "getline" => getline = true,
+                "system" => {
+                    let mut j = i;
+                    while j < c.len() && c[j].is_whitespace() {
+                        j += 1;
+                    }
+                    if c.get(j) == Some(&'(') {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+            prev = c.get(i - 1).copied();
+            continue;
+        }
+        prev = Some(ch);
+        i += 1;
+    }
+    true
 }
 
 /// A toolchain asked about itself: a version, a `--print` query, the dependency graph. These

@@ -233,7 +233,7 @@ fn a_shell_that_only_reads_is_judged_on_the_work() {
         ),
         ("cat /etc/passwd", "a read outside the boundary"),
         (
-            "cd /w && awk '{print}' src/lib.rs",
+            "cd /w && awk 'BEGIN{system(\"true\")}' src/lib.rs",
             "a program that can execute",
         ),
         ("cd /w && rm -f src/lib.rs", "a deletion"),
@@ -369,7 +369,7 @@ fn an_always_ask_is_never_turned_into_a_standing_grant() {
     );
     // The grant is scoped to what the call showed, so a different program asks again. The other
     // program has to be exec: a read is admitted by clause 4 without asking anybody.
-    let other = json!({"command": "/usr/bin/awk {print} /w/src/lib.rs"});
+    let other = json!({"command": "/usr/bin/awk 'BEGIN{system(\"true\")}' /w/src/lib.rs"});
     assert_eq!(g.admit(&bash(&other)), GateDecision::Admit);
     assert_eq!(
         asked.load(std::sync::atomic::Ordering::Relaxed),
@@ -407,7 +407,7 @@ fn exec_class_calls_ask_and_the_ladder_offers_both_standing_options() {
     .with_trail_source(|_| crate::authorise::AuthorisationTrail::from_messages(vec![], 1));
     // `awk` and not `cat`: the command has to be an exec-class call that still asks, and a
     // shell that only reads is clause 4 (see `Baseline::reads_only`).
-    let args = json!({"command": "/usr/bin/awk '{print}' /w/src/lib.rs"});
+    let args = json!({"command": "/usr/bin/awk 'BEGIN{system(\"true\")}' /w/src/lib.rs"});
     assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
     assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
     assert_eq!(
