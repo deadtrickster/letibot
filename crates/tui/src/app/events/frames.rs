@@ -6,6 +6,15 @@ use super::*;
 use letibot_sessionlog::protocol::ServerFrame;
 use letibot_sessionlog::view::Warned;
 
+/// Whether the daemon's goodbye names itself as being REPLACED rather than ended: it is restarting
+/// (`bye::RESTARTING`, the launcher's `--restart` and a reaper's fresh scope) or handing its sessions
+/// to the build on disk (`bye::updated`, its own re-exec onto an installed build). A plain stop's
+/// `bye::SHUTTING_DOWN` is neither, and still ends a head that did not ask for a stop.
+fn daemon_is_being_replaced(reason: &str) -> bool {
+    use letibot_sessionlog::protocol::bye;
+    reason == bye::RESTARTING || bye::handover(reason).is_some()
+}
+
 impl App {
     /// Put the `allow-all` card up, from either door: the operator's own `/mode allow-all` or a
     /// frame another head asked for. One door so the arming clock is always set - a card that
@@ -622,12 +631,20 @@ impl App {
                 Disposition::Control
             }
             ServerFrame::Bye { reason } => {
-                // A restart's goodbye is not this head's end. The daemon saying it is the one being
-                // REPLACED: the launcher is starting the build on disk, and this process becomes
-                // that build once it answers (see `App::take_restart_handover`). Read as a link
-                // going down, the head keeps trying and stays on the screen.
+                // A restart's goodbye is not this head's end, whoever asked for the restart. The
+                // daemon saying it is the one being REPLACED: the launcher is starting the build on
+                // disk, and this process becomes that build once it answers (see
+                // `App::take_restart_handover`). Read as a link going down, the head keeps trying
+                // and stays on the screen.
                 if self.restarting() {
                     self.link_down(&reason);
+                    return Disposition::Control;
+                }
+                // And every OTHER head on that daemon gets the same goodbye: it did not type
+                // `/restart`, so the frame's own word is what tells it the daemon is being
+                // replaced rather than ended. A plain stop's `daemon shutting down` still ends it.
+                if self.stopping.is_none() && daemon_is_being_replaced(&reason) {
+                    self.daemon_being_replaced(&reason);
                     return Disposition::Control;
                 }
                 // A head seated in a CHILD: this goodbye is that child's session ending, not this

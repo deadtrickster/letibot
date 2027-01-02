@@ -731,10 +731,20 @@ impl App {
         self.link.is_down()
     }
 
-    /// The head asked the launcher for a new daemon (`/restart`). From here on the daemon's goodbye
-    /// is not this head's end, and the process it is in is on its way to becoming the new binary.
+    /// A restart is owed: the launcher a `/restart` spawned is replacing the daemon, or the daemon's
+    /// own goodbye said it is being replaced. From here on the daemon's goodbye is not this head's
+    /// end, and the process it is in is on its way to becoming the new binary.
     pub fn restart_asked(&mut self) {
         self.restart = Some(Restarting { went_down: false });
+    }
+
+    /// The daemon said it is being REPLACED and not ended: `daemon restarting` from the launcher's
+    /// restart or a reaper's fresh scope, `daemon updated to <build>` from its own re-exec. Every
+    /// head on that daemon gets the goodbye, not only the one that typed `/restart`, so the frame
+    /// is what says the link is going down and that the handover is owed to this head too.
+    pub fn daemon_being_replaced(&mut self, why: &str) {
+        self.restart_asked();
+        self.link_down(why);
     }
 
     /// Whether a `/restart` is in flight: what the `Bye` arm asks before taking a goodbye as final.
@@ -1336,9 +1346,10 @@ impl Link {
     }
 }
 
-/// A `/restart` this head asked and has not finished: the launcher is replacing the daemon, and this
-/// process is waiting to become the new binary. The one fact here is whether the old daemon has gone,
-/// because until it has, *the link is up* means the daemon that is being replaced.
+/// A restart this head owes and has not finished: a `/restart` it asked for or a goodbye that named
+/// the daemon being replaced, and this process is waiting to become the new binary. The one fact
+/// here is whether the old daemon has gone, because until it has, *the link is up* means the daemon
+/// that is being replaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Restarting {
     /// The link went down at least once since the restart was asked.
