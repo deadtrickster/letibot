@@ -11,6 +11,23 @@ impl App {
     /// beginning of the loaded window, so the footer must say how much further a reader can go.
     pub(crate) fn job_out_lines(&mut self, w: usize, room: usize) -> Vec<String> {
         let p = self.cfg.palette();
+        // A seat's handle repeats across seats, so its title carries the job's name and the seat.
+        let seat_title = self.job_out.as_ref().and_then(|v| {
+            let seat = v.seat.as_deref()?;
+            let mut title = format!("job output — {}", v.job);
+            let name = self
+                .seat_boards
+                .iter()
+                .find(|b| b.seat == seat)
+                .and_then(|b| b.jobs.iter().find(|j| j.handle == v.job))
+                .map(|j| j.name.trim().to_string())
+                .filter(|n| !n.is_empty());
+            if let Some(name) = name {
+                title.push_str(&format!(" · {name}"));
+            }
+            title.push_str(&format!(" · {}", self.seat_handle(seat)));
+            Some(rano::agent::text::clean_line(&title))
+        });
         let Some(v) = self.job_out.as_mut() else {
             return Vec::new();
         };
@@ -49,26 +66,11 @@ impl App {
         if v.error.is_none() {
             v.scroll = scroll;
         }
-        // A seat's handle repeats across seats, so its title carries the job's name and the seat.
-        if let Some(seat) = v.seat.as_deref() {
-            let rano_title = format!("job output — {}", rano::agent::text::clean_line(&v.job));
-            if let Some(first) = lines.first_mut()
-                && first.plain() == rano_title
-            {
-                let name = self
-                    .seat_boards
-                    .iter()
-                    .find(|b| b.seat == seat)
-                    .and_then(|b| b.jobs.iter().find(|j| j.handle == v.job))
-                    .map(|j| j.name.trim().to_string())
-                    .filter(|n| !n.is_empty());
-                let mut title = rano_title;
-                if let Some(name) = name {
-                    title.push_str(&format!(" · {name}"));
-                }
-                title.push_str(&format!(" · {}", self.seat_handle(seat)));
-                *first = rano::agent::pane::title(rano::agent::text::clean_line(&title));
-            }
+        if let Some(title) = seat_title
+            && let Some(first) = lines.first_mut()
+            && first.plain() == format!("job output — {}", rano::agent::text::clean_line(&v.job))
+        {
+            *first = rano::agent::pane::title(title);
         }
         let mut out = head;
         out.extend(text_rows(&lines, p));

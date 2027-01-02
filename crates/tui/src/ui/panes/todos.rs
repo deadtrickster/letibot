@@ -836,7 +836,7 @@ fn paint_cols(line: &mut Line, from: usize, to: usize, role: Role) {
             } else {
                 Span {
                     content: run,
-                    style: span.style,
+                    style: span.style.clone(),
                 }
             });
         }
