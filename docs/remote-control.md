@@ -1052,6 +1052,7 @@ pane has it, and no body field can name another.
 |---|---|
 | `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`: every room this seat may read - the host room, every project room, and any room the seat was invited into. `dm` is not on the list; it is read by name. |
 | `GET /v1/rooms/{room}/messages?since=&last=&thread=&before=` | `{"messages":[…],"last_seq"}`: the room's lines, oldest first, each `{"seq","ts","room","say","author","kind","to","thread","text"}`: `kind` is the author's seat, `say` the line's own kind word (`post` when it named none). `since` is the `seq` to read after (default 0), `last` the newest N (at most 200), `thread` one thread by its root `seq`, `before` only lines under that `seq`: one page back. |
+| `GET /v1/rooms/ref?ref=%2312171` | the `200` body is the line a `#<seq>` names, as its own message row at the top level plus `ref`, `host`, `root`, `excerpt`, `url` and `thread`, here the thread's rows oldest first. The number is one counter for the box, so `room` comes back in the row rather than being an input. `/v1/info` advertises the route as `rooms.ref`. |
 | `POST /v1/rooms/{room}/messages` | `{"text","to"?,"thread"?,"kind"?,"attachments"?}` in, `201 {"seq":<the line's seq>}` out. `kind` is `post` (default), `fyi`, `ask`, `blocker`, `decision` or `announce`. `attachments` is up to 4 blob ids, each a string or `{"id","name"}`; each is named in the text as `![name](blob:ID)`, and `text` may be empty when there are pictures. A line with pictures reads back with `"attachments":[{"id","mime","name","bytes","w"?,"h"?}]`. |
 | `POST /v1/rooms/blobs` | the raw bytes of one picture (png, jpeg, gif, webp; the type is read from the bytes) or one text file (`X-Filename` ending `.txt`, `.text` or `.log`, UTF-8 without NUL, stored as `text/plain`), `X-Filename` optional and percent-encoded, at most 8 MiB. `201 {"id","mime","name","bytes","w"?,"h"?}` out; `415 bad_mime`, `413 blob_too_large`. |
 | `GET /v1/rooms/blobs/{id}` | one blob's bytes from the coordinator's store under its own type, `ETag` the id, cached as immutable; `404 unknown_blob`. |
@@ -1061,6 +1062,22 @@ pane has it, and no body field can name another.
 | `POST /v1/rooms/{room}/reactions` | `{"seq","emoji","on"?}` in, `{"room","seq","reactions"}` out. A reaction is a mark, not a line: it wakes nobody. `emoji` is one word of 1 to 16 bytes (`400 bad_emoji`). |
 | `GET /v1/rooms/announcements` | `{"announcements":[{"room","seq","by","ms","author","ts","text"}]}`: every pinned `announce` line across the operator's rooms, newest pin first. A chat draws them as banners with no dismiss; unpinning the line resolves it. |
 | `GET /v1/rooms/{room}/search?q=&last=` | `{"messages":[…],"last_seq"}`: lines whose text holds `q`, newest first, over the room's whole log. |
+
+Write a ref as `#12171` for this box or `lab1x1#12171` for another; a bare `12171` is accepted too.
+The answer's `ref` is the canonical `#<seq>` and `host` names the box that answered. `excerpt` keeps
+at most 160 characters of the trimmed first line and appends an ellipsis when it cuts; the whole
+line remains in `text`. `url` is `/room/<room>?msg=<seq>`, with `/` in the room percent-encoded
+because a project room's id holds one. A client that hosts its own view may ignore `url` and build
+the link from `room` and `seq`.
+
+The resolved answer is an anchor with its thread, not a row in one: on a room read's message row
+`thread` is the root's seq, while here `root` is that seq and `thread` is the array of rows.
+
+A missing or malformed `ref` is `400 invalid_ref`; a seq this box's log never held is
+`404 unknown_ref`. A ref naming another box is `404 ref_other_box`, naming that box and its own
+`/v1/rooms/ref`: the peer link carries messages, not reads. A line the seat may not read is
+`403 not_visible_to_you`, which names the number but no room, author or text. The prefix gate
+answers `403 not_owner`, and no coordinator is `503 room_unreachable`.
 
 A message row also carries `refs` (`[{"kind","id"}]`, the rows it is about - the room's own `say`,
 `nick` and `relays` kinds are left out), `reactions` (`[{"emoji","count","by","mine"}]`, `mine`
@@ -1083,8 +1100,9 @@ another box is `404` `not_your_room`, and a word `kind` does not name is `400` `
 a frame is sent. No coordinator at the socket is `503` `room_unreachable`, naming the socket - never
 an empty list a chat could mistake for a quiet box.
 
-Reading moves nothing. `GET …/messages` is the room's own read, so the operator's inbox cursor
-stands exactly where the TUI left it and the `unread` counts do not fall because a chat looked. The
+Reading moves nothing. `GET …/messages` and `GET /v1/rooms/ref` are the room's own reads, so the
+operator's inbox cursor stands exactly where the TUI left it and the `unread` counts do not fall
+because a chat looked. The
 live stream is the one thing that does move it: the coordinator marks what it pushes to a
 non-session seat as seen, which is what it does to the TUI's seat when the same line is drawn
 there. A line posted through the API reaches every open stream too, the poster's own included - the

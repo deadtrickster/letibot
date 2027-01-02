@@ -28,8 +28,8 @@ Consequences, all of them IS:
 
 ## Routes
 
-IS. All seven are behind the owner gate (`head_api.rs:2989-3008`), and all four answer for the **box**,
-not for one session (`docs/remote-control.md:657-660`).
+IS. All routes are behind the owner gate (`head_api.rs:3974-3984`) and answer for the **box**, not
+for one session.
 
 | route | answers | golden |
 |---|---|---|
@@ -39,6 +39,7 @@ not for one session (`docs/remote-control.md:657-660`).
 | `GET /v1/rooms/who` | `{"you","seats":[{"name","id","seat_id","kind","connected","project","label","doing","box","project_name"}]}`, the room's `who`; `project` is the room key, `project_name` the project (`GET /v1/projects`) | `Rooms::who`, `seat_row` |
 | `GET /v1/rooms/announcements` | `{"announcements":[{"room","seq","by","ms","author","ts","text"}]}`, every pinned `announce`, newest pin first | `Rooms::announcements`, `announcements_of` |
 | `GET /v1/rooms/{room}/messages?since=&last=&thread=&before=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:3021`, `rooms.rs:115-141`) |
+| `GET /v1/rooms/ref?ref=%2312171` | the named line's own row plus `ref`, `host`, `root`, `excerpt`, `url` and the thread's rows under `thread`; the room comes back in the row | `Rooms::resolve_ref`, `rooms_ref_route` |
 | `POST /v1/rooms/{room}/messages` `{"text","to"?,"thread"?,"kind"?}` | `201 {"seq":<the line's seq>}` | `rooms-post-201.json` (`head_api.rs:3022`, `rooms.rs:144-174`) |
 | `GET /v1/rooms/events` | an SSE stream, one `message` event per line said in the operator's rooms, `data` being one row of the shape above with its `room` and `say`, keepalive every 15 s | `head_api.rs:3784-3787` |
 
@@ -90,6 +91,9 @@ its room without a refetch.
 `kind` here is the **author's seat** (`operator`, `session`, `external`, `harness`; the words are at
 `crates/room/src/chat.rs:368-375`), not the `kind` a post may name: a `fyi` line reads back with
 `kind: "session"` when a session said it (`docs/remote-control.md:677-679`).
+
+On a resolved ref, `root` carries the root's seq and `thread` is the array of message rows oldest
+first. This is deliberately different from a room read's row, whose `thread` is the root's seq.
 
 ### The room id in the path
 
@@ -150,14 +154,24 @@ has no `text`, is `400 invalid_request` before the room is asked anything (`head
 ## L2 underneath, in brief
 
 IS, and only as far as head-api exposes it. Frames are one line of JSON, `Request` and `Response`
-tagged by `type` (`docs/room.md:515-520`). The requests head-api uses are `rooms`, `who`,
-`read {room, since, last, thread, before}` and `say {id, room, text, to, thread, refs, attachments,
-kind}` (`rooms.rs:105-174`); `id` is `head-api-<n>`, one per post, so a frame the room replays is
-recognisable (`rooms.rs:150-155`). A repeated `(author, id)` inside a window of 256 requests returns
-the first message and appends nothing (`docs/room.md:770-772`).
+tagged by `type` (`crates/room/src/wire.rs:281-284,789-792`). The requests head-api uses are
+`rooms`, `who`, `read {room, since, last, thread, before}`, `resolve_ref {seq, host}` and `say {id,
+room, text, to, thread, refs, attachments, kind}`; `id` is `head-api-<n>`, one per post, so a frame
+the room replays is recognisable. A repeated `(author, id)` inside a window of 256 requests returns
+the first message and appends nothing.
 
-`ROOM_PROTOCOL_VERSION` is 17 and the coordinator serves clients from `OLDEST_CLIENT` (11) up
-(`docs/room.md:972-978`). A TUI head reaches the same coordinator through its daemon with
+`Request::ResolveRef {seq, host}` is `{"type":"resolve_ref","seq":12171,"host":null}` for this
+box; `host` may be omitted, or name another box as in `lab1x1#12171`. Another box is refused
+`RefOtherBox`, naming its own `/v1/rooms/ref`, because the peer link carries messages, not reads.
+
+`Response::ResolvedRef {host, message, root, thread}` has wire type `resolved_ref`. `host` is the box
+that answered, `message` the whole line with its `room`, `root` the thread root's seq, and `thread`
+the visible `Message` rows oldest first. The answer is the asking seat's own: a dm resolves for its
+two ends and this box's operator, and anyone else gets `NotVisibleToYou` with no room, author or
+text. Resolving moves no cursor and marks nothing seen.
+
+`ROOM_PROTOCOL_VERSION` is 20 and the coordinator serves clients from `OLDEST_CLIENT` (11) up
+(`crates/room/src/wire.rs:30-34`). A TUI head reaches the same coordinator through its daemon with
 `ClientFrame::RoomChat {client_request_id, op}`, where `op` is the room `Request` as JSON, answered
 by `ServerFrame::RoomChat {client_request_id, reply}`; `ServerFrame::RoomChatPushed` is the only
 unsolicited chat frame (`docs/room.md:960-966`). head-api does not use that door: it has no daemon,

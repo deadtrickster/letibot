@@ -683,7 +683,24 @@ is the user's own process trust, and the peer check on the daemon is the other g
   and the refusal lists the closest names that answer now and points at `roster` (see **Names**).
   The operator is always known, an external once it has connected.
 
-A DM is a message with room `dm` and a `to`. It is readable by its author and `to` only.
+**A `#<seq>` is a ref to one line of this box's log.** The one counter across all rooms and dms makes
+the number box-unique, so the room is part of the answer and never an input. The canonical spelling
+is `#12171` for this box and `lab1x1#12171` when another box is named. `MessageRef::parse` also
+accepts a bare `12171`, surrounding space and trailing `.`, `,`, `:` or `;`; seq 0 is malformed.
+`Display` answers with the canonical spelling.
+
+`Request::ResolveRef` answers the line, its host, its thread root and the thread this reader may see.
+It is a read: it moves no cursor and marks nothing seen. A ref naming another box is refused
+`RefOtherBox`, naming that box and its `/v1/rooms/ref`, because the peer link carries messages, not
+reads.
+
+The access rule is the read rule with one extension. A dm ref resolves for its two ends and for this
+box's operator seat, which already reads every pair through `Dms`. Any other seat gets
+`NotVisibleToYou`, whose sentence names the number and nothing about the line: naming its room would
+already have answered something.
+
+A DM is a message with room `dm` and a `to`. Its ordinary read is for its author and `to`; the
+operator's `Dms` frame reads every pair on the box.
 
 **A dm across projects needs the addressee's consent**, and the rule is the seat's PROJECT, not the
 host: a pair in one project is free, a pair in two is refused `dm_needs_consent` with the ask that
@@ -780,6 +797,7 @@ The whole text of a message filed as a record is kept beside the ring, up to **1
 | `dm {id, to, text, thread?, attachments?}` | `said` | the private message a `say` with `to` becomes |
 | `notify {id, room, source, text, refs?}` | `said` | daemons only, kind `system` |
 | `read {room, since?, last?, thread?, before?}` | `history {room, rows, last_seq, trimmed}` | moves no cursor. `last` defaults to 200, the most one read returns. `thread` returns the root and replies. `before` is a seq: the newest `last` messages older than it, one page back |
+| `resolve_ref {seq, host?}` | `resolved_ref {host, message, root, thread}` | one line of this box's log, with its room in `message` and its visible thread oldest first; `host` omitted or null is this box. Moves no cursor and marks nothing seen |
 | `roster {room}` | `roster {room, rows}` | `name`, `id`, `kind`, `connected`, `project`, `label`, and `seat` for a session (see **Presence**) |
 | `own {id, scope, ttl_ms?, thread?}`, `hand {id, scope, to, note}`, `accept {id, scope}`, `release {id, scope}` | `owned {id, claim, said}` | see **Ownership**; a refusal is `refused {why: ownership}` naming the holder |
 | `seat {facts}` | `seated {owns}` | a session's daemon, every tick: the facts its presence is derived from. Kept under the connection's own name, never stored |
@@ -1055,8 +1073,11 @@ reactions (`Request::Marks`); the one that names none is the seat's reading curs
 
 ### Versions
 
-`ROOM_PROTOCOL_VERSION` is 19, the room's own number, and the coordinator serves clients from
-`OLDEST_CLIENT` (11) up to it; anything else gets `Bye` with `protocol_refusal`'s sentence. 19 gave
+`ROOM_PROTOCOL_VERSION` is 20, the room's own number, and the coordinator serves clients from
+`OLDEST_CLIENT` (11) up to it; anything else gets `Bye` with `protocol_refusal`'s sentence. 20 added
+the message-ref read (`Request::ResolveRef` / `Response::ResolvedRef`). The frame is additive: a 19
+coordinator is still served but cannot decode it, so `frame_refusal` refuses `resolve_ref` by name
+before it is written rather than risking the connection. 19 gave
 `may_prompt`'s `because` a second shape: it is the operator's message seq (a number, as before) or
 the word `schedule:<project>/<name>`, which the room takes only from the process that row started -
 the kernel's peer pid of the connection, asked of the scheduler running on this box. It is the one

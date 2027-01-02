@@ -10,7 +10,7 @@ IS.
 | axis | now | floor | where |
 |---|---|---|---|
 | head protocol (L1) | 93 | `OLDEST_HEAD` = 66 | `crates/sessionlog/src/protocol.rs:15`; floor computed at `crates/sessionlog/src/compat.rs:176`, asserted 66 at `compat.rs:443` |
-| room coordinator (L2) | 17 | `OLDEST_CLIENT` = 11 | `docs/room.md:972-978` |
+| room coordinator (L2) | 20 | `OLDEST_CLIENT` = 11 | `crates/room/src/wire.rs:30-34` |
 | head-api (L3) | 1 (`X-Letibot-Protocol`) | `HEAD_API_OLDEST_CLIENT` = 1 | `head_api.rs:254-255`, answered by `GET /v1/info` |
 | fences (inside L3) | `letibot-tool`, `letibot-card`, `letibot-files`, `letibot-notice`, `letibot-media`, `letibot-delivery` all 1 | - | `head_api.rs:1781-1785`, `:7964`; `head_api/notices.rs:18`; `head_api/media.rs:211` |
 | token file grammar | `<label> <token> [YYYY-MM-DD] [owner]` | the two-word form | `crates/bridge/src/head_api.rs:626-653` |
@@ -86,8 +86,14 @@ correctly or not at all, never plausibly.
 
 ## L2: the room coordinator
 
-IS. `ROOM_PROTOCOL_VERSION` is 17 and the coordinator serves clients from `OLDEST_CLIENT` (11) up;
-anything else gets `Bye` with `protocol_refusal`'s sentence (`docs/room.md:972-978`).
+IS. `ROOM_PROTOCOL_VERSION` is 20 and the coordinator serves clients from `OLDEST_CLIENT` (11) up;
+anything else gets `Bye` with `protocol_refusal`'s sentence (`crates/room/src/wire.rs:30-34`).
+
+20 adds `Request::ResolveRef {seq, host}` and `Response::ResolvedRef {host, message, root, thread}`,
+the read that answers which line and room a `#<seq>` names. The frame is additive, so a 19
+coordinator is still served but cannot decode it: `frame_refusal(19, "resolve_ref")` refuses the
+frame by name before it is written rather than risking the connection
+(`crates/room/src/wire.rs:53,1483-1488`).
 
 The room's rule about mid-series frames is the one a client must respect: "the number moves at
 release points: a frame added mid-series rides the current number, so an older coordinator of the
