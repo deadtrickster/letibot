@@ -112,6 +112,169 @@ impl Harness {
         )
     }
 
+    /// Answer one Codex server request through this session's gate. A command maps to the
+    /// `bash` call the gate already judges and a patch to a `write`; the session's mode decides
+    /// as it always does (automode's judge, allow-all admits, a card at writes-allowed). The
+    /// gate's own sentence is the refusal Codex is told.
+    #[allow(clippy::too_many_arguments)]
+    fn codex_answer(
+        &mut self,
+        proc: &mut Proc,
+        id: &serde_json::Value,
+        method: &str,
+        params: &serde_json::Value,
+        turn_id: &str,
+        known_paths: &[String],
+    ) {
+        if method == "mcpServer/elicitation/request" {
+            self.codex_mcp_elicitation(proc, id, params, turn_id);
+            return;
+        }
+        let Some(kind) = codex_engine::approval_kind(method) else {
+            let why = format!("letibot has no gate for Codex's `{method}` request");
+            let _ = proc.write(&codex_engine::error_line(id, &why));
+            self.hub.warn(
+                "codex_approval",
+                format!("Codex asked `{method}` and letibot declined it: {why}"),
+            );
+            return;
+        };
+        let call_id = codex_engine::approval_call_id(params);
+        let backend = self.runtime.backend.clone();
+        let (name, access, args, scripts) = match kind {
+            codex_engine::ApprovalKind::Command => {
+                let Some(command) = codex_engine::approval_command(params) else {
+                    let answer = Err("the approval request named no command".to_string());
+                    let _ = proc.write(&codex_engine::approval_response_line(id, method, &answer));
+                    return;
+                };
+                let scripts = letibot_tools::runtime::scripts_for(
+                    &command,
+                    backend.home_path().as_deref(),
+                    |path| backend.read(path).map_err(|e| e.to_string()),
+                );
+                (
+                    "bash",
+                    letibot_tools::schema::Access::Exec,
+                    serde_json::json!({ "command": command }),
+                    scripts,
+                )
+            }
+            codex_engine::ApprovalKind::Patch => {
+                let path = codex_engine::approval_paths(params, &self.cfg.workspace, known_paths)
+                    .into_iter()
+                    .next();
+                let args = match path {
+                    Some(p) => serde_json::json!({ "path": p }),
+                    None => serde_json::json!({}),
+                };
+                (
+                    "write",
+                    letibot_tools::schema::Access::Write,
+                    args,
+                    Vec::new(),
+                )
+            }
+        };
+        let answer = self.codex_gate(name, access, &args, &scripts, turn_id, &call_id);
+        let _ = proc.write(&codex_engine::approval_response_line(id, method, &answer));
+    }
+
+    /// One ask through the session's own gate: the ladder, adjudicator and cards a letibot tool
+    /// call meets; a refusal's sentence is what the answer carries.
+    fn codex_gate(
+        &mut self,
+        name: &str,
+        access: letibot_tools::schema::Access,
+        args: &serde_json::Value,
+        scripts: &[letibot_tools::runtime::ScriptSource],
+        turn_id: &str,
+        call_id: &str,
+    ) -> Result<(), String> {
+        let workspace = self.cfg.workspace.display().to_string();
+        let call = letibot_tools::GateCall {
+            name,
+            access,
+            args,
+            turn_id,
+            call_id,
+            workspace: &workspace,
+            target_exists: None,
+            scripts,
+            preview: &[],
+        };
+        let decision = self
+            .runtime
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .admit(&call);
+        match decision {
+            letibot_tools::GateDecision::Admit => Ok(()),
+            letibot_tools::GateDecision::Refuse { outcome, tell } => {
+                Err(if tell.trim().is_empty() {
+                    match outcome {
+                        letibot_transcript::ToolOutcome::NotRun { why } => why,
+                        letibot_transcript::ToolOutcome::Failed { reason }
+                        | letibot_transcript::ToolOutcome::Abstained { reason } => reason,
+                        letibot_transcript::ToolOutcome::Denied { req_id } => {
+                            format!("denied by the gate ({req_id})")
+                        }
+                        _ => "the gate refused this call".to_string(),
+                    }
+                } else {
+                    tell
+                })
+            }
+        }
+    }
+
+    /// One `mcpServer/elicitation/request`: an MCP tool approval goes through the gate as the
+    /// session's `mcp_call`; any other elicitation is declined.
+    fn codex_mcp_elicitation(
+        &mut self,
+        proc: &mut Proc,
+        id: &serde_json::Value,
+        params: &serde_json::Value,
+        turn_id: &str,
+    ) {
+        let Some((server, tool, tool_params)) = codex_engine::mcp_tool_approval(params) else {
+            let why = "letibot declines an MCP elicitation that is not a tool approval".to_string();
+            let _ = proc.write(&codex_engine::mcp_elicitation_response_line(
+                id,
+                &Err(why.clone()),
+            ));
+            self.hub.warn("codex_mcp_elicitation", why);
+            return;
+        };
+        let (tables, _, _) = crate::mcp::servers(&self.cfg);
+        let (specs, _) = crate::mcp::specs(&tables);
+        let access = specs
+            .iter()
+            .find(|s| s.name == server)
+            .map(|s| match &s.transport {
+                letibot_mcp_client::Transport::Stdio { .. } => letibot_tools::schema::Access::Exec,
+                letibot_mcp_client::Transport::Http { .. } => {
+                    letibot_tools::schema::Access::Network
+                }
+            })
+            .unwrap_or(letibot_tools::schema::Access::Exec);
+        let args = serde_json::json!({
+            "tool": letibot_tools::builtins::external::mcp::catalog_name(&server, &tool),
+            "arguments": tool_params,
+        });
+        let call_id = format!("mcp-{server}-{tool}");
+        let answer = self.codex_gate(
+            letibot_tools::builtins::external::mcp::CALL,
+            access,
+            &args,
+            &[],
+            turn_id,
+            &call_id,
+        );
+        let _ = proc.write(&codex_engine::mcp_elicitation_response_line(id, &answer));
+    }
+
     /// How this session starts its app-server: the shared Codex home (never a copy of it, so
     /// the ChatGPT login's refresh token stays single), the thread to resume if it has one.
     fn codex_launch(&self) -> Result<Launch, HarnessError> {
@@ -281,19 +444,9 @@ impl Harness {
                                 }
                             }
                         }
-                        // An approval raised before a turn exists: declined, as mid-turn.
-                        Some(In::Request { id, method, .. }) => {
-                            let _ = proc.write(&codex_engine::error_line(
-                                &id,
-                                "letibot has no approval cards for Codex yet",
-                            ));
-                            self.hub.warn(
-                                "codex_approval",
-                                format!(
-                                    "Codex asked `{method}` and letibot declined it: approval \
-                                     cards are not wired yet"
-                                ),
-                            );
+                        // An approval raised before a turn exists goes through the same gate.
+                        Some(In::Request { id, method, params }) => {
+                            self.codex_answer(proc, &id, &method, &params, "codex-handshake", &[])
                         }
                         Some(_) => {}
                         None => {}
@@ -373,8 +526,8 @@ impl Harness {
         self.persist()
     }
 
-    /// Drive one Codex turn: read notifications until `turn/completed`, decline what the server
-    /// asks (until slice 3 answers them as cards), and interrupt once if the operator stopped.
+    /// Drive one Codex turn: read notifications until `turn/completed`, answer what the server
+    /// asks through this session's gate, and interrupt once if the operator stopped.
     fn codex_drive(&mut self, proc: &mut Proc, asked: &str) -> Result<Reply, HarnessError> {
         proc.set_in_turn(true);
         let began = Instant::now();
@@ -389,6 +542,7 @@ impl Harness {
         let mut opened = false;
         let mut stop_sent = false;
         let mut usage: Option<codex_engine::Usage> = None;
+        let mut patch_paths: HashMap<String, Vec<String>> = HashMap::new();
         let finish = 'drive: loop {
             if self.stopped.load(Ordering::SeqCst) && opened && !stop_sent {
                 let _ = proc.interrupt();
@@ -419,21 +573,17 @@ impl Harness {
                                 self.codex_turn_started(&mut events, &turn_id);
                             }
                         }
-                        In::Request { id, method, .. } => {
-                            // Approvals and questions until cards exist: declined, said once.
-                            let _ = proc.write(&codex_engine::error_line(
-                                &id,
-                                "letibot has no approval cards for Codex yet",
-                            ));
-                            self.hub.warn(
-                                "codex_approval",
-                                format!(
-                                    "Codex asked `{method}` and letibot declined it: approval \
-                                     cards are not wired yet"
-                                ),
-                            );
+                        In::Request { id, method, params } => {
+                            let item_id = params["itemId"].as_str().unwrap_or("");
+                            let known = patch_paths.get(item_id).map(Vec::as_slice).unwrap_or(&[]);
+                            self.codex_answer(proc, &id, &method, &params, &turn_id, known);
                         }
                         In::Notification { method, params } => {
+                            if let Some((id, paths)) =
+                                codex_engine::file_change_paths(&method, &params)
+                            {
+                                patch_paths.insert(id, paths);
+                            }
                             if method == "turn/started" && params["turn"]["id"].is_string() {
                                 proc.turn =
                                     Some(params["turn"]["id"].as_str().unwrap_or("").to_string());

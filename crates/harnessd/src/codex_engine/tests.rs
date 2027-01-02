@@ -441,6 +441,116 @@ fn a_worktree_sandbox_is_workspace_write_scoped_to_the_tree_and_its_scratch() {
 }
 
 #[test]
+fn codex_approvals_map_to_the_gate_and_keep_their_wire_shape() {
+    assert_eq!(
+        approval_kind("execCommandApproval"),
+        Some(ApprovalKind::Command)
+    );
+    assert_eq!(
+        approval_kind("item/commandExecution/requestApproval"),
+        Some(ApprovalKind::Command)
+    );
+    assert_eq!(
+        approval_kind("applyPatchApproval"),
+        Some(ApprovalKind::Patch)
+    );
+    assert_eq!(
+        approval_kind("item/fileChange/requestApproval"),
+        Some(ApprovalKind::Patch)
+    );
+    assert_eq!(approval_kind("tool/requestUserInput"), None);
+    // v1 names an argv, v2 a command line; both become the gate's `command`.
+    let argv = approval_command(&json!({"command": ["echo", "hi"]})).expect("argv");
+    assert!(argv.contains("echo") && argv.contains("hi"), "{argv}");
+    assert_eq!(
+        approval_command(&json!({"command": "echo hi"})).as_deref(),
+        Some("echo hi")
+    );
+    // The first path is the one asking outside the workspace, so the gate judges that reach.
+    let paths = approval_paths(
+        &json!({"fileChanges": {"/wt/a": {}, "/etc/x": {}}}),
+        Path::new("/wt"),
+        &["/etc/y".to_string()],
+    );
+    assert_eq!(
+        paths.first().map(String::as_str),
+        Some("/etc/x"),
+        "{paths:?}"
+    );
+    assert!(paths.iter().any(|p| p == "/etc/y"), "{paths:?}");
+    // A v2 fileChange item's paths are kept before the request that asks about them.
+    let (id, known) = file_change_paths(
+        "item/started",
+        &json!({"item": {"type": "fileChange", "id": "fc-1", "changes": [{"path": "/wt/a"}]}}),
+    )
+    .expect("the item's paths");
+    assert_eq!(id, "fc-1");
+    assert_eq!(known, vec!["/wt/a".to_string()]);
+    assert_eq!(
+        approval_call_id(&json!({"itemId": "i-1", "callId": "c-1"})),
+        "i-1"
+    );
+    let accept = approval_response_line(&json!(0), "execCommandApproval", &Ok(()));
+    let v: Value = serde_json::from_str(&accept).expect("json");
+    assert_eq!(v["result"]["decision"], "approved");
+    let deny = approval_response_line(&json!(1), "applyPatchApproval", &Err("REASON".into()));
+    let v: Value = serde_json::from_str(&deny).expect("json");
+    assert_eq!(v["result"]["decision"]["denied"]["rejection"], "REASON");
+    let accept =
+        approval_response_line(&json!(2), "item/commandExecution/requestApproval", &Ok(()));
+    let v: Value = serde_json::from_str(&accept).expect("json");
+    assert_eq!(v["result"]["decision"], "accept");
+    let deny = approval_response_line(
+        &json!(3),
+        "item/fileChange/requestApproval",
+        &Err("WHY".into()),
+    );
+    let v: Value = serde_json::from_str(&deny).expect("json");
+    assert_eq!(v["result"]["decision"], "decline");
+    assert_eq!(v["result"]["reason"], "WHY");
+    // 0.180's own auto-reviewer is not the gate: approval requests are routed to letibot.
+    let launch = Launch {
+        codex_home: PathBuf::from("/fixture/codex-home"),
+        model: None,
+        sandbox: DEFAULT_SANDBOX.into(),
+        approval_policy: DEFAULT_APPROVAL.into(),
+        config: vec![],
+        resume_thread: None,
+        session: "s-one".into(),
+        extra: vec![],
+    };
+    assert_eq!(
+        launch.thread_params(Path::new("/x"))["approvalsReviewer"],
+        "user"
+    );
+    // An MCP tool approval elicitation routes to the gate too.
+    let mcp = json!({
+        "serverName": "leticode",
+        "_meta": {
+            "codex_approval_kind": "mcp_tool_call",
+            "tool_name": "room_dm",
+            "tool_params": {"to": "cc@letibot", "text": "up"}
+        }
+    });
+    let (server, tool, args) = mcp_tool_approval(&mcp).expect("an MCP tool approval");
+    assert_eq!((server.as_str(), tool.as_str()), ("leticode", "room_dm"));
+    assert_eq!(args["to"], "cc@letibot");
+    assert!(
+        mcp_tool_approval(
+            &json!({"serverName": "x", "_meta": {"codex_approval_kind": "tool_suggestion"}})
+        )
+        .is_none()
+    );
+    let accept = mcp_elicitation_response_line(&json!(4), &Ok(()));
+    let v: Value = serde_json::from_str(&accept).expect("json");
+    assert_eq!(v["result"]["action"], "accept");
+    let deny = mcp_elicitation_response_line(&json!(5), &Err("MCP-WHY".into()));
+    let v: Value = serde_json::from_str(&deny).expect("json");
+    assert_eq!(v["result"]["action"], "decline");
+    assert_eq!(v["result"]["_meta"]["reason"], "MCP-WHY");
+}
+
+#[test]
 fn the_turn_input_is_one_text_block_per_context_block_then_the_words() {
     let blocks = turn_input(&["a note from the daemon".into(), "  ".into()], "the words");
     assert_eq!(blocks.len(), 2);
