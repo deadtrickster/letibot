@@ -37,6 +37,8 @@ fn row(content: &str, status: TodoStatus, needs: Vec<TodoNeed>) -> TodoEntry {
 
 fn board(title: &str) -> App {
     let mut a = app();
+    // The terminal's colours, so the frame shows the ink a reader sees.
+    a.cfg.color = true;
     a.session_id = "s1".into();
     a.apply(ServerFrame::Todos {
         seats: Vec::new(),
