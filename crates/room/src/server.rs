@@ -11,8 +11,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
-/// The id prefix of a project's review queue session, `s-gatekeeper-<project key>`.
-const GATEKEEPER: &str = "s-gatekeeper-";
+/// The id prefix of a project's review queue session, `s-gatekeeper-<project key>`. The one
+/// spelling is [`crate::lease::GATEKEEPER_SESSION_PREFIX`], which is also what answers the yes/no
+/// question `is_gatekeeper_session`.
+const GATEKEEPER: &str = crate::lease::GATEKEEPER_SESSION_PREFIX;
 
 /// The project key a queue seat (`s-gatekeeper-<key>` and its reviewer children) serves.
 fn queue_seat_project(name: &str) -> Option<&str> {
@@ -4504,8 +4506,11 @@ impl Server {
             label: "queue seat".to_string(),
             seat: None,
             doing: String::new(),
-            infra: false,
+            // The queue's own seat is room machinery: nobody chats with it, and every listing
+            // leaves it out unless `all` asks for the whole roster.
+            infra: true,
             gone: false,
+            closed: false,
             package: false,
             watches: Vec::new(),
         };
@@ -4945,6 +4950,10 @@ impl Server {
         let host_room = room == chat::HOST_ROOM;
         let host = self.seat_host();
         let mut rows: BTreeMap<String, chat::Presence> = BTreeMap::new();
+        // Which of this room's sessions the daemon that owns the tree still holds. The tree is the
+        // only place that knows, and `closed` - a finished package whose row the roster keeps for
+        // a day - is read from it and nowhere else.
+        let mut live: BTreeMap<String, bool> = BTreeMap::new();
         {
             let rooms = self.inner.rooms.lock().expect("the rooms lock");
             for (project, r) in rooms.iter() {
@@ -4952,6 +4961,7 @@ impl Server {
                     continue;
                 }
                 for m in r.members().iter().filter(|m| m.group == crate::Group::Top) {
+                    live.insert(m.session.clone(), m.live);
                     rows.insert(
                         m.session.clone(),
                         chat::Presence {
@@ -4970,6 +4980,7 @@ impl Server {
                             doing: String::new(),
                             infra: false,
                             gone: false,
+                            closed: false,
                             package: false,
                             watches: Vec::new(),
                         },
@@ -4998,6 +5009,7 @@ impl Server {
                 doing: String::new(),
                 infra: false,
                 gone: false,
+                closed: false,
                 package: false,
                 watches: Vec::new(),
             });
@@ -5029,6 +5041,7 @@ impl Server {
                 doing: String::new(),
                 infra: false,
                 gone: false,
+                closed: false,
                 package: false,
                 watches: Vec::new(),
             });
@@ -5089,6 +5102,7 @@ impl Server {
                         doing: String::new(),
                         infra: false,
                         gone: false,
+                        closed: false,
                         package: false,
                         watches: Vec::new(),
                     },
@@ -5121,6 +5135,14 @@ impl Server {
             {
                 row.name = g.clone();
             }
+        }
+        // A session the tree no longer holds is CLOSED - the package finished, and only its row is
+        // kept, for a day, because the work is still there to read. A seat the tree says nothing
+        // about - a guest, a bridge, a queue seat, another box's seat - is not closed: absence of
+        // the word is not a closing. And a seat with a socket up is not closed whatever the tree
+        // says, because a seat that can answer is not finished.
+        for (session, row) in rows.iter_mut() {
+            row.closed = !row.connected && live.get(session).is_some_and(|held| !held);
         }
         rows.into_values().collect()
     }
@@ -5188,7 +5210,7 @@ impl Server {
                 .or_else(|| crate::SeatId::parse(&row.id))
                 .map(|s| s.local().to_string())
                 .unwrap_or_else(|| row.id.clone());
-            row.infra = crate::lease::is_coordinator_session(&local);
+            row.infra = crate::lease::is_room_infrastructure(&local);
             row.gone = row.seat.as_ref().is_some_and(|view| view.is_gone(now));
             // A bridge seat is never a package: how it got here is its own `Hello`, not a tree row.
             row.package = row.kind == Seat::Session && packages.contains(&row.id);
@@ -5201,9 +5223,9 @@ impl Server {
 
     /// The one discovery read: the seats a person chats with by default, one row each printed as
     /// `name@box` with what it is doing, a Claude Code bridge included; `all` adds the stopped
-    /// sessions, the gatekeepers, the room's own coordinator seats and the seats nobody has been
-    /// heard from for a day. The caller's own seat is always there, so a reader can mark its own
-    /// row `you`.
+    /// sessions, the room's own machinery (its coordinator seat, the gatekeepers), the packages whose
+    /// session has closed and the seats nobody has been heard from for a day. The caller's own seat is
+    /// always there, so a reader can mark its own row `you`.
     fn who_rows(&self, all: bool, caller: &str) -> Vec<chat::Presence> {
         let mine = self.seat_of(caller).unwrap_or_default();
         let mut rows = self.roster_of(chat::HOST_ROOM);
@@ -5217,27 +5239,21 @@ impl Server {
         let announced = self.announced_seats();
         let mut out: Vec<chat::Presence> = Vec::new();
         for mut row in rows {
-            let local = crate::SeatId::parse(&row.id)
-                .map(|s| s.local().to_string())
-                .unwrap_or_else(|| row.id.clone());
-            let is_gatekeeper =
-                queue_seat_project(&row.id).is_some() || queue_seat_project(&local).is_some();
             let is_self = row.id == caller || (!mine.is_empty() && row.seat_id == mine);
             if !is_self {
                 if !all && !matches!(row.kind, Seat::Session | Seat::External) {
                     continue;
                 }
-                if is_gatekeeper && !all {
-                    continue;
-                }
                 if !row.connected && !all {
                     continue;
                 }
-                // The room's own machinery (`s-room-<box>` and the agents it dials in for a tag)
-                // and a seat nobody has been heard from for a day are not seats anybody chats with:
-                // eight coordinator rows and one idle for five days were read as a fleet at work.
-                // `all` answers both, and a DM still reaches either.
-                if !all && (row.infra || row.gone) {
+                // The room's own machinery (`s-room-<box>`, the agents it dials in for a tag and the
+                // queue's seats), a package whose session the tree no longer holds, and a seat nobody
+                // has been heard from for a day are not seats anybody chats with: eight coordinator
+                // rows, five gatekeepers and one idle for five days were read as a fleet at work.
+                // One predicate answers all three ([`chat::Presence::chatable`]), so no listing folds
+                // by a shorter list than another. `all` answers every one, and a DM still reaches it.
+                if !all && !row.chatable() {
                     continue;
                 }
             }

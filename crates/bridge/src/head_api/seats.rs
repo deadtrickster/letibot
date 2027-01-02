@@ -277,15 +277,24 @@ fn session_label(id: &str, title: Option<&str>, root: Option<&str>) -> String {
 }
 
 /// Whether a seat has not been heard from for a day. An unknown age is not an age: a seat with no
-/// measurement stays listed, because `gone` is a claim about time and not the absence of one.
+/// measurement stays listed, because `gone` is a claim about time and not the absence of one. The
+/// rule is the room's ([`letibot_room::seat::silent_for_a_day`]) - one bound, tested there, so the
+/// head's list and the coordinator's `who` cannot disagree about a day.
 fn seat_is_gone(seen_ms: u64, in_turn: bool, now: u64) -> bool {
-    !in_turn && seen_ms > 0 && now.saturating_sub(seen_ms) > GONE_AFTER.as_millis() as u64
+    letibot_room::seat::silent_for_a_day(seen_ms, in_turn, now)
 }
 
-/// Whether the default listing shows a row: the room's own infrastructure and a seat nobody has
-/// heard from for a day are the two it does not.
+/// Whether the default listing shows a row: the room's own infrastructure, a package whose session
+/// has closed, and a seat nobody has heard from for a day are the three it does not - which is the
+/// one question every listing asks ([`letibot_room::seat::SeatVerdicts::chatable`]), not a head's
+/// shorter list of its own.
 fn listed_by_default(seat: &Value) -> bool {
-    seat["infra"] != json!(true) && seat["gone"] != json!(true)
+    letibot_room::seat::SeatVerdicts {
+        infra: seat["infra"].as_bool().unwrap_or(false),
+        closed: seat["closed"].as_bool().unwrap_or(false),
+        gone: seat["gone"].as_bool().unwrap_or(false),
+    }
+    .chatable()
 }
 
 /// Every key a connected seat answers to - its id and its principal - or `None` when the roster
@@ -546,9 +555,14 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
     if kind == "session" && local {
         super::capability::add_wall(&mut out, boards.rows.get(&session_of(row)));
     }
-    // The room's own infrastructure - the coordinator's session and the agents it dials in for a
-    // tag - is not a seat a person started, so the default listing leaves it out. `?all=1` shows it.
-    out["infra"] = json!(letibot_room::lease::is_coordinator_session(&session));
+    // The room's own infrastructure - the coordinator's session, the agents it dials in for a tag,
+    // and the review queue's seats - is not a seat a person started, so the default listing leaves
+    // it out. `?all=1` shows it.
+    out["infra"] = json!(letibot_room::lease::is_room_infrastructure(&session));
+    // A package whose session the coordinator's tree no longer holds. The tree is the only place
+    // that knows, so this is the coordinator's word on the row, not this head's guess from a socket:
+    // an offline seat a person may talk to again is not closed, and a finished one is.
+    out["closed"] = json!(row["closed"].as_bool().unwrap_or(false));
     // What a listing folds packages by: how many seats this one started, and - when it is itself
     // somebody's package - whose. `parent` is spelled the way an `id` is, so the two rows join.
     out["children_count"] = json!(boards.children.get(&session).copied().unwrap_or(0));
@@ -622,6 +636,9 @@ fn subagent_row(
         "open_rows": open_rows_json(open, boards.session_changed.get(&session.id)),
         "last_activity_ms": (session.last_activity_ms > 0).then_some(session.last_activity_ms as u64),
         "subagent": true,
+        // The fold keys. A subagent is closed when no daemon holds it: the same fact the tree says
+        // with `live` for a top-level row, read here off the fleet brief this box owns.
+        "closed": !live.contains(&session.id),
         // The fold key: the parent's seat id, the same string the parent's own row carries as `id`.
         "parent": (!parent_id.is_empty())
             .then(|| SeatId::of_session(host, parent_id).to_string()),
@@ -678,7 +695,8 @@ pub(super) fn seat_rows(
 /// `GET /v1/seats?all=1` (owner-only): every seat the coordinator knows, with what it is doing,
 /// its open board rows and when it was last active. Packages and the room's own infrastructure are
 /// added only with `?all=1`; the default list is the seats a person is working with, and each row
-/// carries `parent`, `children_count`, `infra` and `gone` so a listing can fold without guessing.
+/// carries `parent`, `children_count`, `infra`, `closed` and `gone` so a listing can fold without
+/// guessing - and folds on the same predicate the coordinator's `who` folds on.
 pub fn list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     let all = query_flag(path_and_query, "all");
     let boards = boards(server);
@@ -686,9 +704,10 @@ pub fn list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
         Ok(rows) => rows.into_iter().map(|(_, seat)| seat).collect(),
         Err(why) => return room_error(stream, &why),
     };
-    // The default list is the seats a person is working with: not the room's own infrastructure,
-    // and not a seat nobody has heard from in a day. `?all=1` shows both - nothing here is
-    // deleted, and a seat that comes back is listed again on the report that proves it.
+    // The default list is the seats a person is working with: not the room's own infrastructure, not
+    // a package whose session has closed, and not a seat nobody has heard from in a day. `?all=1`
+    // shows all three - nothing here is deleted, and a seat that comes back is listed again on the
+    // report that proves it.
     if !all {
         out.retain(listed_by_default);
     }

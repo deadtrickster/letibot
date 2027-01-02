@@ -278,6 +278,7 @@ fn roster_is_a_frame_and_its_sentence_names_every_member() {
         doing: String::new(),
         infra: false,
         gone: false,
+        closed: false,
         package: false,
         watches: Vec::new(),
     };
@@ -308,6 +309,7 @@ fn roster_is_a_frame_and_its_sentence_names_every_member() {
                     doing: String::new(),
                     infra: false,
                     gone: false,
+                    closed: false,
                     package: false,
                     watches: Vec::new(),
                 },
@@ -471,6 +473,7 @@ fn the_who_sentence_draws_the_owner_on_its_box() {
         watches: Vec::new(),
         infra: false,
         gone: false,
+        closed: false,
         package: false,
     };
     let rows = [row("xmg1/s-a", "s-a@xmg1"), row("lab2x1/s-b", "s-b@lab2x1")];

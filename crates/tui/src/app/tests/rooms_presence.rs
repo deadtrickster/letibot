@@ -193,3 +193,36 @@ fn the_member_column_folds_the_rows_that_are_not_chat_targets() {
     let shown = screen(&mut a, 120).join("\n");
     assert_eq!(golden("rooms-fold-z-120.txt", shown.clone()), shown);
 }
+
+/// The composer's `@` offers a seat a person can address. A seat that is merely away stays in the
+/// offer - marked away, and the send waits for it - while the room's own machinery and a package
+/// whose session has closed are not seats to address at all. The roster key puts those rows in
+/// hand, so this is where the fold has to hold as well as in the column.
+#[test]
+fn the_at_offer_folds_the_queue_seat_and_the_finished_package_and_keeps_the_away_seat() {
+    let mut a = opened(1_000);
+    reply(&mut a, rooms_reply(&[("host", 3, 0, 0)]));
+    reply(
+        &mut a,
+        json!({"type": "roster", "room": "host", "rows": [
+            {"name": "alpha", "id": "s-x", "kind": "session", "connected": false,
+             "project": "", "label": ""},
+            {"name": "gatekeeper-letibot", "id": "s-gatekeeper-ab12cd34ef56", "kind": "session",
+             "connected": true, "infra": true, "project": "", "label": ""},
+            {"name": "s-pkg", "id": "s-pkg", "kind": "session", "connected": false,
+             "closed": true, "project": "", "label": ""},
+        ]}),
+    );
+    let people = a.room_completer().people;
+    let handles: Vec<&str> = people.iter().map(|p| p.handle.as_str()).collect();
+    assert_eq!(
+        handles,
+        ["alpha"],
+        "the machinery and the finished package are not offered"
+    );
+    let alpha = people.iter().find(|p| p.handle == "alpha").expect("alpha");
+    assert!(
+        !alpha.connected,
+        "the away seat is offered as away, not dropped"
+    );
+}

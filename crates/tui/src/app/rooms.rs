@@ -207,17 +207,38 @@ pub(crate) struct Member {
     /// one there is.
     #[serde(default)]
     pub gone: bool,
+    /// The coordinator's verdict that the session behind this seat is CLOSED: the package finished,
+    /// and the roster keeps its row for a day because the work is still there to read. It is not a
+    /// seat anybody is chatting with, so it is neither offered as a target nor drawn as live.
+    #[serde(default)]
+    pub closed: bool,
     /// A session's derived presence, already worded by the coordinator.
     #[serde(default)]
     pub seat: Option<SeatRow>,
 }
 
 impl Member {
-    /// Whether this member is one a person chats with: connected, and neither the room's own
-    /// infrastructure nor a seat nobody has heard from in a day. A DM still reaches both - this is
-    /// about being offered as a target, not about being reachable.
+    /// The verdicts the coordinator derived once for every listing, as this row carries them.
+    pub(crate) fn verdicts(&self) -> letibot_room::seat::SeatVerdicts {
+        letibot_room::seat::SeatVerdicts {
+            infra: self.infra,
+            closed: self.closed,
+            gone: self.gone,
+        }
+    }
+
+    /// Whether this member is one a person chats with that has a process up to hear it: the shared
+    /// fold plus this column's own rule that a row with no socket is not a live agent. A DM still
+    /// reaches a folded seat - this is about being offered, not about being reachable.
     pub(crate) fn chatable(&self) -> bool {
-        self.connected && !self.infra && !self.gone
+        self.connected && self.verdicts().chatable()
+    }
+
+    /// Whether the composer's `@` offers this seat. The same verdicts, without the connected rule:
+    /// an away seat is still one to address - the offer marks it `away` and the send waits for it -
+    /// while the room's machinery and a finished package are not one at all.
+    pub(crate) fn offerable(&self) -> bool {
+        self.verdicts().chatable()
     }
 }
 

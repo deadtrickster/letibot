@@ -288,3 +288,179 @@ fn an_open_ask_whose_target_is_gone_past_the_grace_stops_holding_presence() {
     let s = row(&op, "s-a").seat.unwrap();
     assert!(matches!(s.state, SeatState::Idle { .. }), "{s:?}");
 }
+
+/// A review queue's seat and its reviewers are room machinery in the same sense as the
+/// coordinator's own session, and the answer rides the row - which is what every listing folds by,
+/// none of them re-deriving a prefix of its own.
+#[test]
+fn a_queue_seat_is_the_rooms_own_machinery_like_the_coordinators_session() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let a = seat(&server, "s-a", Seat::Session);
+    let op = seat(&server, OPERATOR, Seat::Operator);
+    a.request(&Request::Members {
+        rows: vec![
+            top("s-a"),
+            top("s-gatekeeper-ab12cd34ef56"),
+            top("s-gatekeeper-ab12cd34ef56-sub-1"),
+        ],
+        root: String::new(),
+        subtree: false,
+    })
+    .unwrap();
+
+    for id in [
+        "s-gatekeeper-ab12cd34ef56",
+        "s-gatekeeper-ab12cd34ef56-sub-1",
+    ] {
+        let g = row(&op, id);
+        assert!(g.infra, "`{id}` is the queue's own seat: {g:?}");
+        assert!(!g.chatable(), "nobody chats with the queue: {g:?}");
+    }
+    let mine = row(&op, "s-a");
+    assert!(
+        !mine.infra && mine.chatable(),
+        "a session a person started is not machinery: {mine:?}"
+    );
+    // The one question, and the two names it is made of. A prefix with nothing behind it is nobody.
+    assert!(letibot_room::lease::is_room_infrastructure(
+        &letibot_room::lease::coordinator_session("lab2x1")
+    ));
+    assert!(letibot_room::lease::is_room_infrastructure(
+        "s-gatekeeper-ab12cd34ef56"
+    ));
+    assert!(!letibot_room::lease::is_room_infrastructure(
+        "s-gatekeeper-"
+    ));
+    assert!(!letibot_room::lease::is_room_infrastructure("s-a"));
+    drop(a);
+}
+
+/// A package whose session the tree no longer holds is CLOSED. Its row stays in the roster - the
+/// work is still there to read - but it is neither a live agent nor a seat anybody is offered, and
+/// `all` still answers it.
+#[test]
+fn a_finished_package_is_closed_and_is_not_offered_as_a_seat() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let a = seat(&server, "s-a", Seat::Session);
+    let op = seat(&server, OPERATOR, Seat::Operator);
+    a.request(&Request::Members {
+        rows: vec![
+            top("s-a"),
+            Member {
+                live: false,
+                ..top("s-pkg")
+            },
+        ],
+        root: String::new(),
+        subtree: false,
+    })
+    .unwrap();
+
+    let pkg = row(&op, "s-pkg");
+    assert!(pkg.closed, "the tree no longer holds it: {pkg:?}");
+    assert!(
+        !pkg.chatable(),
+        "a finished package is nobody to chat with: {pkg:?}"
+    );
+    let live = row(&op, "s-a");
+    assert!(!live.closed, "the tree holds this one: {live:?}");
+    assert!(live.chatable());
+
+    let ids = |all: bool| match op.request(&Request::Who { all }).unwrap() {
+        Response::Who { rows, .. } => rows.into_iter().map(|r| r.id).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        ids(true).iter().any(|id| id == "s-pkg"),
+        "`all` answers the finished package: {:?}",
+        ids(true)
+    );
+    assert!(
+        !ids(false).iter().any(|id| id == "s-pkg"),
+        "the default list folds it: {:?}",
+        ids(false)
+    );
+    drop(a);
+}
+
+/// The half of the fold that needs no age: a seat with NO process and nothing ever measured on it.
+/// An unknown age is still not an age while its socket is up; with no socket and no measurement
+/// there is nothing left claiming it is anybody's, and such a row went on being offered a week after
+/// the seat died.
+#[test]
+fn a_seat_with_no_process_and_no_measurement_is_gone_and_one_with_a_process_is_not() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let a = seat(&server, "s-a", Seat::Session);
+    let op = seat(&server, OPERATOR, Seat::Operator);
+    a.request(&Request::Members {
+        rows: vec![top("s-a"), top("s-c")],
+        root: String::new(),
+        subtree: false,
+    })
+    .unwrap();
+
+    let here = row(&op, "s-a");
+    assert!(here.connected);
+    assert!(!here.gone, "no measurement is not an age: {here:?}");
+    assert!(here.chatable());
+
+    let away = row(&op, "s-c");
+    assert!(!away.connected);
+    assert!(
+        away.gone,
+        "no process and nothing ever measured is the fold: {away:?}"
+    );
+    assert!(!away.chatable());
+    drop(a);
+}
+
+/// The one rule, said once. Every listing reads the three verdicts off the row it was given and asks
+/// this one question, so a seat cannot be live on one list and folded on another; what each listing
+/// keeps for itself is only its own extra rule on top (a head's member column also wants a socket
+/// up, the `@` offer marks an away seat `away`).
+#[test]
+fn the_fold_predicate_is_the_one_rule_every_listing_uses() {
+    use letibot_room::seat::SeatVerdicts;
+    let v = |infra: bool, closed: bool, gone: bool| SeatVerdicts {
+        infra,
+        closed,
+        gone,
+    };
+    assert!(v(false, false, false).chatable(), "an ordinary seat");
+    for folded in [
+        v(true, false, false),
+        v(false, true, false),
+        v(false, false, true),
+        v(true, true, true),
+    ] {
+        assert!(!folded.chatable(), "{folded:?} is folded");
+    }
+
+    // The same answer from the row a listing actually holds. A row that carries none of the three
+    // verdicts - an older coordinator, a bridge, a guest - is an ordinary seat: absence of the word
+    // is not a closing, and the fold never fires on a verdict nobody made.
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let a = seat(&server, "s-a", Seat::Session);
+    let op = seat(&server, OPERATOR, Seat::Operator);
+    let mut row = row(&op, "s-a");
+    assert!(row.chatable(), "{row:?}");
+    for (infra, closed, gone) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        row.infra = infra;
+        row.closed = closed;
+        row.gone = gone;
+        assert!(!row.chatable(), "{row:?} is folded");
+        row.infra = false;
+        row.closed = false;
+        row.gone = false;
+    }
+    assert!(row.chatable(), "and back: {row:?}");
+    drop(a);
+}

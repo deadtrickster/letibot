@@ -377,6 +377,27 @@ pub fn is_coordinator_session(session: &str) -> bool {
     session.starts_with("s-room-")
 }
 
+/// The id prefix of a project's review queue session, `s-gatekeeper-<project key>`, and of its
+/// reviewers (`s-gatekeeper-<key>-sub-N`).
+pub const GATEKEEPER_SESSION_PREFIX: &str = "s-gatekeeper-";
+
+/// Whether an id is a review queue's own seat or one of the reviewers it runs. The queue started
+/// these, not a person, and a person does not chat with them: they are room machinery in the same
+/// sense as the coordinator's own sessions. [`crate::server`] keeps the key-extracting form
+/// (`queue_seat_project`) because the queue also needs to know WHICH project a seat serves.
+pub fn is_gatekeeper_session(session: &str) -> bool {
+    session
+        .strip_prefix(GATEKEEPER_SESSION_PREFIX)
+        .is_some_and(|key| !key.is_empty())
+}
+
+/// The room's own machinery, in one question: the coordinator's session and the agents it dials in
+/// for a tag, and the review queue's seats and reviewers. Nobody started any of these, nobody chats
+/// with them, and every listing of who is working leaves them out by default - `all` answers them.
+pub fn is_room_infrastructure(session: &str) -> bool {
+    is_coordinator_session(session) || is_gatekeeper_session(session)
+}
+
 /// One tag's own agent, derived from the owner's id and the tag: `s-room-<host key>-<slug>`. The
 /// slug is an escape and not a sanitisation, so `8 gb` and `8-gb` stay two agents.
 pub fn tag_session(host_key: &str, tag: &str) -> Option<String> {

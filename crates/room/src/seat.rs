@@ -28,6 +28,36 @@ pub const RECENT_FILES: usize = 3;
 /// listing: the room's `who`, a head's roster column and `GET /v1/seats` fold on this number.
 pub const GONE_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
 
+/// The one age test behind [`SeatView::is_gone`], for a reader that holds an instant and not a
+/// view. An unknown age is not an age: a seat with no measurement is not gone BY THIS, whatever
+/// else the listing folds - [`SeatView::is_gone`] holds the half that needs no age.
+pub fn silent_for_a_day(seen_ms: u64, in_turn: bool, now: u64) -> bool {
+    !in_turn && seen_ms > 0 && now.saturating_sub(seen_ms) > GONE_AFTER_MS
+}
+
+/// The verdicts a listing folds by, and the ONE question asked of them. Every listing of who is
+/// around - the coordinator's `who`, `GET /v1/seats` and `GET /v1/rooms/who`, a head's member
+/// column and its `@` offer - reads these off the row it was given and asks this, so a seat cannot
+/// be live on one list and folded on another. Each listing keeps its own rule on top of it (a
+/// member column also wants a process up; the `@` offer marks an away seat `away`), but the fold
+/// is decided once, here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SeatVerdicts {
+    /// The room's own machinery: [`crate::lease::is_room_infrastructure`]. Nobody started it.
+    pub infra: bool,
+    /// The session behind the seat is closed - its daemon no longer holds it. A finished package.
+    pub closed: bool,
+    /// Nobody has been heard from it for [`GONE_AFTER_MS`] and no turn is in flight.
+    pub gone: bool,
+}
+
+impl SeatVerdicts {
+    /// Whether a listing offers this row as a seat a person chats with.
+    pub fn chatable(self) -> bool {
+        !self.infra && !self.closed && !self.gone
+    }
+}
+
 /// The outcome of the seat's last model call.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
@@ -314,14 +344,21 @@ impl SeatView {
 
     /// Whether nobody has been heard from this seat for [`GONE_AFTER_MS`]. A turn in flight is
     /// never gone, whatever the last recorded instant says, and an unknown age is not an age: a
-    /// seat presence has never measured stays listed.
+    /// seat presence has never measured stays listed - while its process is up.
+    ///
+    /// The other half is the seat with NO process and nothing to say: `Stopped` with no instant
+    /// (nothing was ever measured, and its box forwarded none) says nothing about time, and such a
+    /// row went on being offered a week after the seat died. No process and no activity is the
+    /// fold; `all` still answers it and a DM still reaches it.
     pub fn is_gone(&self, now: u64) -> bool {
         match &self.state {
             SeatState::InTurn { .. } | SeatState::Waiting { turn: true, .. } => return false,
             _ => {}
         }
-        self.last_activity_ms()
-            .is_some_and(|at| now.saturating_sub(at) > GONE_AFTER_MS)
+        match self.last_activity_ms() {
+            Some(at) => silent_for_a_day(at, false, now),
+            None => !self.connected,
+        }
     }
 }
 

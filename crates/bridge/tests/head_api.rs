@@ -9547,6 +9547,177 @@ fn the_seats_list_shows_the_rooms_seats_and_their_open_rows() {
     );
 }
 
+/// One tree row as the daemon says it: a top-level session, and whether this box still holds it.
+fn tree_member(session: &str, live: bool) -> letibot_room::Member {
+    letibot_room::Member {
+        session: session.into(),
+        label: session.into(),
+        handle: String::new(),
+        group: letibot_room::Group::Top,
+        parent: None,
+        starter: None,
+        depth: 0,
+        live,
+    }
+}
+
+/// The default `GET /v1/seats` is the seats a person is working with. The review queue's seat and
+/// the coordinator's own session are the room's machinery, and a package whose session its daemon
+/// no longer holds has finished - none of the three is a live agent, and `?all=1` answers every one
+/// of them. (Reports #10933 #10937 #10939 #10947 #10949: the seat list read the machinery and a
+/// package that had ended as a fleet at work.)
+#[test]
+fn the_seats_default_list_folds_the_queue_seat_the_room_machinery_and_a_finished_package() {
+    let _env = lock_env();
+    let world = World::start("seatsfold", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("seatsfold");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let session_seat = letibot_room::SeatId::of_session("lab2x1", &world.session).to_string();
+    let sess = seated(
+        &room.socket(),
+        &world.session,
+        letibot_room::Seat::Session,
+        &session_seat,
+        "sess",
+    );
+    const GATE_SEAT: &str = "lab2x1/s-gatekeeper-ab12cd34ef56";
+    let _gate = seated(
+        &room.socket(),
+        "s-gatekeeper-ab12cd34ef56",
+        letibot_room::Seat::Session,
+        GATE_SEAT,
+        "gate",
+    );
+    const ROOM_SEAT: &str = "lab2x1/s-room-lab2x1-0a52d0ea";
+    let _infra = seated(
+        &room.socket(),
+        "s-room-lab2x1-0a52d0ea",
+        letibot_room::Seat::Session,
+        ROOM_SEAT,
+        "room",
+    );
+    // The tree this box owns: the live session, and a package its session has finished. The room
+    // keeps the finished one's row a while because the work is there to read.
+    sess.request(&letibot_room::Request::Members {
+        rows: vec![
+            tree_member(&world.session, true),
+            tree_member("s-finished-pkg", false),
+        ],
+        root: String::new(),
+        subtree: false,
+    })
+    .expect("the tree is said");
+
+    let seats = |query: &str| -> Vec<Value> {
+        let (status, body) = call(
+            addr,
+            "GET",
+            &format!("/v1/seats{query}"),
+            Some(TOKEN_A),
+            None,
+        );
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).expect("the seats list")["seats"]
+            .as_array()
+            .expect("seats")
+            .clone()
+    };
+    let row_of = |seats: &[Value], id: &str| {
+        seats
+            .iter()
+            .find(|s| s["id"] == json!(id))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+
+    let listed = seats("");
+    for folded in [GATE_SEAT, ROOM_SEAT, "lab2x1/s-finished-pkg"] {
+        assert_eq!(
+            row_of(&listed, folded),
+            Value::Null,
+            "the default list is the seats a person works with: {listed:?}"
+        );
+    }
+    assert_ne!(
+        row_of(&listed, &session_seat),
+        Value::Null,
+        "the live seat is listed: {listed:?}"
+    );
+
+    // `?all=1` answers each of them, and says WHY it had folded it.
+    let shown = seats("?all=1");
+    assert_eq!(row_of(&shown, GATE_SEAT)["infra"], json!(true), "{shown:?}");
+    assert_eq!(row_of(&shown, ROOM_SEAT)["infra"], json!(true), "{shown:?}");
+    let pkg = row_of(&shown, "lab2x1/s-finished-pkg");
+    assert_ne!(pkg, Value::Null, "`all` answers the package: {shown:?}");
+    assert_eq!(pkg["closed"], json!(true), "{pkg}");
+    assert_eq!(pkg["live"], json!(false), "{pkg}");
+    assert_eq!(
+        row_of(&shown, &session_seat)["closed"],
+        json!(false),
+        "a seat this box holds is not closed: {shown:?}"
+    );
+}
+
+/// A folded package is not lost: its row names the seat that started it, spelled the way an `id`
+/// is, and the parent counts it - which is what lets a listing fold the finished ones under the
+/// seat that started them instead of dropping the work out of the picture.
+#[test]
+fn a_finished_package_row_names_its_parent_and_the_parent_counts_it() {
+    let _env = lock_env();
+    let world = World::start("seatskid", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("seatskid");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let session_seat = letibot_room::SeatId::of_session("lab2x1", &world.session).to_string();
+    let sess = seated(
+        &room.socket(),
+        &world.session,
+        letibot_room::Seat::Session,
+        &session_seat,
+        "sess",
+    );
+    stored_subagent(
+        &world,
+        &world.session,
+        "s-finished-pkg",
+        "a finished package",
+    );
+    sess.request(&letibot_room::Request::Members {
+        rows: vec![
+            tree_member(&world.session, true),
+            tree_member("s-finished-pkg", false),
+        ],
+        root: String::new(),
+        subtree: false,
+    })
+    .expect("the tree is said");
+
+    let (status, body) = call(addr, "GET", "/v1/seats?all=1", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let seats = serde_json::from_str::<Value>(&body).expect("the seats list")["seats"]
+        .as_array()
+        .expect("seats")
+        .clone();
+    let row_of = |id: &str| {
+        seats
+            .iter()
+            .find(|s| s["id"] == json!(id))
+            .cloned()
+            .unwrap_or_else(|| panic!("`{id}` is listed with all: {seats:?}"))
+    };
+    let pkg = row_of("lab2x1/s-finished-pkg");
+    assert_eq!(pkg["closed"], json!(true), "{pkg}");
+    assert_eq!(pkg["parent"], json!(session_seat), "{pkg}");
+    // And the parent's badge counts the package it started, closed or not.
+    let parent = row_of(&session_seat);
+    assert!(
+        parent["children_count"].as_u64().unwrap_or(0) >= 1,
+        "the parent counts the package it started: {parent}"
+    );
+}
+
 /// A seat's board is the MCP `todos` tool's own board (`?all=1` includes finished rows),
 /// and a seat's messages are the operator's DM thread in both directions.
 #[test]

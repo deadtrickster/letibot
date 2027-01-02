@@ -400,6 +400,10 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     // A board question's seat, printed as the handle the room prints.
                     "letibot_room::SeatId::parse(",
                     "letibot_room::chat::drawn(",
+                    // The one fold every listing of who is around asks of the verdicts the
+                    // coordinator derived, so the head's `@` offer and its member column cannot
+                    // disagree with the room about who is a seat: a struct of three bools.
+                    "letibot_room::seat::SeatVerdicts",
                 ],
                 _ => &[
                     "letibot_room::ROOM_PROTOCOL_VERSION",
@@ -427,13 +431,17 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::room_of_name(",
                     "letibot_room::host_key",
                     "letibot_room::lease::host_key_of",
-                    // Which ids are the room's own infrastructure, so the seats list can hide them
-                    // by default: a prefix test on an id string that opens no lease and dials nothing.
-                    "letibot_room::lease::is_coordinator_session(",
-                    // The one bound for how long a seat may be silent before a listing folds it,
-                    // read from the room crate so the seats route and the room's `who` cannot
-                    // disagree: a constant, no lease, no socket, no server.
+                    // Which ids are the room's own machinery - its coordinator sessions and the
+                    // review queue's seats - so every seats list can hide them by default: a prefix
+                    // test on an id string that opens no lease and dials nothing.
+                    "letibot_room::lease::is_room_infrastructure(",
+                    // The one bound for how long a seat may be silent before a listing folds it, and
+                    // the one question the fold asks of the verdicts, read from the room crate so the
+                    // seats route and the room's `who` cannot disagree: constants and a struct of
+                    // bools, no lease, no socket, no server.
                     "letibot_room::seat::GONE_AFTER_MS",
+                    "letibot_room::seat::silent_for_a_day",
+                    "letibot_room::seat::SeatVerdicts",
                     "letibot_room::socket_path(",
                     "letibot_room::id::",
                     "letibot_room::SeatId::",

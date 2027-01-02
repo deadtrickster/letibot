@@ -334,7 +334,7 @@ impl App {
         };
         let mut people: Vec<complete::Person> = Vec::new();
         for (room, list) in &self.rooms.roster {
-            for m in list.iter().filter(|m| !m.infra && !m.gone) {
+            for m in list.iter().filter(|m| m.offerable()) {
                 let handle = m.name.clone();
                 people.push(complete::Person {
                     name: self.rooms_display_name(&handle),

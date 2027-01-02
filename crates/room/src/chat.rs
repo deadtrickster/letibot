@@ -1454,17 +1454,28 @@ pub struct Presence {
     /// reader asks `who`; empty in a plain roster row that carries `seat` instead.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub doing: String,
-    /// The room's own machinery - the coordinator's session `s-room-<box>` or an agent it dials in
-    /// for a tag ([`crate::lease::is_coordinator_session`]). Nobody started it and nobody chats
-    /// with it, so the default listing of who is around leaves it out; `all` answers it.
+    /// The room's own machinery: the coordinator's session `s-room-<box>` and the agents it dials
+    /// in for a tag, and the review queue's seats and reviewers
+    /// ([`crate::lease::is_room_infrastructure`]). Nobody started it and nobody chats with it, so
+    /// the default listing of who is around leaves it out; `all` answers it.
     #[serde(default)]
     pub infra: bool,
     /// Nothing has been heard from this seat for [`crate::seat::GONE_AFTER_MS`] and no turn is in
-    /// flight. Absence of a measurement is not an age: a seat presence has never measured is not
-    /// gone. The default listing leaves a gone seat out; `all` answers it and a DM still reaches
-    /// it, so a week-silent seat is folded away and never forgotten.
+    /// flight - or nothing has EVER been heard from it and its process is not up, which is the
+    /// seat that died before it had a state to leave behind. A seat that is connected and has
+    /// never been measured is not gone: absence of a measurement is not an age. The default
+    /// listing leaves a gone seat out; `all` answers it and a DM still reaches it, so a week-
+    /// silent seat is folded away and never forgotten.
     #[serde(default)]
     pub gone: bool,
+    /// The session behind this seat is CLOSED: the daemon that holds the tree says it no longer
+    /// holds this session ([`crate::tree::Member::live`] is false on the row the roster was built
+    /// from). The room keeps the row a while - the work is still there to read - but a finished
+    /// package is not a seat anybody is chatting with, and it is never offered as a target.
+    /// A seat the tree says nothing about - a bridge, a guest, a queue seat, a peer's seat - is
+    /// not closed: absence of the word is not a closing.
+    #[serde(default)]
+    pub closed: bool,
     /// A top-level session a seat started rather than a person: the tree row is
     /// [`crate::Group::Top`] and hangs from something, a parent or the starting seat
     /// ([`crate::tree::Member::starter`], which is the tree's own word for a package). This folds
@@ -1476,6 +1487,25 @@ pub struct Presence {
     /// see who is listening for what.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub watches: Vec<String>,
+}
+
+impl Presence {
+    /// The verdicts a listing folds by, as this row carries them.
+    pub fn verdicts(&self) -> crate::seat::SeatVerdicts {
+        crate::seat::SeatVerdicts {
+            infra: self.infra,
+            closed: self.closed,
+            gone: self.gone,
+        }
+    }
+
+    /// Whether this row is a seat a person chats with: the one question every listing asks, and
+    /// the answer the coordinator's `who` folds on. A reader that also wants a process up (a head's
+    /// member column, `GET /v1/seats`) asks `chatable() && connected`; the `@` offer asks this and
+    /// marks an away seat `away`.
+    pub fn chatable(&self) -> bool {
+        self.verdicts().chatable()
+    }
 }
 
 /// The answer to a read.

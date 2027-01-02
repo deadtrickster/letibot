@@ -688,6 +688,7 @@ fn seat_row(seat: &Presence) -> Value {
         // the room and the head fold instead of re-deriving an age it has no way to measure.
         "infra": seat.infra,
         "gone": seat.gone,
+        "closed": seat.closed,
         "package": seat.package,
     });
     let view = seat
