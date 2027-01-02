@@ -465,3 +465,127 @@ fn a_codex_compaction_a_snapshot_carries_is_drawn_at_its_row() {
     ));
     assert_marks(&a.screen(94, 30).join("\n"), "line 1 says", "line 2 says");
 }
+
+/// A command's row as Codex reports one that printed a crop: the call, then an `ok` result whose
+/// output is the PNG's base64 on one line.
+fn a_printed_crop(a: &mut App, output: String) {
+    for (seq, item) in [
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: "exec-1".into(),
+                name: "shell".into(),
+                arguments: "{\"command\":\"/bin/bash -lc \\\"cd .review-shots; python3 -B - <<'PY'\\nfrom PIL import Image\\nPY\\\"\"}".into(),
+            }],
+            truncated: false,
+        },
+        TranscriptItem::ToolResult {
+            call_id: "exec-1".into(),
+            name: "shell".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: output,
+            edits: vec![],
+            origin: None,
+            media: None,
+            blobs: vec![],
+            ran_ms: Some(45),
+            decision: None,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.apply(ServerFrame::Event(env(
+            seq as u64 + 1,
+            SessionEvent::TranscriptAppended {
+                item_id: format!("s#t0.{seq}"),
+                kind: kind(&item).into(),
+                ledger_head: String::new(),
+                body_bytes: 0,
+                item: Some(Box::new(item)),
+            },
+        )));
+    }
+}
+
+fn a_crop() -> String {
+    let png = letibot_transcript::testing::png(660, 155);
+    format!("{}\n", letibot_transcript::media::encode_base64(&png))
+}
+
+fn an_open_head() -> App {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a
+}
+
+/// Seen 2027-01-02: `Ran "/bin/bash -lc ..." · ok · iVBORw0KGgoAAAANSUhEUgAAApQ...`. The picture a
+/// command printed is drawn as any tool's picture is.
+#[test]
+fn a_picture_codex_printed_is_drawn_where_the_terminal_can() {
+    let mut a = an_open_head();
+    a.set_proto(rano::term::Proto::Kitty);
+    a_printed_crop(&mut a, a_crop());
+    for (w, h) in [(80, 24), (94, 48), (120, 36)] {
+        let screen = a.screen(w, h).join("\n");
+        assert!(
+            screen.contains('\u{10EEEE}'),
+            "no picture at {w}x{h}:\n{screen}"
+        );
+        assert!(!screen.contains("iVBOR"), "its base64 is drawn:\n{screen}");
+    }
+    assert!(
+        !a.take_image_uploads().is_empty(),
+        "the terminal was never sent the picture"
+    );
+}
+
+/// Where the terminal draws no pictures the row says what it is, and the viewer's key reaches it.
+#[test]
+fn a_picture_codex_printed_is_named_where_the_terminal_cannot() {
+    let mut a = an_open_head();
+    a_printed_crop(&mut a, a_crop());
+    let screen = a.screen(94, 48).join("\n");
+    assert!(
+        screen.contains("PNG 660×155 · 399 KB"),
+        "the row does not name its picture:\n{screen}"
+    );
+    assert!(!screen.contains("iVBOR"), "its base64 is drawn:\n{screen}");
+    assert!(
+        a.newest_summary_picture().is_some(),
+        "ctrl-v has no picture to open"
+    );
+}
+
+/// Codex keeps the two ends of an output over a megabyte. Half a picture is not drawn, and its
+/// text is not either, folded or open.
+#[test]
+fn a_picture_codex_cut_is_named_and_never_drawn_as_text() {
+    let png = letibot_transcript::testing::png(1000, 400);
+    let b64 = letibot_transcript::media::encode_base64(&png);
+    let (head, rest) = b64.split_at(524_288);
+    let (gone, tail) = rest.split_at(rest.len() - 524_287);
+    let output = format!("{head}\n... {} bytes omitted ...\n{tail}", gone.len());
+    let mut a = an_open_head();
+    a.set_proto(rano::term::Proto::Kitty);
+    a_printed_crop(&mut a, output);
+    for open in [false, true] {
+        if open {
+            a.tools = Fold::Open;
+            a.invalidate_history();
+        }
+        let screen = a.screen(120, 36).join("\n");
+        assert!(
+            screen.contains("PNG 1000×400 · 1.5 MB · cut in the output"),
+            "the row does not name its picture (open: {open}):\n{screen}"
+        );
+        assert!(
+            !screen.contains("iVBOR") && !screen.contains("AAAA/w"),
+            "base64 is drawn (open: {open}):\n{screen}"
+        );
+    }
+}

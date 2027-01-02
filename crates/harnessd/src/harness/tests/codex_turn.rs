@@ -536,6 +536,35 @@ fn a_codex_commands_output_is_bounded_like_any_tool_row() {
     crate::harness::release_codex("s-codex");
 }
 
+/// Seen 2027-01-02: Codex prints a crop as base64 to look at it, and the row held the text. The
+/// stored row names the picture and carries it as media.
+#[test]
+fn a_picture_codex_prints_is_stored_as_media_and_not_as_text() {
+    let (own, _bin) = a_box_with_codex("picture");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "run FAKE-CODEX-PICTURE").expect("the fake answers");
+    let (payload, media) = h
+        .items()
+        .iter()
+        .find_map(|i| match i {
+            TranscriptItem::ToolResult { payload, media, .. } => {
+                Some((payload.clone(), media.clone()))
+            }
+            _ => None,
+        })
+        .expect("the command's row");
+    assert_eq!(payload, "PNG 1×1 · 70 B\n");
+    let media = media.expect("the picture is on the row");
+    assert_eq!(
+        (media.mime.as_str(), media.width, media.height),
+        ("image/png", Some(1), Some(1))
+    );
+    assert!(media.has_payload_bytes(), "the picture's bytes were lost");
+    crate::harness::release_codex("s-codex");
+}
+
 /// Seen 2027-01-02: a Codex head compacted and nothing on the screen said so. Codex folds its own
 /// thread, so letibot's rows are all still the record: the notice marks the place, no row goes.
 #[test]
