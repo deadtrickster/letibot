@@ -9597,12 +9597,23 @@ fn the_seats_default_list_folds_the_queue_seat_the_room_machinery_and_a_finished
         ROOM_SEAT,
         "room",
     );
+    // A package whose session ended but whose socket the room has not reaped yet: the daemon's word
+    // is the say, so a connection still up does not make it a live agent again.
+    const STALE_SEAT: &str = "lab2x1/s-stale-socket";
+    let _stale = seated(
+        &room.socket(),
+        "s-stale-socket",
+        letibot_room::Seat::Session,
+        STALE_SEAT,
+        "stale",
+    );
     // The tree this box owns: the live session, and a package its session has finished. The room
     // keeps the finished one's row a while because the work is there to read.
     sess.request(&letibot_room::Request::Members {
         rows: vec![
             tree_member(&world.session, true),
             tree_member("s-finished-pkg", false),
+            tree_member("s-stale-socket", false),
         ],
         root: String::new(),
         subtree: false,
@@ -9632,7 +9643,7 @@ fn the_seats_default_list_folds_the_queue_seat_the_room_machinery_and_a_finished
     };
 
     let listed = seats("");
-    for folded in [GATE_SEAT, ROOM_SEAT, "lab2x1/s-finished-pkg"] {
+    for folded in [GATE_SEAT, ROOM_SEAT, "lab2x1/s-finished-pkg", STALE_SEAT] {
         assert_eq!(
             row_of(&listed, folded),
             Value::Null,
@@ -9653,6 +9664,11 @@ fn the_seats_default_list_folds_the_queue_seat_the_room_machinery_and_a_finished
     assert_ne!(pkg, Value::Null, "`all` answers the package: {shown:?}");
     assert_eq!(pkg["closed"], json!(true), "{pkg}");
     assert_eq!(pkg["live"], json!(false), "{pkg}");
+    // The row the base listing showed as a live agent: connected, and closed all the same.
+    let stale = row_of(&shown, STALE_SEAT);
+    assert_ne!(stale, Value::Null, "`all` answers it: {shown:?}");
+    assert_eq!(stale["closed"], json!(true), "{stale}");
+    assert_eq!(stale["connected"], json!(true), "{stale}");
     assert_eq!(
         row_of(&shown, &session_seat)["closed"],
         json!(false),

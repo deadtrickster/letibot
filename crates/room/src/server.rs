@@ -5136,13 +5136,16 @@ impl Server {
                 row.name = g.clone();
             }
         }
-        // A session the tree no longer holds is CLOSED - the package finished, and only its row is
-        // kept, for a day, because the work is still there to read. A seat the tree says nothing
-        // about - a guest, a bridge, a queue seat, another box's seat - is not closed: absence of
-        // the word is not a closing. And a seat with a socket up is not closed whatever the tree
-        // says, because a seat that can answer is not finished.
+        // A session the tree says exists only on disk is CLOSED - the package finished, and only its
+        // row is kept, for a day, because the work is still there to read. The daemon's word outranks
+        // the socket: a socket outlives the session it carried until the next ping fails, and #10949
+        // is exactly a finished package still offered as a target. A seat the tree says nothing about
+        // - a guest, a bridge, a queue seat, another box's seat, or one that started too recently to
+        // be on the row yet - is not closed: absence of the word is not a closing.
         for (session, row) in rows.iter_mut() {
-            row.closed = !row.connected && live.get(session).is_some_and(|held| !held);
+            if let Some(held) = live.get(session).copied() {
+                row.closed = !held;
+            }
         }
         rows.into_values().collect()
     }

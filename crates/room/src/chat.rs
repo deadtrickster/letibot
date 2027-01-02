@@ -1471,7 +1471,8 @@ pub struct Presence {
     /// The session behind this seat is CLOSED: the daemon that holds the tree says it no longer
     /// holds this session ([`crate::tree::Member::live`] is false on the row the roster was built
     /// from). The room keeps the row a while - the work is still there to read - but a finished
-    /// package is not a seat anybody is chatting with, and it is never offered as a target.
+    /// package is not a seat anybody is chatting with, and it is never offered as a target. The
+    /// socket does not overrule this: one outlives the session it carried until the next ping fails.
     /// A seat the tree says nothing about - a bridge, a guest, a queue seat, a peer's seat - is
     /// not closed: absence of the word is not a closing.
     #[serde(default)]
