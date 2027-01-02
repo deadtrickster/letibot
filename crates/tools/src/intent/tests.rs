@@ -274,6 +274,199 @@ fn a_sed_that_only_prints_reads_and_one_that_can_do_more_does_not() {
     }
 }
 
+/// The session's scratch the way its own shell holds it: every command is spawned with `TMPDIR`
+/// pointing there, so a redirect into `$TMPDIR` lands in the boundary and not in shared temp.
+fn env_with_tmpdir() -> Surroundings {
+    let mut e = env();
+    e.session = crate::intent::env::SessionEnv::seeded([(
+        "TMPDIR".to_string(),
+        "/tmp/letibot-scratch-1234".to_string(),
+    )]);
+    e
+}
+
+/// `same-code` - the token-level prover that shows a change touched only comments - is a read:
+/// every option it parses prints (`--all`, `--keep-docs`, `--verbose`/`-v`, `-h`, `--strip FILE`),
+/// its only subprocesses are fixed `git` plumbing calls, and it writes nothing but stdout. An
+/// option this table has not read stays `Unknown`, which is the answer that names it on the card.
+#[test]
+fn same_code_proves_a_comment_only_change_and_is_a_read() {
+    for cmd in [
+        // The verify line of the nightly deslop's brief, and the same call with a head.
+        "same-code . 6c8da04c3",
+        "same-code . main HEAD",
+        "same-code --all --verbose . 6c8da04c3",
+        "same-code --keep-docs . main",
+        // `--strip FILE` prints FILE with its comments blanked; it opens FILE to read it.
+        "same-code --strip crates/tools/src/intent.rs",
+        // Resolved by full path, into a reader.
+        "~/.cargo/bin/same-code --help | head",
+    ] {
+        let x = Baseline::of_command(cmd, &env_with_tmpdir());
+        assert!(x.reads_only(), "{cmd}: {:?} {:?}", x.intents, x.regions);
+        assert!(
+            x.intents.contains(&Intent::ReadFile),
+            "{cmd}: {:?}",
+            x.intents
+        );
+        // The five plumbing calls are the program's own, read from its source: not a vehicle.
+        assert!(
+            !x.intents.contains(&Intent::ExecuteCode),
+            "{cmd}: {:?}",
+            x.intents
+        );
+        assert!(
+            !x.intents.contains(&Intent::WriteFile),
+            "{cmd}: {:?}",
+            x.intents
+        );
+    }
+
+    // An option this table has not read is not a read of the same program. `same-code`'s own
+    // parser refuses all three (exit 2, with its usage), so nothing here admits a run.
+    for cmd in [
+        // A prefix of a known flag is not that flag.
+        "same-code --strip-all crates/tools/src/intent.rs",
+        "same-code -x . main",
+        "same-code --output /tmp/out.txt . main",
+    ] {
+        let x = Baseline::of_command(cmd, &env_with_tmpdir());
+        assert!(
+            x.intents.contains(&Intent::Unknown),
+            "{cmd}: {:?}",
+            x.intents
+        );
+        assert!(
+            !x.reads_only(),
+            "{cmd} was admitted as a read: {:?}",
+            x.intents
+        );
+    }
+
+    // What makes that call a write is the shell, not the program: `--strip` opens nothing for
+    // writing, but a `>` does, and the intent table cannot read a program out of a redirect.
+    let redirected = Baseline::of_command(
+        "same-code --strip crates/tools/src/intent.rs > \"$TMPDIR/strip-check.rs\"",
+        &env_with_tmpdir(),
+    );
+    assert!(
+        !redirected.reads_only(),
+        "the shell's own redirect was read as a read: {:?}",
+        redirected.intents
+    );
+}
+
+/// An `awk` program is a read unless its OWN TEXT says otherwise: `system(...)`, a pipe to a
+/// command (`|` or `|&`, either direction), an output redirect (`print > file`), and `getline <
+/// "file"` - a second file the command never named, so its path cannot be placed. A `>` anywhere
+/// else compares, and a program behind `-f` is a program nobody read.
+#[test]
+fn an_awk_program_that_only_reads_reads_and_the_four_ways_it_does_more_do_not() {
+    for cmd in [
+        // The nightly deslop's own line: two counters, an `END` print, and a `>` used to compare.
+        "awk -F'\\t' '{if ($4>3) L++; else S++} END{print L, S}' scan.tsv",
+        "awk '{print $1}' crates/tools/src/intent.rs",
+        "awk 'NR==1 {next} {s += $3} END {print s}' scan.tsv",
+        // Arrays, `split`, and a loop over an array's indices.
+        "awk 'BEGIN{FS=\",\"} {n[split($0, a, FS)]++} END {for (k in n) print k, n[k]}' f.csv",
+        // Comparisons carry `>` and are not redirects, in either order or chained.
+        "awk '$2 >= 3 {print}' f.tsv",
+        "awk '{ if (x > 1 && y < 2) print $0 }' f.tsv",
+        "awk '{ if (a > b > c) print }' f.tsv",
+        // A `>` or a `|` inside a string is text, not an operator.
+        "awk '{print \"a > b | c\"}' f.tsv",
+        // …and inside a regex, including an alternation.
+        "awk '/error|warn/ { c++ } END { print c+0 }' log.txt",
+        // A comment is not a program: `# print > \"f\"` never runs.
+        "awk '{ print $1 } # print > \"f\"' f.tsv",
+        // The same program spelled through `-e`/`--source`, and with `-v` assignments.
+        "awk -e '{print $2}' f.tsv",
+        "awk --source='{print $2}' f.tsv",
+        "awk -v lim=3 '$2 > lim {print}' f.tsv",
+        // Two files, and a `-` for stdin: reads either way.
+        "awk 'FNR==1 {print FILENAME}' a.tsv b.tsv",
+        // A `/` after an operand divides. One after `~` or in pattern position opens a regex, and
+        // a `>` or a `|` inside that regex is part of the pattern.
+        "awk '{x = a / b; print x}' f.tsv",
+        "awk '{ if ($0 ~ /a|b/) print }' f.tsv",
+        "awk '/a>b/ { print }' f.tsv",
+        // The field separator with its value attached, which is not a path.
+        "awk -F: '{print $2}' f.tsv",
+    ] {
+        let x = b(cmd);
+        assert!(
+            !x.intents.contains(&Intent::ExecuteCode),
+            "{cmd} stayed exec: {:?}",
+            x.intents
+        );
+        assert!(
+            x.intents.contains(&Intent::ReadFile),
+            "{cmd}: {:?}",
+            x.intents
+        );
+        assert!(
+            !x.intents.contains(&Intent::WriteFile),
+            "{cmd}: {:?}",
+            x.intents
+        );
+    }
+    // The deslop's line, whole and inside the boundary, is admitted without a card.
+    assert!(
+        b("cd /home/dead/Projects/letibot && awk -F'\\t' '{if ($4>3) L++; else S++} END{print L, S}' scratch/scan.tsv")
+            .reads_only()
+    );
+
+    // The four exclusions, each in the shape that hides nothing.
+    for cmd in [
+        // 1. `system()` runs a command.
+        "awk 'BEGIN { system(\"date\") }'",
+        "awk '{ if ($1 == \"x\") system(\"rm -f out\"); else print }' f.tsv",
+        // 2. A pipe to a command, in both directions, and gawk's two-way pipe.
+        "awk '{ print $1 | \"sort\" }' f.tsv",
+        "awk '\"uname\" | getline u; print u'",
+        "awk 'BEGIN { \"date\" |& getline d; print d }'",
+        // A pipe from a command whose name is built at run time.
+        "awk '{ print $1 | (\"grep \" $2) }' f.tsv",
+        // 3. An output redirect inside the program.
+        "awk '{ print $1 > \"out.tsv\" }' f.tsv",
+        "awk '{ print $1 >> \"out.tsv\" }' f.tsv",
+        "awk 'BEGIN { printf \"%s\\n\", $1 > \"out.tsv\" }' f.tsv",
+        // A redirect after a `;` is still the print statement's.
+        "awk '{ x = $1; print x > \"out.tsv\" }' f.tsv",
+        // A `print` with no list at all still redirects.
+        "awk '{ print > \"out.tsv\" }' f.tsv",
+        // 4. `getline < file`: a second file the command never named, so its path cannot be
+        // placed - `sed '1r other.txt' f.rs` is kept for the same reason.
+        "awk '{ while ((getline < \"other.tsv\") > 0) print }' f.tsv",
+        "awk '{ getline line < \"other.tsv\"; print line }' f.tsv",
+        // gawk's `@load`/`@include` reach outside the text; a backquote command does too.
+        "awk '@load \"ext.so\" { print }' f.tsv",
+        "awk '{ print `date` }' f.tsv",
+        // The program is in a file nobody read.
+        "awk -f counts.awk scan.tsv",
+        "awk --file counts.awk scan.tsv",
+        // gawk loads an extension beside the program.
+        "awk -i ext.so '{print}' f.tsv",
+        // An option this table has not read at all.
+        "awk -W version",
+        "awk --profile run.prof '{print}' f.tsv",
+    ] {
+        let x = b(cmd);
+        assert!(
+            x.intents.contains(&Intent::ExecuteCode),
+            "{cmd} was read as a plain read: {:?}",
+            x.intents
+        );
+    }
+    // A word nobody could read is not an awk program this table read.
+    let dyn_prog = b("awk \"$PROG\" f.tsv");
+    assert!(
+        dyn_prog.intents.contains(&Intent::ExecuteCode),
+        "{:?}",
+        dyn_prog.intents
+    );
+}
+
 /// A python heredoc that only writes is an EDIT, so the five ways it is not are asserted
 /// as loudly as the yes: a body that shells out, a path nobody can place, a write outside
 /// the boundary, a body nobody read, and a shell body.

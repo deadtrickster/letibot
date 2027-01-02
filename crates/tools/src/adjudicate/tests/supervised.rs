@@ -347,7 +347,7 @@ fn an_exec_call_is_not_covered_by_a_grant_at_a_supervised_point() {
     // identical second call at a `MayApprove` tier.
     for cmd in [
         "/bin/sed s/a/b/ /w/src/lib.rs",
-        "/usr/bin/awk {print} /w/src/lib.rs",
+        "/usr/bin/awk 'BEGIN{system(\"true\")}' /w/src/lib.rs",
     ] {
         assert_eq!(
             g.admit(&bash(&json!({"command": cmd}))),
