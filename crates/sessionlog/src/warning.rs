@@ -1549,6 +1549,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("re-attach the head"),
     ),
+    // A daemon answering from a build the installed harnessd has replaced: it has not re-executed
+    // onto it, so what it says is the older build's word.
+    (
+        "daemon_build_skew",
+        Class::Failure,
+        Action::Do("`/restart` moves the daemon onto the installed build"),
+    ),
     ("orphan_body", Class::Failure, Action::Nothing),
     ("sudo", Class::Failure, Action::Do("run it without `sudo`")),
     // A command of the operator's own, answered or not: `answer sent by WHO` is the feature
@@ -2443,18 +2450,18 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_159_routine_19_refused_1_warned_and_148_failures() {
+    fn the_table_is_159_routine_19_refused_1_warned_and_149_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 327, "the table's size");
+        assert_eq!(TABLE.len(), 328, "the table's size");
         // 159: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 159, "the limits are routine");
         assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
         // 1: `memory_creep`, the one code that is a measurement of the harness rather than a
-        // fault. It came out of the failures below, which is why that number is 148 now.
+        // fault. It came out of the failures below.
         assert_eq!(count(Class::Warned), 1, "the one warning");
-        // 148, and 159 + 19 + 1 + 148 is the 327 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 148);
+        // 149, and 159 + 19 + 1 + 149 is the 328 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 149);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

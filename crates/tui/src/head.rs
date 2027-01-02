@@ -1080,6 +1080,7 @@ fn live(
     link.seated_by(&hello);
     // Which process that is, read off the socket this head just connected to.
     app.set_daemon_pid(link.daemon_pid());
+    app.watch_daemon_build(&args.socket);
 
     app.apply(hello);
     // And the plugin layers are asked for now, for the folder the head has just learned it is in:

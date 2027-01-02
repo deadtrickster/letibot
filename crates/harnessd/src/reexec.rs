@@ -3,7 +3,7 @@
 //! reopens them (`--session` and `--also-session`). `[daemon] reexec_on_update = "never"` keeps
 //! the old build running until something stops it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -104,9 +104,10 @@ pub fn remember(args: &[String]) {
     *ARGS.lock().unwrap_or_else(|e| e.into_inner()) = Some((argv, args.to_vec()));
 }
 
-/// The exec that reopens `sessions` (the first is the daemon's own) on `build`. `None` for a
-/// one-shot run, a daemon that holds no session, or a process whose argv was not taken.
-pub fn plan(sessions: &[String], build: &str) -> Option<Plan> {
+/// The exec that reopens `sessions` (the first is the daemon's own) on the binary at `exe`, which
+/// holds `build`. `None` for a one-shot run, a daemon that holds no session, or a process whose
+/// argv was not taken.
+pub fn plan(sessions: &[String], exe: &Path, build: &str) -> Option<Plan> {
     let (first, also) = sessions.split_first()?;
     let (argv, tail) = ARGS.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     let head = argv.get(..argv.len().checked_sub(tail.len())?)?;
@@ -114,7 +115,7 @@ pub fn plan(sessions: &[String], build: &str) -> Option<Plan> {
     let mut args = prefix.to_vec();
     args.extend(self::argv(&tail, first, also, crate::exe_stamp::mine())?);
     Some(Plan {
-        exe: crate::exe_stamp::path()?,
+        exe: exe.to_path_buf(),
         argv0: argv0.clone(),
         args,
         build: build.to_string(),

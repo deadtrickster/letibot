@@ -5,8 +5,12 @@
 //!
 //! Without it dyld aborts that test: SIP strips `DYLD_*` at `/usr/bin/env` and `/bin/sh`, and
 //! the library's directory is not one of dyld's defaults.
+//!
+//! And the build stamp: the head compares it with the build of the daemon it is attached to, and
+//! it is the same stamp the harnessd installed beside it carries.
 
 include!("../llama/build-support.rs");
+include!("../bridge/build-stamp.rs");
 
 fn main() {
     println!("cargo:rerun-if-env-changed=LETIBOT_LLAMA_LIB");
@@ -17,4 +21,5 @@ fn main() {
     let lib = llama_lib_dir();
     println!("cargo:rustc-link-search=native={}", lib.display());
     println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib.display());
+    println!("cargo:rustc-env=LETIBOT_BUILD_STAMP={}", build_stamp());
 }

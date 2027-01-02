@@ -112,6 +112,13 @@ impl App {
                     // frame that revealed it.
                     skew_said = Some(said);
                 }
+                // The daemon runs another build than this head's: it has not re-executed onto the
+                // build installed over it, and this head is the only end that can say so.
+                let build_said = self.daemon_socket.as_deref().and_then(|socket| {
+                    let running = crate::daemon_build::running(socket)?;
+                    let mine = crate::daemon_build::mine();
+                    (running != mine).then(|| crate::daemon_build::sentence(&running, mine))
+                });
                 // Every session-scoped read this head owes itself, in one place - an attach, a
                 // re-attach and the return from a switch are all this frame, so there is one call and
                 // not three. `term_fact` starts `Unasked` rather than `None`: they are different facts.
@@ -183,6 +190,14 @@ impl App {
                     self.say(&said);
                     self.note_beside(Note::Warned(Warned {
                         code: "reattached".into(),
+                        detail: said,
+                        ts: 0,
+                    }));
+                }
+                if let Some(said) = build_said {
+                    self.say(&said);
+                    self.note_beside(Note::Warned(Warned {
+                        code: "daemon_build_skew".into(),
                         detail: said,
                         ts: 0,
                     }));

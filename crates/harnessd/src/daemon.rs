@@ -520,12 +520,13 @@ impl Daemon {
                     }
                     // A replaced build with only heads attached: re-execute onto it, keeping
                     // the pid and scope. The exec itself waits for the orderly stop below.
-                    if let Some(build) = sessions.reexec_due() {
+                    if let Some((exe, build)) = sessions.reexec_due() {
                         let held = sessions.reexec_sessions();
-                        match crate::reexec::plan(&held, &build) {
+                        match crate::reexec::plan(&held, &exe, &build) {
                             Some(plan) => {
                                 eprintln!(
-                                    "  re-executing onto build {build}, reopening {}",
+                                    "  re-executing onto build {build} at {}, reopening {}",
+                                    exe.display(),
                                     held.join(", ")
                                 );
                                 crate::start_record::say(format!(

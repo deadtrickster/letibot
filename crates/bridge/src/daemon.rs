@@ -301,22 +301,9 @@ fn daemon_binary() -> Result<PathBuf, String> {
             ))
         };
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let p = dir.join("harnessd");
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-    if let Some(path) = std::env::var_os("PATH")
-        && let Some(found) = std::env::split_paths(&path)
-            .map(|d| d.join("harnessd"))
-            .find(|p| p.is_file())
-    {
-        return Ok(found);
-    }
-    Err("no harnessd: set $LETIBOT_BIN to the directory holding it, or put it on PATH".into())
+    letibot_sessionlog::build_stamp::installed_harnessd().ok_or_else(|| {
+        "no harnessd: set $LETIBOT_BIN to the directory holding it, or put it on PATH".into()
+    })
 }
 
 /// [`daemon_args_for`] for a bridge's package: the daemon's first session is this process's

@@ -1527,6 +1527,7 @@ mod command_layer;
 mod commands;
 mod compaction_switch;
 mod composer;
+mod daemon_build;
 mod decisions;
 mod detected;
 mod diagnostics;

@@ -207,6 +207,11 @@ fn another_stamp() -> String {
 }
 
 fn start(home: &Path, exe: &Path, url: &str) -> Daemon {
+    start_with(home, exe, url, None)
+}
+
+/// [`start`], with the launcher's exported `$LETIBOT_BIN` when the test stands in for one.
+fn start_with(home: &Path, exe: &Path, url: &str, bin: Option<&Path>) -> Daemon {
     std::fs::write(
         home.join(".config/letibot/providers.toml"),
         format!(
@@ -216,33 +221,38 @@ fn start(home: &Path, exe: &Path, url: &str) -> Daemon {
     )
     .unwrap();
     let socket = home.join("d.sock");
-    let child = letibot_testenv::daemon(exe)
-        .args([
-            "--provider",
-            "deepseek",
-            "--model",
-            "deepseek-flash",
-            "--role",
-            "leticode",
-            "--no-queue",
-            "--session",
-            SESSION,
-            "--workspace",
-        ])
-        .arg(home.join("ws"))
-        .arg("--store")
-        .arg(home.join("store"))
-        .arg("--socket")
-        .arg(&socket)
-        .env("HOME", home)
-        .env("LETIBOT_LANDING_ROOT", home.join("landing"))
-        .env("LETIBOT_NOTES_REPO", home.join("notes"))
-        .env("LETIBOT_LOGS_ROOT", home.join("logs"))
-        .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("XDG_RUNTIME_DIR", home.join("run"))
-        .env("LETIBOT_REEXEC_CHECK_MS", "100")
-        .env("LETIBOT_REEXEC_QUIET_MS", "500")
-        .env_remove("DEEPSEEK_API_KEY")
+    let mut cmd = letibot_testenv::daemon(exe);
+    cmd.args([
+        "--provider",
+        "deepseek",
+        "--model",
+        "deepseek-flash",
+        "--role",
+        "leticode",
+        "--no-queue",
+        "--session",
+        SESSION,
+        "--workspace",
+    ])
+    .arg(home.join("ws"))
+    .arg("--store")
+    .arg(home.join("store"))
+    .arg("--socket")
+    .arg(&socket)
+    .env("HOME", home)
+    .env("LETIBOT_LANDING_ROOT", home.join("landing"))
+    .env("LETIBOT_NOTES_REPO", home.join("notes"))
+    .env("LETIBOT_LOGS_ROOT", home.join("logs"))
+    .env("XDG_CONFIG_HOME", home.join(".config"))
+    .env("XDG_RUNTIME_DIR", home.join("run"))
+    .env("LETIBOT_REEXEC_CHECK_MS", "100")
+    .env("LETIBOT_REEXEC_QUIET_MS", "500")
+    .env_remove("DEEPSEEK_API_KEY");
+    match bin {
+        Some(dir) => cmd.env("LETIBOT_BIN", dir),
+        None => cmd.env_remove("LETIBOT_BIN"),
+    };
+    let child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::fs::File::create(home.join("daemon.log")).expect("the daemon's log"))
@@ -585,6 +595,67 @@ fn the_goodbye_a_re_exec_leaves_its_head_with_names_the_build() {
         log(&home)
     );
     let _ = head.detach();
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A deploy replaces the harnessd a launcher starts from, not the checkout's own `target/release`
+/// file a daemon may have been started from - and that file can be gone by then. The daemon takes
+/// the installed binary up, whatever path it was started from.
+#[test]
+fn the_installed_binary_is_taken_up_over_the_path_the_daemon_started_from() {
+    let fake = fake();
+    let home = scratch();
+    let started_from = home.join("co/target/release/harnessd");
+    let inst_dir = home.join("inst");
+    let installed = inst_dir.join("harnessd");
+    std::fs::create_dir_all(started_from.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&inst_dir).unwrap();
+    copy_restamped(
+        Path::new(env!("CARGO_BIN_EXE_harnessd")),
+        &started_from,
+        None,
+    );
+    // The installed one starts as the same build: one inode, two names.
+    std::fs::hard_link(&started_from, &installed).unwrap();
+    let socket = home.join("d.sock");
+    let mut daemon = start_with(&home, &started_from, &fake.url, Some(&inst_dir));
+    let pid = daemon.0.id();
+    let (mut head, _hello) = attach_live(&socket);
+    let _ = head.detach();
+
+    // The deploy installs another build where the launcher starts from; the file this daemon was
+    // started from is deleted, which is what `(deleted)` in `/proc/<pid>/exe` is.
+    let build = another_stamp();
+    let next = inst_dir.join("harnessd.next");
+    copy_restamped(
+        Path::new(env!("CARGO_BIN_EXE_harnessd")),
+        &next,
+        Some(&build),
+    );
+    std::fs::rename(&next, &installed).unwrap();
+    std::fs::remove_file(&started_from).unwrap();
+
+    wait_up_to(
+        "the re-exec onto the installed binary",
+        &home,
+        PATIENCE,
+        || {
+            let now = exe_of(pid);
+            installed.as_path() == Path::new(&now)
+        },
+    );
+    assert!(
+        daemon.0.try_wait().expect("the child").is_none(),
+        "the daemon ended instead of re-executing onto the installed build:\n{}",
+        log(&home)
+    );
+    assert!(
+        log(&home).contains(&format!("re-executing onto build {build}")),
+        "the build taken up was the installed one:\n{}",
+        log(&home)
+    );
+    let (_head, _hello) = attach_live(&socket);
     drop(daemon);
     let _ = std::fs::remove_dir_all(&home);
 }

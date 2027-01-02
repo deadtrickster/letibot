@@ -45,6 +45,9 @@
 //!   `OptionKind`s) so the adapter is a mapping when somebody writes it.
 
 pub mod activity;
+// What build a binary is, read out of its bytes: the daemon, the bridge and the head compare
+// their own stamp with a file's, and one reader keeps the marker the same for all three.
+pub mod build_stamp;
 pub mod client;
 mod compat;
 pub mod cursor;

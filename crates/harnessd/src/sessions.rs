@@ -3443,13 +3443,14 @@ impl<'a> Sessions<'a> {
             .min()
     }
 
-    /// The build this daemon should re-execute onto now: its executable holds another build,
-    /// `[daemon] reexec_on_update` is `idle`, and [`Sessions::reexec_refusal`] finds nothing.
-    pub fn reexec_due(&mut self) -> Option<String> {
+    /// The binary and the build this daemon should re-execute onto now: the harnessd a fresh start
+    /// would run holds another build, `[daemon] reexec_on_update` is `idle`, and
+    /// [`Sessions::reexec_refusal`] finds nothing.
+    pub fn reexec_due(&mut self) -> Option<(std::path::PathBuf, String)> {
         if !self.reexecs() {
             return None;
         }
-        let build = crate::exe_stamp::updated()?;
+        let (exe, build) = crate::exe_stamp::updated()?;
         let held = self.reexec_refusal();
         if held != self.reexec_held {
             match &held {
@@ -3458,7 +3459,7 @@ impl<'a> Sessions<'a> {
             }
             self.reexec_held = held.clone();
         }
-        held.is_none().then_some(build)
+        held.is_none().then_some((exe, build))
     }
 
     /// Whether this daemon takes a new build up by re-executing: `[daemon] reexec_on_update` says

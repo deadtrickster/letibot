@@ -21,6 +21,13 @@ impl App {
         self.daemon_pid
     }
 
+    /// The socket this head is on: a `Hello` compares the build the daemon's record names with this
+    /// head's, so a daemon that has not re-executed onto the installed build is said rather than
+    /// answered for in silence.
+    pub fn watch_daemon_build(&mut self, socket: &std::path::Path) {
+        self.daemon_socket = Some(socket.to_path_buf());
+    }
+
     /// The stop this head is waiting on, or `None`: `Some` from the moment the frame goes out until the head exits.
     /// Read by the renderer for its line, by the driver for the four facts it observes, and by `main` for the
     /// farewell.
