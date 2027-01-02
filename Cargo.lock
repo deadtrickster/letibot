@@ -1742,6 +1742,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "letibot-codex"
+version = "0.7.2"
+dependencies = [
+ "letibot-claude",
+ "letibot-transcript",
+ "serde_json",
+]
+
+[[package]]
 name = "letibot-config-ref"
 version = "0.7.2"
 dependencies = [

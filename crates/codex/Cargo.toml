@@ -1,0 +1,14 @@
+[package]
+name = "letibot-codex"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+letibot-transcript.workspace = true
+serde_json.workspace = true
+# The id and timestamp spellings are the tree's own, and the row Markdown renderer is the one
+# the Claude handover writes: a second copy of either would be a second answer to one question.
+letibot-claude.workspace = true
