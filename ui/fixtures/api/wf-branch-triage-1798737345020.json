@@ -1,0 +1,203 @@
+{
+ "run": "wf-branch-triage-1798737345020",
+ "workflow": "branch-triage",
+ "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+ "state": "failed",
+ "why": "`list` wrote more than the host carries",
+ "box": "lab2x1",
+ "folder": "/home/dead/Projects/letibot",
+ "trigger": {
+  "kind": "unknown",
+  "command": "",
+  "session": ""
+ },
+ "started_ms": 1798737345039,
+ "updated_ms": 1798737345771,
+ "took_ms": 732,
+ "steps": 2,
+ "done": 2,
+ "running": 0,
+ "queued": 0,
+ "failed": 0,
+ "stopped_on": null,
+ "driver": {
+  "pid": 3787606,
+  "start": 70930206,
+  "alive": false
+ },
+ "files": {
+  "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798737345020",
+  "journal": "journal.ndjson",
+  "steps": "steps",
+  "manifest": "workflow.toml",
+  "module": "module.wasm",
+  "progress": "progress.json"
+ },
+ "nodes": [
+  {
+   "key": "review-shape",
+   "label": "review-shape",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737345330,
+   "ended_ms": 1798737345496,
+   "took_ms": 166,
+   "last_line": "exit 0 after 64 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "schema",
+      "--json"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py schema --json",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/0-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 4086,
+      "tail": "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"$id\": \"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\", \"title\": \"branch-ledger row and review\", \"description\": \"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\", \"$defs\": {\"verdict\": {\"enum\": [\"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"review\": {\"type\": \"object\", \"description\": \"A review decision for one row.\", \"required\": [\"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"verdict\": {\"$ref\": \"#/$defs/verdict\"}, \"reason\": {\"type\": \"string\"}, \"evidence\": {\"type\": \"string\"}, \"reviewed_by\": {\"type\": \"string\"}, \"reviewed_at\": {\"type\": \"string\"}}, \"additionalProperties\": false}, \"row\": {\"type\": \"object\", \"description\": \"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\", \"required\": [\"id\", \"repo\", \"repo_path\", \"kind\", \"ref\", \"path\", \"sha\", \"base\", \"commits_ahead\", \"unlanded_by_subject\", \"subjects\", \"newest_date\", \"pushed_where\", \"session\", \"owner\", \"owner_evidence\", \"scan_class\", \"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"id\": {\"type\": \"string\", \"description\": \"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\"}, \"repo\": {\"type\": \"string\", \"description\": \"Repo label, e.g. letibot/letibot.\"}, \"repo_path\": {\"type\": \"string\", \"description\": \"Absolute path of the repo's main checkout.\"}, \"kind\": {\"enum\": [\"branch\", \"remote_branch\", \"worktree\", \"stash\"]}, \"ref\": {\"type\": [\"string\", \"null\"], \"description\": \"Branch/remote ref name; null for a detached worktree.\"}, \"path\": {\"type\": [\"string\", \"null\"], \"description\": \"Worktree path; repo_path for a stash; null for branches.\"}, \"sha\": {\"type\": \"string\"}, \"base\": {\"type\": [\"string\", \"null\"], \"description\": \"Main line used for ahead/landed checks.\"}, \"commits_ahead\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits on the item not on base (patch-distinct); null for a stash.\"}, \"unlanded_by_subject\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\"}, \"subjects\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"maxItems\": 20}, \"newest_date\": {\"type\": [\"string\", \"null\"], \"description\": \"YYYY-MM-DD of the newest commit on the item.\"}, \"pushed_where\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"Remote refs/remotes where this tip or branch is pushed.\"}, \"session\": {\"type\": [\"string\", \"null\"], \"description\": \"Live letibot session id holding this item, or null.\"}, \"owner\": {\"type\": \"string\", \"pattern\": \"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\"}, \"owner_evidence\": {\"type\": \"string\"}, \"scan_class\": {\"enum\": [\"LOST RISK\", \"PUSHED NOT MERGED\", \"STALE\"]}, \"stale_reason\": {\"type\": [\"string\", \"null\"], \"description\": \"merged | landed reworded | copy of <box> | clean worktree\"}, \"gone\": {\"type\": \"boolean\", \"description\": \"True when a later scan no longer sees this item; the row is kept so its review survives.\"}, \"dirty_tracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: tracked changed paths, build output excluded.\"}, \"dirty_untracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: untracked paths, build output excluded.\"}, \"dirty_paths\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}, \"maxItems\": 10}, \"empty_index\": {\"type\": [\"boolean\", \"null\"], \"description\": \"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\"}, \"verdict\": {\"enum\": [null, \"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"reason\": {\"type\": [\"string\", \"null\"]}, \"evidence\": {\"type\": [\"string\", \"null\"]}, \"reviewed_by\": {\"type\": [\"string\", \"null\"]}, \"reviewed_at\": {\"type\": [\"string\", \"null\"], \"description\": \"UTC ISO-8601 time the verdict was set.\"}}, \"additionalProperties\": false}}, \"oneOf\": [{\"$ref\": \"#/$defs/row\"}, {\"$ref\": \"#/$defs/review\"}]}\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 4655,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"$schema\\\": \\\"https://json-schema.org/draft/2020-12/schema\\\", \\\"$id\\\": \\\"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\\\", \\\"title\\\": \\\"branch-ledger row and review\\\", \\\"description\\\": \\\"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\\\", \\\"$defs\\\": {\\\"verdict\\\": {\\\"enum\\\": [\\\"landed\\\", \\\"superseded\\\", \\\"keep\\\", \\\"salvage\\\", \\\"drop\\\"]}, \\\"review\\\": {\\\"type\\\": \\\"object\\\", \\\"description\\\": \\\"A review decision for one row.\\\", \\\"required\\\": [\\\"verdict\\\", \\\"reason\\\", \\\"evidence\\\", \\\"reviewed_by\\\", \\\"reviewed_at\\\"], \\\"properties\\\": {\\\"verdict\\\": {\\\"$ref\\\": \\\"#/$defs/verdict\\\"}, \\\"reason\\\": {\\\"type\\\": \\\"string\\\"}, \\\"evidence\\\": {\\\"type\\\": \\\"string\\\"}, \\\"reviewed_by\\\": {\\\"type\\\": \\\"string\\\"}, \\\"reviewed_at\\\": {\\\"type\\\": \\\"string\\\"}}, \\\"additionalProperties\\\": false}, \\\"row\\\": {\\\"type\\\": \\\"object\\\", \\\"description\\\": \\\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\\\", \\\"required\\\": [\\\"id\\\", \\\"repo\\\", \\\"repo_path\\\", \\\"kind\\\", \\\"ref\\\", \\\"path\\\", \\\"sha\\\", \\\"base\\\", \\\"commits_ahead\\\", \\\"unlanded_by_subject\\\", \\\"subjects\\\", \\\"newest_date\\\", \\\"pushed_where\\\", \\\"session\\\", \\\"owner\\\", \\\"owner_evidence\\\", \\\"scan_class\\\", \\\"verdict\\\", \\\"reason\\\", \\\"evidence\\\", \\\"reviewed_by\\\", \\\"reviewed_at\\\"], \\\"properties\\\": {\\\"id\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\\\"}, \\\"repo\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Repo label, e.g. letibot/letibot.\\\"}, \\\"repo_path\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Absolute path of the repo's main checkout.\\\"}, \\\"kind\\\": {\\\"enum\\\": [\\\"branch\\\", \\\"remote_branch\\\", \\\"worktree\\\", \\\"stash\\\"]}, \\\"ref\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Branch/remote ref name; null for a detached worktree.\\\"}, \\\"path\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Worktree path; repo_path for a stash; null for branches.\\\"}, \\\"sha\\\": {\\\"type\\\": \\\"string\\\"}, \\\"base\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Main line used for ahead/landed checks.\\\"}, \\\"commits_ahead\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Commits on the item not on base (patch-distinct); null for a stash.\\\"}, \\\"unlanded_by_subject\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\\\"}, \\\"subjects\\\": {\\\"type\\\": \\\"array\\\", \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"maxItems\\\": 20}, \\\"newest_date\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"YYYY-MM-DD of the newest commit on the item.\\\"}, \\\"pushed_where\\\": {\\\"type\\\": \\\"array\\\", \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"description\\\": \\\"Remote refs/remotes where this tip or branch is pushed.\\\"}, \\\"session\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Live letibot session id holding this item, or null.\\\"}, \\\"owner\\\": {\\\"type\\\": \\\"string\\\", \\\"pattern\\\": \\\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\\\"}, \\\"owner_evidence\\\": {\\\"type\\\": \\\"string\\\"}, \\\"scan_class\\\": {\\\"enum\\\": [\\\"LOST RISK\\\", \\\"PUSHED NOT MERGED\\\", \\\"STALE\\\"]}, \\\"stale_reason\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"merged | landed reworded | copy of <box> | clean worktree\\\"}, \\\"gone\\\": {\\\"type\\\": \\\"boolean\\\", \\\"description\\\": \\\"True when a later scan no longer sees this item; the row is kept so its review survives.\\\"}, \\\"dirty_tracked\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Worktree only: tracked changed paths, build output excluded.\\\"}, \\\"dirty_untracked\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Worktree only: untracked paths, build output excluded.\\\"}, \\\"dirty_paths\\\": {\\\"type\\\": [\\\"array\\\", \\\"null\\\"], \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"maxItems\\\": 10}, \\\"empty_index\\\": {\\\"type\\\": [\\\"boolean\\\", \\\"null\\\"], \\\"description\\\": \\\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\\\"}, \\\"verdict\\\": {\\\"enum\\\": [null, \\\"landed\\\", \\\"superseded\\\", \\\"keep\\\", \\\"salvage\\\", \\\"drop\\\"]}, \\\"reason\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"evidence\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"reviewed_by\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"reviewed_at\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"UTC ISO-8601 time the verdict was set.\\\"}}, \\\"additionalProperties\\\": false}}, \\\"oneOf\\\": [{\\\"$ref\\\": \\\"#/$defs/row\\\"}, {\\\"$ref\\\": \\\"#/$defs/review\\\"}]}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":64}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 279,
+      "tail": "{\"key\":\"review-shape\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"schema\",\"--json\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "list",
+   "label": "list",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "review-shape"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737345532,
+   "ended_ms": 1798737345754,
+   "took_ms": 222,
+   "last_line": "exit 0 after 144 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "list",
+      "--repo",
+      "letibot/letibot",
+      "--unreviewed",
+      "--json"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py list --repo letibot/letibot --unreviewed --json",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": true,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/1-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 2518982,
+      "tail": "ov.com/s-1798633676997927930/wt/branch-ledger\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"pk/97927930/branch-ledger\", \"path\": \"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798633676997927930/wt/branch-ledger\", \"sha\": \"885527a61a14e6ee4f23577a02c1ff45c074fc9a\", \"base\": \"origin/main\", \"commits_ahead\": 0, \"unlanded_by_subject\": 0, \"subjects\": [], \"newest_date\": \"2026-12-30\", \"pushed_where\": [], \"session\": \"s-1798633676997927930\", \"owner\": \"cc@letibot\", \"owner_evidence\": \"worktree of package session s-1798633676997927930 (starter lab2x1/cc-053ad213-08e0-49ae-9dba-cc3fe46a282f, seat cc@letibot-d5d)\", \"scan_class\": \"STALE\", \"stale_reason\": \"merged\", \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:worktree:/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798628297098054419/wt/workflows-slice1-land\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"pk/98054419/workflows-slice1-land\", \"path\": \"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798628297098054419/wt/workflows-slice1-land\", \"sha\": \"1b59abd0e9ed3ba3b710c267e1a75527816e2bb6\", \"base\": \"origin/main\", \"commits_ahead\": 9, \"unlanded_by_subject\": 9, \"subjects\": [\"launcher: name workflow in --help within its 25 lines\", \"tests: a killed workflow driver loses no step and repeats none\", \"docs: how to run and write a workflow\", \"letibot workflow run, resume and ls\", \"workflow-host: a run and its steps as rows on <box>/workflows\", \"workflow-host: the grant, the step runner and the driver\", \"workflow: the guest replays its history, one outcome at a time\", \"workflow: the contract, the example and the tests, red\", \"docs: workflows in wasm, amended after the surveys, in slices\"], \"newest_date\": \"2026-12-30\", \"pushed_where\": [\"origin/pk/98054419/workflows-slice1-land\"], \"session\": \"s-1798628297098054419\", \"owner\": \"cc@letibot\", \"owner_evidence\": \"worktree of package session s-1798628297098054419 (starter lab2x1/cc-053ad213-08e0-49ae-9dba-cc3fe46a282f, seat cc@letibot-d5d)\", \"scan_class\": \"PUSHED NOT MERGED\", \"stale_reason\": null, \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:worktree:/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798629026499456684/wt/tui-room-rows-regressed\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"pk/99456684/tui-room-rows-regressed\", \"path\": \"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798629026499456684/wt/tui-room-rows-regressed\", \"sha\": \"da21b933895f1fd8f8b5769ebffb79f199443fa0\", \"base\": \"origin/main\", \"commits_ahead\": 0, \"unlanded_by_subject\": 0, \"subjects\": [], \"newest_date\": \"2026-12-30\", \"pushed_where\": [], \"session\": \"s-1798629026499456684\", \"owner\": \"cc@letibot\", \"owner_evidence\": \"worktree of package session s-1798629026499456684 (starter lab2x1/cc-053ad213-08e0-49ae-9dba-cc3fe46a282f, seat cc@letibot-d5d)\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 1, \"dirty_paths\": [\"crates/tui/src/app/tests/probe_roomrows.rs\"], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:worktree:/build/base-probe-r418\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"probe/r418-base-red\", \"path\": \"/build/base-probe-r418\", \"sha\": \"23667b49fad633c22b52ffee51c5ccf019cb1824\", \"base\": \"origin/main\", \"commits_ahead\": 0, \"unlanded_by_subject\": 0, \"subjects\": [], \"newest_date\": \"2026-12-04\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"worktree on branch probe/r418-base-red: repo letibot/letibot default owner is operator\", \"scan_class\": \"STALE\", \"stale_reason\": \"merged\", \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:worktree:/home/dead/letibot-build/wt-rano\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"rano-71eee369\", \"path\": \"/home/dead/letibot-build/wt-rano\", \"sha\": \"1ec7d0669c21a6eb6ceec778d575affeb7cfabde\", \"base\": \"origin/main\", \"commits_ahead\": 0, \"unlanded_by_subject\": 0, \"subjects\": [], \"newest_date\": \"2026-12-18\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"worktree on branch rano-71eee369: repo letibot/letibot default owner is operator\", \"scan_class\": \"STALE\", \"stale_reason\": \"merged\", \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:worktree:/tmp/claude-1000/s/x/r741\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"remote/lab1x1/91565201\", \"path\": \"/tmp/claude-1000/s/x/r741\", \"sha\": \"80fa195e3f7fc1029e88efac07ea42f02e344cf3\", \"base\": \"origin/main\", \"commits_ahead\": 7, \"unlanded_by_subject\": 0, \"subjects\": [\"bridge: head_api raises its open-file limit before the first test\", \"tests: the leak guard signals only processes that name its own run\", \"tools: each remote_hosts rig holds its own session id\", \"tools: a remote_vm turn starts with no guest an earlier test left\", \"tests: shfmt the leak guard and its suite; shellcheck finds the guard from the repo root\", \"tui: the stop-force fixture bounds itself when no guard is left to run\", \"tests: a fake daemon cannot outlive the run that started it\"], \"newest_date\": \"2026-12-24\", \"pushed_where\": [], \"session\": null, \"owner\": \"unknown\", \"owner_evidence\": \"worktree on branch remote/lab1x1/91565201: local copy of a branch from box lab1x1 (remote/<box>/...)\", \"scan_class\": \"STALE\", \"stale_reason\": \"copy of lab1x1\", \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:worktree:/home/dead/Projects/letibot/wt-prefill\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"remote/lab1x2/84044195\", \"path\": \"/home/dead/Projects/letibot/wt-prefill\", \"sha\": \"170a653a8de9a2bc52d6e7812559d922f340fb4c\", \"base\": \"origin/main\", \"commits_ahead\": 0, \"unlanded_by_subject\": 0, \"subjects\": [], \"newest_date\": \"2026-12-25\", \"pushed_where\": [], \"session\": null, \"owner\": \"unknown\", \"owner_evidence\": \"worktree on branch remote/lab1x2/84044195: local copy of a branch from box lab1x2 (remote/<box>/...)\", \"scan_class\": \"STALE\", \"stale_reason\": \"copy of lab1x2\", \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:worktree:/tmp/claude-1000/s/x/tui-drawio\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"tui-drawio\", \"path\": \"/tmp/claude-1000/s/x/tui-drawio\", \"sha\": \"42488cad4074e69055b87bc5b7cb9d9427d9c98a\", \"base\": \"origin/main\", \"commits_ahead\": 1, \"unlanded_by_subject\": 0, \"subjects\": [\"tui: draw draw.io diagrams as picture cards, like mermaid\"], \"newest_date\": \"2026-12-23\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"worktree on branch tui-drawio: repo letibot/letibot default owner is operator\", \"scan_class\": \"STALE\", \"stale_reason\": \"landed reworded\", \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 72523,
+      "tail": "ustfmt on the two files the change left unformatted\\\", \\\"built-in layers: four findings the gate's step does not reach, fixed anyway\\\", \\\"clippy: the doc class, and the mechanical findings the gate names after it\\\", \\\"clippy: the eight machine-applicable findings in the workspace, applied by clippy's own fix\\\"], \\\"newest_date\\\": \\\"2026-11-01\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"STALE\\\", \\\"stale_reason\\\": \\\"landed reworded\\\", \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-gatekeeper-is-a-session\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-gatekeeper-is-a-session\\\", \\\"path\\\": null, \\\"sha\\\": \\\"2c7a5c1234f67e6908e04534b0ee87e3201a4eb5\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 1, \\\"unlanded_by_subject\\\": 0, \\\"subjects\\\": [\\\"harnessd: the review queue's own session, whose board is the queue\\\"], \\\"newest_date\\\": \\\"2026-10-10\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"STALE\\\", \\\"stale_reason\\\": \\\"landed reworded\\\", \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-notices-stay-collapsed\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-notices-stay-collapsed\\\", \\\"path\\\": null, \\\"sha\\\": \\\"e5c5543b9475c620e68a5faad25c8eb3daa7049a\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 0, \\\"unlanded_by_subject\\\": 0, \\\"subjects\\\": [], \\\"newest_date\\\": \\\"2026-11-01\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"STALE\\\", \\\"stale_reason\\\": \\\"merged\\\", \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-pass-gets-a-minute\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-pass-gets-a-minute\\\", \\\"path\\\": null, \\\"sha\\\": \\\"ef025a37850106e86e621686e674f9c6d88bd4e2\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 0, \\\"unlanded_by_subject\\\": 0, \\\"subjects\\\": [], \\\"newest_date\\\": \\\"2026-10-31\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"STALE\\\", \\\"stale_reason\\\": \\\"merged\\\", \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-pass-reads-one-row-again\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-pass-reads-one-row-again\\\", \\\"path\\\": null, \\\"sha\\\": \\\"aa38e8a264302c045240f79eb2e3058393206979\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 2, \\\"unlanded_by_subject\\\": 2, \\\"subjects\\\": [\\\"notes: check-fmt.sh wants the merge base, and `main` is not it once the base drifts\\\", \\\"tokencore: a session by id is one row, and the queue's pass stops reading the store\\\"], \\\"newest_date\\\": \\\"2026-10-12\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-refusal-reaches-the-agent\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-refusal-reaches-the-agent\\\", \\\"path\\\": null, \\\"sha\\\": \\\"a018a906241b5b18f3fd7a7e792b9fb4462deb61\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 0, \\\"unlanded_by_subject\\\": 0, \\\"subjects\\\": [], \\\"newest_date\\\": \\\"2026-12-15\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"STALE\\\", \\\"stale_reason\\\": \\\"merged\\\", \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-refusal-reaches-the-model\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-refusal-reaches-the-model\\\", \\\"path\\\": null, \\\"sha\\\": \\\"5741101ea3ef1902597db79fbe0a707944c695e1\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 1, \\\"unlanded_by_subject\\\": 1, \\\"subjects\\\": [\\\"queue: a reviewer's refusal reaches the MODEL that enqueued it\\\"], \\\"newest_date\\\": \\\"2026-10-10\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-refusal-reaches-the-model-2\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-refusal-reaches-the-model-2\\\", \\\"path\\\": null, \\\"sha\\\": \\\"0390b81cbc35cb59d7963f42c206d69609bdf97c\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 1, \\\"unlanded_by_subject\\\": 0, \\\"subjects\\\": [\\\"harnessd: a refusal reaches a live session, and says which of the two it reached\\\"], \\\"newest_date\\\": \\\"2026-10-10\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"STALE\\\", \\\"stale_reason\\\": \\\"landed reworded\\\", \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-reviewer-can-check-things\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-reviewer-can-check-things\\\", \\\"path\\\": null, \\\"sha\\\": \\\"e9765ddfae3e1eb89c281ac1368daa76ff3e32da\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 6, \\\"unlanded_by_subject\\\": 6, \\\"subjects\\\": [\\\"harnessd: the seat's doc and the disclosure row say which session they mean\\\", \\\"notes: the reviewer's seat already had bash, and the head was the blocker\\\", \\\"harnessd: the reviewer slice, formatted\\\", \\\"tools: the review prompt says what the gate now does\\\", \\\"harnessd: a reviewer keeps its shell, and the gate admits it in the copy\\\", \\\"tools: a reviewer's command is admitted inside the copy it judges\\\"], \\\"newest_date\\\": \\\"2026-11-01\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:agent/the-room-asks-for-a-restart\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/the-room-asks-for-a-restart\\\", \\\"path\\\": null, \\\"sha\\\": \\\"29bd7169fd91d181f333f3bb365d1e862b2029f0\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 14, \\\"unlanded_by_subject\\\": 0, \\\"subjects\\\": [\\\"room: the layer's own words say five keys, not four\\\", \\\"room: the restart is on the pane when the room cannot be read\\\", \\\"notes: the room's supervisor is the launcher, and on this branch it has no verbs\\\", \\\"room: two test rakes — a stub that logged its own probe, and a read that beat its post\\\", \\\"room: the restart runs off the head's own connection, one at a time\\\", \\\"room: the pane asks the launcher to resta\",\"truncated\":true,\"stderr_tail\":\"\",\"elapsed_ms\":144}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 311,
+      "tail": "{\"key\":\"list\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"list\",\"--repo\",\"letibot/letibot\",\"--unreviewed\",\"--json\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "review-shape",
+   "to": "list"
+  }
+ ],
+ "args": [
+  "--ledger",
+  "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.jsonl",
+  "--repo",
+  "letibot/letibot",
+  "--max",
+  "3",
+  "--limit",
+  "3",
+  "--model",
+  "deepseek"
+ ],
+ "grant": {
+  "exec": [
+   "python3"
+  ],
+  "session": [
+   "glm-coding",
+   "deepseek"
+  ]
+ },
+ "module_sha256": "2e5b353a8b894b3840f3bacd03777c2ff0a0d085d1d777ba0e55fe136b0f14fc",
+ "manifest_sha256": "227e557f44c083500a487aeaa491c90e22cd53de33b0f6ea431a1c91f6b4fb36",
+ "result": null
+}

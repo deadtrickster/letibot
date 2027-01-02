@@ -1,0 +1,127 @@
+{
+ "key": "set letibot/letibot:branch:agent/agent-refresh",
+ "label": "set letibot/letibot:branch:agent/agent-refresh",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "read letibot/letibot:branch:agent/agent-refresh"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798874925902,
+ "ended_ms": 1798874926267,
+ "took_ms": 365,
+ "last_line": "exit 0 after 264 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "set",
+    "letibot/letibot:branch:agent/agent-refresh",
+    "--verdict",
+    "landed",
+    "--reason",
+    "All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.",
+    "--evidence",
+    "git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id.",
+    "--by",
+    "workflow:wf-branch-triage-1798874846208"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:agent/agent-refresh --verdict landed --reason All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging. --evidence git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id. --by workflow:wf-branch-triage-1798874846208",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/3-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 148,
+    "tail": "set letibot/letibot:branch:agent/agent-refresh: verdict=landed reviewed_by=workflow:wf-branch-triage-1798874846208 reviewed_at=2027-01-02T07:28:46Z\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 240,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:agent/agent-refresh: verdict=landed reviewed_by=workflow:wf-branch-triage-1798874846208 reviewed_at=2027-01-02T07:28:46Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":264}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 3782,
+    "tail": "{\"key\":\"set letibot/letibot:branch:agent/agent-refresh\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:agent/agent-refresh\",\"--verdict\",\"landed\",\"--reason\",\"All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.\",\"--evidence\",\"git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id.\",\"--by\",\"workflow:wf-branch-triage-1798874846208\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 148,
+   "start": 0,
+   "end": 148,
+   "text": "set letibot/letibot:branch:agent/agent-refresh: verdict=landed reviewed_by=workflow:wf-branch-triage-1798874846208 reviewed_at=2027-01-02T07:28:46Z\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "set letibot/letibot:branch:agent/agent-refresh: verdict=landed reviewed_by=workflow:wf-branch-triage-1798874846208 reviewed_at=2027-01-02T07:28:46Z\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 264
+  },
+  "spec": {
+   "key": "set letibot/letibot:branch:agent/agent-refresh",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "set",
+     "letibot/letibot:branch:agent/agent-refresh",
+     "--verdict",
+     "landed",
+     "--reason",
+     "All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.",
+     "--evidence",
+     "git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id.",
+     "--by",
+     "workflow:wf-branch-triage-1798874846208"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3"
+  }
+ }
+}

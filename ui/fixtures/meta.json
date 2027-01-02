@@ -1,0 +1,33 @@
+{
+ "note": "fixture-only. The run page reads this for the clock so a shot is reproducible; the API has no such field and the page falls back to its own clock without it.",
+ "now_ms": 1798894254752,
+ "box": "lab2x1",
+ "made_by": "tests/web/make-workflow-fixture.mjs",
+ "made_at": "2027-01-02T12:49:59.246Z",
+ "from": [
+  {
+   "run": "wf-branch-triage-1798737345020",
+   "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798737345020"
+  },
+  {
+   "run": "wf-branch-triage-1798737423693",
+   "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798737423693"
+  },
+  {
+   "run": "wf-branch-triage-1798851245860",
+   "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798851245860"
+  },
+  {
+   "run": "wf-branch-triage-1798851282581",
+   "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798851282581"
+  },
+  {
+   "run": "wf-branch-triage-1798894194033",
+   "dir": "/home/dead/letibot-build/design/workflow-run-page/live-snap/live2"
+  },
+  {
+   "run": "wf-branch-triage-1798874846208",
+   "dir": "/home/dead/letibot-build/design/workflow-run-page/live-snap/final"
+  }
+ ]
+}

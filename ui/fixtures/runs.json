@@ -1,0 +1,231 @@
+{
+ "box": "lab2x1",
+ "runs": [
+  {
+   "run": "wf-branch-triage-1798894194033",
+   "workflow": "branch-triage",
+   "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+   "state": "running",
+   "why": "",
+   "box": "lab2x1",
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3",
+   "trigger": {
+    "kind": "unknown",
+    "command": "",
+    "session": ""
+   },
+   "started_ms": 1798894194051,
+   "updated_ms": 1798894194752,
+   "took_ms": 60701,
+   "steps": 3,
+   "done": 2,
+   "running": 1,
+   "queued": 0,
+   "failed": 0,
+   "stopped_on": {
+    "key": "read letibot/letibot:branch:agent/store-retry",
+    "kind": "session",
+    "state": "running",
+    "words": "session on deepseek: Review one row of the branch ledger for letibot/letibot, and say what should happen to it."
+   },
+   "driver": {
+    "pid": 1949240,
+    "start": 86615105,
+    "alive": true
+   },
+   "files": {
+    "dir": "/home/dead/letibot-build/design/workflow-run-page/live-snap/live2",
+    "journal": "journal.ndjson",
+    "steps": "steps",
+    "manifest": "workflow.toml",
+    "module": "module.wasm",
+    "progress": "progress.json"
+   }
+  },
+  {
+   "run": "wf-branch-triage-1798874846208",
+   "workflow": "branch-triage",
+   "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+   "state": "done",
+   "why": "",
+   "box": "lab2x1",
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3",
+   "trigger": {
+    "kind": "unknown",
+    "command": "",
+    "session": ""
+   },
+   "started_ms": 1798874846222,
+   "updated_ms": 1798874930552,
+   "took_ms": 84330,
+   "steps": 5,
+   "done": 5,
+   "running": 0,
+   "queued": 0,
+   "failed": 0,
+   "stopped_on": null,
+   "driver": {
+    "pid": 1238512,
+    "start": 84680333,
+    "alive": false
+   },
+   "files": {
+    "dir": "/home/dead/letibot-build/design/workflow-run-page/live-snap/final",
+    "journal": "journal.ndjson",
+    "steps": "steps",
+    "manifest": "workflow.toml",
+    "module": "module.wasm",
+    "progress": "progress.json"
+   }
+  },
+  {
+   "run": "wf-branch-triage-1798851282581",
+   "workflow": "branch-triage",
+   "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+   "state": "done",
+   "why": "",
+   "box": "lab2x1",
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2",
+   "trigger": {
+    "kind": "unknown",
+    "command": "",
+    "session": ""
+   },
+   "started_ms": 1798851282595,
+   "updated_ms": 1798851383861,
+   "took_ms": 101266,
+   "steps": 8,
+   "done": 8,
+   "running": 0,
+   "queued": 0,
+   "failed": 0,
+   "stopped_on": null,
+   "driver": {
+    "pid": 3414332,
+    "start": 82323960,
+    "alive": false
+   },
+   "files": {
+    "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798851282581",
+    "journal": "journal.ndjson",
+    "steps": "steps",
+    "manifest": "workflow.toml",
+    "module": "module.wasm",
+    "progress": "progress.json"
+   }
+  },
+  {
+   "run": "wf-branch-triage-1798851245860",
+   "workflow": "branch-triage",
+   "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+   "state": "interrupted",
+   "why": "its process is gone; resume it",
+   "box": "lab2x1",
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata",
+   "trigger": {
+    "kind": "unknown",
+    "command": "",
+    "session": ""
+   },
+   "started_ms": 1798851245873,
+   "updated_ms": 1798851246641,
+   "took_ms": 768,
+   "steps": 4,
+   "done": 2,
+   "running": 0,
+   "queued": 0,
+   "failed": 2,
+   "stopped_on": {
+    "key": "read letibot/letibot:branch:wt-jobs",
+    "kind": "session",
+    "state": "failed",
+    "words": "session on deepseek: Review one row of the branch ledger for letibot/letibot, and say what should happen to it."
+   },
+   "driver": {
+    "pid": 3360402,
+    "start": 82320293,
+    "alive": false
+   },
+   "files": {
+    "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798851245860",
+    "journal": "journal.ndjson",
+    "steps": "steps",
+    "manifest": "workflow.toml",
+    "module": "module.wasm",
+    "progress": "progress.json"
+   }
+  },
+  {
+   "run": "wf-branch-triage-1798737423693",
+   "workflow": "branch-triage",
+   "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+   "state": "done",
+   "why": "",
+   "box": "lab2x1",
+   "folder": "/home/dead/Projects/letibot",
+   "trigger": {
+    "kind": "unknown",
+    "command": "",
+    "session": ""
+   },
+   "started_ms": 1798737423705,
+   "updated_ms": 1798737571520,
+   "took_ms": 147815,
+   "steps": 11,
+   "done": 11,
+   "running": 0,
+   "queued": 0,
+   "failed": 0,
+   "stopped_on": null,
+   "driver": {
+    "pid": 3927506,
+    "start": 70938075,
+    "alive": false
+   },
+   "files": {
+    "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798737423693",
+    "journal": "journal.ndjson",
+    "steps": "steps",
+    "manifest": "workflow.toml",
+    "module": "module.wasm",
+    "progress": "progress.json"
+   }
+  },
+  {
+   "run": "wf-branch-triage-1798737345020",
+   "workflow": "branch-triage",
+   "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+   "state": "failed",
+   "why": "`list` wrote more than the host carries",
+   "box": "lab2x1",
+   "folder": "/home/dead/Projects/letibot",
+   "trigger": {
+    "kind": "unknown",
+    "command": "",
+    "session": ""
+   },
+   "started_ms": 1798737345039,
+   "updated_ms": 1798737345771,
+   "took_ms": 732,
+   "steps": 2,
+   "done": 2,
+   "running": 0,
+   "queued": 0,
+   "failed": 0,
+   "stopped_on": null,
+   "driver": {
+    "pid": 3787606,
+    "start": 70930206,
+    "alive": false
+   },
+   "files": {
+    "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798737345020",
+    "journal": "journal.ndjson",
+    "steps": "steps",
+    "manifest": "workflow.toml",
+    "module": "module.wasm",
+    "progress": "progress.json"
+   }
+  }
+ ]
+}

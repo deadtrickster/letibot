@@ -1,0 +1,654 @@
+{
+ "key": "read letibot/letibot:branch:model-profiles",
+ "label": "read letibot/letibot:branch:model-profiles",
+ "kind": "session",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "list"
+ ],
+ "model": "deepseek",
+ "session": "s-1798737424998470661",
+ "attempts": 1,
+ "started_ms": 1798737424467,
+ "ended_ms": 1798737496134,
+ "took_ms": 71667,
+ "last_line": "{\"verdict\":\"salvage\",\"reason\":\"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it…",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "session",
+   "prompt": "Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\n\nid: letibot/letibot:branch:model-profiles\nkind: branch\nref: model-profiles\nhead: 58b3cb3938a692f32101e6aac033b6565a16cd7c\nnewest commit: 2026-09-19\nclass: LOST RISK\ncommits not in the trunk: 5\npushed where: nowhere\ncheckout: /home/dead/Projects/letibot/letibot\n\nsubjects the scan kept:\n- docs: a plan for /effort, for somebody else to implement\n- the built-in effort is unset again, so the dialect's own default stands\n- the reasoning effort is part of a stable prefix's address\n- profiles: effort is the family's, sampling is the alias's\n- per-model profiles for effort and sampling, and a default that is sane\n\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\n\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\n\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\n{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}",
+   "model": "deepseek",
+   "cwd": null,
+   "deadline_s": 1800,
+   "schema": {
+    "$defs": {
+     "review": {
+      "additionalProperties": false,
+      "description": "A review decision for one row.",
+      "properties": {
+       "evidence": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "reviewed_at": {
+        "type": "string"
+       },
+       "reviewed_by": {
+        "type": "string"
+       },
+       "verdict": {
+        "$ref": "#/$defs/verdict"
+       }
+      },
+      "required": [
+       "verdict",
+       "reason",
+       "evidence"
+      ],
+      "type": "object"
+     },
+     "row": {
+      "additionalProperties": false,
+      "description": "One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.",
+      "properties": {
+       "base": {
+        "description": "Main line used for ahead/landed checks.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "commits_ahead": {
+        "description": "Commits on the item not on base (patch-distinct); null for a stash.",
+        "minimum": 0,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "dirty_paths": {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 10,
+        "type": [
+         "array",
+         "null"
+        ]
+       },
+       "dirty_tracked": {
+        "description": "Worktree only: tracked changed paths, build output excluded.",
+        "minimum": 0,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "dirty_untracked": {
+        "description": "Worktree only: untracked paths, build output excluded.",
+        "minimum": 0,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "empty_index": {
+        "description": "Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).",
+        "type": [
+         "boolean",
+         "null"
+        ]
+       },
+       "evidence": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "gone": {
+        "description": "True when a later scan no longer sees this item; the row is kept so its review survives.",
+        "type": "boolean"
+       },
+       "id": {
+        "description": "Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).",
+        "type": "string"
+       },
+       "kind": {
+        "enum": [
+         "branch",
+         "remote_branch",
+         "worktree",
+         "stash"
+        ]
+       },
+       "newest_date": {
+        "description": "YYYY-MM-DD of the newest commit on the item.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "owner": {
+        "pattern": "^(operator|cc@dead|cc@letibot|package:.+|unknown)$",
+        "type": "string"
+       },
+       "owner_evidence": {
+        "type": "string"
+       },
+       "path": {
+        "description": "Worktree path; repo_path for a stash; null for branches.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "pushed_where": {
+        "description": "Remote refs/remotes where this tip or branch is pushed.",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "ref": {
+        "description": "Branch/remote ref name; null for a detached worktree.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "repo": {
+        "description": "Repo label, e.g. letibot/letibot.",
+        "type": "string"
+       },
+       "repo_path": {
+        "description": "Absolute path of the repo's main checkout.",
+        "type": "string"
+       },
+       "reviewed_at": {
+        "description": "UTC ISO-8601 time the verdict was set.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "reviewed_by": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "scan_class": {
+        "enum": [
+         "LOST RISK",
+         "PUSHED NOT MERGED",
+         "STALE"
+        ]
+       },
+       "session": {
+        "description": "Live letibot session id holding this item, or null.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "sha": {
+        "type": "string"
+       },
+       "stale_reason": {
+        "description": "merged | landed reworded | copy of <box> | clean worktree",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "subjects": {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+       },
+       "unlanded_by_subject": {
+        "description": "Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.",
+        "minimum": 0,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "verdict": {
+        "enum": [
+         null,
+         "landed",
+         "superseded",
+         "keep",
+         "salvage",
+         "drop"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "repo",
+       "repo_path",
+       "kind",
+       "ref",
+       "path",
+       "sha",
+       "base",
+       "commits_ahead",
+       "unlanded_by_subject",
+       "subjects",
+       "newest_date",
+       "pushed_where",
+       "session",
+       "owner",
+       "owner_evidence",
+       "scan_class",
+       "verdict",
+       "reason",
+       "evidence",
+       "reviewed_by",
+       "reviewed_at"
+      ],
+      "type": "object"
+     },
+     "verdict": {
+      "enum": [
+       "landed",
+       "superseded",
+       "keep",
+       "salvage",
+       "drop"
+      ]
+     }
+    },
+    "$ref": "#/$defs/review"
+   }
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": null,
+  "truncated": false,
+  "answer": {
+   "verdict": "salvage",
+   "reason": "Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.",
+   "evidence": "Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main."
+  },
+  "answer_truncated": false,
+  "session": {
+   "session": "s-1798737424998470661",
+   "status": 0,
+   "rounds": 15,
+   "tool_calls": 26,
+   "model_calls": 15,
+   "prompt_tokens": 715597,
+   "cached_tokens": 691328,
+   "output_tokens": 7348,
+   "wall_ms": 69715
+  },
+  "files": {
+   "dir": "steps/4-1",
+   "stdout": null,
+   "stderr": {
+    "name": "stderr",
+    "bytes": 14759,
+    "tail": "g is attached behind\n         it. It cannot be called.\n  on   mcp — MCP servers cad (13 tools), knowledge (9 tools); failed to start: reaper, resolve, reached through `mcp_search` and `mcp_call`. Every call passes the gate - as a network call, or as exec when the server is a process on this box - and what comes back is quarantined as untrusted text.\n  on   mode — mode `allow-all (this box, consented)` — write, exec and network all go through without asking, the always-ask list included — on this box, with NOTHING confining it: no bubblewrap, no fence on the file tools, and your own home, environment and network, exactly as your own shell. Only a secret copied into the transcript is still refused, and a command still runs in a cgroup of its own so it can be killed. The operator confirmed it, and that confirmation is RECORDED, with the project and the session, in the session store: it survives a restart and a reseat and is read aloud at every startup; `/mode <other>` takes it back and forgets it. (role coder, write admit, exec admit, network admit, grants session, decided by none). The always-ask list does not ask here either — you consented to that, once, in advance, for this box — and nothing confines the session. What still stops is a secret leaving it: that is refused before any mode is consulted.\n  on   preapproved (157 RULES)\n         157 in /home/dead/.config/letibot/permission.json — the list is that\n         file (installed once from the repository's config/permission.json:\n         read-only git and gh, cargo/go/npm/pytest build and test verbs, the\n         shell's read-only utilities; yours from then on). A `bash` command is\n         tested one simple command at a time — every segment must match, and a\n         substitution, a redirection to a file or a group is never matched — and\n         `Always allow` on a prompt appends the program and its verb to the\n         file. `deny` rows outrank everything.\n  on   scratch — /run/user/1000/letibot/scratch-3928437 — this session's own working directory. Put generated scripts, fetched pages and intermediate output here rather than in the workspace. It is outside the operator's tree, and creating, writing and DELETING inside it need no permission. This exact path: a different directory under /tmp is shared temp space, where a delete is an ask and the name may already be somebody else's.\n  on   role — seated as `leticode`: 49 tool(s) — read, write, edit, grep, glob, bash, notes, todo_write, todo_read, skill, lsp, task, task_result, task_message, task_model, task_resume, hosts, task_start, job_list, job_output, job_wait, job_kill, job_extend, job_resume, monitor, pkill, ps, screen, fanout, scenario, room, harness, host_changelog, host_config, config, transcript, digest, decisions, merge_gate, queue, plugin, plugin_hooks, ask_user_question, reseat_self, compact_self, nag_pause_self, web_search, mcp_search, mcp_call. Access classes present: read + write + exec + network.\n  on   backend (WRITABLE)\n         host filesystem, writable + EXEC (NOT CONFINED — no namespaces: a\n         command here reads this user's whole filesystem, sees every process,\n         and reaches the network. this host was built by\n         `HostProcesses::with_tree` / `HostBackend::executable`, which ask for a\n         lifetime mechanism and no boundary. `HostBackend::confined` is the one\n         that adds the namespaces.), rooted at /; relative paths start at\n         /home/dead/Projects/letibot\n  on   adjudication — console ask, answered by dead. WRITE + EXEC + NETWORK tools are callable: an admitted call takes effect. Read-only tools still never prompt (clause 4).\n  on   auth trail — the adjudicator is shown the operator's own words from this transcript, with their distance in turns and in seconds. §2: the same command is authorised or not depending on what was just said, so a decision without the trail is a decision about a different question.\n  on   corpus — every decision this gate makes is written to the session store, with the model's verdict and the operator's ruling in separate columns so a disagreement survives as a label. 140643 decisions recorded: 495 you answered yourself, 17746 where an oracle was actually consulted, 8719 where you and it differ, 1192 decided by a model. `/gate recent` shows them; `/gate ok|grant|revoke ID [note]` rules on one after the fact.\n  on   intent check — at every turn boundary, what the turn SAID it would do is diffed against what actually ran, and a mismatch is injected as steering at the next step boundary. Only an `ok` tool result counts as an effect; an abstention is an attempt.\n  OFF  monitor wake (POLL ONLY)\n         a fired monitor reaches the model only when something calls `job_list`.\n         That is a poll, not a wake, and a condition that fires while nothing is\n         running is a condition nobody acts on. No daemon armed a wake for this\n         session — a `Harness` driven directly by a test or by `letibot-m1`\n         never has one.\n  on   provider — turns go to deepseek (deepseek-flash), METERED: every token costs money, the cache figures are the provider's coarse ones, and the structural prefix check does not run (D10 — a skip is said, never counted as a pass). The token ledger is kept as the local record with this session's own vocabulary and is never sent. Cost per turn is reported only for models priced in ~/.config/letibot/providers.toml; otherwise it is unpriced, not free\n  on   firecode — a subagent can be placed in a VM: firecode at /home/dead/bin/firecode, and a VM's copy inherits its source's layers. Inside, the guest sees a copy of this workspace. It also reads the cargo dependency sources of the machine it was booted on, `/home/dead/.cargo/git` and `/home/dead/.cargo/registry`, read-only at the paths they have there: `<cargo home>/git/db` is a bare clone of EVERY git-dependency repository built on that machine, so a private dependency's source is readable inside, and so is any URL a `Cargo.toml` put in one of their configs. Apart from that, nothing else of this box reaches it — no host processes, no credentials — so permission checks are off there: nothing is asked and there is nothing to approve. The guest root is a layer stack, so what a VM installs and saves is still there next run rather than reinstalled per call, and a project's toolchains live in its own layer. Use it for work that must not spend the operator's attention — a reviewer, a long build, a probe — and for anything you want to be unable to reach this box.\n  on   resume (6217 ON DISK)\n         every one of them can be brought back: `letibot session list` lists\n         them, `letibot --continue` reopens the newest in this workspace, and\n         ctrl-s in the head shows them alongside the live ones. A resumed\n         session replays the stored TOKENS — the assistant rows were cut from\n         the ids the server streamed and are never re-rendered — and the hash\n         chain is verified twice on the way in, so a session whose rows do not\n         rebuild refuses by name instead of continuing approximately. Store:\n         /home/dead/.local/share/letibot.\n\n  reaper: s-1798737424998470661  archived: one-shot ended\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\nmemwatch: TRIM - the allocator gave back 695 MiB (rss 1.1 GiB -> 421 MiB, heap live 143 MiB)\n  reaper: s-1798737424998470661-sub-1798737446673329445  archived: result collected\n  reaper: s-1798737424998470661-sub-1798737450215773932  archived: result collected\n  reaper: s-1798737424998470661-sub-1798737453258131078  archived: result collected\n  reaper: s-1798737424998470661-sub-1798737455616662503  archived: result collected\n  reaper: s-1798737424998470661-sub-1798737458762691221  archived: result collected\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\n  [15 round(s), 26 tool call(s), 715597 prompt tokens (691328 cached), 7348 out, cost $0.010121]\n  waited for the subagent thread(s) of 1 session(s), and every one left before the exit\n"
+   },
+   "answer": {
+    "name": "answer",
+    "bytes": 2846,
+    "tail": "{\"verdict\": \"salvage\", \"reason\": \"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.\", \"evidence\": \"Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\\\"temperature\\\": 0.0, \\\"top_k\\\": 1, \\\"seed\\\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.\"}\n"
+   },
+   "summary": {
+    "name": "summary.json",
+    "bytes": 419,
+    "tail": "{\"schema\":1,\"session\":\"s-1798737424998470661\",\"status\":0,\"failed_steps\":0,\"jobs_open\":[],\"tail_turns\":0,\"rounds\":15,\"tool_calls\":26,\"model_calls\":15,\"prompt_tokens\":715597,\"cached_tokens\":691328,\"output_tokens\":7348,\"truncated\":false,\"wall_ms\":69715,\"steps\":[{\"kind\":\"prompt\",\"ok\":true,\"rounds\":15,\"tool_calls\":26,\"model_calls\":15,\"prompt_tokens\":715597,\"cached_tokens\":691328,\"output_tokens\":7348,\"truncated\":false}]}\n"
+   },
+   "result": {
+    "name": "result.json",
+    "bytes": 2940,
+    "tail": "{\"kind\":\"session\",\"session\":\"s-1798737424998470661\",\"model\":\"deepseek\",\"answer\":{\"verdict\":\"salvage\",\"reason\":\"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.\",\"evidence\":\"Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\\\"temperature\\\": 0.0, \\\"top_k\\\": 1, \\\"seed\\\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.\"},\"elapsed_ms\":71593}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 5306,
+    "tail": "{\"key\":\"read letibot/letibot:branch:model-profiles\",\"step\":{\"kind\":\"session\",\"prompt\":\"Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\\n\\nid: letibot/letibot:branch:model-profiles\\nkind: branch\\nref: model-profiles\\nhead: 58b3cb3938a692f32101e6aac033b6565a16cd7c\\nnewest commit: 2026-09-19\\nclass: LOST RISK\\ncommits not in the trunk: 5\\npushed where: nowhere\\ncheckout: /home/dead/Projects/letibot/letibot\\n\\nsubjects the scan kept:\\n- docs: a plan for /effort, for somebody else to implement\\n- the built-in effort is unset again, so the dialect's own default stands\\n- the reasoning effort is part of a stable prefix's address\\n- profiles: effort is the family's, sampling is the alias's\\n- per-model profiles for effort and sampling, and a default that is sane\\n\\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\\n\\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\\n\\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\\n{\\\"verdict\\\": \\\"…\\\", \\\"reason\\\": \\\"…\\\", \\\"evidence\\\": \\\"…\\\"}\",\"schema\":{\"$defs\":{\"review\":{\"additionalProperties\":false,\"description\":\"A review decision for one row.\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"reason\":{\"type\":\"string\"},\"reviewed_at\":{\"type\":\"string\"},\"reviewed_by\":{\"type\":\"string\"},\"verdict\":{\"$ref\":\"#/$defs/verdict\"}},\"required\":[\"verdict\",\"reason\",\"evidence\"],\"type\":\"object\"},\"row\":{\"additionalProperties\":false,\"description\":\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\",\"properties\":{\"base\":{\"description\":\"Main line used for ahead/landed checks.\",\"type\":[\"string\",\"null\"]},\"commits_ahead\":{\"description\":\"Commits on the item not on base (patch-distinct); null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_paths\":{\"items\":{\"type\":\"string\"},\"maxItems\":10,\"type\":[\"array\",\"null\"]},\"dirty_tracked\":{\"description\":\"Worktree only: tracked changed paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_untracked\":{\"description\":\"Worktree only: untracked paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"empty_index\":{\"description\":\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\",\"type\":[\"boolean\",\"null\"]},\"evidence\":{\"type\":[\"string\",\"null\"]},\"gone\":{\"description\":\"True when a later scan no longer sees this item; the row is kept so its review survives.\",\"type\":\"boolean\"},\"id\":{\"description\":\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\",\"type\":\"string\"},\"kind\":{\"enum\":[\"branch\",\"remote_branch\",\"worktree\",\"stash\"]},\"newest_date\":{\"description\":\"YYYY-MM-DD of the newest commit on the item.\",\"type\":[\"string\",\"null\"]},\"owner\":{\"pattern\":\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\",\"type\":\"string\"},\"owner_evidence\":{\"type\":\"string\"},\"path\":{\"description\":\"Worktree path; repo_path for a stash; null for branches.\",\"type\":[\"string\",\"null\"]},\"pushed_where\":{\"description\":\"Remote refs/remotes where this tip or branch is pushed.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"reason\":{\"type\":[\"string\",\"null\"]},\"ref\":{\"description\":\"Branch/remote ref name; null for a detached worktree.\",\"type\":[\"string\",\"null\"]},\"repo\":{\"description\":\"Repo label, e.g. letibot/letibot.\",\"type\":\"string\"},\"repo_path\":{\"description\":\"Absolute path of the repo's main checkout.\",\"type\":\"string\"},\"reviewed_at\":{\"description\":\"UTC ISO-8601 time the verdict was set.\",\"type\":[\"string\",\"null\"]},\"reviewed_by\":{\"type\":[\"string\",\"null\"]},\"scan_class\":{\"enum\":[\"LOST RISK\",\"PUSHED NOT MERGED\",\"STALE\"]},\"session\":{\"description\":\"Live letibot session id holding this item, or null.\",\"type\":[\"string\",\"null\"]},\"sha\":{\"type\":\"string\"},\"stale_reason\":{\"description\":\"merged | landed reworded | copy of <box> | clean worktree\",\"type\":[\"string\",\"null\"]},\"subjects\":{\"items\":{\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"unlanded_by_subject\":{\"description\":\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"verdict\":{\"enum\":[null,\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"required\":[\"id\",\"repo\",\"repo_path\",\"kind\",\"ref\",\"path\",\"sha\",\"base\",\"commits_ahead\",\"unlanded_by_subject\",\"subjects\",\"newest_date\",\"pushed_where\",\"session\",\"owner\",\"owner_evidence\",\"scan_class\",\"verdict\",\"reason\",\"evidence\",\"reviewed_by\",\"reviewed_at\"],\"type\":\"object\"},\"verdict\":{\"enum\":[\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"$ref\":\"#/$defs/review\"},\"model\":\"deepseek\",\"deadline_s\":1800},\"folder\":\"/home/dead/Projects/letibot\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": null,
+  "stderr": {
+   "name": "stderr",
+   "bytes": 14759,
+   "start": 0,
+   "end": 8192,
+   "text": "letibot: `[default] model` in ~/.config/letibot/providers.toml\nharnessd: the daemon's own memory.high is 16 GiB\nharnessd: letibot.slice is throttled at 111.5 GiB (letibot.slice)\nharnessd: --provider applies to this run; `[default] provider` in providers.toml is where it lives for every run after it\nharnessd: file descriptors raised from 8192 to 524288, the hard limit - a head, a job and an ssh link each cost one\nharnessd: memory caps on — the tool calls' cgroups live in /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/letibot.slice/letibot-oneshot-42ce9f1aae08-3927690.scope\nharnessd: io delegated — jobs' disk IO is read from io.stat and io.max can throttle\nharnessd: process caps on — a job's scope is limited to `[exec] tasks_max` processes\nmemwatch: malloc bounds - arenas 16 · mmap threshold 4 MiB · `LETIBOT_MALLOC_ARENA_MAX=0 LETIBOT_MALLOC_MMAP_THRESHOLD=0` leaves glibc's own\n  metrics: /home/dead/.local/share/letibot/metrics.db\n  placement log: /home/dead/.local/share/letibot/placement\n  starting: the socket is bound; starting the queues\n  queues: this daemon serves NO queue (a one-shot run) — it runs its steps and exits, so a lease it claimed here would outlive it as a lease whose holder is already dead; nothing is claimed, gated or landed, and other daemons' moves are still relayed to its heads\n  leticode.toml (user): /home/dead/.config/letibot/leticode.toml sets subagent deepseek, fallback for deepseek/* glm-coding/glm-5.4, fallback for glm-coding/* deepseek41/deepseek-v4.1-flash, darwin/darwin, fallback for kimi-code-global/* deepseek41/deepseek-v4.1-flash, darwin/darwin\n  leticode.toml: /home/dead/Projects/letibot/leticode.toml sets no models — the session runs on the daemon's own models\n  shadow: turn_end, during, permission - from [shadow] in providers.toml\n  fallback: deepseek/* → glm-coding/glm-5.4; glm-coding/* → deepseek41/deepseek-v4.1-flash, darwin/darwin; kimi-code-global/* → deepseek41/deepseek-v4.1-flash, darwin/darwin — from leticode.toml (/home/dead/Projects/letibot/leticode.toml)\n  on a usage limit: switch — a reset within 45m is waited for, a later one moves the session to the next fallback model that is not limited and back at the reset\n  starting: loading the vocabulary\n  starting: opening the session\nletibot: this session runs UNCONFINED: `allow-all` builds no boundary at all - no bubblewrap, no Seatbelt, no fence on the file tools. Its commands run as this user over the whole host, with this home, this environment and this network, exactly as your own shell does. What still holds is not a permission: every command runs in a cgroup of its own, so it can be killed and its memory is accounted, and a secret copied into the transcript is still refused. `docs/boundary-and-adjudication.md` §4e has the long form.\nharnessd: session s-1798737424998470661\n  model    deepseek/deepseek-flash — from the flag level (`--provider` on the command line)\n  vocab    qwen-3.8-flash-next via 127.0.0.1:8082 (/completion, token array) — the daemon's local binding, NOT what answers this session's turns\n  dialect  qwen3.8\n  workspace /home/dead/Projects/letibot\n  socket   /run/user/1000/letibot/oneshot-3927690.sock\n  prefix   28000 deepseek tokens (estimated, four bytes a token), head d67a0201cfc7b3d093fd1d841a01f78fff60ff531e54b5bbad18090469a0403a\n  context  1048576 tokens; compacts automatically with 65536 left, as one more message so the prefix stays cached\n  sessions 1 open — a head can list them, switch, and make more\n  new session — nothing in the store to resume under this id\n           `allow-all` for /home/dead/Projects/letibot — on this box, with\n           nothing confining it, because you said so on 2026-12-15T22:29:34Z.\n           Nothing is asked here and the always-ask list is admitted; `/mode\n           <other>` takes it back and forgets the answer.\n\n  this session\n  on   project models — /home/dead/Projects/letibot/leticode.toml sets subagent deepseek, fallback for deepseek/* glm-coding/glm-5.4, fallback for glm-coding/* deepseek41/deepseek-v4.1-flash, darwin/darwin, fallback for kimi-code-global/* deepseek41/deepseek-v4.1-flash, darwin/darwin — command line beats this file, this file beats the user file, the user file beats the built-in default, and a key it does not set falls through\n  on   user models — /home/dead/.config/letibot/leticode.toml sets subagent deepseek, fallback for deepseek/* glm-coding/glm-5.4, fallback for glm-coding/* deepseek41/deepseek-v4.1-flash, darwin/darwin, fallback for kimi-code-global/* deepseek41/deepseek-v4.1-flash, darwin/darwin — the box-wide level, one file for every project; the nearest project `leticode.toml` overrides it key by key\n  on   session model — main deepseek/deepseek-flash — from the flag level (`--provider` on the command line). The order is: the command line beats the project file, the project file beats the user file, the user file beats the built-in default. The built-in default is `[default]` in ~/.config/letibot/providers.toml (what `/models NAME` writes), else the local server this daemon was launched against.\n  OFF  vocab (UNREACHABLE)\n         the vocabulary is unreachable — no model vocabulary (GGUF) was loaded,\n         so the ledger counts one id per byte and every token count shown is\n         estimated at four bytes a token. Pass --vocab <the served model's GGUF>\n         to count with a real tokenizer.\n  on   spill — inline cap 51200 bytes / 2000 lines, every tool but job_output, recall\n  on   progress check — stops after 5 consecutive rounds producing nothing new; the round backstop is unlimited\n  on   mid-reasoning check — a turn that stops inside an unterminated reasoning block with no assistant content fails as UnfinishedReasoning and the loop asks the model to continue\n  OFF  retrieval (INERT)\n         ask_code and ask_corpus return NotRun, not Abstained (none attached).\n         No MCP server is running anywhere (T16.6), so nothing was searched;\n         saying `the corpus does not cover this` would be a claim about a corpus\n         nobody queried. Attach a retrieval backend to change that.\n  on   web search — `web_search` is seated against Brave Search, key from /home/dead/.config/letibot/providers.toml. Calls leave this box, and what comes back is quarantined as untrusted text.\n  OFF  web fetch (N/A)\n         `web_fetch` is not seated in this session and nothing is attached\n         behind it. It cannot be called.\n  OFF  github (N/A)\n         `github` is not seated in this session and nothing is attached behind\n         it. It cannot be called.\n  on   mcp — MCP servers cad (13 tools), knowledge (9 tools); failed to start: reaper, resolve, reached through `mcp_search` and `mcp_call`. Every call passes the gate - as a network call, or as exec when the server is a process on this box - and what comes back is quarantined as untrusted text.\n  on   mode — mode `allow-all (this box, consented)` — write, exec and network all go through without asking, the always-ask list included — on this box, with NOTHING confining it: no bubblewrap, no fence on the file tools, and your own home, environment and network, exactly as your own shell. Only a secret copied into the transcript is still refused, and a command still runs in a cgroup of its own so it can be killed. The operator confirmed it, and that confirmation is RECORDED, with the project and the session, in the session store: it survives a restart and a reseat and is read aloud at every startup; `/mode <other>` takes it back and forgets it. (role coder, write admit, exec admit, network admit, grants session, decided by none). The always-ask list does not ask here either — you consented to that, once, in advance, for this box — and nothing confines the session. What still stops is a secret leaving it: that is refused before any mode is consulted.\n  on   preapproved (157 RULES)\n         157 in /home/dead/.config/letibot/permission.json — the list is that\n         file (installed once from the repository's config/permission.json:\n         read-only git and gh, cargo/go/npm/pytest build and test verbs, the\n         shell's read-only u",
+   "more": true
+  },
+  "answer": {
+   "name": "answer",
+   "bytes": 2846,
+   "start": 0,
+   "end": 2846,
+   "text": "{\"verdict\": \"salvage\", \"reason\": \"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.\", \"evidence\": \"Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\\\"temperature\\\": 0.0, \\\"top_k\\\": 1, \\\"seed\\\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.\"}\n",
+   "more": false
+  },
+  "summary": {
+   "schema": 1,
+   "session": "s-1798737424998470661",
+   "status": 0,
+   "failed_steps": 0,
+   "jobs_open": [],
+   "tail_turns": 0,
+   "rounds": 15,
+   "tool_calls": 26,
+   "model_calls": 15,
+   "prompt_tokens": 715597,
+   "cached_tokens": 691328,
+   "output_tokens": 7348,
+   "truncated": false,
+   "wall_ms": 69715,
+   "steps": [
+    {
+     "kind": "prompt",
+     "ok": true,
+     "rounds": 15,
+     "tool_calls": 26,
+     "model_calls": 15,
+     "prompt_tokens": 715597,
+     "cached_tokens": 691328,
+     "output_tokens": 7348,
+     "truncated": false
+    }
+   ]
+  },
+  "result": {
+   "kind": "session",
+   "session": "s-1798737424998470661",
+   "model": "deepseek",
+   "answer": {
+    "verdict": "salvage",
+    "reason": "Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.",
+    "evidence": "Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main."
+   },
+   "elapsed_ms": 71593
+  },
+  "spec": {
+   "key": "read letibot/letibot:branch:model-profiles",
+   "step": {
+    "kind": "session",
+    "prompt": "Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\n\nid: letibot/letibot:branch:model-profiles\nkind: branch\nref: model-profiles\nhead: 58b3cb3938a692f32101e6aac033b6565a16cd7c\nnewest commit: 2026-09-19\nclass: LOST RISK\ncommits not in the trunk: 5\npushed where: nowhere\ncheckout: /home/dead/Projects/letibot/letibot\n\nsubjects the scan kept:\n- docs: a plan for /effort, for somebody else to implement\n- the built-in effort is unset again, so the dialect's own default stands\n- the reasoning effort is part of a stable prefix's address\n- profiles: effort is the family's, sampling is the alias's\n- per-model profiles for effort and sampling, and a default that is sane\n\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\n\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\n\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\n{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}",
+    "schema": {
+     "$defs": {
+      "review": {
+       "additionalProperties": false,
+       "description": "A review decision for one row.",
+       "properties": {
+        "evidence": {
+         "type": "string"
+        },
+        "reason": {
+         "type": "string"
+        },
+        "reviewed_at": {
+         "type": "string"
+        },
+        "reviewed_by": {
+         "type": "string"
+        },
+        "verdict": {
+         "$ref": "#/$defs/verdict"
+        }
+       },
+       "required": [
+        "verdict",
+        "reason",
+        "evidence"
+       ],
+       "type": "object"
+      },
+      "row": {
+       "additionalProperties": false,
+       "description": "One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.",
+       "properties": {
+        "base": {
+         "description": "Main line used for ahead/landed checks.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "commits_ahead": {
+         "description": "Commits on the item not on base (patch-distinct); null for a stash.",
+         "minimum": 0,
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "dirty_paths": {
+         "items": {
+          "type": "string"
+         },
+         "maxItems": 10,
+         "type": [
+          "array",
+          "null"
+         ]
+        },
+        "dirty_tracked": {
+         "description": "Worktree only: tracked changed paths, build output excluded.",
+         "minimum": 0,
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "dirty_untracked": {
+         "description": "Worktree only: untracked paths, build output excluded.",
+         "minimum": 0,
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "empty_index": {
+         "description": "Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).",
+         "type": [
+          "boolean",
+          "null"
+         ]
+        },
+        "evidence": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "gone": {
+         "description": "True when a later scan no longer sees this item; the row is kept so its review survives.",
+         "type": "boolean"
+        },
+        "id": {
+         "description": "Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).",
+         "type": "string"
+        },
+        "kind": {
+         "enum": [
+          "branch",
+          "remote_branch",
+          "worktree",
+          "stash"
+         ]
+        },
+        "newest_date": {
+         "description": "YYYY-MM-DD of the newest commit on the item.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "owner": {
+         "pattern": "^(operator|cc@dead|cc@letibot|package:.+|unknown)$",
+         "type": "string"
+        },
+        "owner_evidence": {
+         "type": "string"
+        },
+        "path": {
+         "description": "Worktree path; repo_path for a stash; null for branches.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "pushed_where": {
+         "description": "Remote refs/remotes where this tip or branch is pushed.",
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "reason": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "ref": {
+         "description": "Branch/remote ref name; null for a detached worktree.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "repo": {
+         "description": "Repo label, e.g. letibot/letibot.",
+         "type": "string"
+        },
+        "repo_path": {
+         "description": "Absolute path of the repo's main checkout.",
+         "type": "string"
+        },
+        "reviewed_at": {
+         "description": "UTC ISO-8601 time the verdict was set.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "reviewed_by": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "scan_class": {
+         "enum": [
+          "LOST RISK",
+          "PUSHED NOT MERGED",
+          "STALE"
+         ]
+        },
+        "session": {
+         "description": "Live letibot session id holding this item, or null.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "sha": {
+         "type": "string"
+        },
+        "stale_reason": {
+         "description": "merged | landed reworded | copy of <box> | clean worktree",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "subjects": {
+         "items": {
+          "type": "string"
+         },
+         "maxItems": 20,
+         "type": "array"
+        },
+        "unlanded_by_subject": {
+         "description": "Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.",
+         "minimum": 0,
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "verdict": {
+         "enum": [
+          null,
+          "landed",
+          "superseded",
+          "keep",
+          "salvage",
+          "drop"
+         ]
+        }
+       },
+       "required": [
+        "id",
+        "repo",
+        "repo_path",
+        "kind",
+        "ref",
+        "path",
+        "sha",
+        "base",
+        "commits_ahead",
+        "unlanded_by_subject",
+        "subjects",
+        "newest_date",
+        "pushed_where",
+        "session",
+        "owner",
+        "owner_evidence",
+        "scan_class",
+        "verdict",
+        "reason",
+        "evidence",
+        "reviewed_by",
+        "reviewed_at"
+       ],
+       "type": "object"
+      },
+      "verdict": {
+       "enum": [
+        "landed",
+        "superseded",
+        "keep",
+        "salvage",
+        "drop"
+       ]
+      }
+     },
+     "$ref": "#/$defs/review"
+    },
+    "model": "deepseek",
+    "deadline_s": 1800
+   },
+   "folder": "/home/dead/Projects/letibot"
+  }
+ }
+}

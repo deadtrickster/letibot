@@ -1,0 +1,127 @@
+{
+ "key": "set letibot/letibot:branch:wt-jobs",
+ "label": "set letibot/letibot:branch:wt-jobs",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "md letibot/letibot:worktree:/home/dead/Projects/letibot-profiles"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798851379650,
+ "ended_ms": 1798851380015,
+ "took_ms": 365,
+ "last_line": "exit 0 after 264 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "set",
+    "letibot/letibot:branch:wt-jobs",
+    "--verdict",
+    "landed",
+    "--reason",
+    "The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green.",
+    "--evidence",
+    "git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix.",
+    "--by",
+    "workflow:wf-branch-triage-1798851282581"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:wt-jobs --verdict landed --reason The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green. --evidence git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix. --by workflow:wf-branch-triage-1798851282581",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/6-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 136,
+    "tail": "set letibot/letibot:branch:wt-jobs: verdict=landed reviewed_by=workflow:wf-branch-triage-1798851282581 reviewed_at=2027-01-02T00:56:19Z\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 228,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:wt-jobs: verdict=landed reviewed_by=workflow:wf-branch-triage-1798851282581 reviewed_at=2027-01-02T00:56:19Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":264}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 2720,
+    "tail": "{\"key\":\"set letibot/letibot:branch:wt-jobs\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:wt-jobs\",\"--verdict\",\"landed\",\"--reason\",\"The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green.\",\"--evidence\",\"git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix.\",\"--by\",\"workflow:wf-branch-triage-1798851282581\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 136,
+   "start": 0,
+   "end": 136,
+   "text": "set letibot/letibot:branch:wt-jobs: verdict=landed reviewed_by=workflow:wf-branch-triage-1798851282581 reviewed_at=2027-01-02T00:56:19Z\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "set letibot/letibot:branch:wt-jobs: verdict=landed reviewed_by=workflow:wf-branch-triage-1798851282581 reviewed_at=2027-01-02T00:56:19Z\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 264
+  },
+  "spec": {
+   "key": "set letibot/letibot:branch:wt-jobs",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "set",
+     "letibot/letibot:branch:wt-jobs",
+     "--verdict",
+     "landed",
+     "--reason",
+     "The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green.",
+     "--evidence",
+     "git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix.",
+     "--by",
+     "workflow:wf-branch-triage-1798851282581"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2"
+  }
+ }
+}

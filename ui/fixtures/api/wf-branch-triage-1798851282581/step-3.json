@@ -1,0 +1,654 @@
+{
+ "key": "read letibot/letibot:branch:wt-jobs",
+ "label": "read letibot/letibot:branch:wt-jobs",
+ "kind": "session",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "list"
+ ],
+ "model": "deepseek",
+ "session": "s-1798851284022548821",
+ "attempts": 1,
+ "started_ms": 1798851283389,
+ "ended_ms": 1798851318706,
+ "took_ms": 35317,
+ "last_line": "{\"verdict\":\"landed\",\"reason\":\"The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main …",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "session",
+   "prompt": "Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\n\nid: letibot/letibot:branch:wt-jobs\nkind: branch\nref: wt-jobs\nhead: 77e428ed1171e2c13dad31fee362abee5dabbe7d\nnewest commit: 2026-10-05\nclass: LOST RISK\ncommits not in the trunk: 1\npushed where: nowhere\ncheckout: /home/dead/Projects/letibot/letibot\n\nsubjects the scan kept:\n- a settlement goes to the session that started it, and the ring still goes up\n\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\n\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\n\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\n{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}",
+   "model": "deepseek",
+   "cwd": null,
+   "deadline_s": 1800,
+   "schema": {
+    "$defs": {
+     "review": {
+      "additionalProperties": false,
+      "description": "A review decision for one row.",
+      "properties": {
+       "evidence": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "reviewed_at": {
+        "type": "string"
+       },
+       "reviewed_by": {
+        "type": "string"
+       },
+       "verdict": {
+        "$ref": "#/$defs/verdict"
+       }
+      },
+      "required": [
+       "verdict",
+       "reason",
+       "evidence"
+      ],
+      "type": "object"
+     },
+     "row": {
+      "additionalProperties": false,
+      "description": "One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.",
+      "properties": {
+       "base": {
+        "description": "Main line used for ahead/landed checks.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "commits_ahead": {
+        "description": "Commits on the item not on base (patch-distinct); null for a stash.",
+        "minimum": 0,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "dirty_paths": {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 10,
+        "type": [
+         "array",
+         "null"
+        ]
+       },
+       "dirty_tracked": {
+        "description": "Worktree only: tracked changed paths, build output excluded.",
+        "minimum": 0,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "dirty_untracked": {
+        "description": "Worktree only: untracked paths, build output excluded.",
+        "minimum": 0,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "empty_index": {
+        "description": "Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).",
+        "type": [
+         "boolean",
+         "null"
+        ]
+       },
+       "evidence": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "gone": {
+        "description": "True when a later scan no longer sees this item; the row is kept so its review survives.",
+        "type": "boolean"
+       },
+       "id": {
+        "description": "Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).",
+        "type": "string"
+       },
+       "kind": {
+        "enum": [
+         "branch",
+         "remote_branch",
+         "worktree",
+         "stash"
+        ]
+       },
+       "newest_date": {
+        "description": "YYYY-MM-DD of the newest commit on the item.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "owner": {
+        "pattern": "^(operator|cc@dead|cc@letibot|package:.+|unknown)$",
+        "type": "string"
+       },
+       "owner_evidence": {
+        "type": "string"
+       },
+       "path": {
+        "description": "Worktree path; repo_path for a stash; null for branches.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "pushed_where": {
+        "description": "Remote refs/remotes where this tip or branch is pushed.",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "ref": {
+        "description": "Branch/remote ref name; null for a detached worktree.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "repo": {
+        "description": "Repo label, e.g. letibot/letibot.",
+        "type": "string"
+       },
+       "repo_path": {
+        "description": "Absolute path of the repo's main checkout.",
+        "type": "string"
+       },
+       "reviewed_at": {
+        "description": "UTC ISO-8601 time the verdict was set.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "reviewed_by": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "scan_class": {
+        "enum": [
+         "LOST RISK",
+         "PUSHED NOT MERGED",
+         "STALE"
+        ]
+       },
+       "session": {
+        "description": "Live letibot session id holding this item, or null.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "sha": {
+        "type": "string"
+       },
+       "stale_reason": {
+        "description": "merged | landed reworded | copy of <box> | clean worktree",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "subjects": {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+       },
+       "unlanded_by_subject": {
+        "description": "Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.",
+        "minimum": 0,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "verdict": {
+        "enum": [
+         null,
+         "landed",
+         "superseded",
+         "keep",
+         "salvage",
+         "drop"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "repo",
+       "repo_path",
+       "kind",
+       "ref",
+       "path",
+       "sha",
+       "base",
+       "commits_ahead",
+       "unlanded_by_subject",
+       "subjects",
+       "newest_date",
+       "pushed_where",
+       "session",
+       "owner",
+       "owner_evidence",
+       "scan_class",
+       "verdict",
+       "reason",
+       "evidence",
+       "reviewed_by",
+       "reviewed_at"
+      ],
+      "type": "object"
+     },
+     "verdict": {
+      "enum": [
+       "landed",
+       "superseded",
+       "keep",
+       "salvage",
+       "drop"
+      ]
+     }
+    },
+    "$ref": "#/$defs/review"
+   }
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": null,
+  "truncated": false,
+  "answer": {
+   "verdict": "landed",
+   "reason": "The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green.",
+   "evidence": "git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix."
+  },
+  "answer_truncated": false,
+  "session": {
+   "session": "s-1798851284022548821",
+   "status": 0,
+   "rounds": 9,
+   "tool_calls": 13,
+   "model_calls": 9,
+   "prompt_tokens": 353734,
+   "cached_tokens": 340096,
+   "output_tokens": 2905,
+   "wall_ms": 30618
+  },
+  "files": {
+   "dir": "steps/3-1",
+   "stdout": null,
+   "stderr": {
+    "name": "stderr",
+    "bytes": 18857,
+    "tail": "d/.config/op,\n         /home/dead/.config/opera, /home/dead/.config/vivaldi,\n         /home/dead/.docker/config.json, /home/dead/.git-credentials,\n         /home/dead/.gnome2/keyrings, /home/dead/.gnupg,\n         /home/dead/.local/share/keyrings, /home/dead/.local/share/letibot,\n         /home/dead/.mozilla, /home/dead/.netrc, /home/dead/.npmrc,\n         /home/dead/.oh-my-zsh/custom, /home/dead/.password-store,\n         /home/dead/.profile, /home/dead/.pypirc, /home/dead/.ssh,\n         /home/dead/.thunderbird, /home/dead/.zlogin, /home/dead/.zprofile,\n         /home/dead/.zsh_history, /home/dead/.zshenv, /home/dead/.zshrc,\n         /home/dead/AppData/Local/Google/Chrome,\n         /home/dead/AppData/Roaming/Mozilla, /home/dead/Library/Application\n         Support/Arc, /home/dead/Library/Application Support/Firefox,\n         /home/dead/Library/Application Support/Google/Chrome,\n         /home/dead/Library/Containers/com.apple.Safari,\n         /home/dead/Library/Cookies, /home/dead/Library/Keychains,\n         /home/dead/Library/LaunchAgents, /home/dead/Library/Mail,\n         /home/dead/Library/Messages, /home/dead/Library/Safari grant:\n         /home/dead/.cargo — read-only, READABLE INTO CONTEXT: granted on the\n         command line with --grant-ro grant: /home/dead/.rustup — read-only,\n         READABLE INTO CONTEXT: granted on the command line with --grant-ro\n         grant: /run/docker.sock — read-write, READABLE INTO CONTEXT and\n         writable: granted by `[boundary] grants_rw` at\n         /home/dead/.config/letibot/leticode.toml:200 grant: /run/docker.sock —\n         read-write, READABLE INTO CONTEXT and writable: granted by `[boundary]\n         grants_rw` at /home/dead/.config/letibot/leticode.toml:200 grant:\n         /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798851284022548821/tmp/spill\n         — read-write, READABLE INTO CONTEXT and writable: this session's own\n         temp and spill directory grant:\n         /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798851284022548821/tmp/session\n         — read-write, READABLE INTO CONTEXT and writable: this session's own\n         temp and spill directory egress: the host's network, by decision — the\n         `automode` mode seats network calls, so a confined command on this\n         machine shares its network namespace rather than being handed an empty\n         one user systemd bus: reachable — DBUS_SESSION_BUS_ADDRESS is set to\n         `unix:path=/run/user/1000/bus`, which this view does not mask (the\n         letibot runtime directory beside it is covered)), rooted at /; relative\n         paths start at\n         /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2\n  on   adjudication — console ask, answered by operator — supervised by model oracle `qwen4-35b-a3b` at 127.0.0.1:18180 (budget 20000ms, verdict only) — answers only 'did the operator ask for this'; may widen a may-approve ask into an allow-once and can do nothing else. It may answer about intents [inspect read_file write_file destroy execute_code network process_control package_change version_control_publish] landing up to `host_other`. Past that rung for `web_fetch`, `web_search` — named by the operator, one tool at a time; the intents above still bind them. Why that much: declared by the operator in providers.toml under `[gatekeeper]` — this is a grant, not a calibration: no corpus was replayed to arrive at it. Budget 20000 ms. first, and shadow:permission — answers only 'did the operator ask for this'; may widen a may-approve ask into an allow-once and can do nothing else. It may answer about intents [inspect read_file write_file destroy execute_code network package_change version_control_publish] landing up to `external`. Why that much: R316 stages reads, workspace_writes, exec, publish: reads past the shadow's read denylist, writes and exec inside the workspace and the operator's writable grants, an exec that only looks at the host as far as `host_other`, and a publish that leaves the box as far as `external`, promoted by `[shadow] answers` and measured by `letibot shadow replay --job permission`. Budget 2500 ms. Stages: reads, workspace_writes, exec, publish. It blocks only for the six things automode names, and never a path outside them. when it does not answer. WRITE + EXEC + NETWORK tools are callable: an admitted call takes effect. Read-only tools still never prompt (clause 4).\n  on   auth trail — the adjudicator is shown the operator's own words from this transcript, with their distance in turns and in seconds. §2: the same command is authorised or not depending on what was just said, so a decision without the trail is a decision about a different question.\n  on   corpus — every decision this gate makes is written to the session store, with the model's verdict and the operator's ruling in separate columns so a disagreement survives as a label. 0 decisions recorded: 0 you answered yourself, 0 where an oracle was actually consulted, 0 where you and it differ, 0 decided by a model. `/gate recent` shows them; `/gate ok|grant|revoke ID [note]` rules on one after the fact.\n  on   intent check — at every turn boundary, what the turn SAID it would do is diffed against what actually ran, and a mismatch is injected as steering at the next step boundary. Only an `ok` tool result counts as an effect; an abstention is an attempt.\n  OFF  monitor wake (POLL ONLY)\n         a fired monitor reaches the model only when something calls `job_list`.\n         That is a poll, not a wake, and a condition that fires while nothing is\n         running is a condition nobody acts on. No daemon armed a wake for this\n         session — a `Harness` driven directly by a test or by `letibot-m1`\n         never has one.\n  on   provider — turns go to deepseek (deepseek-flash), METERED: every token costs money, the cache figures are the provider's coarse ones, and the structural prefix check does not run (D10 — a skip is said, never counted as a pass). The token ledger is kept as the local record with this session's own vocabulary and is never sent. Cost per turn is reported only for models priced in ~/.config/letibot/providers.toml; otherwise it is unpriced, not free\n  on   firecode — a subagent can be placed in a VM: firecode at /home/dead/bin/firecode, and a VM's copy inherits its source's layers. Inside, the guest sees a copy of this workspace. It also reads the cargo dependency sources of the machine it was booted on, `/home/dead/.cargo/git` and `/home/dead/.cargo/registry`, read-only at the paths they have there: `<cargo home>/git/db` is a bare clone of EVERY git-dependency repository built on that machine, so a private dependency's source is readable inside, and so is any URL a `Cargo.toml` put in one of their configs. Apart from that, nothing else of this box reaches it — no host processes, no credentials — so permission checks are off there: nothing is asked and there is nothing to approve. The guest root is a layer stack, so what a VM installs and saves is still there next run rather than reinstalled per call, and a project's toolchains live in its own layer. Use it for work that must not spend the operator's attention — a reviewer, a long build, a probe — and for anything you want to be unable to reach this box.\n  on   resume (6413 ON DISK)\n         every one of them can be brought back: `letibot session list` lists\n         them, `letibot --continue` reopens the newest in this workspace, and\n         ctrl-s in the head shows them alongside the live ones. A resumed\n         session replays the stored TOKENS — the assistant rows were cut from\n         the ids the server streamed and are never re-rendered — and the hash\n         chain is verified twice on the way in, so a session whose rows do not\n         rebuild refuses by name instead of continuing approximately. Store:\n         /home/dead/.local/share/letibot.\n\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\n  [9 round(s), 13 tool call(s), 353734 prompt tokens (340096 cached), 2905 out, cost $0.004808]\n"
+   },
+   "answer": {
+    "name": "answer",
+    "bytes": 2285,
+    "tail": "{\"verdict\": \"landed\", \"reason\": \"The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green.\", \"evidence\": \"git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix.\"}\n"
+   },
+   "summary": {
+    "name": "summary.json",
+    "bytes": 415,
+    "tail": "{\"schema\":1,\"session\":\"s-1798851284022548821\",\"status\":0,\"failed_steps\":0,\"jobs_open\":[],\"tail_turns\":0,\"rounds\":9,\"tool_calls\":13,\"model_calls\":9,\"prompt_tokens\":353734,\"cached_tokens\":340096,\"output_tokens\":2905,\"truncated\":false,\"wall_ms\":30618,\"steps\":[{\"kind\":\"prompt\",\"ok\":true,\"rounds\":9,\"tool_calls\":13,\"model_calls\":9,\"prompt_tokens\":353734,\"cached_tokens\":340096,\"output_tokens\":2905,\"truncated\":false}]}\n"
+   },
+   "result": {
+    "name": "result.json",
+    "bytes": 2379,
+    "tail": "{\"kind\":\"session\",\"session\":\"s-1798851284022548821\",\"model\":\"deepseek\",\"answer\":{\"verdict\":\"landed\",\"reason\":\"The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green.\",\"evidence\":\"git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix.\"},\"elapsed_ms\":35201}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 5092,
+    "tail": "{\"key\":\"read letibot/letibot:branch:wt-jobs\",\"step\":{\"kind\":\"session\",\"prompt\":\"Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\\n\\nid: letibot/letibot:branch:wt-jobs\\nkind: branch\\nref: wt-jobs\\nhead: 77e428ed1171e2c13dad31fee362abee5dabbe7d\\nnewest commit: 2026-10-05\\nclass: LOST RISK\\ncommits not in the trunk: 1\\npushed where: nowhere\\ncheckout: /home/dead/Projects/letibot/letibot\\n\\nsubjects the scan kept:\\n- a settlement goes to the session that started it, and the ring still goes up\\n\\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\\n\\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\\n\\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\\n{\\\"verdict\\\": \\\"…\\\", \\\"reason\\\": \\\"…\\\", \\\"evidence\\\": \\\"…\\\"}\",\"schema\":{\"$defs\":{\"review\":{\"additionalProperties\":false,\"description\":\"A review decision for one row.\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"reason\":{\"type\":\"string\"},\"reviewed_at\":{\"type\":\"string\"},\"reviewed_by\":{\"type\":\"string\"},\"verdict\":{\"$ref\":\"#/$defs/verdict\"}},\"required\":[\"verdict\",\"reason\",\"evidence\"],\"type\":\"object\"},\"row\":{\"additionalProperties\":false,\"description\":\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\",\"properties\":{\"base\":{\"description\":\"Main line used for ahead/landed checks.\",\"type\":[\"string\",\"null\"]},\"commits_ahead\":{\"description\":\"Commits on the item not on base (patch-distinct); null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_paths\":{\"items\":{\"type\":\"string\"},\"maxItems\":10,\"type\":[\"array\",\"null\"]},\"dirty_tracked\":{\"description\":\"Worktree only: tracked changed paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_untracked\":{\"description\":\"Worktree only: untracked paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"empty_index\":{\"description\":\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\",\"type\":[\"boolean\",\"null\"]},\"evidence\":{\"type\":[\"string\",\"null\"]},\"gone\":{\"description\":\"True when a later scan no longer sees this item; the row is kept so its review survives.\",\"type\":\"boolean\"},\"id\":{\"description\":\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\",\"type\":\"string\"},\"kind\":{\"enum\":[\"branch\",\"remote_branch\",\"worktree\",\"stash\"]},\"newest_date\":{\"description\":\"YYYY-MM-DD of the newest commit on the item.\",\"type\":[\"string\",\"null\"]},\"owner\":{\"pattern\":\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\",\"type\":\"string\"},\"owner_evidence\":{\"type\":\"string\"},\"path\":{\"description\":\"Worktree path; repo_path for a stash; null for branches.\",\"type\":[\"string\",\"null\"]},\"pushed_where\":{\"description\":\"Remote refs/remotes where this tip or branch is pushed.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"reason\":{\"type\":[\"string\",\"null\"]},\"ref\":{\"description\":\"Branch/remote ref name; null for a detached worktree.\",\"type\":[\"string\",\"null\"]},\"repo\":{\"description\":\"Repo label, e.g. letibot/letibot.\",\"type\":\"string\"},\"repo_path\":{\"description\":\"Absolute path of the repo's main checkout.\",\"type\":\"string\"},\"reviewed_at\":{\"description\":\"UTC ISO-8601 time the verdict was set.\",\"type\":[\"string\",\"null\"]},\"reviewed_by\":{\"type\":[\"string\",\"null\"]},\"scan_class\":{\"enum\":[\"LOST RISK\",\"PUSHED NOT MERGED\",\"STALE\"]},\"session\":{\"description\":\"Live letibot session id holding this item, or null.\",\"type\":[\"string\",\"null\"]},\"sha\":{\"type\":\"string\"},\"stale_reason\":{\"description\":\"merged | landed reworded | copy of <box> | clean worktree\",\"type\":[\"string\",\"null\"]},\"subjects\":{\"items\":{\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"unlanded_by_subject\":{\"description\":\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"verdict\":{\"enum\":[null,\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"required\":[\"id\",\"repo\",\"repo_path\",\"kind\",\"ref\",\"path\",\"sha\",\"base\",\"commits_ahead\",\"unlanded_by_subject\",\"subjects\",\"newest_date\",\"pushed_where\",\"session\",\"owner\",\"owner_evidence\",\"scan_class\",\"verdict\",\"reason\",\"evidence\",\"reviewed_by\",\"reviewed_at\"],\"type\":\"object\"},\"verdict\":{\"enum\":[\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"$ref\":\"#/$defs/review\"},\"model\":\"deepseek\",\"deadline_s\":1800},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": null,
+  "stderr": {
+   "name": "stderr",
+   "bytes": 18857,
+   "start": 0,
+   "end": 8192,
+   "text": "letibot: `[default] model` in ~/.config/letibot/providers.toml\nharnessd: the daemon's own memory.high is 16 GiB\nharnessd: letibot.slice is throttled at 111.5 GiB (letibot.slice)\nharnessd: --provider applies to this run; `[default] provider` in providers.toml is where it lives for every run after it\nharnessd: memory caps on — the tool calls' cgroups live in /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/letibot.slice/letibot-oneshot-20e0543475b2-3414430.scope\nharnessd: io delegated — jobs' disk IO is read from io.stat and io.max can throttle\nharnessd: process caps on — a job's scope is limited to `[exec] tasks_max` processes\nmemwatch: malloc bounds - arenas 16 · mmap threshold 4 MiB · `LETIBOT_MALLOC_ARENA_MAX=0 LETIBOT_MALLOC_MMAP_THRESHOLD=0` leaves glibc's own\n  metrics: /home/dead/.local/share/letibot/metrics.db\n  placement log: /home/dead/.local/share/letibot/placement\n  starting: the socket is bound; starting the queues\n  queues: this daemon serves NO queue (a one-shot run) — it runs its steps and exits, so a lease it claimed here would outlive it as a lease whose holder is already dead; nothing is claimed, gated or landed, and other daemons' moves are still relayed to its heads\n  leticode.toml (user): /home/dead/.config/letibot/leticode.toml sets subagent mia, fallback for deepseek/* glm-coding/glm-5.4, fallback for glm-coding/* deepseek41/deepseek-v4.1-flash, darwin/darwin, fallback for kimi-code-global/* deepseek41/deepseek-v4.1-flash, darwin/darwin\n  leticode.toml: none found at or above /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2 — the session runs on the daemon's own models\n  shadow: turn_end, during, permission - from [shadow] in providers.toml\n  fallback: deepseek/* → glm-coding/glm-5.4; glm-coding/* → deepseek41/deepseek-v4.1-flash, darwin/darwin; kimi-code-global/* → deepseek41/deepseek-v4.1-flash, darwin/darwin — from leticode.toml (/home/dead/.config/letibot/leticode.toml)\n  on a usage limit: switch — a reset within 45m is waited for, a later one moves the session to the next fallback model that is not limited and back at the reset\n  starting: loading the vocabulary\n  starting: opening the session\nharnessd: session s-1798851284022548821\n  model    deepseek/deepseek-flash — from the flag level (`--provider` on the command line)\n  vocab    qwen-3.8-flash-next via 127.0.0.1:8082 (/completion, token array) — the daemon's local binding, NOT what answers this session's turns\n  dialect  qwen3.8\n  workspace /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2\n  socket   /run/user/1000/letibot/oneshot-3414430.sock\n  prefix   28020 deepseek tokens (estimated, four bytes a token), head 787cbe2d03840121842582868c4c25a3b142b639a1dd6a4dee9b9c4eb60eb982\n  context  1048576 tokens; compacts automatically with 65536 left, as one more message so the prefix stays cached\n  sessions 1 open — a head can list them, switch, and make more\n  new session — nothing in the store to resume under this id\n\n  this session\n  on   project models — /home/dead/.config/letibot/leticode.toml sets subagent mia, fallback for deepseek/* glm-coding/glm-5.4, fallback for glm-coding/* deepseek41/deepseek-v4.1-flash, darwin/darwin, fallback for kimi-code-global/* deepseek41/deepseek-v4.1-flash, darwin/darwin — command line beats this file, this file beats the user file, the user file beats the built-in default, and a key it does not set falls through\n  on   user models — /home/dead/.config/letibot/leticode.toml sets subagent mia, fallback for deepseek/* glm-coding/glm-5.4, fallback for glm-coding/* deepseek41/deepseek-v4.1-flash, darwin/darwin, fallback for kimi-code-global/* deepseek41/deepseek-v4.1-flash, darwin/darwin — the box-wide level, one file for every project; the nearest project `leticode.toml` overrides it key by key\n  on   session model — main deepseek/deepseek-flash — from the flag level (`--provider` on the command line). The order is: the command line beats the project file, the project file beats the user file, the user file beats the built-in default. The built-in default is `[default]` in ~/.config/letibot/providers.toml (what `/models NAME` writes), else the local server this daemon was launched against.\n  OFF  vocab (UNREACHABLE)\n         the vocabulary is unreachable — no model vocabulary (GGUF) was loaded,\n         so the ledger counts one id per byte and every token count shown is\n         estimated at four bytes a token. Pass --vocab <the served model's GGUF>\n         to count with a real tokenizer.\n  on   spill — inline cap 51200 bytes / 2000 lines, every tool but job_output, recall\n  on   progress check — stops after 5 consecutive rounds producing nothing new; the round backstop is unlimited\n  on   mid-reasoning check — a turn that stops inside an unterminated reasoning block with no assistant content fails as UnfinishedReasoning and the loop asks the model to continue\n  OFF  retrieval (INERT)\n         ask_code and ask_corpus return NotRun, not Abstained (none attached).\n         No MCP server is running anywhere (T16.6), so nothing was searched;\n         saying `the corpus does not cover this` would be a claim about a corpus\n         nobody queried. Attach a retrieval backend to change that.\n  on   web search — `web_search` is seated against Brave Search, key from /home/dead/.config/letibot/providers.toml. Calls leave this box, and what comes back is quarantined as untrusted text.\n  OFF  web fetch (N/A)\n         `web_fetch` is not seated in this session and nothing is attached\n         behind it. It cannot be called.\n  OFF  github (N/A)\n         `github` is not seated in this session and nothing is attached behind\n         it. It cannot be called.\n  on   mcp — MCP servers cad (13 tools), knowledge (9 tools); failed to start: reaper, resolve, reached through `mcp_search` and `mcp_call`. Every call passes the gate - as a network call, or as exec when the server is a process on this box - and what comes back is quarantined as untrusted text.\n  on   mode — mode `automode` — a model answers, within the scope it has earned. The always-ask list still reaches you — and no mode promotes an action the boundary blocks. (role coder, write ask, exec ask, network ask, grants session, decided by model). The always-ask list still reaches you at every action on it, whatever this mode admits elsewhere — and nothing at this mode promotes an action the boundary blocks.\n  on   preapproved (158 RULES)\n         158 in /home/dead/.config/letibot/permission.json — the list is that\n         file (installed once from the repository's config/permission.json:\n         read-only git and gh, cargo/go/npm/pytest build and test verbs, the\n         shell's read-only utilities; yours from then on). A `bash` command is\n         tested one simple command at a time — every segment must match, and a\n         substitution, a redirection to a file or a group is never matched — and\n         `Always allow` on a prompt appends the program and its verb to the\n         file. `deny` rows outrank everything.\n  on   scratch — /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798851284022548821/tmp/session — this session's own working directory. Put generated scripts, fetched pages and intermediate output here rather than in the workspace. It is outside the operator's tree, and creating, writing and DELETING inside it need no permission. This exact path: a different directory under /tmp is shared temp space, where a delete is an ask and the name may already be somebody else's.\n  on   role — seated as `leticode`: 49 tool(s) — read, write, edit, grep, glob, bash, notes, todo_write, todo_read, skill, lsp, task, task_result, task_message, task_model, task_resume, hosts, task_start, job_list, job_output, job_wait, job_kill, job_extend, job_resume, monitor, pkill, ps, screen, fanout, scenario, room, harness, host_changelog, host_config, config, transcript, digest, decisions, merge_gate, queue, plugin, plugin_hooks, ask_user_question, reseat_self, compact_self, nag_pause_self, web_search, mcp_search, mcp_call. Acc",
+   "more": true
+  },
+  "answer": {
+   "name": "answer",
+   "bytes": 2285,
+   "start": 0,
+   "end": 2285,
+   "text": "{\"verdict\": \"landed\", \"reason\": \"The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green.\", \"evidence\": \"git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix.\"}\n",
+   "more": false
+  },
+  "summary": {
+   "schema": 1,
+   "session": "s-1798851284022548821",
+   "status": 0,
+   "failed_steps": 0,
+   "jobs_open": [],
+   "tail_turns": 0,
+   "rounds": 9,
+   "tool_calls": 13,
+   "model_calls": 9,
+   "prompt_tokens": 353734,
+   "cached_tokens": 340096,
+   "output_tokens": 2905,
+   "truncated": false,
+   "wall_ms": 30618,
+   "steps": [
+    {
+     "kind": "prompt",
+     "ok": true,
+     "rounds": 9,
+     "tool_calls": 13,
+     "model_calls": 9,
+     "prompt_tokens": 353734,
+     "cached_tokens": 340096,
+     "output_tokens": 2905,
+     "truncated": false
+    }
+   ]
+  },
+  "result": {
+   "kind": "session",
+   "session": "s-1798851284022548821",
+   "model": "deepseek",
+   "answer": {
+    "verdict": "landed",
+    "reason": "The work is in the trunk: commit c678af1dd ('jobs delivery: the subagent's fix supersedes mine, and both halves are now here') explicitly cherry-picked 77e428e onto main and reverted the rival fix c8b900d, keeping this version of the settlement-routing change. Its message names the branch and says 'Its branch is superseded by this commit and can be deleted.' The substance is verifiably in origin/main: JobWatchers::take_mid_turn_completions (jobwatch.rs:722), JobCompletion.owner (jobwatch.rs:85), the per-session queue with the stop-flag hand-over read under the owner's queue lock (jobwatch.rs:1372-1446), and shares_tree still sharing the watching bookkeeping and the ring target only. The branch's tests are in the trunk too — a_childs_job_completion_is_the_childs_and_never_the_parents and a_settlement_reaches_the_session_that_started_it_and_not_its_sibling in crates/harnessd/src/jobwatch/tests.rs, a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door in crates/harnessd/src/harness/tests/jobs.rs, and the grandchild ring test renamed to a_grandchilds_settlement_reaches_its_parent_and_rings_its_parent (tests.rs:555). The branch tip itself is not an ancestor of main (cherry-picked, not merged) and can be deleted; the only diffs against c678af1dd are rustfmt rewrapping of three asserts and the unrelated job_kill honesty fix kept from 9cf81f6. The caveat in the branch's message — its tests could not link and the fmt gate was refused in that session — was discharged by the trunk commit, which reports 163 harnessd / 115 sessionlog / 685 tools / 481 tui passing and fmt green.",
+    "evidence": "git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs -> 77e428ed1 only; git show c678af1dd (states 'git cherry-pick -n 77e428e applied with no conflicts', 'can be deleted'); git grep origin/main for take_mid_turn_completions (jobwatch.rs:722), owner (jobwatch.rs:85,1378), the four test names (jobwatch/tests.rs, harness/tests/jobs.rs:555,1455); git log -S for the test name -> c678af1dd (oldest) then a19e6f5d3 (move to jobwatch/tests.rs); git merge-base --is-ancestor 77e428ed1 origin/main -> exit 1; git diff 77e428ed1 c678af1dd -> only fmt rewrapping plus the DAEMON_SUBMITTER job_kill fix."
+   },
+   "elapsed_ms": 35201
+  },
+  "spec": {
+   "key": "read letibot/letibot:branch:wt-jobs",
+   "step": {
+    "kind": "session",
+    "prompt": "Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\n\nid: letibot/letibot:branch:wt-jobs\nkind: branch\nref: wt-jobs\nhead: 77e428ed1171e2c13dad31fee362abee5dabbe7d\nnewest commit: 2026-10-05\nclass: LOST RISK\ncommits not in the trunk: 1\npushed where: nowhere\ncheckout: /home/dead/Projects/letibot/letibot\n\nsubjects the scan kept:\n- a settlement goes to the session that started it, and the ring still goes up\n\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..wt-jobs` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\n\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\n\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\n{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}",
+    "schema": {
+     "$defs": {
+      "review": {
+       "additionalProperties": false,
+       "description": "A review decision for one row.",
+       "properties": {
+        "evidence": {
+         "type": "string"
+        },
+        "reason": {
+         "type": "string"
+        },
+        "reviewed_at": {
+         "type": "string"
+        },
+        "reviewed_by": {
+         "type": "string"
+        },
+        "verdict": {
+         "$ref": "#/$defs/verdict"
+        }
+       },
+       "required": [
+        "verdict",
+        "reason",
+        "evidence"
+       ],
+       "type": "object"
+      },
+      "row": {
+       "additionalProperties": false,
+       "description": "One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.",
+       "properties": {
+        "base": {
+         "description": "Main line used for ahead/landed checks.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "commits_ahead": {
+         "description": "Commits on the item not on base (patch-distinct); null for a stash.",
+         "minimum": 0,
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "dirty_paths": {
+         "items": {
+          "type": "string"
+         },
+         "maxItems": 10,
+         "type": [
+          "array",
+          "null"
+         ]
+        },
+        "dirty_tracked": {
+         "description": "Worktree only: tracked changed paths, build output excluded.",
+         "minimum": 0,
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "dirty_untracked": {
+         "description": "Worktree only: untracked paths, build output excluded.",
+         "minimum": 0,
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "empty_index": {
+         "description": "Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).",
+         "type": [
+          "boolean",
+          "null"
+         ]
+        },
+        "evidence": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "gone": {
+         "description": "True when a later scan no longer sees this item; the row is kept so its review survives.",
+         "type": "boolean"
+        },
+        "id": {
+         "description": "Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).",
+         "type": "string"
+        },
+        "kind": {
+         "enum": [
+          "branch",
+          "remote_branch",
+          "worktree",
+          "stash"
+         ]
+        },
+        "newest_date": {
+         "description": "YYYY-MM-DD of the newest commit on the item.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "owner": {
+         "pattern": "^(operator|cc@dead|cc@letibot|package:.+|unknown)$",
+         "type": "string"
+        },
+        "owner_evidence": {
+         "type": "string"
+        },
+        "path": {
+         "description": "Worktree path; repo_path for a stash; null for branches.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "pushed_where": {
+         "description": "Remote refs/remotes where this tip or branch is pushed.",
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "reason": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "ref": {
+         "description": "Branch/remote ref name; null for a detached worktree.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "repo": {
+         "description": "Repo label, e.g. letibot/letibot.",
+         "type": "string"
+        },
+        "repo_path": {
+         "description": "Absolute path of the repo's main checkout.",
+         "type": "string"
+        },
+        "reviewed_at": {
+         "description": "UTC ISO-8601 time the verdict was set.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "reviewed_by": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "scan_class": {
+         "enum": [
+          "LOST RISK",
+          "PUSHED NOT MERGED",
+          "STALE"
+         ]
+        },
+        "session": {
+         "description": "Live letibot session id holding this item, or null.",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "sha": {
+         "type": "string"
+        },
+        "stale_reason": {
+         "description": "merged | landed reworded | copy of <box> | clean worktree",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "subjects": {
+         "items": {
+          "type": "string"
+         },
+         "maxItems": 20,
+         "type": "array"
+        },
+        "unlanded_by_subject": {
+         "description": "Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.",
+         "minimum": 0,
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "verdict": {
+         "enum": [
+          null,
+          "landed",
+          "superseded",
+          "keep",
+          "salvage",
+          "drop"
+         ]
+        }
+       },
+       "required": [
+        "id",
+        "repo",
+        "repo_path",
+        "kind",
+        "ref",
+        "path",
+        "sha",
+        "base",
+        "commits_ahead",
+        "unlanded_by_subject",
+        "subjects",
+        "newest_date",
+        "pushed_where",
+        "session",
+        "owner",
+        "owner_evidence",
+        "scan_class",
+        "verdict",
+        "reason",
+        "evidence",
+        "reviewed_by",
+        "reviewed_at"
+       ],
+       "type": "object"
+      },
+      "verdict": {
+       "enum": [
+        "landed",
+        "superseded",
+        "keep",
+        "salvage",
+        "drop"
+       ]
+      }
+     },
+     "$ref": "#/$defs/review"
+    },
+    "model": "deepseek",
+    "deadline_s": 1800
+   },
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2"
+  }
+ }
+}

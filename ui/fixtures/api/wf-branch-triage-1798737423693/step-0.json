@@ -1,0 +1,109 @@
+{
+ "key": "review-shape",
+ "label": "review-shape",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798737423990,
+ "ended_ms": 1798737424154,
+ "took_ms": 164,
+ "last_line": "exit 0 after 42 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "schema",
+    "--json"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py schema --json",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/0-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 4086,
+    "tail": "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"$id\": \"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\", \"title\": \"branch-ledger row and review\", \"description\": \"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\", \"$defs\": {\"verdict\": {\"enum\": [\"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"review\": {\"type\": \"object\", \"description\": \"A review decision for one row.\", \"required\": [\"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"verdict\": {\"$ref\": \"#/$defs/verdict\"}, \"reason\": {\"type\": \"string\"}, \"evidence\": {\"type\": \"string\"}, \"reviewed_by\": {\"type\": \"string\"}, \"reviewed_at\": {\"type\": \"string\"}}, \"additionalProperties\": false}, \"row\": {\"type\": \"object\", \"description\": \"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\", \"required\": [\"id\", \"repo\", \"repo_path\", \"kind\", \"ref\", \"path\", \"sha\", \"base\", \"commits_ahead\", \"unlanded_by_subject\", \"subjects\", \"newest_date\", \"pushed_where\", \"session\", \"owner\", \"owner_evidence\", \"scan_class\", \"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"id\": {\"type\": \"string\", \"description\": \"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\"}, \"repo\": {\"type\": \"string\", \"description\": \"Repo label, e.g. letibot/letibot.\"}, \"repo_path\": {\"type\": \"string\", \"description\": \"Absolute path of the repo's main checkout.\"}, \"kind\": {\"enum\": [\"branch\", \"remote_branch\", \"worktree\", \"stash\"]}, \"ref\": {\"type\": [\"string\", \"null\"], \"description\": \"Branch/remote ref name; null for a detached worktree.\"}, \"path\": {\"type\": [\"string\", \"null\"], \"description\": \"Worktree path; repo_path for a stash; null for branches.\"}, \"sha\": {\"type\": \"string\"}, \"base\": {\"type\": [\"string\", \"null\"], \"description\": \"Main line used for ahead/landed checks.\"}, \"commits_ahead\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits on the item not on base (patch-distinct); null for a stash.\"}, \"unlanded_by_subject\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\"}, \"subjects\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"maxItems\": 20}, \"newest_date\": {\"type\": [\"string\", \"null\"], \"description\": \"YYYY-MM-DD of the newest commit on the item.\"}, \"pushed_where\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"Remote refs/remotes where this tip or branch is pushed.\"}, \"session\": {\"type\": [\"string\", \"null\"], \"description\": \"Live letibot session id holding this item, or null.\"}, \"owner\": {\"type\": \"string\", \"pattern\": \"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\"}, \"owner_evidence\": {\"type\": \"string\"}, \"scan_class\": {\"enum\": [\"LOST RISK\", \"PUSHED NOT MERGED\", \"STALE\"]}, \"stale_reason\": {\"type\": [\"string\", \"null\"], \"description\": \"merged | landed reworded | copy of <box> | clean worktree\"}, \"gone\": {\"type\": \"boolean\", \"description\": \"True when a later scan no longer sees this item; the row is kept so its review survives.\"}, \"dirty_tracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: tracked changed paths, build output excluded.\"}, \"dirty_untracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: untracked paths, build output excluded.\"}, \"dirty_paths\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}, \"maxItems\": 10}, \"empty_index\": {\"type\": [\"boolean\", \"null\"], \"description\": \"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\"}, \"verdict\": {\"enum\": [null, \"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"reason\": {\"type\": [\"string\", \"null\"]}, \"evidence\": {\"type\": [\"string\", \"null\"]}, \"reviewed_by\": {\"type\": [\"string\", \"null\"]}, \"reviewed_at\": {\"type\": [\"string\", \"null\"], \"description\": \"UTC ISO-8601 time the verdict was set.\"}}, \"additionalProperties\": false}}, \"oneOf\": [{\"$ref\": \"#/$defs/row\"}, {\"$ref\": \"#/$defs/review\"}]}\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 4655,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"$schema\\\": \\\"https://json-schema.org/draft/2020-12/schema\\\", \\\"$id\\\": \\\"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\\\", \\\"title\\\": \\\"branch-ledger row and review\\\", \\\"description\\\": \\\"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\\\", \\\"$defs\\\": {\\\"verdict\\\": {\\\"enum\\\": [\\\"landed\\\", \\\"superseded\\\", \\\"keep\\\", \\\"salvage\\\", \\\"drop\\\"]}, \\\"review\\\": {\\\"type\\\": \\\"object\\\", \\\"description\\\": \\\"A review decision for one row.\\\", \\\"required\\\": [\\\"verdict\\\", \\\"reason\\\", \\\"evidence\\\", \\\"reviewed_by\\\", \\\"reviewed_at\\\"], \\\"properties\\\": {\\\"verdict\\\": {\\\"$ref\\\": \\\"#/$defs/verdict\\\"}, \\\"reason\\\": {\\\"type\\\": \\\"string\\\"}, \\\"evidence\\\": {\\\"type\\\": \\\"string\\\"}, \\\"reviewed_by\\\": {\\\"type\\\": \\\"string\\\"}, \\\"reviewed_at\\\": {\\\"type\\\": \\\"string\\\"}}, \\\"additionalProperties\\\": false}, \\\"row\\\": {\\\"type\\\": \\\"object\\\", \\\"description\\\": \\\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\\\", \\\"required\\\": [\\\"id\\\", \\\"repo\\\", \\\"repo_path\\\", \\\"kind\\\", \\\"ref\\\", \\\"path\\\", \\\"sha\\\", \\\"base\\\", \\\"commits_ahead\\\", \\\"unlanded_by_subject\\\", \\\"subjects\\\", \\\"newest_date\\\", \\\"pushed_where\\\", \\\"session\\\", \\\"owner\\\", \\\"owner_evidence\\\", \\\"scan_class\\\", \\\"verdict\\\", \\\"reason\\\", \\\"evidence\\\", \\\"reviewed_by\\\", \\\"reviewed_at\\\"], \\\"properties\\\": {\\\"id\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\\\"}, \\\"repo\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Repo label, e.g. letibot/letibot.\\\"}, \\\"repo_path\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Absolute path of the repo's main checkout.\\\"}, \\\"kind\\\": {\\\"enum\\\": [\\\"branch\\\", \\\"remote_branch\\\", \\\"worktree\\\", \\\"stash\\\"]}, \\\"ref\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Branch/remote ref name; null for a detached worktree.\\\"}, \\\"path\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Worktree path; repo_path for a stash; null for branches.\\\"}, \\\"sha\\\": {\\\"type\\\": \\\"string\\\"}, \\\"base\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Main line used for ahead/landed checks.\\\"}, \\\"commits_ahead\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Commits on the item not on base (patch-distinct); null for a stash.\\\"}, \\\"unlanded_by_subject\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\\\"}, \\\"subjects\\\": {\\\"type\\\": \\\"array\\\", \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"maxItems\\\": 20}, \\\"newest_date\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"YYYY-MM-DD of the newest commit on the item.\\\"}, \\\"pushed_where\\\": {\\\"type\\\": \\\"array\\\", \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"description\\\": \\\"Remote refs/remotes where this tip or branch is pushed.\\\"}, \\\"session\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Live letibot session id holding this item, or null.\\\"}, \\\"owner\\\": {\\\"type\\\": \\\"string\\\", \\\"pattern\\\": \\\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\\\"}, \\\"owner_evidence\\\": {\\\"type\\\": \\\"string\\\"}, \\\"scan_class\\\": {\\\"enum\\\": [\\\"LOST RISK\\\", \\\"PUSHED NOT MERGED\\\", \\\"STALE\\\"]}, \\\"stale_reason\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"merged | landed reworded | copy of <box> | clean worktree\\\"}, \\\"gone\\\": {\\\"type\\\": \\\"boolean\\\", \\\"description\\\": \\\"True when a later scan no longer sees this item; the row is kept so its review survives.\\\"}, \\\"dirty_tracked\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Worktree only: tracked changed paths, build output excluded.\\\"}, \\\"dirty_untracked\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Worktree only: untracked paths, build output excluded.\\\"}, \\\"dirty_paths\\\": {\\\"type\\\": [\\\"array\\\", \\\"null\\\"], \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"maxItems\\\": 10}, \\\"empty_index\\\": {\\\"type\\\": [\\\"boolean\\\", \\\"null\\\"], \\\"description\\\": \\\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\\\"}, \\\"verdict\\\": {\\\"enum\\\": [null, \\\"landed\\\", \\\"superseded\\\", \\\"keep\\\", \\\"salvage\\\", \\\"drop\\\"]}, \\\"reason\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"evidence\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"reviewed_by\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"reviewed_at\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"UTC ISO-8601 time the verdict was set.\\\"}}, \\\"additionalProperties\\\": false}}, \\\"oneOf\\\": [{\\\"$ref\\\": \\\"#/$defs/row\\\"}, {\\\"$ref\\\": \\\"#/$defs/review\\\"}]}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":42}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 279,
+    "tail": "{\"key\":\"review-shape\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"schema\",\"--json\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 4086,
+   "start": 0,
+   "end": 4086,
+   "text": "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"$id\": \"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\", \"title\": \"branch-ledger row and review\", \"description\": \"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\", \"$defs\": {\"verdict\": {\"enum\": [\"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"review\": {\"type\": \"object\", \"description\": \"A review decision for one row.\", \"required\": [\"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"verdict\": {\"$ref\": \"#/$defs/verdict\"}, \"reason\": {\"type\": \"string\"}, \"evidence\": {\"type\": \"string\"}, \"reviewed_by\": {\"type\": \"string\"}, \"reviewed_at\": {\"type\": \"string\"}}, \"additionalProperties\": false}, \"row\": {\"type\": \"object\", \"description\": \"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\", \"required\": [\"id\", \"repo\", \"repo_path\", \"kind\", \"ref\", \"path\", \"sha\", \"base\", \"commits_ahead\", \"unlanded_by_subject\", \"subjects\", \"newest_date\", \"pushed_where\", \"session\", \"owner\", \"owner_evidence\", \"scan_class\", \"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"id\": {\"type\": \"string\", \"description\": \"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\"}, \"repo\": {\"type\": \"string\", \"description\": \"Repo label, e.g. letibot/letibot.\"}, \"repo_path\": {\"type\": \"string\", \"description\": \"Absolute path of the repo's main checkout.\"}, \"kind\": {\"enum\": [\"branch\", \"remote_branch\", \"worktree\", \"stash\"]}, \"ref\": {\"type\": [\"string\", \"null\"], \"description\": \"Branch/remote ref name; null for a detached worktree.\"}, \"path\": {\"type\": [\"string\", \"null\"], \"description\": \"Worktree path; repo_path for a stash; null for branches.\"}, \"sha\": {\"type\": \"string\"}, \"base\": {\"type\": [\"string\", \"null\"], \"description\": \"Main line used for ahead/landed checks.\"}, \"commits_ahead\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits on the item not on base (patch-distinct); null for a stash.\"}, \"unlanded_by_subject\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\"}, \"subjects\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"maxItems\": 20}, \"newest_date\": {\"type\": [\"string\", \"null\"], \"description\": \"YYYY-MM-DD of the newest commit on the item.\"}, \"pushed_where\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"Remote refs/remotes where this tip or branch is pushed.\"}, \"session\": {\"type\": [\"string\", \"null\"], \"description\": \"Live letibot session id holding this item, or null.\"}, \"owner\": {\"type\": \"string\", \"pattern\": \"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\"}, \"owner_evidence\": {\"type\": \"string\"}, \"scan_class\": {\"enum\": [\"LOST RISK\", \"PUSHED NOT MERGED\", \"STALE\"]}, \"stale_reason\": {\"type\": [\"string\", \"null\"], \"description\": \"merged | landed reworded | copy of <box> | clean worktree\"}, \"gone\": {\"type\": \"boolean\", \"description\": \"True when a later scan no longer sees this item; the row is kept so its review survives.\"}, \"dirty_tracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: tracked changed paths, build output excluded.\"}, \"dirty_untracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: untracked paths, build output excluded.\"}, \"dirty_paths\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}, \"maxItems\": 10}, \"empty_index\": {\"type\": [\"boolean\", \"null\"], \"description\": \"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\"}, \"verdict\": {\"enum\": [null, \"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"reason\": {\"type\": [\"string\", \"null\"]}, \"evidence\": {\"type\": [\"string\", \"null\"]}, \"reviewed_by\": {\"type\": [\"string\", \"null\"]}, \"reviewed_at\": {\"type\": [\"string\", \"null\"], \"description\": \"UTC ISO-8601 time the verdict was set.\"}}, \"additionalProperties\": false}}, \"oneOf\": [{\"$ref\": \"#/$defs/row\"}, {\"$ref\": \"#/$defs/review\"}]}\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"$id\": \"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\", \"title\": \"branch-ledger row and review\", \"description\": \"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\", \"$defs\": {\"verdict\": {\"enum\": [\"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"review\": {\"type\": \"object\", \"description\": \"A review decision for one row.\", \"required\": [\"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"verdict\": {\"$ref\": \"#/$defs/verdict\"}, \"reason\": {\"type\": \"string\"}, \"evidence\": {\"type\": \"string\"}, \"reviewed_by\": {\"type\": \"string\"}, \"reviewed_at\": {\"type\": \"string\"}}, \"additionalProperties\": false}, \"row\": {\"type\": \"object\", \"description\": \"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\", \"required\": [\"id\", \"repo\", \"repo_path\", \"kind\", \"ref\", \"path\", \"sha\", \"base\", \"commits_ahead\", \"unlanded_by_subject\", \"subjects\", \"newest_date\", \"pushed_where\", \"session\", \"owner\", \"owner_evidence\", \"scan_class\", \"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"id\": {\"type\": \"string\", \"description\": \"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\"}, \"repo\": {\"type\": \"string\", \"description\": \"Repo label, e.g. letibot/letibot.\"}, \"repo_path\": {\"type\": \"string\", \"description\": \"Absolute path of the repo's main checkout.\"}, \"kind\": {\"enum\": [\"branch\", \"remote_branch\", \"worktree\", \"stash\"]}, \"ref\": {\"type\": [\"string\", \"null\"], \"description\": \"Branch/remote ref name; null for a detached worktree.\"}, \"path\": {\"type\": [\"string\", \"null\"], \"description\": \"Worktree path; repo_path for a stash; null for branches.\"}, \"sha\": {\"type\": \"string\"}, \"base\": {\"type\": [\"string\", \"null\"], \"description\": \"Main line used for ahead/landed checks.\"}, \"commits_ahead\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits on the item not on base (patch-distinct); null for a stash.\"}, \"unlanded_by_subject\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\"}, \"subjects\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"maxItems\": 20}, \"newest_date\": {\"type\": [\"string\", \"null\"], \"description\": \"YYYY-MM-DD of the newest commit on the item.\"}, \"pushed_where\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"Remote refs/remotes where this tip or branch is pushed.\"}, \"session\": {\"type\": [\"string\", \"null\"], \"description\": \"Live letibot session id holding this item, or null.\"}, \"owner\": {\"type\": \"string\", \"pattern\": \"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\"}, \"owner_evidence\": {\"type\": \"string\"}, \"scan_class\": {\"enum\": [\"LOST RISK\", \"PUSHED NOT MERGED\", \"STALE\"]}, \"stale_reason\": {\"type\": [\"string\", \"null\"], \"description\": \"merged | landed reworded | copy of <box> | clean worktree\"}, \"gone\": {\"type\": \"boolean\", \"description\": \"True when a later scan no longer sees this item; the row is kept so its review survives.\"}, \"dirty_tracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: tracked changed paths, build output excluded.\"}, \"dirty_untracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: untracked paths, build output excluded.\"}, \"dirty_paths\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}, \"maxItems\": 10}, \"empty_index\": {\"type\": [\"boolean\", \"null\"], \"description\": \"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\"}, \"verdict\": {\"enum\": [null, \"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"reason\": {\"type\": [\"string\", \"null\"]}, \"evidence\": {\"type\": [\"string\", \"null\"]}, \"reviewed_by\": {\"type\": [\"string\", \"null\"]}, \"reviewed_at\": {\"type\": [\"string\", \"null\"], \"description\": \"UTC ISO-8601 time the verdict was set.\"}}, \"additionalProperties\": false}}, \"oneOf\": [{\"$ref\": \"#/$defs/row\"}, {\"$ref\": \"#/$defs/review\"}]}\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 42
+  },
+  "spec": {
+   "key": "review-shape",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "schema",
+     "--json"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/Projects/letibot"
+  }
+ }
+}

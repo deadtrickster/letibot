@@ -1,0 +1,125 @@
+{
+ "key": "list",
+ "label": "list",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "review-shape"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798851283120,
+ "ended_ms": 1798851283343,
+ "took_ms": 223,
+ "last_line": "exit 0 after 144 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "list",
+    "--repo",
+    "letibot/letibot",
+    "--unreviewed",
+    "--json",
+    "--order",
+    "triage",
+    "--limit",
+    "2"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py list --repo letibot/letibot --unreviewed --json --order triage --limit 2",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/1-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 1835,
+    "tail": "{\"id\": \"letibot/letibot:worktree:/home/dead/Projects/letibot-profiles\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"model-profiles\", \"path\": \"/home/dead/Projects/letibot-profiles\", \"sha\": \"58b3cb3938a692f32101e6aac033b6565a16cd7c\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"docs: a plan for /effort, for somebody else to implement\", \"the built-in effort is unset again, so the dialect's own default stands\", \"the reasoning effort is part of a stable prefix's address\", \"profiles: effort is the family's, sampling is the alias's\", \"per-model profiles for effort and sampling, and a default that is sane\"], \"newest_date\": \"2026-09-19\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"worktree on branch model-profiles: repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:wt-jobs\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"wt-jobs\", \"path\": null, \"sha\": \"77e428ed1171e2c13dad31fee362abee5dabbe7d\", \"base\": \"origin/main\", \"commits_ahead\": 1, \"unlanded_by_subject\": 1, \"subjects\": [\"a settlement goes to the session that started it, and the ring still goes up\"], \"newest_date\": \"2026-10-05\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 2090,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"id\\\": \\\"letibot/letibot:worktree:/home/dead/Projects/letibot-profiles\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"worktree\\\", \\\"ref\\\": \\\"model-profiles\\\", \\\"path\\\": \\\"/home/dead/Projects/letibot-profiles\\\", \\\"sha\\\": \\\"58b3cb3938a692f32101e6aac033b6565a16cd7c\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 5, \\\"unlanded_by_subject\\\": 5, \\\"subjects\\\": [\\\"docs: a plan for /effort, for somebody else to implement\\\", \\\"the built-in effort is unset again, so the dialect's own default stands\\\", \\\"the reasoning effort is part of a stable prefix's address\\\", \\\"profiles: effort is the family's, sampling is the alias's\\\", \\\"per-model profiles for effort and sampling, and a default that is sane\\\"], \\\"newest_date\\\": \\\"2026-09-19\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"worktree on branch model-profiles: repo letibot/letibot default owner is operator\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"dirty_tracked\\\": 0, \\\"dirty_untracked\\\": 0, \\\"dirty_paths\\\": [], \\\"empty_index\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:wt-jobs\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"wt-jobs\\\", \\\"path\\\": null, \\\"sha\\\": \\\"77e428ed1171e2c13dad31fee362abee5dabbe7d\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 1, \\\"unlanded_by_subject\\\": 1, \\\"subjects\\\": [\\\"a settlement goes to the session that started it, and the ring still goes up\\\"], \\\"newest_date\\\": \\\"2026-10-05\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"repo letibot/letibot default owner is operator\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":144}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 409,
+    "tail": "{\"key\":\"list\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"list\",\"--repo\",\"letibot/letibot\",\"--unreviewed\",\"--json\",\"--order\",\"triage\",\"--limit\",\"2\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 1835,
+   "start": 0,
+   "end": 1835,
+   "text": "{\"id\": \"letibot/letibot:worktree:/home/dead/Projects/letibot-profiles\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"model-profiles\", \"path\": \"/home/dead/Projects/letibot-profiles\", \"sha\": \"58b3cb3938a692f32101e6aac033b6565a16cd7c\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"docs: a plan for /effort, for somebody else to implement\", \"the built-in effort is unset again, so the dialect's own default stands\", \"the reasoning effort is part of a stable prefix's address\", \"profiles: effort is the family's, sampling is the alias's\", \"per-model profiles for effort and sampling, and a default that is sane\"], \"newest_date\": \"2026-09-19\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"worktree on branch model-profiles: repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:wt-jobs\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"wt-jobs\", \"path\": null, \"sha\": \"77e428ed1171e2c13dad31fee362abee5dabbe7d\", \"base\": \"origin/main\", \"commits_ahead\": 1, \"unlanded_by_subject\": 1, \"subjects\": [\"a settlement goes to the session that started it, and the ring still goes up\"], \"newest_date\": \"2026-10-05\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "{\"id\": \"letibot/letibot:worktree:/home/dead/Projects/letibot-profiles\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"worktree\", \"ref\": \"model-profiles\", \"path\": \"/home/dead/Projects/letibot-profiles\", \"sha\": \"58b3cb3938a692f32101e6aac033b6565a16cd7c\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"docs: a plan for /effort, for somebody else to implement\", \"the built-in effort is unset again, so the dialect's own default stands\", \"the reasoning effort is part of a stable prefix's address\", \"profiles: effort is the family's, sampling is the alias's\", \"per-model profiles for effort and sampling, and a default that is sane\"], \"newest_date\": \"2026-09-19\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"worktree on branch model-profiles: repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"dirty_tracked\": 0, \"dirty_untracked\": 0, \"dirty_paths\": [], \"empty_index\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:wt-jobs\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"wt-jobs\", \"path\": null, \"sha\": \"77e428ed1171e2c13dad31fee362abee5dabbe7d\", \"base\": \"origin/main\", \"commits_ahead\": 1, \"unlanded_by_subject\": 1, \"subjects\": [\"a settlement goes to the session that started it, and the ring still goes up\"], \"newest_date\": \"2026-10-05\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 144
+  },
+  "spec": {
+   "key": "list",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "list",
+     "--repo",
+     "letibot/letibot",
+     "--unreviewed",
+     "--json",
+     "--order",
+     "triage",
+     "--limit",
+     "2"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2"
+  }
+ }
+}

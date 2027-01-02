@@ -1,0 +1,125 @@
+{
+ "key": "list",
+ "label": "list",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "review-shape"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798737424193,
+ "ended_ms": 1798737424409,
+ "took_ms": 216,
+ "last_line": "exit 0 after 104 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "list",
+    "--repo",
+    "letibot/letibot",
+    "--unreviewed",
+    "--json",
+    "--order",
+    "triage",
+    "--limit",
+    "3"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py list --repo letibot/letibot --unreviewed --json --order triage --limit 3",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/1-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 2652,
+    "tail": "{\"id\": \"letibot/letibot:branch:adjudication/answer-path-and-grants\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"adjudication/answer-path-and-grants\", \"path\": null, \"sha\": \"fac3909da4746be8108bddd8a9f9f30c23535c4b\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"Show the decode rate, and refuse to show one that is not a measurement\", \"Three causes, not one, for a grant that did not stick\", \"Make an answer land: one keypress, a mistype that stays put, and a grant that sticks\", \"The lift a denial offers, and the three things the corpus row could not say\", \"Plain letibot writes. No flag.\"], \"newest_date\": \"2026-09-10\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:role-switch\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"role-switch\", \"path\": null, \"sha\": \"d42c04c64b9a2cc8d331c3cace3d215386f300bb\", \"base\": \"origin/main\", \"commits_ahead\": 1, \"unlanded_by_subject\": 1, \"subjects\": [\"Switch role inside a running chat, without moving message 0\"], \"newest_date\": \"2026-09-11\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:model-profiles\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"model-profiles\", \"path\": null, \"sha\": \"58b3cb3938a692f32101e6aac033b6565a16cd7c\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"docs: a plan for /effort, for somebody else to implement\", \"the built-in effort is unset again, so the dialect's own default stands\", \"the reasoning effort is part of a stable prefix's address\", \"profiles: effort is the family's, sampling is the alias's\", \"per-model profiles for effort and sampling, and a default that is sane\"], \"newest_date\": \"2026-09-19\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 2978,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"id\\\": \\\"letibot/letibot:branch:adjudication/answer-path-and-grants\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"adjudication/answer-path-and-grants\\\", \\\"path\\\": null, \\\"sha\\\": \\\"fac3909da4746be8108bddd8a9f9f30c23535c4b\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 5, \\\"unlanded_by_subject\\\": 5, \\\"subjects\\\": [\\\"Show the decode rate, and refuse to show one that is not a measurement\\\", \\\"Three causes, not one, for a grant that did not stick\\\", \\\"Make an answer land: one keypress, a mistype that stays put, and a grant that sticks\\\", \\\"The lift a denial offers, and the three things the corpus row could not say\\\", \\\"Plain letibot writes. No flag.\\\"], \\\"newest_date\\\": \\\"2026-09-10\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"repo letibot/letibot default owner is operator\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:role-switch\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"role-switch\\\", \\\"path\\\": null, \\\"sha\\\": \\\"d42c04c64b9a2cc8d331c3cace3d215386f300bb\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 1, \\\"unlanded_by_subject\\\": 1, \\\"subjects\\\": [\\\"Switch role inside a running chat, without moving message 0\\\"], \\\"newest_date\\\": \\\"2026-09-11\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"repo letibot/letibot default owner is operator\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:model-profiles\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"model-profiles\\\", \\\"path\\\": null, \\\"sha\\\": \\\"58b3cb3938a692f32101e6aac033b6565a16cd7c\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 5, \\\"unlanded_by_subject\\\": 5, \\\"subjects\\\": [\\\"docs: a plan for /effort, for somebody else to implement\\\", \\\"the built-in effort is unset again, so the dialect's own default stands\\\", \\\"the reasoning effort is part of a stable prefix's address\\\", \\\"profiles: effort is the family's, sampling is the alias's\\\", \\\"per-model profiles for effort and sampling, and a default that is sane\\\"], \\\"newest_date\\\": \\\"2026-09-19\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"repo letibot/letibot default owner is operator\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":104}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 344,
+    "tail": "{\"key\":\"list\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"list\",\"--repo\",\"letibot/letibot\",\"--unreviewed\",\"--json\",\"--order\",\"triage\",\"--limit\",\"3\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 2652,
+   "start": 0,
+   "end": 2652,
+   "text": "{\"id\": \"letibot/letibot:branch:adjudication/answer-path-and-grants\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"adjudication/answer-path-and-grants\", \"path\": null, \"sha\": \"fac3909da4746be8108bddd8a9f9f30c23535c4b\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"Show the decode rate, and refuse to show one that is not a measurement\", \"Three causes, not one, for a grant that did not stick\", \"Make an answer land: one keypress, a mistype that stays put, and a grant that sticks\", \"The lift a denial offers, and the three things the corpus row could not say\", \"Plain letibot writes. No flag.\"], \"newest_date\": \"2026-09-10\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:role-switch\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"role-switch\", \"path\": null, \"sha\": \"d42c04c64b9a2cc8d331c3cace3d215386f300bb\", \"base\": \"origin/main\", \"commits_ahead\": 1, \"unlanded_by_subject\": 1, \"subjects\": [\"Switch role inside a running chat, without moving message 0\"], \"newest_date\": \"2026-09-11\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:model-profiles\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"model-profiles\", \"path\": null, \"sha\": \"58b3cb3938a692f32101e6aac033b6565a16cd7c\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"docs: a plan for /effort, for somebody else to implement\", \"the built-in effort is unset again, so the dialect's own default stands\", \"the reasoning effort is part of a stable prefix's address\", \"profiles: effort is the family's, sampling is the alias's\", \"per-model profiles for effort and sampling, and a default that is sane\"], \"newest_date\": \"2026-09-19\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "{\"id\": \"letibot/letibot:branch:adjudication/answer-path-and-grants\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"adjudication/answer-path-and-grants\", \"path\": null, \"sha\": \"fac3909da4746be8108bddd8a9f9f30c23535c4b\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"Show the decode rate, and refuse to show one that is not a measurement\", \"Three causes, not one, for a grant that did not stick\", \"Make an answer land: one keypress, a mistype that stays put, and a grant that sticks\", \"The lift a denial offers, and the three things the corpus row could not say\", \"Plain letibot writes. No flag.\"], \"newest_date\": \"2026-09-10\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:role-switch\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"role-switch\", \"path\": null, \"sha\": \"d42c04c64b9a2cc8d331c3cace3d215386f300bb\", \"base\": \"origin/main\", \"commits_ahead\": 1, \"unlanded_by_subject\": 1, \"subjects\": [\"Switch role inside a running chat, without moving message 0\"], \"newest_date\": \"2026-09-11\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:model-profiles\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"model-profiles\", \"path\": null, \"sha\": \"58b3cb3938a692f32101e6aac033b6565a16cd7c\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"docs: a plan for /effort, for somebody else to implement\", \"the built-in effort is unset again, so the dialect's own default stands\", \"the reasoning effort is part of a stable prefix's address\", \"profiles: effort is the family's, sampling is the alias's\", \"per-model profiles for effort and sampling, and a default that is sane\"], \"newest_date\": \"2026-09-19\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 104
+  },
+  "spec": {
+   "key": "list",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "list",
+     "--repo",
+     "letibot/letibot",
+     "--unreviewed",
+     "--json",
+     "--order",
+     "triage",
+     "--limit",
+     "3"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/Projects/letibot"
+  }
+ }
+}

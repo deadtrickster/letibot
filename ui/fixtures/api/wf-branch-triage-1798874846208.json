@@ -1,0 +1,711 @@
+{
+ "run": "wf-branch-triage-1798874846208",
+ "workflow": "branch-triage",
+ "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+ "state": "done",
+ "why": "",
+ "box": "lab2x1",
+ "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3",
+ "trigger": {
+  "kind": "unknown",
+  "command": "",
+  "session": ""
+ },
+ "started_ms": 1798874846222,
+ "updated_ms": 1798874930552,
+ "took_ms": 84330,
+ "steps": 5,
+ "done": 5,
+ "running": 0,
+ "queued": 0,
+ "failed": 0,
+ "stopped_on": null,
+ "driver": {
+  "pid": 1238512,
+  "start": 84680333,
+  "alive": false
+ },
+ "files": {
+  "dir": "/home/dead/letibot-build/design/workflow-run-page/live-snap/final",
+  "journal": "journal.ndjson",
+  "steps": "steps",
+  "manifest": "workflow.toml",
+  "module": "module.wasm",
+  "progress": "progress.json"
+ },
+ "nodes": [
+  {
+   "key": "review-shape",
+   "label": "review-shape",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798874846504,
+   "ended_ms": 1798874846619,
+   "took_ms": 115,
+   "last_line": "exit 0 after 63 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "schema",
+      "--json"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py schema --json",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/0-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 4086,
+      "tail": "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"$id\": \"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\", \"title\": \"branch-ledger row and review\", \"description\": \"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\", \"$defs\": {\"verdict\": {\"enum\": [\"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"review\": {\"type\": \"object\", \"description\": \"A review decision for one row.\", \"required\": [\"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"verdict\": {\"$ref\": \"#/$defs/verdict\"}, \"reason\": {\"type\": \"string\"}, \"evidence\": {\"type\": \"string\"}, \"reviewed_by\": {\"type\": \"string\"}, \"reviewed_at\": {\"type\": \"string\"}}, \"additionalProperties\": false}, \"row\": {\"type\": \"object\", \"description\": \"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\", \"required\": [\"id\", \"repo\", \"repo_path\", \"kind\", \"ref\", \"path\", \"sha\", \"base\", \"commits_ahead\", \"unlanded_by_subject\", \"subjects\", \"newest_date\", \"pushed_where\", \"session\", \"owner\", \"owner_evidence\", \"scan_class\", \"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"id\": {\"type\": \"string\", \"description\": \"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\"}, \"repo\": {\"type\": \"string\", \"description\": \"Repo label, e.g. letibot/letibot.\"}, \"repo_path\": {\"type\": \"string\", \"description\": \"Absolute path of the repo's main checkout.\"}, \"kind\": {\"enum\": [\"branch\", \"remote_branch\", \"worktree\", \"stash\"]}, \"ref\": {\"type\": [\"string\", \"null\"], \"description\": \"Branch/remote ref name; null for a detached worktree.\"}, \"path\": {\"type\": [\"string\", \"null\"], \"description\": \"Worktree path; repo_path for a stash; null for branches.\"}, \"sha\": {\"type\": \"string\"}, \"base\": {\"type\": [\"string\", \"null\"], \"description\": \"Main line used for ahead/landed checks.\"}, \"commits_ahead\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits on the item not on base (patch-distinct); null for a stash.\"}, \"unlanded_by_subject\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\"}, \"subjects\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"maxItems\": 20}, \"newest_date\": {\"type\": [\"string\", \"null\"], \"description\": \"YYYY-MM-DD of the newest commit on the item.\"}, \"pushed_where\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"Remote refs/remotes where this tip or branch is pushed.\"}, \"session\": {\"type\": [\"string\", \"null\"], \"description\": \"Live letibot session id holding this item, or null.\"}, \"owner\": {\"type\": \"string\", \"pattern\": \"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\"}, \"owner_evidence\": {\"type\": \"string\"}, \"scan_class\": {\"enum\": [\"LOST RISK\", \"PUSHED NOT MERGED\", \"STALE\"]}, \"stale_reason\": {\"type\": [\"string\", \"null\"], \"description\": \"merged | landed reworded | copy of <box> | clean worktree\"}, \"gone\": {\"type\": \"boolean\", \"description\": \"True when a later scan no longer sees this item; the row is kept so its review survives.\"}, \"dirty_tracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: tracked changed paths, build output excluded.\"}, \"dirty_untracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: untracked paths, build output excluded.\"}, \"dirty_paths\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}, \"maxItems\": 10}, \"empty_index\": {\"type\": [\"boolean\", \"null\"], \"description\": \"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\"}, \"verdict\": {\"enum\": [null, \"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"reason\": {\"type\": [\"string\", \"null\"]}, \"evidence\": {\"type\": [\"string\", \"null\"]}, \"reviewed_by\": {\"type\": [\"string\", \"null\"]}, \"reviewed_at\": {\"type\": [\"string\", \"null\"], \"description\": \"UTC ISO-8601 time the verdict was set.\"}}, \"additionalProperties\": false}}, \"oneOf\": [{\"$ref\": \"#/$defs/row\"}, {\"$ref\": \"#/$defs/review\"}]}\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 4655,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"$schema\\\": \\\"https://json-schema.org/draft/2020-12/schema\\\", \\\"$id\\\": \\\"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\\\", \\\"title\\\": \\\"branch-ledger row and review\\\", \\\"description\\\": \\\"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\\\", \\\"$defs\\\": {\\\"verdict\\\": {\\\"enum\\\": [\\\"landed\\\", \\\"superseded\\\", \\\"keep\\\", \\\"salvage\\\", \\\"drop\\\"]}, \\\"review\\\": {\\\"type\\\": \\\"object\\\", \\\"description\\\": \\\"A review decision for one row.\\\", \\\"required\\\": [\\\"verdict\\\", \\\"reason\\\", \\\"evidence\\\", \\\"reviewed_by\\\", \\\"reviewed_at\\\"], \\\"properties\\\": {\\\"verdict\\\": {\\\"$ref\\\": \\\"#/$defs/verdict\\\"}, \\\"reason\\\": {\\\"type\\\": \\\"string\\\"}, \\\"evidence\\\": {\\\"type\\\": \\\"string\\\"}, \\\"reviewed_by\\\": {\\\"type\\\": \\\"string\\\"}, \\\"reviewed_at\\\": {\\\"type\\\": \\\"string\\\"}}, \\\"additionalProperties\\\": false}, \\\"row\\\": {\\\"type\\\": \\\"object\\\", \\\"description\\\": \\\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\\\", \\\"required\\\": [\\\"id\\\", \\\"repo\\\", \\\"repo_path\\\", \\\"kind\\\", \\\"ref\\\", \\\"path\\\", \\\"sha\\\", \\\"base\\\", \\\"commits_ahead\\\", \\\"unlanded_by_subject\\\", \\\"subjects\\\", \\\"newest_date\\\", \\\"pushed_where\\\", \\\"session\\\", \\\"owner\\\", \\\"owner_evidence\\\", \\\"scan_class\\\", \\\"verdict\\\", \\\"reason\\\", \\\"evidence\\\", \\\"reviewed_by\\\", \\\"reviewed_at\\\"], \\\"properties\\\": {\\\"id\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\\\"}, \\\"repo\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Repo label, e.g. letibot/letibot.\\\"}, \\\"repo_path\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Absolute path of the repo's main checkout.\\\"}, \\\"kind\\\": {\\\"enum\\\": [\\\"branch\\\", \\\"remote_branch\\\", \\\"worktree\\\", \\\"stash\\\"]}, \\\"ref\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Branch/remote ref name; null for a detached worktree.\\\"}, \\\"path\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Worktree path; repo_path for a stash; null for branches.\\\"}, \\\"sha\\\": {\\\"type\\\": \\\"string\\\"}, \\\"base\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Main line used for ahead/landed checks.\\\"}, \\\"commits_ahead\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Commits on the item not on base (patch-distinct); null for a stash.\\\"}, \\\"unlanded_by_subject\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\\\"}, \\\"subjects\\\": {\\\"type\\\": \\\"array\\\", \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"maxItems\\\": 20}, \\\"newest_date\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"YYYY-MM-DD of the newest commit on the item.\\\"}, \\\"pushed_where\\\": {\\\"type\\\": \\\"array\\\", \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"description\\\": \\\"Remote refs/remotes where this tip or branch is pushed.\\\"}, \\\"session\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Live letibot session id holding this item, or null.\\\"}, \\\"owner\\\": {\\\"type\\\": \\\"string\\\", \\\"pattern\\\": \\\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\\\"}, \\\"owner_evidence\\\": {\\\"type\\\": \\\"string\\\"}, \\\"scan_class\\\": {\\\"enum\\\": [\\\"LOST RISK\\\", \\\"PUSHED NOT MERGED\\\", \\\"STALE\\\"]}, \\\"stale_reason\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"merged | landed reworded | copy of <box> | clean worktree\\\"}, \\\"gone\\\": {\\\"type\\\": \\\"boolean\\\", \\\"description\\\": \\\"True when a later scan no longer sees this item; the row is kept so its review survives.\\\"}, \\\"dirty_tracked\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Worktree only: tracked changed paths, build output excluded.\\\"}, \\\"dirty_untracked\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Worktree only: untracked paths, build output excluded.\\\"}, \\\"dirty_paths\\\": {\\\"type\\\": [\\\"array\\\", \\\"null\\\"], \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"maxItems\\\": 10}, \\\"empty_index\\\": {\\\"type\\\": [\\\"boolean\\\", \\\"null\\\"], \\\"description\\\": \\\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\\\"}, \\\"verdict\\\": {\\\"enum\\\": [null, \\\"landed\\\", \\\"superseded\\\", \\\"keep\\\", \\\"salvage\\\", \\\"drop\\\"]}, \\\"reason\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"evidence\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"reviewed_by\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"reviewed_at\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"UTC ISO-8601 time the verdict was set.\\\"}}, \\\"additionalProperties\\\": false}}, \\\"oneOf\\\": [{\\\"$ref\\\": \\\"#/$defs/row\\\"}, {\\\"$ref\\\": \\\"#/$defs/review\\\"}]}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":63}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 344,
+      "tail": "{\"key\":\"review-shape\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"schema\",\"--json\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "list",
+   "label": "list",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "review-shape"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798874846651,
+   "ended_ms": 1798874846817,
+   "took_ms": 166,
+   "last_line": "exit 0 after 102 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "list",
+      "--repo",
+      "letibot/letibot",
+      "--unreviewed",
+      "--json",
+      "--order",
+      "triage",
+      "--limit",
+      "1"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py list --repo letibot/letibot --unreviewed --json --order triage --limit 1",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/1-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 988,
+      "tail": "{\"id\": \"letibot/letibot:branch:agent/agent-refresh\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"agent/agent-refresh\", \"path\": null, \"sha\": \"9e4a76fecde1fe0df074b13f0d9a9433fe3642ad\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 3, \"subjects\": [\"TODO: R60 item 4 said DONE and left out that the way back was typed by hand\", \"TODO: two residues this branch named and did not close\", \"the head asks whether a session has a pane, and draws it again if it does\", \"a head that outlives its daemon notices, says so, and re-asks\", \"the parent's view carries its children, so a switch back cannot lose the count\"], \"newest_date\": \"2026-10-06\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"ref prefix agent is operator work\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 1160,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"id\\\": \\\"letibot/letibot:branch:agent/agent-refresh\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/agent-refresh\\\", \\\"path\\\": null, \\\"sha\\\": \\\"9e4a76fecde1fe0df074b13f0d9a9433fe3642ad\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 5, \\\"unlanded_by_subject\\\": 3, \\\"subjects\\\": [\\\"TODO: R60 item 4 said DONE and left out that the way back was typed by hand\\\", \\\"TODO: two residues this branch named and did not close\\\", \\\"the head asks whether a session has a pane, and draws it again if it does\\\", \\\"a head that outlives its daemon notices, says so, and re-asks\\\", \\\"the parent's view carries its children, so a switch back cannot lose the count\\\"], \\\"newest_date\\\": \\\"2026-10-06\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":102}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 409,
+      "tail": "{\"key\":\"list\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"list\",\"--repo\",\"letibot/letibot\",\"--unreviewed\",\"--json\",\"--order\",\"triage\",\"--limit\",\"1\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "read letibot/letibot:branch:agent/agent-refresh",
+   "label": "read letibot/letibot:branch:agent/agent-refresh",
+   "kind": "session",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "list"
+   ],
+   "model": "deepseek",
+   "session": "s-1798874847331228739",
+   "attempts": 1,
+   "started_ms": 1798874846847,
+   "ended_ms": 1798874925870,
+   "took_ms": 79023,
+   "last_line": "{\"verdict\":\"landed\",\"reason\":\"All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent'…",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "session",
+     "prompt": "Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\n\nid: letibot/letibot:branch:agent/agent-refresh\nkind: branch\nref: agent/agent-refresh\nhead: 9e4a76fecde1fe0df074b13f0d9a9433fe3642ad\nnewest commit: 2026-10-06\nclass: LOST RISK\ncommits not in the trunk: 3\npushed where: nowhere\ncheckout: /home/dead/Projects/letibot/letibot\n\nsubjects the scan kept:\n- TODO: R60 item 4 said DONE and left out that the way back was typed by hand\n- TODO: two residues this branch named and did not close\n- the head asks whether a session has a pane, and draws it again if it does\n- a head that outlives its daemon notices, says so, and re-asks\n- the parent's view carries its children, so a switch back cannot lose the count\n\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..agent/agent-refresh` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\n\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\n\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\n{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}",
+     "model": "deepseek",
+     "cwd": null,
+     "deadline_s": 1800,
+     "schema": {
+      "$defs": {
+       "review": {
+        "additionalProperties": false,
+        "description": "A review decision for one row.",
+        "properties": {
+         "evidence": {
+          "type": "string"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "reviewed_at": {
+          "type": "string"
+         },
+         "reviewed_by": {
+          "type": "string"
+         },
+         "verdict": {
+          "$ref": "#/$defs/verdict"
+         }
+        },
+        "required": [
+         "verdict",
+         "reason",
+         "evidence"
+        ],
+        "type": "object"
+       },
+       "row": {
+        "additionalProperties": false,
+        "description": "One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.",
+        "properties": {
+         "base": {
+          "description": "Main line used for ahead/landed checks.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "commits_ahead": {
+          "description": "Commits on the item not on base (patch-distinct); null for a stash.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "dirty_paths": {
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 10,
+          "type": [
+           "array",
+           "null"
+          ]
+         },
+         "dirty_tracked": {
+          "description": "Worktree only: tracked changed paths, build output excluded.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "dirty_untracked": {
+          "description": "Worktree only: untracked paths, build output excluded.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "empty_index": {
+          "description": "Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).",
+          "type": [
+           "boolean",
+           "null"
+          ]
+         },
+         "evidence": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "gone": {
+          "description": "True when a later scan no longer sees this item; the row is kept so its review survives.",
+          "type": "boolean"
+         },
+         "id": {
+          "description": "Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).",
+          "type": "string"
+         },
+         "kind": {
+          "enum": [
+           "branch",
+           "remote_branch",
+           "worktree",
+           "stash"
+          ]
+         },
+         "newest_date": {
+          "description": "YYYY-MM-DD of the newest commit on the item.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "owner": {
+          "pattern": "^(operator|cc@dead|cc@letibot|package:.+|unknown)$",
+          "type": "string"
+         },
+         "owner_evidence": {
+          "type": "string"
+         },
+         "path": {
+          "description": "Worktree path; repo_path for a stash; null for branches.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "pushed_where": {
+          "description": "Remote refs/remotes where this tip or branch is pushed.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "reason": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "ref": {
+          "description": "Branch/remote ref name; null for a detached worktree.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "repo": {
+          "description": "Repo label, e.g. letibot/letibot.",
+          "type": "string"
+         },
+         "repo_path": {
+          "description": "Absolute path of the repo's main checkout.",
+          "type": "string"
+         },
+         "reviewed_at": {
+          "description": "UTC ISO-8601 time the verdict was set.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "reviewed_by": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "scan_class": {
+          "enum": [
+           "LOST RISK",
+           "PUSHED NOT MERGED",
+           "STALE"
+          ]
+         },
+         "session": {
+          "description": "Live letibot session id holding this item, or null.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "sha": {
+          "type": "string"
+         },
+         "stale_reason": {
+          "description": "merged | landed reworded | copy of <box> | clean worktree",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "subjects": {
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+         },
+         "unlanded_by_subject": {
+          "description": "Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "verdict": {
+          "enum": [
+           null,
+           "landed",
+           "superseded",
+           "keep",
+           "salvage",
+           "drop"
+          ]
+         }
+        },
+        "required": [
+         "id",
+         "repo",
+         "repo_path",
+         "kind",
+         "ref",
+         "path",
+         "sha",
+         "base",
+         "commits_ahead",
+         "unlanded_by_subject",
+         "subjects",
+         "newest_date",
+         "pushed_where",
+         "session",
+         "owner",
+         "owner_evidence",
+         "scan_class",
+         "verdict",
+         "reason",
+         "evidence",
+         "reviewed_by",
+         "reviewed_at"
+        ],
+        "type": "object"
+       },
+       "verdict": {
+        "enum": [
+         "landed",
+         "superseded",
+         "keep",
+         "salvage",
+         "drop"
+        ]
+       }
+      },
+      "$ref": "#/$defs/review"
+     }
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": null,
+    "truncated": false,
+    "answer": {
+     "verdict": "landed",
+     "reason": "All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.",
+     "evidence": "git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id."
+    },
+    "answer_truncated": false,
+    "session": {
+     "session": "s-1798874847331228739",
+     "status": 0,
+     "rounds": 25,
+     "tool_calls": 39,
+     "model_calls": 25,
+     "prompt_tokens": 1443070,
+     "cached_tokens": 1405824,
+     "output_tokens": 9445,
+     "wall_ms": 77141
+    },
+    "files": {
+     "dir": "steps/2-1",
+     "stdout": null,
+     "stderr": {
+      "name": "stderr",
+      "bytes": 19069,
+      "tail": " /home/dead/.local/share/keyrings, /home/dead/.local/share/letibot,\n         /home/dead/.mozilla, /home/dead/.netrc, /home/dead/.npmrc,\n         /home/dead/.oh-my-zsh/custom, /home/dead/.password-store,\n         /home/dead/.profile, /home/dead/.pypirc, /home/dead/.ssh,\n         /home/dead/.thunderbird, /home/dead/.zlogin, /home/dead/.zprofile,\n         /home/dead/.zsh_history, /home/dead/.zshenv, /home/dead/.zshrc,\n         /home/dead/AppData/Local/Google/Chrome,\n         /home/dead/AppData/Roaming/Mozilla, /home/dead/Library/Application\n         Support/Arc, /home/dead/Library/Application Support/Firefox,\n         /home/dead/Library/Application Support/Google/Chrome,\n         /home/dead/Library/Containers/com.apple.Safari,\n         /home/dead/Library/Cookies, /home/dead/Library/Keychains,\n         /home/dead/Library/LaunchAgents, /home/dead/Library/Mail,\n         /home/dead/Library/Messages, /home/dead/Library/Safari grant:\n         /home/dead/.cargo — read-only, READABLE INTO CONTEXT: granted on the\n         command line with --grant-ro grant: /home/dead/.rustup — read-only,\n         READABLE INTO CONTEXT: granted on the command line with --grant-ro\n         grant: /run/docker.sock — read-write, READABLE INTO CONTEXT and\n         writable: granted by `[boundary] grants_rw` at\n         /home/dead/.config/letibot/leticode.toml:200 grant: /run/docker.sock —\n         read-write, READABLE INTO CONTEXT and writable: granted by `[boundary]\n         grants_rw` at /home/dead/.config/letibot/leticode.toml:200 grant:\n         /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798874847331228739/tmp/spill\n         — read-write, READABLE INTO CONTEXT and writable: this session's own\n         temp and spill directory grant:\n         /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798874847331228739/tmp/session\n         — read-write, READABLE INTO CONTEXT and writable: this session's own\n         temp and spill directory egress: the host's network, by decision — the\n         `automode` mode seats network calls, so a confined command on this\n         machine shares its network namespace rather than being handed an empty\n         one user systemd bus: reachable — DBUS_SESSION_BUS_ADDRESS is set to\n         `unix:path=/run/user/1000/bus`, which this view does not mask (the\n         letibot runtime directory beside it is covered)), rooted at /; relative\n         paths start at\n         /home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3\n  on   adjudication — console ask, answered by operator — supervised by model oracle `qwen4-35b-a3b` at 127.0.0.1:18180 (budget 20000ms, verdict only) — answers only 'did the operator ask for this'; may widen a may-approve ask into an allow-once and can do nothing else. It may answer about intents [inspect read_file write_file destroy execute_code network process_control package_change version_control_publish] landing up to `host_other`. Past that rung for `web_fetch`, `web_search` — named by the operator, one tool at a time; the intents above still bind them. Why that much: declared by the operator in providers.toml under `[gatekeeper]` — this is a grant, not a calibration: no corpus was replayed to arrive at it. Budget 20000 ms. first, and shadow:permission — answers only 'did the operator ask for this'; may widen a may-approve ask into an allow-once and can do nothing else. It may answer about intents [inspect read_file write_file destroy execute_code network package_change version_control_publish] landing up to `external`. Why that much: R316 stages reads, workspace_writes, exec, publish: reads past the shadow's read denylist, writes and exec inside the workspace and the operator's writable grants, an exec that only looks at the host as far as `host_other`, and a publish that leaves the box as far as `external`, promoted by `[shadow] answers` and measured by `letibot shadow replay --job permission`. Budget 2500 ms. Stages: reads, workspace_writes, exec, publish. It blocks only for the six things automode names, and never a path outside them. when it does not answer. WRITE + EXEC + NETWORK tools are callable: an admitted call takes effect. Read-only tools still never prompt (clause 4).\n  on   auth trail — the adjudicator is shown the operator's own words from this transcript, with their distance in turns and in seconds. §2: the same command is authorised or not depending on what was just said, so a decision without the trail is a decision about a different question.\n  on   corpus — every decision this gate makes is written to the session store, with the model's verdict and the operator's ruling in separate columns so a disagreement survives as a label. 0 decisions recorded: 0 you answered yourself, 0 where an oracle was actually consulted, 0 where you and it differ, 0 decided by a model. `/gate recent` shows them; `/gate ok|grant|revoke ID [note]` rules on one after the fact.\n  on   intent check — at every turn boundary, what the turn SAID it would do is diffed against what actually ran, and a mismatch is injected as steering at the next step boundary. Only an `ok` tool result counts as an effect; an abstention is an attempt.\n  OFF  monitor wake (POLL ONLY)\n         a fired monitor reaches the model only when something calls `job_list`.\n         That is a poll, not a wake, and a condition that fires while nothing is\n         running is a condition nobody acts on. No daemon armed a wake for this\n         session — a `Harness` driven directly by a test or by `letibot-m1`\n         never has one.\n  on   provider — turns go to deepseek (deepseek-flash), METERED: every token costs money, the cache figures are the provider's coarse ones, and the structural prefix check does not run (D10 — a skip is said, never counted as a pass). The token ledger is kept as the local record with this session's own vocabulary and is never sent. Cost per turn is reported only for models priced in ~/.config/letibot/providers.toml; otherwise it is unpriced, not free\n  on   firecode — a subagent can be placed in a VM: firecode at /home/dead/bin/firecode, and a VM's copy inherits its source's layers. Inside, the guest sees a copy of this workspace. It also reads the cargo dependency sources of the machine it was booted on, `/home/dead/.cargo/git` and `/home/dead/.cargo/registry`, read-only at the paths they have there: `<cargo home>/git/db` is a bare clone of EVERY git-dependency repository built on that machine, so a private dependency's source is readable inside, and so is any URL a `Cargo.toml` put in one of their configs. Apart from that, nothing else of this box reaches it — no host processes, no credentials — so permission checks are off there: nothing is asked and there is nothing to approve. The guest root is a layer stack, so what a VM installs and saves is still there next run rather than reinstalled per call, and a project's toolchains live in its own layer. Use it for work that must not spend the operator's attention — a reviewer, a long build, a probe — and for anything you want to be unable to reach this box.\n  on   resume (6460 ON DISK)\n         every one of them can be brought back: `letibot session list` lists\n         them, `letibot --continue` reopens the newest in this workspace, and\n         ctrl-s in the head shows them alongside the live ones. A resumed\n         session replays the stored TOKENS — the assistant rows were cut from\n         the ids the server streamed and are never re-rendered — and the hash\n         chain is verified twice on the way in, so a session whose rows do not\n         rebuild refuses by name instead of continuing approximately. Store:\n         /home/dead/.local/share/letibot.\n\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\nmemwatch: TRIM - the allocator gave back 304 MiB (rss 690 MiB -> 385 MiB, heap live 126 MiB)\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\n  [25 round(s), 39 tool call(s), 1443070 prompt tokens (1405824 cached), 9445 out, cost $0.015473]\n"
+     },
+     "answer": {
+      "name": "answer",
+      "bytes": 3323,
+      "tail": "{\"verdict\": \"landed\", \"reason\": \"All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.\", \"evidence\": \"git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id.\"}\n"
+     },
+     "summary": {
+      "name": "summary.json",
+      "bytes": 423,
+      "tail": "{\"schema\":1,\"session\":\"s-1798874847331228739\",\"status\":0,\"failed_steps\":0,\"jobs_open\":[],\"tail_turns\":0,\"rounds\":25,\"tool_calls\":39,\"model_calls\":25,\"prompt_tokens\":1443070,\"cached_tokens\":1405824,\"output_tokens\":9445,\"truncated\":false,\"wall_ms\":77141,\"steps\":[{\"kind\":\"prompt\",\"ok\":true,\"rounds\":25,\"tool_calls\":39,\"model_calls\":25,\"prompt_tokens\":1443070,\"cached_tokens\":1405824,\"output_tokens\":9445,\"truncated\":false}]}\n"
+     },
+     "result": {
+      "name": "result.json",
+      "bytes": 3417,
+      "tail": "{\"kind\":\"session\",\"session\":\"s-1798874847331228739\",\"model\":\"deepseek\",\"answer\":{\"verdict\":\"landed\",\"reason\":\"All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.\",\"evidence\":\"git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id.\"},\"elapsed_ms\":78922}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 5421,
+      "tail": "{\"key\":\"read letibot/letibot:branch:agent/agent-refresh\",\"step\":{\"kind\":\"session\",\"prompt\":\"Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\\n\\nid: letibot/letibot:branch:agent/agent-refresh\\nkind: branch\\nref: agent/agent-refresh\\nhead: 9e4a76fecde1fe0df074b13f0d9a9433fe3642ad\\nnewest commit: 2026-10-06\\nclass: LOST RISK\\ncommits not in the trunk: 3\\npushed where: nowhere\\ncheckout: /home/dead/Projects/letibot/letibot\\n\\nsubjects the scan kept:\\n- TODO: R60 item 4 said DONE and left out that the way back was typed by hand\\n- TODO: two residues this branch named and did not close\\n- the head asks whether a session has a pane, and draws it again if it does\\n- a head that outlives its daemon notices, says so, and re-asks\\n- the parent's view carries its children, so a switch back cannot lose the count\\n\\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..agent/agent-refresh` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\\n\\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\\n\\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\\n{\\\"verdict\\\": \\\"…\\\", \\\"reason\\\": \\\"…\\\", \\\"evidence\\\": \\\"…\\\"}\",\"schema\":{\"$defs\":{\"review\":{\"additionalProperties\":false,\"description\":\"A review decision for one row.\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"reason\":{\"type\":\"string\"},\"reviewed_at\":{\"type\":\"string\"},\"reviewed_by\":{\"type\":\"string\"},\"verdict\":{\"$ref\":\"#/$defs/verdict\"}},\"required\":[\"verdict\",\"reason\",\"evidence\"],\"type\":\"object\"},\"row\":{\"additionalProperties\":false,\"description\":\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\",\"properties\":{\"base\":{\"description\":\"Main line used for ahead/landed checks.\",\"type\":[\"string\",\"null\"]},\"commits_ahead\":{\"description\":\"Commits on the item not on base (patch-distinct); null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_paths\":{\"items\":{\"type\":\"string\"},\"maxItems\":10,\"type\":[\"array\",\"null\"]},\"dirty_tracked\":{\"description\":\"Worktree only: tracked changed paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_untracked\":{\"description\":\"Worktree only: untracked paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"empty_index\":{\"description\":\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\",\"type\":[\"boolean\",\"null\"]},\"evidence\":{\"type\":[\"string\",\"null\"]},\"gone\":{\"description\":\"True when a later scan no longer sees this item; the row is kept so its review survives.\",\"type\":\"boolean\"},\"id\":{\"description\":\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\",\"type\":\"string\"},\"kind\":{\"enum\":[\"branch\",\"remote_branch\",\"worktree\",\"stash\"]},\"newest_date\":{\"description\":\"YYYY-MM-DD of the newest commit on the item.\",\"type\":[\"string\",\"null\"]},\"owner\":{\"pattern\":\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\",\"type\":\"string\"},\"owner_evidence\":{\"type\":\"string\"},\"path\":{\"description\":\"Worktree path; repo_path for a stash; null for branches.\",\"type\":[\"string\",\"null\"]},\"pushed_where\":{\"description\":\"Remote refs/remotes where this tip or branch is pushed.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"reason\":{\"type\":[\"string\",\"null\"]},\"ref\":{\"description\":\"Branch/remote ref name; null for a detached worktree.\",\"type\":[\"string\",\"null\"]},\"repo\":{\"description\":\"Repo label, e.g. letibot/letibot.\",\"type\":\"string\"},\"repo_path\":{\"description\":\"Absolute path of the repo's main checkout.\",\"type\":\"string\"},\"reviewed_at\":{\"description\":\"UTC ISO-8601 time the verdict was set.\",\"type\":[\"string\",\"null\"]},\"reviewed_by\":{\"type\":[\"string\",\"null\"]},\"scan_class\":{\"enum\":[\"LOST RISK\",\"PUSHED NOT MERGED\",\"STALE\"]},\"session\":{\"description\":\"Live letibot session id holding this item, or null.\",\"type\":[\"string\",\"null\"]},\"sha\":{\"type\":\"string\"},\"stale_reason\":{\"description\":\"merged | landed reworded | copy of <box> | clean worktree\",\"type\":[\"string\",\"null\"]},\"subjects\":{\"items\":{\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"unlanded_by_subject\":{\"description\":\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"verdict\":{\"enum\":[null,\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"required\":[\"id\",\"repo\",\"repo_path\",\"kind\",\"ref\",\"path\",\"sha\",\"base\",\"commits_ahead\",\"unlanded_by_subject\",\"subjects\",\"newest_date\",\"pushed_where\",\"session\",\"owner\",\"owner_evidence\",\"scan_class\",\"verdict\",\"reason\",\"evidence\",\"reviewed_by\",\"reviewed_at\"],\"type\":\"object\"},\"verdict\":{\"enum\":[\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"$ref\":\"#/$defs/review\"},\"model\":\"deepseek\",\"deadline_s\":1800},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "set letibot/letibot:branch:agent/agent-refresh",
+   "label": "set letibot/letibot:branch:agent/agent-refresh",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "read letibot/letibot:branch:agent/agent-refresh"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798874925902,
+   "ended_ms": 1798874926267,
+   "took_ms": 365,
+   "last_line": "exit 0 after 264 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "set",
+      "letibot/letibot:branch:agent/agent-refresh",
+      "--verdict",
+      "landed",
+      "--reason",
+      "All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.",
+      "--evidence",
+      "git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id.",
+      "--by",
+      "workflow:wf-branch-triage-1798874846208"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:agent/agent-refresh --verdict landed --reason All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging. --evidence git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id. --by workflow:wf-branch-triage-1798874846208",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/3-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 148,
+      "tail": "set letibot/letibot:branch:agent/agent-refresh: verdict=landed reviewed_by=workflow:wf-branch-triage-1798874846208 reviewed_at=2027-01-02T07:28:46Z\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 240,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:agent/agent-refresh: verdict=landed reviewed_by=workflow:wf-branch-triage-1798874846208 reviewed_at=2027-01-02T07:28:46Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":264}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 3782,
+      "tail": "{\"key\":\"set letibot/letibot:branch:agent/agent-refresh\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:agent/agent-refresh\",\"--verdict\",\"landed\",\"--reason\",\"All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.\",\"--evidence\",\"git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id.\",\"--by\",\"workflow:wf-branch-triage-1798874846208\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "md letibot/letibot:branch:agent/agent-refresh",
+   "label": "md letibot/letibot:branch:agent/agent-refresh",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "set letibot/letibot:branch:agent/agent-refresh"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798874926305,
+   "ended_ms": 1798874930533,
+   "took_ms": 4228,
+   "last_line": "exit 0 after 4154 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "md",
+      "--repo",
+      "letibot/letibot"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py md --repo letibot/letibot",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/4-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 82,
+      "tail": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 175,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":4154}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 391,
+      "tail": "{\"key\":\"md letibot/letibot:branch:agent/agent-refresh\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"md\",\"--repo\",\"letibot/letibot\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3\"}"
+     }
+    }
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "review-shape",
+   "to": "list"
+  },
+  {
+   "from": "list",
+   "to": "read letibot/letibot:branch:agent/agent-refresh"
+  },
+  {
+   "from": "read letibot/letibot:branch:agent/agent-refresh",
+   "to": "set letibot/letibot:branch:agent/agent-refresh"
+  },
+  {
+   "from": "set letibot/letibot:branch:agent/agent-refresh",
+   "to": "md letibot/letibot:branch:agent/agent-refresh"
+  }
+ ],
+ "args": [
+  "--ledger",
+  "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.jsonl",
+  "--repo",
+  "letibot/letibot",
+  "--limit",
+  "1",
+  "--max",
+  "1",
+  "--model",
+  "deepseek"
+ ],
+ "grant": {
+  "exec": [
+   "python3"
+  ],
+  "session": [
+   "glm-coding",
+   "deepseek"
+  ]
+ },
+ "module_sha256": "3f5663f838cf3fb71f58e9908c573dc47573ce8d50b29aebbc114b0e5a0f2357",
+ "manifest_sha256": "227e557f44c083500a487aeaa491c90e22cd53de33b0f6ea431a1c91f6b4fb36",
+ "result": {
+  "asked": 1,
+  "at_once": 1,
+  "md": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)",
+  "model": "deepseek",
+  "repo": "letibot/letibot",
+  "reviewed": [
+   {
+    "evidence": "git -C /home/dead/Projects/letibot/letibot log origin/main..agent/agent-refresh: 115155d8b, a90217670, b2dd83c9e, 9af59e9cd, 9e4a76fec (head 9e4a76fec, 2026-10-06). On origin/main: 1e8638b7f 'the parent's view carries its children, so a switch back cannot lose the count', 1254047a0 'a head that outlives its daemon notices, says so, and re-asks', 0b4a81c9e, all merged by a0a74b617 'Merge branch agent/agents' (parents 350310b85 + 1254047a0, 2026-10-06 21:37); patches of 115155d8b vs 1e8638b7f and a90217670 vs 1254047a0 differ only in comment reflow. Pane ask: ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merge 815489b42 'agent/term-detach'), then 26913ddd8 '!term: several panes per session ... (protocol 44)'. Present at main tip f9db751c8: Snapshot::subagents (crates/sessionlog/src/view.rs:410), DaemonSeat {pid, protocol} (crates/tui/src/app/session.rs:1538) and the replaced-daemon sentence (crates/tui/src/app/events/hello.rs:82-87), Action::TermStatus pushed at every seating (crates/tui/src/app/events/hello.rs:126), PaneFact/on_term_frame (crates/tui/src/app/events/term.rs:55-72), pane_behind (crates/tui/src/app/keys/mod.rs:817), tests the_pane_line_is_drawn_from_the_status_read_and_is_not_a_row and a_close_the_head_cannot_answer_is_asked_for_and_not_guessed (crates/tui/src/app/tests/pane.rs). TODO.md at origin/main has no R60/N6/N7 text and Hello has no instance id.",
+    "id": "letibot/letibot:branch:agent/agent-refresh",
+    "reason": "All of this branch's work already reached the trunk, the same evening it was written, by a different route. Its two behavioural commits are on main verbatim: 'the parent's view carries its children, so a switch back cannot lose the count' and 'a head that outlives its daemon notices, says so, and re-asks' landed as 1e8638b7f and 1254047a0 (same subjects, same patches; only the comment wrapping differs) through merge a0a74b617 'Merge branch agent/agents' on 2026-10-06 21:37, together with the follow-up 0b4a81c9e 'the head applies what the snapshot carries, and re-asks rather than hopes'. The third commit, the ask-whether-a-session-has-a-pane, was taken up in parallel rather than picked: the neighbouring branch agent/term-detach landed the same frame as ff1d01c27 'protocol 34: a head can ask what its session's pane is running' (merged in 815489b42), and the answer later grew from one command to a list in 26913ddd8 at protocol 44. The one half of that commit main deliberately did not take is the automatic redraw: instead of the head re-drawing the rectangle and sending a bare !term when the daemon says the program is still up, main holds the answer as PaneFact and draws a line naming what is running with !term <cmd> and !term close (crates/tui/src/app/events/term.rs, App::pane_behind in app/keys/mod.rs) - a ruling that supersedes that half rather than leaving it undone. The branch's three TODO commits were edits to a TODO.md that has since been reorganised; the R60 section is gone and the N6/N7 entries are no longer in the trunk's file, though the residue N7 raised is still open in behaviour: ServerFrame::Hello (crates/sessionlog/src/protocol.rs:1661) carries no daemon instance id and App::DaemonSeat is still pid plus protocol (crates/tui/src/app/session.rs:1538). Nothing on this branch needs reviewing, landing or salvaging.",
+    "session": "s-1798874847331228739",
+    "verdict": "landed"
+   }
+  ],
+  "skipped": [],
+  "unreviewed": 1
+ }
+}

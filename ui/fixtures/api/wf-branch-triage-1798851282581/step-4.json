@@ -1,0 +1,128 @@
+{
+ "key": "set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles",
+ "label": "set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "read letibot/letibot:branch:wt-jobs",
+  "read letibot/letibot:worktree:/home/dead/Projects/letibot-profiles"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798851373693,
+ "ended_ms": 1798851374215,
+ "took_ms": 522,
+ "last_line": "exit 0 after 385 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "set",
+    "letibot/letibot:worktree:/home/dead/Projects/letibot-profiles",
+    "--verdict",
+    "superseded",
+    "--reason",
+    "The profile work on this branch is in the trunk, in a reworked and wider shape, and the one commit that is not (a plan doc for `/effort` on the local server) describes a feature the trunk deliberately refuses: `/effort` on the daemon's own server is still refused rather than forking the prefix, and mid-session effort on a self-hosted server was answered a different way — a door declared `effort = \"budget\"` spends the level as `reasoning_budget_tokens`, so the prompt bytes are the same at every level and there is no re-prefill. The two profile commits' rules (effort belongs to the family because it renders into the prefix, sampling belongs to the alias because it is the weights; a block replaces the built-in rather than merging) survive verbatim in the trunk's `keys::ModelProfile`/`model_profile`, which was landed in the trunk as `a0a451aba` with the same precedences and the same `model_profile` name. The prefix-address commit was ported outright. The 'built-in effort unset' idea is absorbed: `built_in_effort` does not exist in the trunk at all, `local_effort(None)` leaves the template's own default, and the later five-word effort scale (R277) normalises `xhigh` to `max`. Nothing on the branch is worth reviewing or landing; the branch and its worktree can be dropped.",
+    "--evidence",
+    "git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles gives 5570f61f4, 574cbdc72, 2e5069ec8, b46b3cb69, 58b3cb393 (all 2026-09-19, merge-base 35b95ae82). Trunk 11b57abdc (2026-11-14) 'stable prefix id hashes the reasoning effort' says 'Port of 2e5069ec.'. Trunk a0a451aba (2026-10-05) 'providers.toml's per-model blocks are read...' is the introducing commit of `struct ModelProfile` in crates/provider/src/keys.rs, and its message states the blocks had been documented in providers.toml since 2026-09-19 while nothing parsed them; origin/main:crates/provider/src/keys.rs:1065-1200 now carries effort-on-the-family / sampling-on-the-alias, empty-profile-vs-temperature-0, and the unknown-key carry. Trunk 66fdd5646 (R277, 2026-11-15) replaced the per-dialect effort words with crates/provider/src/effort.rs (`off, low, medium, high, max`, `xhigh` -> `max`) and crates/harnessd/src/dialect.rs:135 `local_effort(None) -> None`; `git grep built_in_effort origin/main` finds nothing. The branch's docs/effort-command-plan.md does not exist in origin/main (`git cat-file -e origin/main:docs/effort-command-plan.md` fails); instead origin/main:crates/harnessd/src/harness/models.rs:1665 `set_effort` refuses with 'effort is rendered into the local model's prompt, so it is set when a session starts: --effort <word>', TODO.md:195 (R277) lists '/effort on the local server is refused' under left, TODO.md:2561 says it 'is refused rather than forking the prefix', and trunk 812c14237 (2026-12-06) 'provider: a door whose template prints the level spends effort as a budget' (TODO.md:4974-4982) is the adopted answer. Worktree /home/dead/Projects/letibot-profiles is clean on model-profiles.",
+    "--by",
+    "workflow:wf-branch-triage-1798851282581"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles --verdict superseded --reason The profile work on this branch is in the trunk, in a reworked and wider shape, and the one commit that is not (a plan doc for `/effort` on the local server) describes a feature the trunk deliberately refuses: `/effort` on the daemon's own server is still refused rather than forking the prefix, and mid-session effort on a self-hosted server was answered a different way — a door declared `effort = \"budget\"` spends the level as `reasoning_budget_tokens`, so the prompt bytes are the same at every level and there is no re-prefill. The two profile commits' rules (effort belongs to the family because it renders into the prefix, sampling belongs to the alias because it is the weights; a block replaces the built-in rather than merging) survive verbatim in the trunk's `keys::ModelProfile`/`model_profile`, which was landed in the trunk as `a0a451aba` with the same precedences and the same `model_profile` name. The prefix-address commit was ported outright. The 'built-in effort unset' idea is absorbed: `built_in_effort` does not exist in the trunk at all, `local_effort(None)` leaves the template's own default, and the later five-word effort scale (R277) normalises `xhigh` to `max`. Nothing on the branch is worth reviewing or landing; the branch and its worktree can be dropped. --evidence git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles gives 5570f61f4, 574cbdc72, 2e5069ec8, b46b3cb69, 58b3cb393 (all 2026-09-19, merge-base 35b95ae82). Trunk 11b57abdc (2026-11-14) 'stable prefix id hashes the reasoning effort' says 'Port of 2e5069ec.'. Trunk a0a451aba (2026-10-05) 'providers.toml's per-model blocks are read...' is the introducing commit of `struct ModelProfile` in crates/provider/src/keys.rs, and its message states the blocks had been documented in providers.toml since 2026-09-19 while nothing parsed them; origin/main:crates/provider/src/keys.rs:1065-1200 now carries effort-on-the-family / sampling-on-the-alias, empty-profile-vs-temperature-0, and the unknown-key carry. Trunk 66fdd5646 (R277, 2026-11-15) replaced the per-dialect effort words with crates/provider/src/effort.rs (`off, low, medium, high, max`, `xhigh` -> `max`) and crates/harnessd/src/dialect.rs:135 `local_effort(None) -> None`; `git grep built_in_effort origin/main` finds nothing. The branch's docs/effort-command-plan.md does not exist in origin/main (`git cat-file -e origin/main:docs/effort-command-plan.md` fails); instead origin/main:crates/harnessd/src/harness/models.rs:1665 `set_effort` refuses with 'effort is rendered into the local model's prompt, so it is set when a session starts: --effort <word>', TODO.md:195 (R277) lists '/effort on the local server is refused' under left, TODO.md:2561 says it 'is refused rather than forking the prefix', and trunk 812c14237 (2026-12-06) 'provider: a door whose template prints the level spends effort as a budget' (TODO.md:4974-4982) is the adopted answer. Worktree /home/dead/Projects/letibot-profiles is clean on model-profiles. --by workflow:wf-branch-triage-1798851282581",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/4-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 171,
+    "tail": "set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles: verdict=superseded reviewed_by=workflow:wf-branch-triage-1798851282581 reviewed_at=2027-01-02T00:56:13Z\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 263,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles: verdict=superseded reviewed_by=workflow:wf-branch-triage-1798851282581 reviewed_at=2027-01-02T00:56:13Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":385}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 3556,
+    "tail": "{\"key\":\"set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:worktree:/home/dead/Projects/letibot-profiles\",\"--verdict\",\"superseded\",\"--reason\",\"The profile work on this branch is in the trunk, in a reworked and wider shape, and the one commit that is not (a plan doc for `/effort` on the local server) describes a feature the trunk deliberately refuses: `/effort` on the daemon's own server is still refused rather than forking the prefix, and mid-session effort on a self-hosted server was answered a different way — a door declared `effort = \\\"budget\\\"` spends the level as `reasoning_budget_tokens`, so the prompt bytes are the same at every level and there is no re-prefill. The two profile commits' rules (effort belongs to the family because it renders into the prefix, sampling belongs to the alias because it is the weights; a block replaces the built-in rather than merging) survive verbatim in the trunk's `keys::ModelProfile`/`model_profile`, which was landed in the trunk as `a0a451aba` with the same precedences and the same `model_profile` name. The prefix-address commit was ported outright. The 'built-in effort unset' idea is absorbed: `built_in_effort` does not exist in the trunk at all, `local_effort(None)` leaves the template's own default, and the later five-word effort scale (R277) normalises `xhigh` to `max`. Nothing on the branch is worth reviewing or landing; the branch and its worktree can be dropped.\",\"--evidence\",\"git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles gives 5570f61f4, 574cbdc72, 2e5069ec8, b46b3cb69, 58b3cb393 (all 2026-09-19, merge-base 35b95ae82). Trunk 11b57abdc (2026-11-14) 'stable prefix id hashes the reasoning effort' says 'Port of 2e5069ec.'. Trunk a0a451aba (2026-10-05) 'providers.toml's per-model blocks are read...' is the introducing commit of `struct ModelProfile` in crates/provider/src/keys.rs, and its message states the blocks had been documented in providers.toml since 2026-09-19 while nothing parsed them; origin/main:crates/provider/src/keys.rs:1065-1200 now carries effort-on-the-family / sampling-on-the-alias, empty-profile-vs-temperature-0, and the unknown-key carry. Trunk 66fdd5646 (R277, 2026-11-15) replaced the per-dialect effort words with crates/provider/src/effort.rs (`off, low, medium, high, max`, `xhigh` -> `max`) and crates/harnessd/src/dialect.rs:135 `local_effort(None) -> None`; `git grep built_in_effort origin/main` finds nothing. The branch's docs/effort-command-plan.md does not exist in origin/main (`git cat-file -e origin/main:docs/effort-command-plan.md` fails); instead origin/main:crates/harnessd/src/harness/models.rs:1665 `set_effort` refuses with 'effort is rendered into the local model's prompt, so it is set when a session starts: --effort <word>', TODO.md:195 (R277) lists '/effort on the local server is refused' under left, TODO.md:2561 says it 'is refused rather than forking the prefix', and trunk 812c14237 (2026-12-06) 'provider: a door whose template prints the level spends effort as a budget' (TODO.md:4974-4982) is the adopted answer. Worktree /home/dead/Projects/letibot-profiles is clean on model-profiles.\",\"--by\",\"workflow:wf-branch-triage-1798851282581\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 171,
+   "start": 0,
+   "end": 171,
+   "text": "set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles: verdict=superseded reviewed_by=workflow:wf-branch-triage-1798851282581 reviewed_at=2027-01-02T00:56:13Z\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles: verdict=superseded reviewed_by=workflow:wf-branch-triage-1798851282581 reviewed_at=2027-01-02T00:56:13Z\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 385
+  },
+  "spec": {
+   "key": "set letibot/letibot:worktree:/home/dead/Projects/letibot-profiles",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "set",
+     "letibot/letibot:worktree:/home/dead/Projects/letibot-profiles",
+     "--verdict",
+     "superseded",
+     "--reason",
+     "The profile work on this branch is in the trunk, in a reworked and wider shape, and the one commit that is not (a plan doc for `/effort` on the local server) describes a feature the trunk deliberately refuses: `/effort` on the daemon's own server is still refused rather than forking the prefix, and mid-session effort on a self-hosted server was answered a different way — a door declared `effort = \"budget\"` spends the level as `reasoning_budget_tokens`, so the prompt bytes are the same at every level and there is no re-prefill. The two profile commits' rules (effort belongs to the family because it renders into the prefix, sampling belongs to the alias because it is the weights; a block replaces the built-in rather than merging) survive verbatim in the trunk's `keys::ModelProfile`/`model_profile`, which was landed in the trunk as `a0a451aba` with the same precedences and the same `model_profile` name. The prefix-address commit was ported outright. The 'built-in effort unset' idea is absorbed: `built_in_effort` does not exist in the trunk at all, `local_effort(None)` leaves the template's own default, and the later five-word effort scale (R277) normalises `xhigh` to `max`. Nothing on the branch is worth reviewing or landing; the branch and its worktree can be dropped.",
+     "--evidence",
+     "git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles gives 5570f61f4, 574cbdc72, 2e5069ec8, b46b3cb69, 58b3cb393 (all 2026-09-19, merge-base 35b95ae82). Trunk 11b57abdc (2026-11-14) 'stable prefix id hashes the reasoning effort' says 'Port of 2e5069ec.'. Trunk a0a451aba (2026-10-05) 'providers.toml's per-model blocks are read...' is the introducing commit of `struct ModelProfile` in crates/provider/src/keys.rs, and its message states the blocks had been documented in providers.toml since 2026-09-19 while nothing parsed them; origin/main:crates/provider/src/keys.rs:1065-1200 now carries effort-on-the-family / sampling-on-the-alias, empty-profile-vs-temperature-0, and the unknown-key carry. Trunk 66fdd5646 (R277, 2026-11-15) replaced the per-dialect effort words with crates/provider/src/effort.rs (`off, low, medium, high, max`, `xhigh` -> `max`) and crates/harnessd/src/dialect.rs:135 `local_effort(None) -> None`; `git grep built_in_effort origin/main` finds nothing. The branch's docs/effort-command-plan.md does not exist in origin/main (`git cat-file -e origin/main:docs/effort-command-plan.md` fails); instead origin/main:crates/harnessd/src/harness/models.rs:1665 `set_effort` refuses with 'effort is rendered into the local model's prompt, so it is set when a session starts: --effort <word>', TODO.md:195 (R277) lists '/effort on the local server is refused' under left, TODO.md:2561 says it 'is refused rather than forking the prefix', and trunk 812c14237 (2026-12-06) 'provider: a door whose template prints the level spends effort as a budget' (TODO.md:4974-4982) is the adopted answer. Worktree /home/dead/Projects/letibot-profiles is clean on model-profiles.",
+     "--by",
+     "workflow:wf-branch-triage-1798851282581"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata2"
+  }
+ }
+}

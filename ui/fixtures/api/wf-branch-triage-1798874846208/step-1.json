@@ -1,0 +1,125 @@
+{
+ "key": "list",
+ "label": "list",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "review-shape"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798874846651,
+ "ended_ms": 1798874846817,
+ "took_ms": 166,
+ "last_line": "exit 0 after 102 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "list",
+    "--repo",
+    "letibot/letibot",
+    "--unreviewed",
+    "--json",
+    "--order",
+    "triage",
+    "--limit",
+    "1"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py list --repo letibot/letibot --unreviewed --json --order triage --limit 1",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/1-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 988,
+    "tail": "{\"id\": \"letibot/letibot:branch:agent/agent-refresh\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"agent/agent-refresh\", \"path\": null, \"sha\": \"9e4a76fecde1fe0df074b13f0d9a9433fe3642ad\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 3, \"subjects\": [\"TODO: R60 item 4 said DONE and left out that the way back was typed by hand\", \"TODO: two residues this branch named and did not close\", \"the head asks whether a session has a pane, and draws it again if it does\", \"a head that outlives its daemon notices, says so, and re-asks\", \"the parent's view carries its children, so a switch back cannot lose the count\"], \"newest_date\": \"2026-10-06\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"ref prefix agent is operator work\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 1160,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"id\\\": \\\"letibot/letibot:branch:agent/agent-refresh\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"agent/agent-refresh\\\", \\\"path\\\": null, \\\"sha\\\": \\\"9e4a76fecde1fe0df074b13f0d9a9433fe3642ad\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 5, \\\"unlanded_by_subject\\\": 3, \\\"subjects\\\": [\\\"TODO: R60 item 4 said DONE and left out that the way back was typed by hand\\\", \\\"TODO: two residues this branch named and did not close\\\", \\\"the head asks whether a session has a pane, and draws it again if it does\\\", \\\"a head that outlives its daemon notices, says so, and re-asks\\\", \\\"the parent's view carries its children, so a switch back cannot lose the count\\\"], \\\"newest_date\\\": \\\"2026-10-06\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"ref prefix agent is operator work\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":102}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 409,
+    "tail": "{\"key\":\"list\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"list\",\"--repo\",\"letibot/letibot\",\"--unreviewed\",\"--json\",\"--order\",\"triage\",\"--limit\",\"1\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 988,
+   "start": 0,
+   "end": 988,
+   "text": "{\"id\": \"letibot/letibot:branch:agent/agent-refresh\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"agent/agent-refresh\", \"path\": null, \"sha\": \"9e4a76fecde1fe0df074b13f0d9a9433fe3642ad\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 3, \"subjects\": [\"TODO: R60 item 4 said DONE and left out that the way back was typed by hand\", \"TODO: two residues this branch named and did not close\", \"the head asks whether a session has a pane, and draws it again if it does\", \"a head that outlives its daemon notices, says so, and re-asks\", \"the parent's view carries its children, so a switch back cannot lose the count\"], \"newest_date\": \"2026-10-06\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"ref prefix agent is operator work\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "{\"id\": \"letibot/letibot:branch:agent/agent-refresh\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"agent/agent-refresh\", \"path\": null, \"sha\": \"9e4a76fecde1fe0df074b13f0d9a9433fe3642ad\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 3, \"subjects\": [\"TODO: R60 item 4 said DONE and left out that the way back was typed by hand\", \"TODO: two residues this branch named and did not close\", \"the head asks whether a session has a pane, and draws it again if it does\", \"a head that outlives its daemon notices, says so, and re-asks\", \"the parent's view carries its children, so a switch back cannot lose the count\"], \"newest_date\": \"2026-10-06\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"ref prefix agent is operator work\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 102
+  },
+  "spec": {
+   "key": "list",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "list",
+     "--repo",
+     "letibot/letibot",
+     "--unreviewed",
+     "--json",
+     "--order",
+     "triage",
+     "--limit",
+     "1"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798848825493374543/tmp/spill/wfdata3"
+  }
+ }
+}

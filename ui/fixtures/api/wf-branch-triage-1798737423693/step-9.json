@@ -1,0 +1,127 @@
+{
+ "key": "set letibot/letibot:branch:model-profiles",
+ "label": "set letibot/letibot:branch:model-profiles",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "md letibot/letibot:branch:role-switch"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798737567537,
+ "ended_ms": 1798737567861,
+ "took_ms": 324,
+ "last_line": "exit 0 after 204 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "set",
+    "letibot/letibot:branch:model-profiles",
+    "--verdict",
+    "salvage",
+    "--reason",
+    "Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.",
+    "--evidence",
+    "Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.",
+    "--by",
+    "workflow:wf-branch-triage-1798737423693"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:model-profiles --verdict salvage --reason Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch. --evidence Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main. --by workflow:wf-branch-triage-1798737423693",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/9-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 144,
+    "tail": "set letibot/letibot:branch:model-profiles: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:27Z\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 236,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:model-profiles: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:27Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":204}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 3230,
+    "tail": "{\"key\":\"set letibot/letibot:branch:model-profiles\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:model-profiles\",\"--verdict\",\"salvage\",\"--reason\",\"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.\",\"--evidence\",\"Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\\\"temperature\\\": 0.0, \\\"top_k\\\": 1, \\\"seed\\\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.\",\"--by\",\"workflow:wf-branch-triage-1798737423693\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 144,
+   "start": 0,
+   "end": 144,
+   "text": "set letibot/letibot:branch:model-profiles: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:27Z\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "set letibot/letibot:branch:model-profiles: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:27Z\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 204
+  },
+  "spec": {
+   "key": "set letibot/letibot:branch:model-profiles",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "set",
+     "letibot/letibot:branch:model-profiles",
+     "--verdict",
+     "salvage",
+     "--reason",
+     "Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.",
+     "--evidence",
+     "Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.",
+     "--by",
+     "workflow:wf-branch-triage-1798737423693"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/Projects/letibot"
+  }
+ }
+}

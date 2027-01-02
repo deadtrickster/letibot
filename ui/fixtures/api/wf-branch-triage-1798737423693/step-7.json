@@ -1,0 +1,127 @@
+{
+ "key": "set letibot/letibot:branch:role-switch",
+ "label": "set letibot/letibot:branch:role-switch",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "md letibot/letibot:branch:adjudication/answer-path-and-grants"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798737563573,
+ "ended_ms": 1798737563840,
+ "took_ms": 267,
+ "last_line": "exit 0 after 203 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "set",
+    "letibot/letibot:branch:role-switch",
+    "--verdict",
+    "salvage",
+    "--reason",
+    "The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.",
+    "--evidence",
+    "git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file').",
+    "--by",
+    "workflow:wf-branch-triage-1798737423693"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:role-switch --verdict salvage --reason The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it. --evidence git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file'). --by workflow:wf-branch-triage-1798737423693",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/7-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 141,
+    "tail": "set letibot/letibot:branch:role-switch: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:23Z\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 233,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:role-switch: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:23Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":203}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 2638,
+    "tail": "{\"key\":\"set letibot/letibot:branch:role-switch\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:role-switch\",\"--verdict\",\"salvage\",\"--reason\",\"The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.\",\"--evidence\",\"git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file').\",\"--by\",\"workflow:wf-branch-triage-1798737423693\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 141,
+   "start": 0,
+   "end": 141,
+   "text": "set letibot/letibot:branch:role-switch: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:23Z\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "set letibot/letibot:branch:role-switch: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:23Z\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 203
+  },
+  "spec": {
+   "key": "set letibot/letibot:branch:role-switch",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "set",
+     "letibot/letibot:branch:role-switch",
+     "--verdict",
+     "salvage",
+     "--reason",
+     "The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.",
+     "--evidence",
+     "git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file').",
+     "--by",
+     "workflow:wf-branch-triage-1798737423693"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/Projects/letibot"
+  }
+ }
+}

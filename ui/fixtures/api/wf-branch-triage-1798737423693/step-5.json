@@ -1,0 +1,129 @@
+{
+ "key": "set letibot/letibot:branch:adjudication/answer-path-and-grants",
+ "label": "set letibot/letibot:branch:adjudication/answer-path-and-grants",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "read letibot/letibot:branch:adjudication/answer-path-and-grants",
+  "read letibot/letibot:branch:model-profiles",
+  "read letibot/letibot:branch:role-switch"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798737559463,
+ "ended_ms": 1798737559734,
+ "took_ms": 271,
+ "last_line": "exit 0 after 205 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "set",
+    "letibot/letibot:branch:adjudication/answer-path-and-grants",
+    "--verdict",
+    "salvage",
+    "--reason",
+    "The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.",
+    "--evidence",
+    "git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK.",
+    "--by",
+    "workflow:wf-branch-triage-1798737423693"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:adjudication/answer-path-and-grants --verdict salvage --reason The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch. --evidence git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK. --by workflow:wf-branch-triage-1798737423693",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/5-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 165,
+    "tail": "set letibot/letibot:branch:adjudication/answer-path-and-grants: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:19Z\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 257,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:adjudication/answer-path-and-grants: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:19Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":205}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 4736,
+    "tail": "{\"key\":\"set letibot/letibot:branch:adjudication/answer-path-and-grants\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:adjudication/answer-path-and-grants\",\"--verdict\",\"salvage\",\"--reason\",\"The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.\",\"--evidence\",\"git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK.\",\"--by\",\"workflow:wf-branch-triage-1798737423693\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 165,
+   "start": 0,
+   "end": 165,
+   "text": "set letibot/letibot:branch:adjudication/answer-path-and-grants: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:19Z\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "set letibot/letibot:branch:adjudication/answer-path-and-grants: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:19Z\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 205
+  },
+  "spec": {
+   "key": "set letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "set",
+     "letibot/letibot:branch:adjudication/answer-path-and-grants",
+     "--verdict",
+     "salvage",
+     "--reason",
+     "The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.",
+     "--evidence",
+     "git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK.",
+     "--by",
+     "workflow:wf-branch-triage-1798737423693"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/Projects/letibot"
+  }
+ }
+}

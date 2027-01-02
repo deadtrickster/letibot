@@ -1,0 +1,1709 @@
+{
+ "run": "wf-branch-triage-1798737423693",
+ "workflow": "branch-triage",
+ "purpose": "Read one repository's unreviewed branch-ledger rows in sessions and write each verdict back.",
+ "state": "done",
+ "why": "",
+ "box": "lab2x1",
+ "folder": "/home/dead/Projects/letibot",
+ "trigger": {
+  "kind": "unknown",
+  "command": "",
+  "session": ""
+ },
+ "started_ms": 1798737423705,
+ "updated_ms": 1798737571520,
+ "took_ms": 147815,
+ "steps": 11,
+ "done": 11,
+ "running": 0,
+ "queued": 0,
+ "failed": 0,
+ "stopped_on": null,
+ "driver": {
+  "pid": 3927506,
+  "start": 70938075,
+  "alive": false
+ },
+ "files": {
+  "dir": "/home/dead/letibot-build/design/workflow-run-page/real-runs/wf-branch-triage-1798737423693",
+  "journal": "journal.ndjson",
+  "steps": "steps",
+  "manifest": "workflow.toml",
+  "module": "module.wasm",
+  "progress": "progress.json"
+ },
+ "nodes": [
+  {
+   "key": "review-shape",
+   "label": "review-shape",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737423990,
+   "ended_ms": 1798737424154,
+   "took_ms": 164,
+   "last_line": "exit 0 after 42 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "schema",
+      "--json"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py schema --json",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/0-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 4086,
+      "tail": "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"$id\": \"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\", \"title\": \"branch-ledger row and review\", \"description\": \"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\", \"$defs\": {\"verdict\": {\"enum\": [\"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"review\": {\"type\": \"object\", \"description\": \"A review decision for one row.\", \"required\": [\"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"verdict\": {\"$ref\": \"#/$defs/verdict\"}, \"reason\": {\"type\": \"string\"}, \"evidence\": {\"type\": \"string\"}, \"reviewed_by\": {\"type\": \"string\"}, \"reviewed_at\": {\"type\": \"string\"}}, \"additionalProperties\": false}, \"row\": {\"type\": \"object\", \"description\": \"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\", \"required\": [\"id\", \"repo\", \"repo_path\", \"kind\", \"ref\", \"path\", \"sha\", \"base\", \"commits_ahead\", \"unlanded_by_subject\", \"subjects\", \"newest_date\", \"pushed_where\", \"session\", \"owner\", \"owner_evidence\", \"scan_class\", \"verdict\", \"reason\", \"evidence\", \"reviewed_by\", \"reviewed_at\"], \"properties\": {\"id\": {\"type\": \"string\", \"description\": \"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\"}, \"repo\": {\"type\": \"string\", \"description\": \"Repo label, e.g. letibot/letibot.\"}, \"repo_path\": {\"type\": \"string\", \"description\": \"Absolute path of the repo's main checkout.\"}, \"kind\": {\"enum\": [\"branch\", \"remote_branch\", \"worktree\", \"stash\"]}, \"ref\": {\"type\": [\"string\", \"null\"], \"description\": \"Branch/remote ref name; null for a detached worktree.\"}, \"path\": {\"type\": [\"string\", \"null\"], \"description\": \"Worktree path; repo_path for a stash; null for branches.\"}, \"sha\": {\"type\": \"string\"}, \"base\": {\"type\": [\"string\", \"null\"], \"description\": \"Main line used for ahead/landed checks.\"}, \"commits_ahead\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits on the item not on base (patch-distinct); null for a stash.\"}, \"unlanded_by_subject\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\"}, \"subjects\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"maxItems\": 20}, \"newest_date\": {\"type\": [\"string\", \"null\"], \"description\": \"YYYY-MM-DD of the newest commit on the item.\"}, \"pushed_where\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"Remote refs/remotes where this tip or branch is pushed.\"}, \"session\": {\"type\": [\"string\", \"null\"], \"description\": \"Live letibot session id holding this item, or null.\"}, \"owner\": {\"type\": \"string\", \"pattern\": \"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\"}, \"owner_evidence\": {\"type\": \"string\"}, \"scan_class\": {\"enum\": [\"LOST RISK\", \"PUSHED NOT MERGED\", \"STALE\"]}, \"stale_reason\": {\"type\": [\"string\", \"null\"], \"description\": \"merged | landed reworded | copy of <box> | clean worktree\"}, \"gone\": {\"type\": \"boolean\", \"description\": \"True when a later scan no longer sees this item; the row is kept so its review survives.\"}, \"dirty_tracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: tracked changed paths, build output excluded.\"}, \"dirty_untracked\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"description\": \"Worktree only: untracked paths, build output excluded.\"}, \"dirty_paths\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}, \"maxItems\": 10}, \"empty_index\": {\"type\": [\"boolean\", \"null\"], \"description\": \"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\"}, \"verdict\": {\"enum\": [null, \"landed\", \"superseded\", \"keep\", \"salvage\", \"drop\"]}, \"reason\": {\"type\": [\"string\", \"null\"]}, \"evidence\": {\"type\": [\"string\", \"null\"]}, \"reviewed_by\": {\"type\": [\"string\", \"null\"]}, \"reviewed_at\": {\"type\": [\"string\", \"null\"], \"description\": \"UTC ISO-8601 time the verdict was set.\"}}, \"additionalProperties\": false}}, \"oneOf\": [{\"$ref\": \"#/$defs/row\"}, {\"$ref\": \"#/$defs/review\"}]}\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 4655,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"$schema\\\": \\\"https://json-schema.org/draft/2020-12/schema\\\", \\\"$id\\\": \\\"https://deadtrickster.github.io/hands-off/fleet/branch-ledger/ledger.schema.json\\\", \\\"title\\\": \\\"branch-ledger row and review\\\", \\\"description\\\": \\\"A ledger.jsonl line is a row; a review is the object a reviewer hands back (the five review fields of a row, verdict non-null).\\\", \\\"$defs\\\": {\\\"verdict\\\": {\\\"enum\\\": [\\\"landed\\\", \\\"superseded\\\", \\\"keep\\\", \\\"salvage\\\", \\\"drop\\\"]}, \\\"review\\\": {\\\"type\\\": \\\"object\\\", \\\"description\\\": \\\"A review decision for one row.\\\", \\\"required\\\": [\\\"verdict\\\", \\\"reason\\\", \\\"evidence\\\", \\\"reviewed_by\\\", \\\"reviewed_at\\\"], \\\"properties\\\": {\\\"verdict\\\": {\\\"$ref\\\": \\\"#/$defs/verdict\\\"}, \\\"reason\\\": {\\\"type\\\": \\\"string\\\"}, \\\"evidence\\\": {\\\"type\\\": \\\"string\\\"}, \\\"reviewed_by\\\": {\\\"type\\\": \\\"string\\\"}, \\\"reviewed_at\\\": {\\\"type\\\": \\\"string\\\"}}, \\\"additionalProperties\\\": false}, \\\"row\\\": {\\\"type\\\": \\\"object\\\", \\\"description\\\": \\\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\\\", \\\"required\\\": [\\\"id\\\", \\\"repo\\\", \\\"repo_path\\\", \\\"kind\\\", \\\"ref\\\", \\\"path\\\", \\\"sha\\\", \\\"base\\\", \\\"commits_ahead\\\", \\\"unlanded_by_subject\\\", \\\"subjects\\\", \\\"newest_date\\\", \\\"pushed_where\\\", \\\"session\\\", \\\"owner\\\", \\\"owner_evidence\\\", \\\"scan_class\\\", \\\"verdict\\\", \\\"reason\\\", \\\"evidence\\\", \\\"reviewed_by\\\", \\\"reviewed_at\\\"], \\\"properties\\\": {\\\"id\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\\\"}, \\\"repo\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Repo label, e.g. letibot/letibot.\\\"}, \\\"repo_path\\\": {\\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Absolute path of the repo's main checkout.\\\"}, \\\"kind\\\": {\\\"enum\\\": [\\\"branch\\\", \\\"remote_branch\\\", \\\"worktree\\\", \\\"stash\\\"]}, \\\"ref\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Branch/remote ref name; null for a detached worktree.\\\"}, \\\"path\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Worktree path; repo_path for a stash; null for branches.\\\"}, \\\"sha\\\": {\\\"type\\\": \\\"string\\\"}, \\\"base\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Main line used for ahead/landed checks.\\\"}, \\\"commits_ahead\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Commits on the item not on base (patch-distinct); null for a stash.\\\"}, \\\"unlanded_by_subject\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\\\"}, \\\"subjects\\\": {\\\"type\\\": \\\"array\\\", \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"maxItems\\\": 20}, \\\"newest_date\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"YYYY-MM-DD of the newest commit on the item.\\\"}, \\\"pushed_where\\\": {\\\"type\\\": \\\"array\\\", \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"description\\\": \\\"Remote refs/remotes where this tip or branch is pushed.\\\"}, \\\"session\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"Live letibot session id holding this item, or null.\\\"}, \\\"owner\\\": {\\\"type\\\": \\\"string\\\", \\\"pattern\\\": \\\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\\\"}, \\\"owner_evidence\\\": {\\\"type\\\": \\\"string\\\"}, \\\"scan_class\\\": {\\\"enum\\\": [\\\"LOST RISK\\\", \\\"PUSHED NOT MERGED\\\", \\\"STALE\\\"]}, \\\"stale_reason\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"merged | landed reworded | copy of <box> | clean worktree\\\"}, \\\"gone\\\": {\\\"type\\\": \\\"boolean\\\", \\\"description\\\": \\\"True when a later scan no longer sees this item; the row is kept so its review survives.\\\"}, \\\"dirty_tracked\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Worktree only: tracked changed paths, build output excluded.\\\"}, \\\"dirty_untracked\\\": {\\\"type\\\": [\\\"integer\\\", \\\"null\\\"], \\\"minimum\\\": 0, \\\"description\\\": \\\"Worktree only: untracked paths, build output excluded.\\\"}, \\\"dirty_paths\\\": {\\\"type\\\": [\\\"array\\\", \\\"null\\\"], \\\"items\\\": {\\\"type\\\": \\\"string\\\"}, \\\"maxItems\\\": 10}, \\\"empty_index\\\": {\\\"type\\\": [\\\"boolean\\\", \\\"null\\\"], \\\"description\\\": \\\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\\\"}, \\\"verdict\\\": {\\\"enum\\\": [null, \\\"landed\\\", \\\"superseded\\\", \\\"keep\\\", \\\"salvage\\\", \\\"drop\\\"]}, \\\"reason\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"evidence\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"reviewed_by\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"]}, \\\"reviewed_at\\\": {\\\"type\\\": [\\\"string\\\", \\\"null\\\"], \\\"description\\\": \\\"UTC ISO-8601 time the verdict was set.\\\"}}, \\\"additionalProperties\\\": false}}, \\\"oneOf\\\": [{\\\"$ref\\\": \\\"#/$defs/row\\\"}, {\\\"$ref\\\": \\\"#/$defs/review\\\"}]}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":42}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 279,
+      "tail": "{\"key\":\"review-shape\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"schema\",\"--json\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "list",
+   "label": "list",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "review-shape"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737424193,
+   "ended_ms": 1798737424409,
+   "took_ms": 216,
+   "last_line": "exit 0 after 104 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "list",
+      "--repo",
+      "letibot/letibot",
+      "--unreviewed",
+      "--json",
+      "--order",
+      "triage",
+      "--limit",
+      "3"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py list --repo letibot/letibot --unreviewed --json --order triage --limit 3",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/1-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 2652,
+      "tail": "{\"id\": \"letibot/letibot:branch:adjudication/answer-path-and-grants\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"adjudication/answer-path-and-grants\", \"path\": null, \"sha\": \"fac3909da4746be8108bddd8a9f9f30c23535c4b\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"Show the decode rate, and refuse to show one that is not a measurement\", \"Three causes, not one, for a grant that did not stick\", \"Make an answer land: one keypress, a mistype that stays put, and a grant that sticks\", \"The lift a denial offers, and the three things the corpus row could not say\", \"Plain letibot writes. No flag.\"], \"newest_date\": \"2026-09-10\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:role-switch\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"role-switch\", \"path\": null, \"sha\": \"d42c04c64b9a2cc8d331c3cace3d215386f300bb\", \"base\": \"origin/main\", \"commits_ahead\": 1, \"unlanded_by_subject\": 1, \"subjects\": [\"Switch role inside a running chat, without moving message 0\"], \"newest_date\": \"2026-09-11\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n{\"id\": \"letibot/letibot:branch:model-profiles\", \"repo\": \"letibot/letibot\", \"repo_path\": \"/home/dead/Projects/letibot/letibot\", \"kind\": \"branch\", \"ref\": \"model-profiles\", \"path\": null, \"sha\": \"58b3cb3938a692f32101e6aac033b6565a16cd7c\", \"base\": \"origin/main\", \"commits_ahead\": 5, \"unlanded_by_subject\": 5, \"subjects\": [\"docs: a plan for /effort, for somebody else to implement\", \"the built-in effort is unset again, so the dialect's own default stands\", \"the reasoning effort is part of a stable prefix's address\", \"profiles: effort is the family's, sampling is the alias's\", \"per-model profiles for effort and sampling, and a default that is sane\"], \"newest_date\": \"2026-09-19\", \"pushed_where\": [], \"session\": null, \"owner\": \"operator\", \"owner_evidence\": \"repo letibot/letibot default owner is operator\", \"scan_class\": \"LOST RISK\", \"stale_reason\": null, \"gone\": false, \"verdict\": null, \"reason\": null, \"evidence\": null, \"reviewed_by\": null, \"reviewed_at\": null}\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 2978,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"{\\\"id\\\": \\\"letibot/letibot:branch:adjudication/answer-path-and-grants\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"adjudication/answer-path-and-grants\\\", \\\"path\\\": null, \\\"sha\\\": \\\"fac3909da4746be8108bddd8a9f9f30c23535c4b\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 5, \\\"unlanded_by_subject\\\": 5, \\\"subjects\\\": [\\\"Show the decode rate, and refuse to show one that is not a measurement\\\", \\\"Three causes, not one, for a grant that did not stick\\\", \\\"Make an answer land: one keypress, a mistype that stays put, and a grant that sticks\\\", \\\"The lift a denial offers, and the three things the corpus row could not say\\\", \\\"Plain letibot writes. No flag.\\\"], \\\"newest_date\\\": \\\"2026-09-10\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"repo letibot/letibot default owner is operator\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:role-switch\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"role-switch\\\", \\\"path\\\": null, \\\"sha\\\": \\\"d42c04c64b9a2cc8d331c3cace3d215386f300bb\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 1, \\\"unlanded_by_subject\\\": 1, \\\"subjects\\\": [\\\"Switch role inside a running chat, without moving message 0\\\"], \\\"newest_date\\\": \\\"2026-09-11\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"repo letibot/letibot default owner is operator\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n{\\\"id\\\": \\\"letibot/letibot:branch:model-profiles\\\", \\\"repo\\\": \\\"letibot/letibot\\\", \\\"repo_path\\\": \\\"/home/dead/Projects/letibot/letibot\\\", \\\"kind\\\": \\\"branch\\\", \\\"ref\\\": \\\"model-profiles\\\", \\\"path\\\": null, \\\"sha\\\": \\\"58b3cb3938a692f32101e6aac033b6565a16cd7c\\\", \\\"base\\\": \\\"origin/main\\\", \\\"commits_ahead\\\": 5, \\\"unlanded_by_subject\\\": 5, \\\"subjects\\\": [\\\"docs: a plan for /effort, for somebody else to implement\\\", \\\"the built-in effort is unset again, so the dialect's own default stands\\\", \\\"the reasoning effort is part of a stable prefix's address\\\", \\\"profiles: effort is the family's, sampling is the alias's\\\", \\\"per-model profiles for effort and sampling, and a default that is sane\\\"], \\\"newest_date\\\": \\\"2026-09-19\\\", \\\"pushed_where\\\": [], \\\"session\\\": null, \\\"owner\\\": \\\"operator\\\", \\\"owner_evidence\\\": \\\"repo letibot/letibot default owner is operator\\\", \\\"scan_class\\\": \\\"LOST RISK\\\", \\\"stale_reason\\\": null, \\\"gone\\\": false, \\\"verdict\\\": null, \\\"reason\\\": null, \\\"evidence\\\": null, \\\"reviewed_by\\\": null, \\\"reviewed_at\\\": null}\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":104}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 344,
+      "tail": "{\"key\":\"list\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"list\",\"--repo\",\"letibot/letibot\",\"--unreviewed\",\"--json\",\"--order\",\"triage\",\"--limit\",\"3\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "read letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "label": "read letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "kind": "session",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "list"
+   ],
+   "model": "deepseek",
+   "session": "s-1798737424997989130",
+   "attempts": 1,
+   "started_ms": 1798737424456,
+   "ended_ms": 1798737559429,
+   "took_ms": 134973,
+   "last_line": "{\"verdict\":\"salvage\",\"reason\":\"The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 …",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "session",
+     "prompt": "Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\n\nid: letibot/letibot:branch:adjudication/answer-path-and-grants\nkind: branch\nref: adjudication/answer-path-and-grants\nhead: fac3909da4746be8108bddd8a9f9f30c23535c4b\nnewest commit: 2026-09-10\nclass: LOST RISK\ncommits not in the trunk: 5\npushed where: nowhere\ncheckout: /home/dead/Projects/letibot/letibot\n\nsubjects the scan kept:\n- Show the decode rate, and refuse to show one that is not a measurement\n- Three causes, not one, for a grant that did not stick\n- Make an answer land: one keypress, a mistype that stays put, and a grant that sticks\n- The lift a denial offers, and the three things the corpus row could not say\n- Plain letibot writes. No flag.\n\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..adjudication/answer-path-and-grants` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\n\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\n\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\n{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}",
+     "model": "deepseek",
+     "cwd": null,
+     "deadline_s": 1800,
+     "schema": {
+      "$defs": {
+       "review": {
+        "additionalProperties": false,
+        "description": "A review decision for one row.",
+        "properties": {
+         "evidence": {
+          "type": "string"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "reviewed_at": {
+          "type": "string"
+         },
+         "reviewed_by": {
+          "type": "string"
+         },
+         "verdict": {
+          "$ref": "#/$defs/verdict"
+         }
+        },
+        "required": [
+         "verdict",
+         "reason",
+         "evidence"
+        ],
+        "type": "object"
+       },
+       "row": {
+        "additionalProperties": false,
+        "description": "One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.",
+        "properties": {
+         "base": {
+          "description": "Main line used for ahead/landed checks.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "commits_ahead": {
+          "description": "Commits on the item not on base (patch-distinct); null for a stash.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "dirty_paths": {
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 10,
+          "type": [
+           "array",
+           "null"
+          ]
+         },
+         "dirty_tracked": {
+          "description": "Worktree only: tracked changed paths, build output excluded.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "dirty_untracked": {
+          "description": "Worktree only: untracked paths, build output excluded.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "empty_index": {
+          "description": "Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).",
+          "type": [
+           "boolean",
+           "null"
+          ]
+         },
+         "evidence": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "gone": {
+          "description": "True when a later scan no longer sees this item; the row is kept so its review survives.",
+          "type": "boolean"
+         },
+         "id": {
+          "description": "Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).",
+          "type": "string"
+         },
+         "kind": {
+          "enum": [
+           "branch",
+           "remote_branch",
+           "worktree",
+           "stash"
+          ]
+         },
+         "newest_date": {
+          "description": "YYYY-MM-DD of the newest commit on the item.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "owner": {
+          "pattern": "^(operator|cc@dead|cc@letibot|package:.+|unknown)$",
+          "type": "string"
+         },
+         "owner_evidence": {
+          "type": "string"
+         },
+         "path": {
+          "description": "Worktree path; repo_path for a stash; null for branches.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "pushed_where": {
+          "description": "Remote refs/remotes where this tip or branch is pushed.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "reason": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "ref": {
+          "description": "Branch/remote ref name; null for a detached worktree.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "repo": {
+          "description": "Repo label, e.g. letibot/letibot.",
+          "type": "string"
+         },
+         "repo_path": {
+          "description": "Absolute path of the repo's main checkout.",
+          "type": "string"
+         },
+         "reviewed_at": {
+          "description": "UTC ISO-8601 time the verdict was set.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "reviewed_by": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "scan_class": {
+          "enum": [
+           "LOST RISK",
+           "PUSHED NOT MERGED",
+           "STALE"
+          ]
+         },
+         "session": {
+          "description": "Live letibot session id holding this item, or null.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "sha": {
+          "type": "string"
+         },
+         "stale_reason": {
+          "description": "merged | landed reworded | copy of <box> | clean worktree",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "subjects": {
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+         },
+         "unlanded_by_subject": {
+          "description": "Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "verdict": {
+          "enum": [
+           null,
+           "landed",
+           "superseded",
+           "keep",
+           "salvage",
+           "drop"
+          ]
+         }
+        },
+        "required": [
+         "id",
+         "repo",
+         "repo_path",
+         "kind",
+         "ref",
+         "path",
+         "sha",
+         "base",
+         "commits_ahead",
+         "unlanded_by_subject",
+         "subjects",
+         "newest_date",
+         "pushed_where",
+         "session",
+         "owner",
+         "owner_evidence",
+         "scan_class",
+         "verdict",
+         "reason",
+         "evidence",
+         "reviewed_by",
+         "reviewed_at"
+        ],
+        "type": "object"
+       },
+       "verdict": {
+        "enum": [
+         "landed",
+         "superseded",
+         "keep",
+         "salvage",
+         "drop"
+        ]
+       }
+      },
+      "$ref": "#/$defs/review"
+     }
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": null,
+    "truncated": false,
+    "answer": {
+     "verdict": "salvage",
+     "reason": "The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.",
+     "evidence": "git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK."
+    },
+    "answer_truncated": false,
+    "session": {
+     "session": "s-1798737424997989130",
+     "status": 0,
+     "rounds": 59,
+     "tool_calls": 60,
+     "model_calls": 59,
+     "prompt_tokens": 3802864,
+     "cached_tokens": 3756160,
+     "output_tokens": 16167,
+     "wall_ms": 133031
+    },
+    "files": {
+     "dir": "steps/2-1",
+     "stdout": null,
+     "stderr": {
+      "name": "stderr",
+      "bytes": 14347,
+      "tail": "  on   web search — `web_search` is seated against Brave Search, key from /home/dead/.config/letibot/providers.toml. Calls leave this box, and what comes back is quarantined as untrusted text.\n  OFF  web fetch (N/A)\n         `web_fetch` is not seated in this session and nothing is attached\n         behind it. It cannot be called.\n  OFF  github (N/A)\n         `github` is not seated in this session and nothing is attached behind\n         it. It cannot be called.\n  on   mcp — MCP servers cad (13 tools), knowledge (9 tools); failed to start: reaper, resolve, reached through `mcp_search` and `mcp_call`. Every call passes the gate - as a network call, or as exec when the server is a process on this box - and what comes back is quarantined as untrusted text.\n  on   mode — mode `allow-all (this box, consented)` — write, exec and network all go through without asking, the always-ask list included — on this box, with NOTHING confining it: no bubblewrap, no fence on the file tools, and your own home, environment and network, exactly as your own shell. Only a secret copied into the transcript is still refused, and a command still runs in a cgroup of its own so it can be killed. The operator confirmed it, and that confirmation is RECORDED, with the project and the session, in the session store: it survives a restart and a reseat and is read aloud at every startup; `/mode <other>` takes it back and forgets it. (role coder, write admit, exec admit, network admit, grants session, decided by none). The always-ask list does not ask here either — you consented to that, once, in advance, for this box — and nothing confines the session. What still stops is a secret leaving it: that is refused before any mode is consulted.\n  on   preapproved (157 RULES)\n         157 in /home/dead/.config/letibot/permission.json — the list is that\n         file (installed once from the repository's config/permission.json:\n         read-only git and gh, cargo/go/npm/pytest build and test verbs, the\n         shell's read-only utilities; yours from then on). A `bash` command is\n         tested one simple command at a time — every segment must match, and a\n         substitution, a redirection to a file or a group is never matched — and\n         `Always allow` on a prompt appends the program and its verb to the\n         file. `deny` rows outrank everything.\n  on   scratch — /run/user/1000/letibot/scratch-3928439 — this session's own working directory. Put generated scripts, fetched pages and intermediate output here rather than in the workspace. It is outside the operator's tree, and creating, writing and DELETING inside it need no permission. This exact path: a different directory under /tmp is shared temp space, where a delete is an ask and the name may already be somebody else's.\n  on   role — seated as `leticode`: 49 tool(s) — read, write, edit, grep, glob, bash, notes, todo_write, todo_read, skill, lsp, task, task_result, task_message, task_model, task_resume, hosts, task_start, job_list, job_output, job_wait, job_kill, job_extend, job_resume, monitor, pkill, ps, screen, fanout, scenario, room, harness, host_changelog, host_config, config, transcript, digest, decisions, merge_gate, queue, plugin, plugin_hooks, ask_user_question, reseat_self, compact_self, nag_pause_self, web_search, mcp_search, mcp_call. Access classes present: read + write + exec + network.\n  on   backend (WRITABLE)\n         host filesystem, writable + EXEC (NOT CONFINED — no namespaces: a\n         command here reads this user's whole filesystem, sees every process,\n         and reaches the network. this host was built by\n         `HostProcesses::with_tree` / `HostBackend::executable`, which ask for a\n         lifetime mechanism and no boundary. `HostBackend::confined` is the one\n         that adds the namespaces.), rooted at /; relative paths start at\n         /home/dead/Projects/letibot\n  on   adjudication — console ask, answered by dead. WRITE + EXEC + NETWORK tools are callable: an admitted call takes effect. Read-only tools still never prompt (clause 4).\n  on   auth trail — the adjudicator is shown the operator's own words from this transcript, with their distance in turns and in seconds. §2: the same command is authorised or not depending on what was just said, so a decision without the trail is a decision about a different question.\n  on   corpus — every decision this gate makes is written to the session store, with the model's verdict and the operator's ruling in separate columns so a disagreement survives as a label. 140643 decisions recorded: 495 you answered yourself, 17746 where an oracle was actually consulted, 8719 where you and it differ, 1192 decided by a model. `/gate recent` shows them; `/gate ok|grant|revoke ID [note]` rules on one after the fact.\n  on   intent check — at every turn boundary, what the turn SAID it would do is diffed against what actually ran, and a mismatch is injected as steering at the next step boundary. Only an `ok` tool result counts as an effect; an abstention is an attempt.\n  OFF  monitor wake (POLL ONLY)\n         a fired monitor reaches the model only when something calls `job_list`.\n         That is a poll, not a wake, and a condition that fires while nothing is\n         running is a condition nobody acts on. No daemon armed a wake for this\n         session — a `Harness` driven directly by a test or by `letibot-m1`\n         never has one.\n  on   provider — turns go to deepseek (deepseek-flash), METERED: every token costs money, the cache figures are the provider's coarse ones, and the structural prefix check does not run (D10 — a skip is said, never counted as a pass). The token ledger is kept as the local record with this session's own vocabulary and is never sent. Cost per turn is reported only for models priced in ~/.config/letibot/providers.toml; otherwise it is unpriced, not free\n  on   firecode — a subagent can be placed in a VM: firecode at /home/dead/bin/firecode, and a VM's copy inherits its source's layers. Inside, the guest sees a copy of this workspace. It also reads the cargo dependency sources of the machine it was booted on, `/home/dead/.cargo/git` and `/home/dead/.cargo/registry`, read-only at the paths they have there: `<cargo home>/git/db` is a bare clone of EVERY git-dependency repository built on that machine, so a private dependency's source is readable inside, and so is any URL a `Cargo.toml` put in one of their configs. Apart from that, nothing else of this box reaches it — no host processes, no credentials — so permission checks are off there: nothing is asked and there is nothing to approve. The guest root is a layer stack, so what a VM installs and saves is still there next run rather than reinstalled per call, and a project's toolchains live in its own layer. Use it for work that must not spend the operator's attention — a reviewer, a long build, a probe — and for anything you want to be unable to reach this box.\n  on   resume (6217 ON DISK)\n         every one of them can be brought back: `letibot session list` lists\n         them, `letibot --continue` reopens the newest in this workspace, and\n         ctrl-s in the head shows them alongside the live ones. A resumed\n         session replays the stored TOKENS — the assistant rows were cut from\n         the ids the server streamed and are never re-rendered — and the hash\n         chain is verified twice on the way in, so a session whose rows do not\n         rebuild refuses by name instead of continuing approximately. Store:\n         /home/dead/.local/share/letibot.\n\n  reaper: s-1798737424997989130  archived: one-shot ended\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\nmemwatch: TRIM - the allocator gave back 318 MiB (rss 712 MiB -> 394 MiB, heap live 134 MiB)\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\nmemwatch: TRIM - the allocator gave back 290 MiB (rss 694 MiB -> 404 MiB, heap live 145 MiB)\n  [59 round(s), 60 tool call(s), 3802864 prompt tokens (3756160 cached), 16167 out, cost $0.027978]\n"
+     },
+     "answer": {
+      "name": "answer",
+      "bytes": 4310,
+      "tail": "{\"verdict\": \"salvage\", \"reason\": \"The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.\", \"evidence\": \"git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK.\"}\n"
+     },
+     "summary": {
+      "name": "summary.json",
+      "bytes": 426,
+      "tail": "{\"schema\":1,\"session\":\"s-1798737424997989130\",\"status\":0,\"failed_steps\":0,\"jobs_open\":[],\"tail_turns\":0,\"rounds\":59,\"tool_calls\":60,\"model_calls\":59,\"prompt_tokens\":3802864,\"cached_tokens\":3756160,\"output_tokens\":16167,\"truncated\":false,\"wall_ms\":133031,\"steps\":[{\"kind\":\"prompt\",\"ok\":true,\"rounds\":59,\"tool_calls\":60,\"model_calls\":59,\"prompt_tokens\":3802864,\"cached_tokens\":3756160,\"output_tokens\":16167,\"truncated\":false}]}\n"
+     },
+     "result": {
+      "name": "result.json",
+      "bytes": 4405,
+      "tail": "{\"kind\":\"session\",\"session\":\"s-1798737424997989130\",\"model\":\"deepseek\",\"answer\":{\"verdict\":\"salvage\",\"reason\":\"The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.\",\"evidence\":\"git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK.\"},\"elapsed_ms\":134865}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 5391,
+      "tail": "{\"key\":\"read letibot/letibot:branch:adjudication/answer-path-and-grants\",\"step\":{\"kind\":\"session\",\"prompt\":\"Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\\n\\nid: letibot/letibot:branch:adjudication/answer-path-and-grants\\nkind: branch\\nref: adjudication/answer-path-and-grants\\nhead: fac3909da4746be8108bddd8a9f9f30c23535c4b\\nnewest commit: 2026-09-10\\nclass: LOST RISK\\ncommits not in the trunk: 5\\npushed where: nowhere\\ncheckout: /home/dead/Projects/letibot/letibot\\n\\nsubjects the scan kept:\\n- Show the decode rate, and refuse to show one that is not a measurement\\n- Three causes, not one, for a grant that did not stick\\n- Make an answer land: one keypress, a mistype that stays put, and a grant that sticks\\n- The lift a denial offers, and the three things the corpus row could not say\\n- Plain letibot writes. No flag.\\n\\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..adjudication/answer-path-and-grants` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\\n\\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\\n\\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\\n{\\\"verdict\\\": \\\"…\\\", \\\"reason\\\": \\\"…\\\", \\\"evidence\\\": \\\"…\\\"}\",\"schema\":{\"$defs\":{\"review\":{\"additionalProperties\":false,\"description\":\"A review decision for one row.\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"reason\":{\"type\":\"string\"},\"reviewed_at\":{\"type\":\"string\"},\"reviewed_by\":{\"type\":\"string\"},\"verdict\":{\"$ref\":\"#/$defs/verdict\"}},\"required\":[\"verdict\",\"reason\",\"evidence\"],\"type\":\"object\"},\"row\":{\"additionalProperties\":false,\"description\":\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\",\"properties\":{\"base\":{\"description\":\"Main line used for ahead/landed checks.\",\"type\":[\"string\",\"null\"]},\"commits_ahead\":{\"description\":\"Commits on the item not on base (patch-distinct); null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_paths\":{\"items\":{\"type\":\"string\"},\"maxItems\":10,\"type\":[\"array\",\"null\"]},\"dirty_tracked\":{\"description\":\"Worktree only: tracked changed paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_untracked\":{\"description\":\"Worktree only: untracked paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"empty_index\":{\"description\":\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\",\"type\":[\"boolean\",\"null\"]},\"evidence\":{\"type\":[\"string\",\"null\"]},\"gone\":{\"description\":\"True when a later scan no longer sees this item; the row is kept so its review survives.\",\"type\":\"boolean\"},\"id\":{\"description\":\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\",\"type\":\"string\"},\"kind\":{\"enum\":[\"branch\",\"remote_branch\",\"worktree\",\"stash\"]},\"newest_date\":{\"description\":\"YYYY-MM-DD of the newest commit on the item.\",\"type\":[\"string\",\"null\"]},\"owner\":{\"pattern\":\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\",\"type\":\"string\"},\"owner_evidence\":{\"type\":\"string\"},\"path\":{\"description\":\"Worktree path; repo_path for a stash; null for branches.\",\"type\":[\"string\",\"null\"]},\"pushed_where\":{\"description\":\"Remote refs/remotes where this tip or branch is pushed.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"reason\":{\"type\":[\"string\",\"null\"]},\"ref\":{\"description\":\"Branch/remote ref name; null for a detached worktree.\",\"type\":[\"string\",\"null\"]},\"repo\":{\"description\":\"Repo label, e.g. letibot/letibot.\",\"type\":\"string\"},\"repo_path\":{\"description\":\"Absolute path of the repo's main checkout.\",\"type\":\"string\"},\"reviewed_at\":{\"description\":\"UTC ISO-8601 time the verdict was set.\",\"type\":[\"string\",\"null\"]},\"reviewed_by\":{\"type\":[\"string\",\"null\"]},\"scan_class\":{\"enum\":[\"LOST RISK\",\"PUSHED NOT MERGED\",\"STALE\"]},\"session\":{\"description\":\"Live letibot session id holding this item, or null.\",\"type\":[\"string\",\"null\"]},\"sha\":{\"type\":\"string\"},\"stale_reason\":{\"description\":\"merged | landed reworded | copy of <box> | clean worktree\",\"type\":[\"string\",\"null\"]},\"subjects\":{\"items\":{\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"unlanded_by_subject\":{\"description\":\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"verdict\":{\"enum\":[null,\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"required\":[\"id\",\"repo\",\"repo_path\",\"kind\",\"ref\",\"path\",\"sha\",\"base\",\"commits_ahead\",\"unlanded_by_subject\",\"subjects\",\"newest_date\",\"pushed_where\",\"session\",\"owner\",\"owner_evidence\",\"scan_class\",\"verdict\",\"reason\",\"evidence\",\"reviewed_by\",\"reviewed_at\"],\"type\":\"object\"},\"verdict\":{\"enum\":[\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"$ref\":\"#/$defs/review\"},\"model\":\"deepseek\",\"deadline_s\":1800},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "read letibot/letibot:branch:role-switch",
+   "label": "read letibot/letibot:branch:role-switch",
+   "kind": "session",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "list"
+   ],
+   "model": "deepseek",
+   "session": "s-1798737424996878030",
+   "attempts": 1,
+   "started_ms": 1798737424461,
+   "ended_ms": 1798737463207,
+   "took_ms": 38746,
+   "last_line": "{\"verdict\":\"salvage\",\"reason\":\"The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder sessio…",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "session",
+     "prompt": "Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\n\nid: letibot/letibot:branch:role-switch\nkind: branch\nref: role-switch\nhead: d42c04c64b9a2cc8d331c3cace3d215386f300bb\nnewest commit: 2026-09-11\nclass: LOST RISK\ncommits not in the trunk: 1\npushed where: nowhere\ncheckout: /home/dead/Projects/letibot/letibot\n\nsubjects the scan kept:\n- Switch role inside a running chat, without moving message 0\n\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..role-switch` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\n\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\n\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\n{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}",
+     "model": "deepseek",
+     "cwd": null,
+     "deadline_s": 1800,
+     "schema": {
+      "$defs": {
+       "review": {
+        "additionalProperties": false,
+        "description": "A review decision for one row.",
+        "properties": {
+         "evidence": {
+          "type": "string"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "reviewed_at": {
+          "type": "string"
+         },
+         "reviewed_by": {
+          "type": "string"
+         },
+         "verdict": {
+          "$ref": "#/$defs/verdict"
+         }
+        },
+        "required": [
+         "verdict",
+         "reason",
+         "evidence"
+        ],
+        "type": "object"
+       },
+       "row": {
+        "additionalProperties": false,
+        "description": "One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.",
+        "properties": {
+         "base": {
+          "description": "Main line used for ahead/landed checks.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "commits_ahead": {
+          "description": "Commits on the item not on base (patch-distinct); null for a stash.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "dirty_paths": {
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 10,
+          "type": [
+           "array",
+           "null"
+          ]
+         },
+         "dirty_tracked": {
+          "description": "Worktree only: tracked changed paths, build output excluded.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "dirty_untracked": {
+          "description": "Worktree only: untracked paths, build output excluded.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "empty_index": {
+          "description": "Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).",
+          "type": [
+           "boolean",
+           "null"
+          ]
+         },
+         "evidence": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "gone": {
+          "description": "True when a later scan no longer sees this item; the row is kept so its review survives.",
+          "type": "boolean"
+         },
+         "id": {
+          "description": "Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).",
+          "type": "string"
+         },
+         "kind": {
+          "enum": [
+           "branch",
+           "remote_branch",
+           "worktree",
+           "stash"
+          ]
+         },
+         "newest_date": {
+          "description": "YYYY-MM-DD of the newest commit on the item.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "owner": {
+          "pattern": "^(operator|cc@dead|cc@letibot|package:.+|unknown)$",
+          "type": "string"
+         },
+         "owner_evidence": {
+          "type": "string"
+         },
+         "path": {
+          "description": "Worktree path; repo_path for a stash; null for branches.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "pushed_where": {
+          "description": "Remote refs/remotes where this tip or branch is pushed.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "reason": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "ref": {
+          "description": "Branch/remote ref name; null for a detached worktree.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "repo": {
+          "description": "Repo label, e.g. letibot/letibot.",
+          "type": "string"
+         },
+         "repo_path": {
+          "description": "Absolute path of the repo's main checkout.",
+          "type": "string"
+         },
+         "reviewed_at": {
+          "description": "UTC ISO-8601 time the verdict was set.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "reviewed_by": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "scan_class": {
+          "enum": [
+           "LOST RISK",
+           "PUSHED NOT MERGED",
+           "STALE"
+          ]
+         },
+         "session": {
+          "description": "Live letibot session id holding this item, or null.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "sha": {
+          "type": "string"
+         },
+         "stale_reason": {
+          "description": "merged | landed reworded | copy of <box> | clean worktree",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "subjects": {
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+         },
+         "unlanded_by_subject": {
+          "description": "Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "verdict": {
+          "enum": [
+           null,
+           "landed",
+           "superseded",
+           "keep",
+           "salvage",
+           "drop"
+          ]
+         }
+        },
+        "required": [
+         "id",
+         "repo",
+         "repo_path",
+         "kind",
+         "ref",
+         "path",
+         "sha",
+         "base",
+         "commits_ahead",
+         "unlanded_by_subject",
+         "subjects",
+         "newest_date",
+         "pushed_where",
+         "session",
+         "owner",
+         "owner_evidence",
+         "scan_class",
+         "verdict",
+         "reason",
+         "evidence",
+         "reviewed_by",
+         "reviewed_at"
+        ],
+        "type": "object"
+       },
+       "verdict": {
+        "enum": [
+         "landed",
+         "superseded",
+         "keep",
+         "salvage",
+         "drop"
+        ]
+       }
+      },
+      "$ref": "#/$defs/review"
+     }
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": null,
+    "truncated": false,
+    "answer": {
+     "verdict": "salvage",
+     "reason": "The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.",
+     "evidence": "git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file')."
+    },
+    "answer_truncated": false,
+    "session": {
+     "session": "s-1798737424996878030",
+     "status": 0,
+     "rounds": 10,
+     "tool_calls": 18,
+     "model_calls": 10,
+     "prompt_tokens": 480474,
+     "cached_tokens": 453376,
+     "output_tokens": 4654,
+     "wall_ms": 36791
+    },
+    "files": {
+     "dir": "steps/3-1",
+     "stdout": null,
+     "stderr": {
+      "name": "stderr",
+      "bytes": 13984,
+      "tail": " loop asks the model to continue\n  OFF  retrieval (INERT)\n         ask_code and ask_corpus return NotRun, not Abstained (none attached).\n         No MCP server is running anywhere (T16.6), so nothing was searched;\n         saying `the corpus does not cover this` would be a claim about a corpus\n         nobody queried. Attach a retrieval backend to change that.\n  on   web search — `web_search` is seated against Brave Search, key from /home/dead/.config/letibot/providers.toml. Calls leave this box, and what comes back is quarantined as untrusted text.\n  OFF  web fetch (N/A)\n         `web_fetch` is not seated in this session and nothing is attached\n         behind it. It cannot be called.\n  OFF  github (N/A)\n         `github` is not seated in this session and nothing is attached behind\n         it. It cannot be called.\n  on   mcp — MCP servers cad (13 tools), knowledge (9 tools); failed to start: reaper, resolve, reached through `mcp_search` and `mcp_call`. Every call passes the gate - as a network call, or as exec when the server is a process on this box - and what comes back is quarantined as untrusted text.\n  on   mode — mode `allow-all (this box, consented)` — write, exec and network all go through without asking, the always-ask list included — on this box, with NOTHING confining it: no bubblewrap, no fence on the file tools, and your own home, environment and network, exactly as your own shell. Only a secret copied into the transcript is still refused, and a command still runs in a cgroup of its own so it can be killed. The operator confirmed it, and that confirmation is RECORDED, with the project and the session, in the session store: it survives a restart and a reseat and is read aloud at every startup; `/mode <other>` takes it back and forgets it. (role coder, write admit, exec admit, network admit, grants session, decided by none). The always-ask list does not ask here either — you consented to that, once, in advance, for this box — and nothing confines the session. What still stops is a secret leaving it: that is refused before any mode is consulted.\n  on   preapproved (157 RULES)\n         157 in /home/dead/.config/letibot/permission.json — the list is that\n         file (installed once from the repository's config/permission.json:\n         read-only git and gh, cargo/go/npm/pytest build and test verbs, the\n         shell's read-only utilities; yours from then on). A `bash` command is\n         tested one simple command at a time — every segment must match, and a\n         substitution, a redirection to a file or a group is never matched — and\n         `Always allow` on a prompt appends the program and its verb to the\n         file. `deny` rows outrank everything.\n  on   scratch — /run/user/1000/letibot/scratch-3928434 — this session's own working directory. Put generated scripts, fetched pages and intermediate output here rather than in the workspace. It is outside the operator's tree, and creating, writing and DELETING inside it need no permission. This exact path: a different directory under /tmp is shared temp space, where a delete is an ask and the name may already be somebody else's.\n  on   role — seated as `leticode`: 49 tool(s) — read, write, edit, grep, glob, bash, notes, todo_write, todo_read, skill, lsp, task, task_result, task_message, task_model, task_resume, hosts, task_start, job_list, job_output, job_wait, job_kill, job_extend, job_resume, monitor, pkill, ps, screen, fanout, scenario, room, harness, host_changelog, host_config, config, transcript, digest, decisions, merge_gate, queue, plugin, plugin_hooks, ask_user_question, reseat_self, compact_self, nag_pause_self, web_search, mcp_search, mcp_call. Access classes present: read + write + exec + network.\n  on   backend (WRITABLE)\n         host filesystem, writable + EXEC (NOT CONFINED — no namespaces: a\n         command here reads this user's whole filesystem, sees every process,\n         and reaches the network. this host was built by\n         `HostProcesses::with_tree` / `HostBackend::executable`, which ask for a\n         lifetime mechanism and no boundary. `HostBackend::confined` is the one\n         that adds the namespaces.), rooted at /; relative paths start at\n         /home/dead/Projects/letibot\n  on   adjudication — console ask, answered by dead. WRITE + EXEC + NETWORK tools are callable: an admitted call takes effect. Read-only tools still never prompt (clause 4).\n  on   auth trail — the adjudicator is shown the operator's own words from this transcript, with their distance in turns and in seconds. §2: the same command is authorised or not depending on what was just said, so a decision without the trail is a decision about a different question.\n  on   corpus — every decision this gate makes is written to the session store, with the model's verdict and the operator's ruling in separate columns so a disagreement survives as a label. 140643 decisions recorded: 495 you answered yourself, 17746 where an oracle was actually consulted, 8719 where you and it differ, 1192 decided by a model. `/gate recent` shows them; `/gate ok|grant|revoke ID [note]` rules on one after the fact.\n  on   intent check — at every turn boundary, what the turn SAID it would do is diffed against what actually ran, and a mismatch is injected as steering at the next step boundary. Only an `ok` tool result counts as an effect; an abstention is an attempt.\n  OFF  monitor wake (POLL ONLY)\n         a fired monitor reaches the model only when something calls `job_list`.\n         That is a poll, not a wake, and a condition that fires while nothing is\n         running is a condition nobody acts on. No daemon armed a wake for this\n         session — a `Harness` driven directly by a test or by `letibot-m1`\n         never has one.\n  on   provider — turns go to deepseek (deepseek-flash), METERED: every token costs money, the cache figures are the provider's coarse ones, and the structural prefix check does not run (D10 — a skip is said, never counted as a pass). The token ledger is kept as the local record with this session's own vocabulary and is never sent. Cost per turn is reported only for models priced in ~/.config/letibot/providers.toml; otherwise it is unpriced, not free\n  on   firecode — a subagent can be placed in a VM: firecode at /home/dead/bin/firecode, and a VM's copy inherits its source's layers. Inside, the guest sees a copy of this workspace. It also reads the cargo dependency sources of the machine it was booted on, `/home/dead/.cargo/git` and `/home/dead/.cargo/registry`, read-only at the paths they have there: `<cargo home>/git/db` is a bare clone of EVERY git-dependency repository built on that machine, so a private dependency's source is readable inside, and so is any URL a `Cargo.toml` put in one of their configs. Apart from that, nothing else of this box reaches it — no host processes, no credentials — so permission checks are off there: nothing is asked and there is nothing to approve. The guest root is a layer stack, so what a VM installs and saves is still there next run rather than reinstalled per call, and a project's toolchains live in its own layer. Use it for work that must not spend the operator's attention — a reviewer, a long build, a probe — and for anything you want to be unable to reach this box.\n  on   resume (6217 ON DISK)\n         every one of them can be brought back: `letibot session list` lists\n         them, `letibot --continue` reopens the newest in this workspace, and\n         ctrl-s in the head shows them alongside the live ones. A resumed\n         session replays the stored TOKENS — the assistant rows were cut from\n         the ids the server streamed and are never re-rendered — and the hash\n         chain is verified twice on the way in, so a session whose rows do not\n         rebuild refuses by name instead of continuing approximately. Store:\n         /home/dead/.local/share/letibot.\n\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\n  [10 round(s), 18 tool call(s), 480474 prompt tokens (453376 cached), 4654 out, cost $0.008218]\n"
+     },
+     "answer": {
+      "name": "answer",
+      "bytes": 2260,
+      "tail": "{\"verdict\": \"salvage\", \"reason\": \"The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.\", \"evidence\": \"git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file').\"}\n"
+     },
+     "summary": {
+      "name": "summary.json",
+      "bytes": 419,
+      "tail": "{\"schema\":1,\"session\":\"s-1798737424996878030\",\"status\":0,\"failed_steps\":0,\"jobs_open\":[],\"tail_turns\":0,\"rounds\":10,\"tool_calls\":18,\"model_calls\":10,\"prompt_tokens\":480474,\"cached_tokens\":453376,\"output_tokens\":4654,\"truncated\":false,\"wall_ms\":36791,\"steps\":[{\"kind\":\"prompt\",\"ok\":true,\"rounds\":10,\"tool_calls\":18,\"model_calls\":10,\"prompt_tokens\":480474,\"cached_tokens\":453376,\"output_tokens\":4654,\"truncated\":false}]}\n"
+     },
+     "result": {
+      "name": "result.json",
+      "bytes": 2354,
+      "tail": "{\"kind\":\"session\",\"session\":\"s-1798737424996878030\",\"model\":\"deepseek\",\"answer\":{\"verdict\":\"salvage\",\"reason\":\"The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.\",\"evidence\":\"git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file').\"},\"elapsed_ms\":38640}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 5026,
+      "tail": "{\"key\":\"read letibot/letibot:branch:role-switch\",\"step\":{\"kind\":\"session\",\"prompt\":\"Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\\n\\nid: letibot/letibot:branch:role-switch\\nkind: branch\\nref: role-switch\\nhead: d42c04c64b9a2cc8d331c3cace3d215386f300bb\\nnewest commit: 2026-09-11\\nclass: LOST RISK\\ncommits not in the trunk: 1\\npushed where: nowhere\\ncheckout: /home/dead/Projects/letibot/letibot\\n\\nsubjects the scan kept:\\n- Switch role inside a running chat, without moving message 0\\n\\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..role-switch` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\\n\\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\\n\\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\\n{\\\"verdict\\\": \\\"…\\\", \\\"reason\\\": \\\"…\\\", \\\"evidence\\\": \\\"…\\\"}\",\"schema\":{\"$defs\":{\"review\":{\"additionalProperties\":false,\"description\":\"A review decision for one row.\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"reason\":{\"type\":\"string\"},\"reviewed_at\":{\"type\":\"string\"},\"reviewed_by\":{\"type\":\"string\"},\"verdict\":{\"$ref\":\"#/$defs/verdict\"}},\"required\":[\"verdict\",\"reason\",\"evidence\"],\"type\":\"object\"},\"row\":{\"additionalProperties\":false,\"description\":\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\",\"properties\":{\"base\":{\"description\":\"Main line used for ahead/landed checks.\",\"type\":[\"string\",\"null\"]},\"commits_ahead\":{\"description\":\"Commits on the item not on base (patch-distinct); null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_paths\":{\"items\":{\"type\":\"string\"},\"maxItems\":10,\"type\":[\"array\",\"null\"]},\"dirty_tracked\":{\"description\":\"Worktree only: tracked changed paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_untracked\":{\"description\":\"Worktree only: untracked paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"empty_index\":{\"description\":\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\",\"type\":[\"boolean\",\"null\"]},\"evidence\":{\"type\":[\"string\",\"null\"]},\"gone\":{\"description\":\"True when a later scan no longer sees this item; the row is kept so its review survives.\",\"type\":\"boolean\"},\"id\":{\"description\":\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\",\"type\":\"string\"},\"kind\":{\"enum\":[\"branch\",\"remote_branch\",\"worktree\",\"stash\"]},\"newest_date\":{\"description\":\"YYYY-MM-DD of the newest commit on the item.\",\"type\":[\"string\",\"null\"]},\"owner\":{\"pattern\":\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\",\"type\":\"string\"},\"owner_evidence\":{\"type\":\"string\"},\"path\":{\"description\":\"Worktree path; repo_path for a stash; null for branches.\",\"type\":[\"string\",\"null\"]},\"pushed_where\":{\"description\":\"Remote refs/remotes where this tip or branch is pushed.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"reason\":{\"type\":[\"string\",\"null\"]},\"ref\":{\"description\":\"Branch/remote ref name; null for a detached worktree.\",\"type\":[\"string\",\"null\"]},\"repo\":{\"description\":\"Repo label, e.g. letibot/letibot.\",\"type\":\"string\"},\"repo_path\":{\"description\":\"Absolute path of the repo's main checkout.\",\"type\":\"string\"},\"reviewed_at\":{\"description\":\"UTC ISO-8601 time the verdict was set.\",\"type\":[\"string\",\"null\"]},\"reviewed_by\":{\"type\":[\"string\",\"null\"]},\"scan_class\":{\"enum\":[\"LOST RISK\",\"PUSHED NOT MERGED\",\"STALE\"]},\"session\":{\"description\":\"Live letibot session id holding this item, or null.\",\"type\":[\"string\",\"null\"]},\"sha\":{\"type\":\"string\"},\"stale_reason\":{\"description\":\"merged | landed reworded | copy of <box> | clean worktree\",\"type\":[\"string\",\"null\"]},\"subjects\":{\"items\":{\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"unlanded_by_subject\":{\"description\":\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"verdict\":{\"enum\":[null,\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"required\":[\"id\",\"repo\",\"repo_path\",\"kind\",\"ref\",\"path\",\"sha\",\"base\",\"commits_ahead\",\"unlanded_by_subject\",\"subjects\",\"newest_date\",\"pushed_where\",\"session\",\"owner\",\"owner_evidence\",\"scan_class\",\"verdict\",\"reason\",\"evidence\",\"reviewed_by\",\"reviewed_at\"],\"type\":\"object\"},\"verdict\":{\"enum\":[\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"$ref\":\"#/$defs/review\"},\"model\":\"deepseek\",\"deadline_s\":1800},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "read letibot/letibot:branch:model-profiles",
+   "label": "read letibot/letibot:branch:model-profiles",
+   "kind": "session",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "list"
+   ],
+   "model": "deepseek",
+   "session": "s-1798737424998470661",
+   "attempts": 1,
+   "started_ms": 1798737424467,
+   "ended_ms": 1798737496134,
+   "took_ms": 71667,
+   "last_line": "{\"verdict\":\"salvage\",\"reason\":\"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it…",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "session",
+     "prompt": "Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\n\nid: letibot/letibot:branch:model-profiles\nkind: branch\nref: model-profiles\nhead: 58b3cb3938a692f32101e6aac033b6565a16cd7c\nnewest commit: 2026-09-19\nclass: LOST RISK\ncommits not in the trunk: 5\npushed where: nowhere\ncheckout: /home/dead/Projects/letibot/letibot\n\nsubjects the scan kept:\n- docs: a plan for /effort, for somebody else to implement\n- the built-in effort is unset again, so the dialect's own default stands\n- the reasoning effort is part of a stable prefix's address\n- profiles: effort is the family's, sampling is the alias's\n- per-model profiles for effort and sampling, and a default that is sane\n\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\n\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\n\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\n{\"verdict\": \"…\", \"reason\": \"…\", \"evidence\": \"…\"}",
+     "model": "deepseek",
+     "cwd": null,
+     "deadline_s": 1800,
+     "schema": {
+      "$defs": {
+       "review": {
+        "additionalProperties": false,
+        "description": "A review decision for one row.",
+        "properties": {
+         "evidence": {
+          "type": "string"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "reviewed_at": {
+          "type": "string"
+         },
+         "reviewed_by": {
+          "type": "string"
+         },
+         "verdict": {
+          "$ref": "#/$defs/verdict"
+         }
+        },
+        "required": [
+         "verdict",
+         "reason",
+         "evidence"
+        ],
+        "type": "object"
+       },
+       "row": {
+        "additionalProperties": false,
+        "description": "One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.",
+        "properties": {
+         "base": {
+          "description": "Main line used for ahead/landed checks.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "commits_ahead": {
+          "description": "Commits on the item not on base (patch-distinct); null for a stash.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "dirty_paths": {
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 10,
+          "type": [
+           "array",
+           "null"
+          ]
+         },
+         "dirty_tracked": {
+          "description": "Worktree only: tracked changed paths, build output excluded.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "dirty_untracked": {
+          "description": "Worktree only: untracked paths, build output excluded.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "empty_index": {
+          "description": "Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).",
+          "type": [
+           "boolean",
+           "null"
+          ]
+         },
+         "evidence": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "gone": {
+          "description": "True when a later scan no longer sees this item; the row is kept so its review survives.",
+          "type": "boolean"
+         },
+         "id": {
+          "description": "Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).",
+          "type": "string"
+         },
+         "kind": {
+          "enum": [
+           "branch",
+           "remote_branch",
+           "worktree",
+           "stash"
+          ]
+         },
+         "newest_date": {
+          "description": "YYYY-MM-DD of the newest commit on the item.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "owner": {
+          "pattern": "^(operator|cc@dead|cc@letibot|package:.+|unknown)$",
+          "type": "string"
+         },
+         "owner_evidence": {
+          "type": "string"
+         },
+         "path": {
+          "description": "Worktree path; repo_path for a stash; null for branches.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "pushed_where": {
+          "description": "Remote refs/remotes where this tip or branch is pushed.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "reason": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "ref": {
+          "description": "Branch/remote ref name; null for a detached worktree.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "repo": {
+          "description": "Repo label, e.g. letibot/letibot.",
+          "type": "string"
+         },
+         "repo_path": {
+          "description": "Absolute path of the repo's main checkout.",
+          "type": "string"
+         },
+         "reviewed_at": {
+          "description": "UTC ISO-8601 time the verdict was set.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "reviewed_by": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "scan_class": {
+          "enum": [
+           "LOST RISK",
+           "PUSHED NOT MERGED",
+           "STALE"
+          ]
+         },
+         "session": {
+          "description": "Live letibot session id holding this item, or null.",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "sha": {
+          "type": "string"
+         },
+         "stale_reason": {
+          "description": "merged | landed reworded | copy of <box> | clean worktree",
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "subjects": {
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+         },
+         "unlanded_by_subject": {
+          "description": "Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.",
+          "minimum": 0,
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "verdict": {
+          "enum": [
+           null,
+           "landed",
+           "superseded",
+           "keep",
+           "salvage",
+           "drop"
+          ]
+         }
+        },
+        "required": [
+         "id",
+         "repo",
+         "repo_path",
+         "kind",
+         "ref",
+         "path",
+         "sha",
+         "base",
+         "commits_ahead",
+         "unlanded_by_subject",
+         "subjects",
+         "newest_date",
+         "pushed_where",
+         "session",
+         "owner",
+         "owner_evidence",
+         "scan_class",
+         "verdict",
+         "reason",
+         "evidence",
+         "reviewed_by",
+         "reviewed_at"
+        ],
+        "type": "object"
+       },
+       "verdict": {
+        "enum": [
+         "landed",
+         "superseded",
+         "keep",
+         "salvage",
+         "drop"
+        ]
+       }
+      },
+      "$ref": "#/$defs/review"
+     }
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": null,
+    "truncated": false,
+    "answer": {
+     "verdict": "salvage",
+     "reason": "Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.",
+     "evidence": "Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main."
+    },
+    "answer_truncated": false,
+    "session": {
+     "session": "s-1798737424998470661",
+     "status": 0,
+     "rounds": 15,
+     "tool_calls": 26,
+     "model_calls": 15,
+     "prompt_tokens": 715597,
+     "cached_tokens": 691328,
+     "output_tokens": 7348,
+     "wall_ms": 69715
+    },
+    "files": {
+     "dir": "steps/4-1",
+     "stdout": null,
+     "stderr": {
+      "name": "stderr",
+      "bytes": 14759,
+      "tail": "g is attached behind\n         it. It cannot be called.\n  on   mcp — MCP servers cad (13 tools), knowledge (9 tools); failed to start: reaper, resolve, reached through `mcp_search` and `mcp_call`. Every call passes the gate - as a network call, or as exec when the server is a process on this box - and what comes back is quarantined as untrusted text.\n  on   mode — mode `allow-all (this box, consented)` — write, exec and network all go through without asking, the always-ask list included — on this box, with NOTHING confining it: no bubblewrap, no fence on the file tools, and your own home, environment and network, exactly as your own shell. Only a secret copied into the transcript is still refused, and a command still runs in a cgroup of its own so it can be killed. The operator confirmed it, and that confirmation is RECORDED, with the project and the session, in the session store: it survives a restart and a reseat and is read aloud at every startup; `/mode <other>` takes it back and forgets it. (role coder, write admit, exec admit, network admit, grants session, decided by none). The always-ask list does not ask here either — you consented to that, once, in advance, for this box — and nothing confines the session. What still stops is a secret leaving it: that is refused before any mode is consulted.\n  on   preapproved (157 RULES)\n         157 in /home/dead/.config/letibot/permission.json — the list is that\n         file (installed once from the repository's config/permission.json:\n         read-only git and gh, cargo/go/npm/pytest build and test verbs, the\n         shell's read-only utilities; yours from then on). A `bash` command is\n         tested one simple command at a time — every segment must match, and a\n         substitution, a redirection to a file or a group is never matched — and\n         `Always allow` on a prompt appends the program and its verb to the\n         file. `deny` rows outrank everything.\n  on   scratch — /run/user/1000/letibot/scratch-3928437 — this session's own working directory. Put generated scripts, fetched pages and intermediate output here rather than in the workspace. It is outside the operator's tree, and creating, writing and DELETING inside it need no permission. This exact path: a different directory under /tmp is shared temp space, where a delete is an ask and the name may already be somebody else's.\n  on   role — seated as `leticode`: 49 tool(s) — read, write, edit, grep, glob, bash, notes, todo_write, todo_read, skill, lsp, task, task_result, task_message, task_model, task_resume, hosts, task_start, job_list, job_output, job_wait, job_kill, job_extend, job_resume, monitor, pkill, ps, screen, fanout, scenario, room, harness, host_changelog, host_config, config, transcript, digest, decisions, merge_gate, queue, plugin, plugin_hooks, ask_user_question, reseat_self, compact_self, nag_pause_self, web_search, mcp_search, mcp_call. Access classes present: read + write + exec + network.\n  on   backend (WRITABLE)\n         host filesystem, writable + EXEC (NOT CONFINED — no namespaces: a\n         command here reads this user's whole filesystem, sees every process,\n         and reaches the network. this host was built by\n         `HostProcesses::with_tree` / `HostBackend::executable`, which ask for a\n         lifetime mechanism and no boundary. `HostBackend::confined` is the one\n         that adds the namespaces.), rooted at /; relative paths start at\n         /home/dead/Projects/letibot\n  on   adjudication — console ask, answered by dead. WRITE + EXEC + NETWORK tools are callable: an admitted call takes effect. Read-only tools still never prompt (clause 4).\n  on   auth trail — the adjudicator is shown the operator's own words from this transcript, with their distance in turns and in seconds. §2: the same command is authorised or not depending on what was just said, so a decision without the trail is a decision about a different question.\n  on   corpus — every decision this gate makes is written to the session store, with the model's verdict and the operator's ruling in separate columns so a disagreement survives as a label. 140643 decisions recorded: 495 you answered yourself, 17746 where an oracle was actually consulted, 8719 where you and it differ, 1192 decided by a model. `/gate recent` shows them; `/gate ok|grant|revoke ID [note]` rules on one after the fact.\n  on   intent check — at every turn boundary, what the turn SAID it would do is diffed against what actually ran, and a mismatch is injected as steering at the next step boundary. Only an `ok` tool result counts as an effect; an abstention is an attempt.\n  OFF  monitor wake (POLL ONLY)\n         a fired monitor reaches the model only when something calls `job_list`.\n         That is a poll, not a wake, and a condition that fires while nothing is\n         running is a condition nobody acts on. No daemon armed a wake for this\n         session — a `Harness` driven directly by a test or by `letibot-m1`\n         never has one.\n  on   provider — turns go to deepseek (deepseek-flash), METERED: every token costs money, the cache figures are the provider's coarse ones, and the structural prefix check does not run (D10 — a skip is said, never counted as a pass). The token ledger is kept as the local record with this session's own vocabulary and is never sent. Cost per turn is reported only for models priced in ~/.config/letibot/providers.toml; otherwise it is unpriced, not free\n  on   firecode — a subagent can be placed in a VM: firecode at /home/dead/bin/firecode, and a VM's copy inherits its source's layers. Inside, the guest sees a copy of this workspace. It also reads the cargo dependency sources of the machine it was booted on, `/home/dead/.cargo/git` and `/home/dead/.cargo/registry`, read-only at the paths they have there: `<cargo home>/git/db` is a bare clone of EVERY git-dependency repository built on that machine, so a private dependency's source is readable inside, and so is any URL a `Cargo.toml` put in one of their configs. Apart from that, nothing else of this box reaches it — no host processes, no credentials — so permission checks are off there: nothing is asked and there is nothing to approve. The guest root is a layer stack, so what a VM installs and saves is still there next run rather than reinstalled per call, and a project's toolchains live in its own layer. Use it for work that must not spend the operator's attention — a reviewer, a long build, a probe — and for anything you want to be unable to reach this box.\n  on   resume (6217 ON DISK)\n         every one of them can be brought back: `letibot session list` lists\n         them, `letibot --continue` reopens the newest in this workspace, and\n         ctrl-s in the head shows them alongside the live ones. A resumed\n         session replays the stored TOKENS — the assistant rows were cut from\n         the ids the server streamed and are never re-rendered — and the hash\n         chain is verified twice on the way in, so a session whose rows do not\n         rebuild refuses by name instead of continuing approximately. Store:\n         /home/dead/.local/share/letibot.\n\n  reaper: s-1798737424998470661  archived: one-shot ended\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\nmemwatch: TRIM - the allocator gave back 695 MiB (rss 1.1 GiB -> 421 MiB, heap live 143 MiB)\n  reaper: s-1798737424998470661-sub-1798737446673329445  archived: result collected\n  reaper: s-1798737424998470661-sub-1798737450215773932  archived: result collected\n  reaper: s-1798737424998470661-sub-1798737453258131078  archived: result collected\n  reaper: s-1798737424998470661-sub-1798737455616662503  archived: result collected\n  reaper: s-1798737424998470661-sub-1798737458762691221  archived: result collected\n  reaper: firecode reaped 0 run(s) whose owner is gone; kept 10, 10 of them because their work was never copied out\n  [15 round(s), 26 tool call(s), 715597 prompt tokens (691328 cached), 7348 out, cost $0.010121]\n  waited for the subagent thread(s) of 1 session(s), and every one left before the exit\n"
+     },
+     "answer": {
+      "name": "answer",
+      "bytes": 2846,
+      "tail": "{\"verdict\": \"salvage\", \"reason\": \"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.\", \"evidence\": \"Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\\\"temperature\\\": 0.0, \\\"top_k\\\": 1, \\\"seed\\\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.\"}\n"
+     },
+     "summary": {
+      "name": "summary.json",
+      "bytes": 419,
+      "tail": "{\"schema\":1,\"session\":\"s-1798737424998470661\",\"status\":0,\"failed_steps\":0,\"jobs_open\":[],\"tail_turns\":0,\"rounds\":15,\"tool_calls\":26,\"model_calls\":15,\"prompt_tokens\":715597,\"cached_tokens\":691328,\"output_tokens\":7348,\"truncated\":false,\"wall_ms\":69715,\"steps\":[{\"kind\":\"prompt\",\"ok\":true,\"rounds\":15,\"tool_calls\":26,\"model_calls\":15,\"prompt_tokens\":715597,\"cached_tokens\":691328,\"output_tokens\":7348,\"truncated\":false}]}\n"
+     },
+     "result": {
+      "name": "result.json",
+      "bytes": 2940,
+      "tail": "{\"kind\":\"session\",\"session\":\"s-1798737424998470661\",\"model\":\"deepseek\",\"answer\":{\"verdict\":\"salvage\",\"reason\":\"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.\",\"evidence\":\"Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\\\"temperature\\\": 0.0, \\\"top_k\\\": 1, \\\"seed\\\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.\"},\"elapsed_ms\":71593}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 5306,
+      "tail": "{\"key\":\"read letibot/letibot:branch:model-profiles\",\"step\":{\"kind\":\"session\",\"prompt\":\"Review one row of the branch ledger for letibot/letibot, and say what should happen to it.\\n\\nid: letibot/letibot:branch:model-profiles\\nkind: branch\\nref: model-profiles\\nhead: 58b3cb3938a692f32101e6aac033b6565a16cd7c\\nnewest commit: 2026-09-19\\nclass: LOST RISK\\ncommits not in the trunk: 5\\npushed where: nowhere\\ncheckout: /home/dead/Projects/letibot/letibot\\n\\nsubjects the scan kept:\\n- docs: a plan for /effort, for somebody else to implement\\n- the built-in effort is unset again, so the dialect's own default stands\\n- the reasoning effort is part of a stable prefix's address\\n- profiles: effort is the family's, sampling is the alias's\\n- per-model profiles for effort and sampling, and a default that is sane\\n\\nRead it in the checkout above rather than from the row alone — the row is a scan's summary and can be out of date: `git -C /home/dead/Projects/letibot/letibot log --oneline origin/main..model-profiles` for what is not in the trunk, and the trunk's own log for whether that work landed some other way. Read-only: change nothing.\\n\\nDecide one verdict: `landed` (the work is in the trunk), `superseded` (something else replaced it), `keep` (worth reviewing or landing as it is), `salvage` (the work is worth taking, the branch is not), `drop` (it is nothing). `stale` and `no longer relevant` are not verdicts: say what happened to the work. The reason is read years from now by someone who has not seen this branch, and the evidence names what you checked — a sha, a subject, a PR, a session id.\\n\\nYour entire final message is one JSON object and nothing else — no prose, no code fence:\\n{\\\"verdict\\\": \\\"…\\\", \\\"reason\\\": \\\"…\\\", \\\"evidence\\\": \\\"…\\\"}\",\"schema\":{\"$defs\":{\"review\":{\"additionalProperties\":false,\"description\":\"A review decision for one row.\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"reason\":{\"type\":\"string\"},\"reviewed_at\":{\"type\":\"string\"},\"reviewed_by\":{\"type\":\"string\"},\"verdict\":{\"$ref\":\"#/$defs/verdict\"}},\"required\":[\"verdict\",\"reason\",\"evidence\"],\"type\":\"object\"},\"row\":{\"additionalProperties\":false,\"description\":\"One reviewable item: a local branch, a remote-tracking branch, a worktree, or a stash.\",\"properties\":{\"base\":{\"description\":\"Main line used for ahead/landed checks.\",\"type\":[\"string\",\"null\"]},\"commits_ahead\":{\"description\":\"Commits on the item not on base (patch-distinct); null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_paths\":{\"items\":{\"type\":\"string\"},\"maxItems\":10,\"type\":[\"array\",\"null\"]},\"dirty_tracked\":{\"description\":\"Worktree only: tracked changed paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"dirty_untracked\":{\"description\":\"Worktree only: untracked paths, build output excluded.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"empty_index\":{\"description\":\"Worktree only: tracked index emptied while HEAD still has files (not edits, not build output).\",\"type\":[\"boolean\",\"null\"]},\"evidence\":{\"type\":[\"string\",\"null\"]},\"gone\":{\"description\":\"True when a later scan no longer sees this item; the row is kept so its review survives.\",\"type\":\"boolean\"},\"id\":{\"description\":\"Stable id: repo:kind:ref (or repo:worktree:path, repo:stash:sha).\",\"type\":\"string\"},\"kind\":{\"enum\":[\"branch\",\"remote_branch\",\"worktree\",\"stash\"]},\"newest_date\":{\"description\":\"YYYY-MM-DD of the newest commit on the item.\",\"type\":[\"string\",\"null\"]},\"owner\":{\"pattern\":\"^(operator|cc@dead|cc@letibot|package:.+|unknown)$\",\"type\":\"string\"},\"owner_evidence\":{\"type\":\"string\"},\"path\":{\"description\":\"Worktree path; repo_path for a stash; null for branches.\",\"type\":[\"string\",\"null\"]},\"pushed_where\":{\"description\":\"Remote refs/remotes where this tip or branch is pushed.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"reason\":{\"type\":[\"string\",\"null\"]},\"ref\":{\"description\":\"Branch/remote ref name; null for a detached worktree.\",\"type\":[\"string\",\"null\"]},\"repo\":{\"description\":\"Repo label, e.g. letibot/letibot.\",\"type\":\"string\"},\"repo_path\":{\"description\":\"Absolute path of the repo's main checkout.\",\"type\":\"string\"},\"reviewed_at\":{\"description\":\"UTC ISO-8601 time the verdict was set.\",\"type\":[\"string\",\"null\"]},\"reviewed_by\":{\"type\":[\"string\",\"null\"]},\"scan_class\":{\"enum\":[\"LOST RISK\",\"PUSHED NOT MERGED\",\"STALE\"]},\"session\":{\"description\":\"Live letibot session id holding this item, or null.\",\"type\":[\"string\",\"null\"]},\"sha\":{\"type\":\"string\"},\"stale_reason\":{\"description\":\"merged | landed reworded | copy of <box> | clean worktree\",\"type\":[\"string\",\"null\"]},\"subjects\":{\"items\":{\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"unlanded_by_subject\":{\"description\":\"Commits ahead whose subject is not on base; 0 with commits_ahead > 0 means landed reworded; null for a stash.\",\"minimum\":0,\"type\":[\"integer\",\"null\"]},\"verdict\":{\"enum\":[null,\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"required\":[\"id\",\"repo\",\"repo_path\",\"kind\",\"ref\",\"path\",\"sha\",\"base\",\"commits_ahead\",\"unlanded_by_subject\",\"subjects\",\"newest_date\",\"pushed_where\",\"session\",\"owner\",\"owner_evidence\",\"scan_class\",\"verdict\",\"reason\",\"evidence\",\"reviewed_by\",\"reviewed_at\"],\"type\":\"object\"},\"verdict\":{\"enum\":[\"landed\",\"superseded\",\"keep\",\"salvage\",\"drop\"]}},\"$ref\":\"#/$defs/review\"},\"model\":\"deepseek\",\"deadline_s\":1800},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "set letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "label": "set letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "read letibot/letibot:branch:adjudication/answer-path-and-grants",
+    "read letibot/letibot:branch:model-profiles",
+    "read letibot/letibot:branch:role-switch"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737559463,
+   "ended_ms": 1798737559734,
+   "took_ms": 271,
+   "last_line": "exit 0 after 205 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "set",
+      "letibot/letibot:branch:adjudication/answer-path-and-grants",
+      "--verdict",
+      "salvage",
+      "--reason",
+      "The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.",
+      "--evidence",
+      "git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK.",
+      "--by",
+      "workflow:wf-branch-triage-1798737423693"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:adjudication/answer-path-and-grants --verdict salvage --reason The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch. --evidence git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK. --by workflow:wf-branch-triage-1798737423693",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/5-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 165,
+      "tail": "set letibot/letibot:branch:adjudication/answer-path-and-grants: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:19Z\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 257,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:adjudication/answer-path-and-grants: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:19Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":205}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 4736,
+      "tail": "{\"key\":\"set letibot/letibot:branch:adjudication/answer-path-and-grants\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:adjudication/answer-path-and-grants\",\"--verdict\",\"salvage\",\"--reason\",\"The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.\",\"--evidence\",\"git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK.\",\"--by\",\"workflow:wf-branch-triage-1798737423693\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "md letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "label": "md letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "set letibot/letibot:branch:adjudication/answer-path-and-grants"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737559765,
+   "ended_ms": 1798737563536,
+   "took_ms": 3771,
+   "last_line": "exit 0 after 3712 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "md",
+      "--repo",
+      "letibot/letibot"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py md --repo letibot/letibot",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/6-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 82,
+      "tail": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 175,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":3712}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 342,
+      "tail": "{\"key\":\"md letibot/letibot:branch:adjudication/answer-path-and-grants\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"md\",\"--repo\",\"letibot/letibot\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "set letibot/letibot:branch:role-switch",
+   "label": "set letibot/letibot:branch:role-switch",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "md letibot/letibot:branch:adjudication/answer-path-and-grants"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737563573,
+   "ended_ms": 1798737563840,
+   "took_ms": 267,
+   "last_line": "exit 0 after 203 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "set",
+      "letibot/letibot:branch:role-switch",
+      "--verdict",
+      "salvage",
+      "--reason",
+      "The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.",
+      "--evidence",
+      "git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file').",
+      "--by",
+      "workflow:wf-branch-triage-1798737423693"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:role-switch --verdict salvage --reason The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it. --evidence git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file'). --by workflow:wf-branch-triage-1798737423693",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/7-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 141,
+      "tail": "set letibot/letibot:branch:role-switch: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:23Z\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 233,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:role-switch: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:23Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":203}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 2638,
+      "tail": "{\"key\":\"set letibot/letibot:branch:role-switch\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:role-switch\",\"--verdict\",\"salvage\",\"--reason\",\"The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.\",\"--evidence\",\"git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file').\",\"--by\",\"workflow:wf-branch-triage-1798737423693\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "md letibot/letibot:branch:role-switch",
+   "label": "md letibot/letibot:branch:role-switch",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "set letibot/letibot:branch:role-switch"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737563875,
+   "ended_ms": 1798737567501,
+   "took_ms": 3626,
+   "last_line": "exit 0 after 3554 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "md",
+      "--repo",
+      "letibot/letibot"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py md --repo letibot/letibot",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/8-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 82,
+      "tail": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 175,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":3554}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 318,
+      "tail": "{\"key\":\"md letibot/letibot:branch:role-switch\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"md\",\"--repo\",\"letibot/letibot\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "set letibot/letibot:branch:model-profiles",
+   "label": "set letibot/letibot:branch:model-profiles",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "md letibot/letibot:branch:role-switch"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737567537,
+   "ended_ms": 1798737567861,
+   "took_ms": 324,
+   "last_line": "exit 0 after 204 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "set",
+      "letibot/letibot:branch:model-profiles",
+      "--verdict",
+      "salvage",
+      "--reason",
+      "Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.",
+      "--evidence",
+      "Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.",
+      "--by",
+      "workflow:wf-branch-triage-1798737423693"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py set letibot/letibot:branch:model-profiles --verdict salvage --reason Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch. --evidence Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main. --by workflow:wf-branch-triage-1798737423693",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/9-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 144,
+      "tail": "set letibot/letibot:branch:model-profiles: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:27Z\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 236,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"set letibot/letibot:branch:model-profiles: verdict=salvage reviewed_by=workflow:wf-branch-triage-1798737423693 reviewed_at=2026-12-31T17:19:27Z\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":204}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 3230,
+      "tail": "{\"key\":\"set letibot/letibot:branch:model-profiles\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"set\",\"letibot/letibot:branch:model-profiles\",\"--verdict\",\"salvage\",\"--reason\",\"Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.\",\"--evidence\",\"Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\\\"temperature\\\": 0.0, \\\"top_k\\\": 1, \\\"seed\\\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.\",\"--by\",\"workflow:wf-branch-triage-1798737423693\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  },
+  {
+   "key": "md letibot/letibot:branch:model-profiles",
+   "label": "md letibot/letibot:branch:model-profiles",
+   "kind": "command",
+   "state": "done",
+   "tone": "good",
+   "after": [
+    "set letibot/letibot:branch:model-profiles"
+   ],
+   "model": "",
+   "session": "",
+   "attempts": 1,
+   "started_ms": 1798737567898,
+   "ended_ms": 1798737571484,
+   "took_ms": 3586,
+   "last_line": "exit 0 after 3473 ms",
+   "error": "",
+   "why": "",
+   "evidence": {
+    "attempt": 1,
+    "request": {
+     "kind": "command",
+     "argv": [
+      "python3",
+      "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+      "md",
+      "--repo",
+      "letibot/letibot"
+     ],
+     "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py md --repo letibot/letibot",
+     "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+     "deadline_s": 120,
+     "idempotent": true
+    },
+    "seen": "ended",
+    "runner": null,
+    "exit": 0,
+    "truncated": false,
+    "answer": null,
+    "answer_truncated": false,
+    "session": null,
+    "files": {
+     "dir": "steps/10-1",
+     "stdout": {
+      "name": "stdout",
+      "bytes": 82,
+      "tail": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\n"
+     },
+     "stderr": {
+      "name": "stderr",
+      "bytes": 0,
+      "tail": ""
+     },
+     "answer": null,
+     "summary": null,
+     "result": {
+      "name": "result.json",
+      "bytes": 175,
+      "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":3473}"
+     },
+     "spec": {
+      "name": "spec.json",
+      "bytes": 321,
+      "tail": "{\"key\":\"md letibot/letibot:branch:model-profiles\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"md\",\"--repo\",\"letibot/letibot\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+     }
+    }
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "review-shape",
+   "to": "list"
+  },
+  {
+   "from": "list",
+   "to": "read letibot/letibot:branch:adjudication/answer-path-and-grants"
+  },
+  {
+   "from": "list",
+   "to": "read letibot/letibot:branch:role-switch"
+  },
+  {
+   "from": "list",
+   "to": "read letibot/letibot:branch:model-profiles"
+  },
+  {
+   "from": "read letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "to": "set letibot/letibot:branch:adjudication/answer-path-and-grants"
+  },
+  {
+   "from": "read letibot/letibot:branch:model-profiles",
+   "to": "set letibot/letibot:branch:adjudication/answer-path-and-grants"
+  },
+  {
+   "from": "read letibot/letibot:branch:role-switch",
+   "to": "set letibot/letibot:branch:adjudication/answer-path-and-grants"
+  },
+  {
+   "from": "set letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "to": "md letibot/letibot:branch:adjudication/answer-path-and-grants"
+  },
+  {
+   "from": "md letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "to": "set letibot/letibot:branch:role-switch"
+  },
+  {
+   "from": "set letibot/letibot:branch:role-switch",
+   "to": "md letibot/letibot:branch:role-switch"
+  },
+  {
+   "from": "md letibot/letibot:branch:role-switch",
+   "to": "set letibot/letibot:branch:model-profiles"
+  },
+  {
+   "from": "set letibot/letibot:branch:model-profiles",
+   "to": "md letibot/letibot:branch:model-profiles"
+  }
+ ],
+ "args": [
+  "--ledger",
+  "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.jsonl",
+  "--repo",
+  "letibot/letibot",
+  "--max",
+  "3",
+  "--limit",
+  "3",
+  "--model",
+  "deepseek"
+ ],
+ "grant": {
+  "exec": [
+   "python3"
+  ],
+  "session": [
+   "glm-coding",
+   "deepseek"
+  ]
+ },
+ "module_sha256": "ebab1b72e53033af841055d41d0a3064437b3831c84ab989663899fbc3754776",
+ "manifest_sha256": "227e557f44c083500a487aeaa491c90e22cd53de33b0f6ea431a1c91f6b4fb36",
+ "result": {
+  "asked": 3,
+  "at_once": 3,
+  "md": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)",
+  "model": "deepseek",
+  "repo": "letibot/letibot",
+  "reviewed": [
+   {
+    "evidence": "git log --oneline origin/main..adjudication/answer-path-and-grants (5 commits, 91ed9a458..fac3909da, all 2026-09-10, Co-Authored-By Claude-Session ...01G62YYJvLF2k2JBfizQL2op); merge-base 7f76b0e0e 'Merge branch adjudication/answer-path-and-grants' (2026-09-10) whose second parent 6e1f84635 is a different 4-commit line already in trunk; origin/main at 2f9f05f40 (2026-12-31); git diff --stat 7f76b0e0e..fac3909da = 34 files, 3205 insertions. In trunk: 57cb9ff31, 5a78e8b4d (session rung gating), crates/tui/src/ui/cards/decision.rs:257 numbered(), crates/tui/src/app/tests/turn.rs tok/s cases and crates/turn/src/stream.rs n_decoded, crates/tools/src/authorise.rs:1354 DenialNotice.grant and CorpusRow/CorpusSink::ruled (lines 1582, 1669-1693), crates/harnessd/src/modes.rs, crates/harnessd/src/cli.rs:1056 --mode, crates/tools/src/adjudicate.rs:696 permission_options, crates/tools/src/intent.rs:2899,3319 tilde handling. Missing: crates/tools/src/grant.rs:345 `c.class == class` with no Reversible/Irreversible ordering, against crates/tools/src/adjudicate.rs:2903 ActionClass::host(access, inside, creates) and :346 `reversibility: if creates { Irreversible } else { Reversible }`; no test in trunk for the create-then-overwrite session grant. Also read: crates/tools/src/grant.rs covers(), crates/tools/src/grant_ledger.rs Coverage parse, crates/tools/src/mode.rs GrantScope per Mode, crates/harnessd/src/harness/open.rs:6503 role_for_seat (default Seat::Orchestrator -> m1_orchestrator, no write), crates/harnessd/src/config.rs:2501 default Mode::ALWAYS_ASK.",
+    "id": "letibot/letibot:branch:adjudication/answer-path-and-grants",
+    "reason": "The branch itself is not landable, and most of its five commits' content already exists in the trunk by other routes, but one fix it carries is still missing. It is 3.5 months stale: cut from 7f76b0e0e (2026-09-10, which was itself the merge of an earlier branch of the same name) while trunk is at 2f9f05f40 (2026-12-31), and the files it touches have been rewritten since — grant.rs now carries ScriptPin and grant_ledger.rs, the TUI app moved to crates/tui/src/app/* and crates/tui/src/ui/cards/decision.rs, the harnessd binary moved to crates/harnessd/src/cli.rs, mode.rs has a new Mode table and a project store in crates/harnessd/src/modes.rs — so the branch's 34 files / 3.2k lines against a September base cannot be merged, only cherry-picked from. What is already in the trunk, its own way: the third cause of 'a grant that did not stick' (allow_session offered at a once-scope point) landed as 57cb9ff31 'gate: a point whose grants are once offers no session rung and records none' and 5a78e8b4d 'gate: the session rung only when it can cover'; numbered one-keystroke decision options are in crates/tui/src/ui/cards/decision.rs (numbered()); the live decode rate is in the TUI header/composer with its own sweep tests (crates/tui/src/app/tests/turn.rs, statusrow.rs) and n_decoded is in crates/turn/src/stream.rs; the denial remedy sentence is DenialNotice.grant in crates/tools/src/authorise.rs; the corpus row's at_ms/model_build/outcome became CorpusRow's decision_ms/brief_format and the later second observation CorpusSink::ruled + OperatorOverride; the `--mode`/`--remember`/`--modes` idea became crates/harnessd/src/modes.rs plus the `--mode` flag in cli.rs, and the `~`-as-path-segment fail-open is fixed in crates/tools/src/intent.rs. What is NOT in the trunk is the first cause of 4e19e03d6: Grant::covers still compares `c.class == class` (crates/tools/src/grant.rs:345) while adjudicate.rs:2903 still derives reversibility from whether the target exists (host(access, inside, creates), creates = target_exists == Some(false)). So a session allow_session taken on a write that creates a file records HostProject/Irreversible and still fails to cover the overwrite that follows, which is Reversible — a grant the operator gave and the gate declines to honour, reachable at every session-scope point (writes-allowed, auto, auto-edits, allow-all, and UNSEEN_PROJECT = Mode::AUTO). Salvage that: take the one-directional partial order on reversibility (a grant on Irreversible covers a later Reversible of the same access/scope, never the reverse) as a standalone change against current grant.rs, and re-check the branch's acceptance test for it rather than the branch.",
+    "session": "s-1798737424997989130",
+    "verdict": "salvage"
+   },
+   {
+    "evidence": "git log origin/main..role-switch: one commit d42c04c64 'Switch role inside a running chat, without moving message 0', base e5a11374b, 7502 commits behind origin/main; git merge-tree merge-base origin/main role-switch reports 7 conflict hunks; trunk has no SetRole in crates/sessionlog/src/protocol.rs (PROTOCOL_VERSION 91; ClientFrame variant list has Mode/ModeConfirm/ReseatSession but no role switch) and no ToolRuntime::active/set_active_role in crates/tools/src/runtime.rs; trunk's own answer is ClientFrame::ReseatSession (protocol.rs:1096, 'Rebuild this conversation's prompt from the tools the daemon seats now, forking it onto the new prefix') plus PlanGate in crates/tools/src/builtins/intent/plan.rs; origin/main crates/harnessd/src/config.rs:4160-4174 still says the widening cannot be done in-session; commit b4b7b0c89 (2026-09-17, AGENTS.md) recorded role-switch as 'Parked, not forgotten ... no TUI command wired, so nothing can type it', and crates/tools/Runtime role model is now profiles loaded from a file (94c761bfa 'tools: a role is a profile, in a file').",
+    "id": "letibot/letibot:branch:role-switch",
+    "reason": "The capability is still missing from trunk, but the branch is far too stale to land as it stands. Trunk's plan mode still tells a session to open a separate coder session because widening a role mid-session is a cold re-prefill (crates/harnessd/src/config.rs:4160-4174, 'NO HANDOVER'), and trunk's answer to a prompt/tool-list change is the opposite trade-off: ReseatSession rebuilds message 0 and forks onto a new prefix, optionally folding the conversation first. Nothing implements the branch's core idea: registry holds the union of switchable roles declared in message 0, ToolRuntime::active filters admission per turn, the switch is announced in-band as a steering message, and it is persisted for resume. That design is still worth taking — but the branch was cut 7502 commits behind origin/main, carries its own PROTOCOL_VERSION 8 against trunk's 91 (no SetRole frame on trunk), and did not survive merge-tree (conflicts across harness.rs, sessions.rs, sessionlog, tokencore/store.rs, tools/runtime.rs, whose role model has since become profiles in files), so re-write the mechanism on current main rather than rebase it.",
+    "session": "s-1798737424996878030",
+    "verdict": "salvage"
+   },
+   {
+    "evidence": "Read in /home/dead/Projects/letibot/letibot, read-only. git log origin/main..model-profiles: 58b3cb393, b46b3cb69, 2e5069ec8, 574cbdc72, 5570f61f4 (merge-base 35b95ae82, 2026-09-19). Trunk tip 2f9f05f40 (2026-12-31). Ports/counterparts in trunk: 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; 021432dcb 'merge model-profiles-read' and a0a451aba; 20163d5a3 'harnessd: a cloud provider samples from its own model profile'; 66fdd5646 and 132875320 (one effort scale, R277); 896226154 'claude engine: /effort and the config row set Claude Code's own --effort'. Unlanded: origin/main crates/harnessd/src/config.rs:2471 `sampling: json!({\"temperature\": 0.0, \"top_k\": 1, \"seed\": 7})` (git log -L shows it untouched since d81863e84 T17); no `deterministic` matches in crates/harnessd/src/{config,cli,bin/harnessd}.rs and git grep -rn deterministic origin/main -- crates finds only unrelated hits; no effort_source/sampling_source anywhere; harness/models.rs:451-454 falls back to cfg.sampling when the profile is empty; open.rs:103 hands cfg.sampling to the engine. docs/effort-command-plan.md is absent from origin/main.",
+    "id": "letibot/letibot:branch:model-profiles",
+    "reason": "Nearly all of this branch's outcome reached the trunk by a different route, but its one unlanded change is still worth taking and the branch itself is not landable as it stands. Landed elsewhere: 'the reasoning effort is part of a stable prefix's address' (2e5069ec8) is explicitly in the trunk as 11b57abdc 'stable prefix id hashes the reasoning effort ... Port of 2e5069ec'; the family/alias rule of 574cbdc72 ('effort is the family's, sampling is the alias's') is trunk's own doc on ModelProfile in crates/provider/src/keys.rs:1065-1067; per-model effort and sampling profiles (5570f61f4) were re-done as a superset under 021432dcb 'merge model-profiles-read' (a0a451aba), which reads [model.*] blocks with effort, sampling, url, model, window and dialect; the built-in effort stays unset (b46b3cb69's outcome) since no built_in_effort exists in the trunk and Config::effort is None; and the /effort plan doc (58b3cb393) was implemented rather than followed - the command exists in the trunk (896226154, Slash::Effort in crates/harnessd/src/slash.rs:319 and 740). Still unlanded, and the thing to salvage, is the 'default that is sane' half of 5570f61f4: the trunk's Config::default still sets sampling to the greedy triple {temperature 0.0, top_k 1, seed 7}, a local model with no [model.*] profile still gets it (harness/models.rs falls back to cfg.sampling when profile.sampling is empty), there is no --deterministic flag anywhere in crates/, and the effort/sampling source disclosure (effort_source, sampling_source) is absent. The branch's own profile code is stale against the trunk's rewrite, so take that one hunk, not the branch.",
+    "session": "s-1798737424998470661",
+    "verdict": "salvage"
+   }
+  ],
+  "skipped": [],
+  "unreviewed": 3
+ }
+}

@@ -1,0 +1,113 @@
+{
+ "key": "md letibot/letibot:branch:adjudication/answer-path-and-grants",
+ "label": "md letibot/letibot:branch:adjudication/answer-path-and-grants",
+ "kind": "command",
+ "state": "done",
+ "tone": "good",
+ "after": [
+  "set letibot/letibot:branch:adjudication/answer-path-and-grants"
+ ],
+ "model": "",
+ "session": "",
+ "attempts": 1,
+ "started_ms": 1798737559765,
+ "ended_ms": 1798737563536,
+ "took_ms": 3771,
+ "last_line": "exit 0 after 3712 ms",
+ "error": "",
+ "why": "",
+ "evidence": {
+  "attempt": 1,
+  "request": {
+   "kind": "command",
+   "argv": [
+    "python3",
+    "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+    "md",
+    "--repo",
+    "letibot/letibot"
+   ],
+   "command": "python3 /home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py md --repo letibot/letibot",
+   "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+   "deadline_s": 120,
+   "idempotent": true
+  },
+  "seen": "ended",
+  "runner": null,
+  "exit": 0,
+  "truncated": false,
+  "answer": null,
+  "answer_truncated": false,
+  "session": null,
+  "files": {
+   "dir": "steps/6-1",
+   "stdout": {
+    "name": "stdout",
+    "bytes": 82,
+    "tail": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\n"
+   },
+   "stderr": {
+    "name": "stderr",
+    "bytes": 0,
+    "tail": ""
+   },
+   "answer": null,
+   "summary": null,
+   "result": {
+    "name": "result.json",
+    "bytes": 175,
+    "tail": "{\"kind\":\"command\",\"exit\":0,\"stdout\":\"wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\\n\",\"truncated\":false,\"stderr_tail\":\"\",\"elapsed_ms\":3712}"
+   },
+   "spec": {
+    "name": "spec.json",
+    "bytes": 342,
+    "tail": "{\"key\":\"md letibot/letibot:branch:adjudication/answer-path-and-grants\",\"step\":{\"kind\":\"command\",\"argv\":[\"python3\",\"/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py\",\"md\",\"--repo\",\"letibot/letibot\"],\"cwd\":\"/home/dead/Projects/hands-off/fleet/branch-ledger\",\"deadline_s\":120,\"idempotent\":true},\"folder\":\"/home/dead/Projects/letibot\"}"
+   }
+  }
+ },
+ "logs": {
+  "stdout": {
+   "name": "stdout",
+   "bytes": 82,
+   "start": 0,
+   "end": 82,
+   "text": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\n",
+   "more": false
+  },
+  "stderr": {
+   "name": "stderr",
+   "bytes": 0,
+   "start": 0,
+   "end": 0,
+   "text": "",
+   "more": false
+  },
+  "answer": null,
+  "summary": null,
+  "result": {
+   "kind": "command",
+   "exit": 0,
+   "stdout": "wrote /home/dead/Projects/hands-off/fleet/branch-ledger/letibot.md (106 sections)\n",
+   "truncated": false,
+   "stderr_tail": "",
+   "elapsed_ms": 3712
+  },
+  "spec": {
+   "key": "md letibot/letibot:branch:adjudication/answer-path-and-grants",
+   "step": {
+    "kind": "command",
+    "argv": [
+     "python3",
+     "/home/dead/Projects/hands-off/fleet/branch-ledger/ledger.py",
+     "md",
+     "--repo",
+     "letibot/letibot"
+    ],
+    "cwd": "/home/dead/Projects/hands-off/fleet/branch-ledger",
+    "deadline_s": 120,
+    "idempotent": true
+   },
+   "folder": "/home/dead/Projects/letibot"
+  }
+ }
+}
