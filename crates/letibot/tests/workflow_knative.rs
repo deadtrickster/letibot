@@ -676,14 +676,35 @@ fn a_new_pr_walks_the_chain_against_a_fake_gh_and_a_fake_vm() {
     let logs = ev["log_paths"].as_array().unwrap();
     assert!(!logs.is_empty(), "a node says where its log is: {ev}");
     assert!(Path::new(logs[0].as_str().unwrap()).is_file(), "{ev}");
-    // The draft check carries the file it checked, by hash, so the page can show it changed.
+    // The draft check carries the file it checked, by hash, so the page can show it changed, and the
+    // `latest` pointer it moved.
     let checked = l.read(&dir.join("check-draft-eventing-rabbitmq-1807.json"));
     assert_eq!(checked["status"], Value::String("pass".into()));
     assert!(checked["sha256"].as_str().unwrap().len() >= 16, "{checked}");
+    assert!(
+        checked["latest"]
+            .as_str()
+            .unwrap()
+            .ends_with("knative-eventing-rabbitmq-1807.latest.md"),
+        "{checked}"
+    );
 
-    // The draft is where the operator's drafts live, and nothing was posted.
-    let draft = l.at("reviews").join("knative-eventing-rabbitmq-1807.md");
+    // The draft is where the operator's drafts live, and it never lands on top of another run's: the
+    // file carries this run's id, and `.latest.md` points at the newest one that passed its check.
+    let draft = l.at("reviews").join(format!(
+        "knative-eventing-rabbitmq-1807.{}.md",
+        done["run"].as_str().unwrap()
+    ));
     assert!(draft.is_file(), "the draft is written: {}", draft.display());
+    let latest = l
+        .at("reviews")
+        .join("knative-eventing-rabbitmq-1807.latest.md");
+    assert_eq!(
+        std::fs::read_link(&latest).unwrap(),
+        draft,
+        "the pointer names this run's draft: {}",
+        latest.display()
+    );
     assert!(
         l.log("gh.log")
             .contains("repos/knative-extensions/eventing-rabbitmq/pulls"),

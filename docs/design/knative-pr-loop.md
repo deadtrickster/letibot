@@ -100,6 +100,21 @@ firecode down --project <worktree>
 - `--no-jail` does not appear in this package and must not.
 - The host side touches the base branch only. `vm up` clones `--branch main` and never fetches a
   `pull/*` ref on the host; the fetch happens inside the guest (`checkout`).
+- `--checkout` is **the loop's own folder** (`~/Projects/knative/pr/loop`), never a folder a person
+  works in. `vm up` asks git whether a path already holds a tree
+  (`git -C <path> rev-parse --git-dir`) instead of testing `-d <path>/.git`: a linked worktree keeps
+  its `.git` as a `gitdir:` file, which the filesystem test reads as "no repo", so it cloned into a
+  directory that exists and git answered 128. Both PR chains died that way on the 2027-01-02 tick.
+  A path that exists, is not empty and is not a repository is refused with that as its `why`: the loop
+  clones where it lives, it does not clear somebody's directory. A worktree of a person's own cannot
+  be driven from here either, because `git checkout main` fails when main is checked out in another
+  tree, so sharing a folder would fail for a reason that has nothing to do with the pull request.
+- The draft and decision nodes get the **evidence and nothing else**. The checkout's path is masked to
+  `<checkout>` in the node lines a brief carries, and the brief says not to read, list or search a
+  tree of the pull request. On the first tick a draft node read a path out of the `vm up` evidence,
+  opened the worktree that was still sitting there and wrote "re-read this run against the checkout
+  at ..." into the review. A path in evidence is a record of what ran somewhere else, not a place to
+  open.
 - `--untrusted` copies nothing out, so nothing is copied out. The scripts print one `LOOP_JSON` event
   line per step on stdout and their human log to stderr; `vm.sh` keeps the stderr in a host file and
   assembles the envelope. `Ran::text()` errors on a truncated stdout, so a node that floods is
@@ -159,10 +174,16 @@ The run's result is one document: `intake` (new, updated, items), `items[]` with
 page reads either the result or the per-node files; they are the same contract, and the fields the
 host knows (`exit`, `elapsed_ms`) are merged into the script's own JSON rather than replacing it.
 
-Three rules the evidence exists to hold, each with a test:
+Four rules the evidence exists to hold, each with a test:
 
 - a draft is a file, not a claim. `check draft` reads the path the loop asked for and reports bytes
   and sha256; `item.draft` is only set when the session passed *and* the check passed.
+- a draft never lands on top of the last one's text. The file is
+  `<review-dir>/<prefix>-<repo>-<number>.<run id>.md`, and `check draft` moves a
+  `<prefix>-<repo>-<number>.latest.md` symlink onto it when, and only when, the check passed. The
+  drafts folder is not versioned, so an overwrite is a loss: on the first tick a second chain wrote
+  over the operator's own first look of #1807 and the earlier text is gone. A person and a run page
+  read `.latest.md`; the per-run files are what makes "what did the loop say at 20:04" answerable.
 - a session that answers `posted: true` is refused where it stands. The loop never posts.
 - a head is written back as reviewed (`mark`) only when no node was `refused` or `failed` and the
   draft was checked. A red build is not a reason to look at the same head again in two hours; a VM
@@ -203,6 +224,14 @@ knative-extensions/eventing-rabbitmq#1814	8ec76e790000	pending
   reviewed again two hours later with nothing said about it. `flock` is released when the writer dies,
   so there is no stale lock to clear. (A `mkdir` lock was tried first and admits two waiters in the
   same millisecond on this box — measured, not assumed.)
+- One line per key, and one item per key per scan. GitHub's `/issues` endpoint answers with pull
+  requests as well (every PR is an issue there, and the key that says so is `pull_request`, not
+  `pull`), so a loop that reads `/pulls` and `/issues` sees the same number twice, once with a head
+  and once without. `intake` filters on `pull_request`, and keeps the first sighting of a key in a
+  scan; `keep_one` replaces a key's line rather than adding one. Without both, a tick reports more
+  items than the repository has (7 where eventing-rabbitmq had 5), the dupe's chain writes over the
+  real chain's draft, and `mark`, which removes every line matching the key before writing one
+  `done`, marks a pull request reviewed because an issue was.
 - One run at a time per state file. `intake` reads the file before the chains run and rewrites it
   afterwards, so a second run over the same `--state` at the same time could drop the first one's
   marks. One schedule entry per state file and `missed = "skip"` is what holds that; if a second
@@ -225,7 +254,7 @@ when = "cron 0 */2 * * *"
 missed = "skip"
 deadline = "6h"
 owner = "cc@letibot"
-run = { command = ["/home/dead/.local/bin/letibot", "workflow", "run", "knative-pr-loop", "--repo", "knative-extensions/eventing-rabbitmq", "--bin", "/home/dead/letibot-build/workflows/knative-pr-loop/bin", "--state", "/home/dead/.local/state/letibot/knative-pr-loop/seen.tsv", "--out", "/home/dead/letibot-build/reviews/loop", "--review-dir", "/home/dead/letibot-build/reviews", "--checkout", "/home/dead/Projects/knative/pr", "--max", "2", "--model", "mia"], box = ["lab2x1"] }
+run = { command = ["/home/dead/.local/bin/letibot", "workflow", "run", "knative-pr-loop", "--repo", "knative-extensions/eventing-rabbitmq", "--bin", "/home/dead/letibot-build/workflows/knative-pr-loop/bin", "--state", "/home/dead/.local/state/letibot/knative-pr-loop/seen.tsv", "--out", "/home/dead/letibot-build/reviews/loop", "--review-dir", "/home/dead/letibot-build/reviews", "--checkout", "/home/dead/Projects/knative/pr/loop", "--max", "2", "--model", "mia"], box = ["lab2x1"] }
 ```
 
 - `box = ["lab2x1"]` is a key **of the `run` table**, not of the schedule row. The scheduler accepts
@@ -286,7 +315,7 @@ letibot workflow run knative-pr-loop --plan --repo knative-extensions/eventing-r
   --bin ~/letibot-build/workflows/knative-pr-loop/bin \
   --state ~/.local/state/letibot/knative-pr-loop/seen.tsv \
   --out ~/letibot-build/reviews/loop --review-dir ~/letibot-build/reviews \
-  --checkout ~/Projects/knative/pr
+  --checkout ~/Projects/knative/pr/loop
 ```
 
 The guest's `e2e` stage wants `kind`, `ko`, `kubectl` and `docker` in the guest. The knative layer
@@ -294,6 +323,25 @@ The guest's `e2e` stage wants `kind`, `ko`, `kubectl` and `docker` in the guest.
 what the hand run installed by hand. A stage that finds one missing reports
 `status: "skipped"` with the reason rather than installing it silently — the follow-up is to put them
 in the layer so the e2e node has them the way it has `go`.
+
+### The first live tick, 2027-01-02 20:00
+
+The entry was armed for one hour before it was paused again. Run `wf-knative-pr-loop-1798916403958`,
+26 steps, and what it found:
+
+- intake reported 7 items where the repository had 5 (2 pull requests, 3 issues), because `/issues`
+  answers with pull requests too. The dupe's chain wrote over the operator's own first look of #1807,
+  and `~/letibot-build/reviews` is not versioned, so that text is gone. Fixed: the `pull_request`
+  filter, one item per key per scan, per-run draft names, and a `.latest.md` pointer that only a pass
+  moves.
+- both `vm up` nodes died at exit 128 on the operator's hand-made worktrees: `-d .git` on a linked
+  worktree is false. Fixed: `rev-parse --git-dir`, a refusal instead of a clone into a directory the
+  loop does not own, and a `--checkout` folder of the loop's own.
+- one draft node read a pull request's worktree on the host, because a path in the `vm up` evidence
+  was still sitting there. Fixed: the path is masked in the briefs and the rule is said out loud.
+- what held: no VM booted (`booted: false` on both), so no PR code was fetched or run anywhere; no
+  GitHub write of any kind, in any of the 26 steps' `commands`; and every item stayed `pending` in the
+  state file, so pausing the entry lost nothing.
 
 ## What judges it, and from where
 

@@ -128,6 +128,17 @@ run_it "$BASH" "$BIN/vm.sh" up --node n --out "$tmp/out" --project "$tmp/p"
   note "vm.sh refuses a node with no --run instead of writing evidence nobody will read" ||
   fail "vm.sh refuses a node with no --run" "exit $rc, output: $out"
 
+# The worktree question, asked of git. `[ -d "$project/.git" ]` reads a linked worktree as "no repo"
+# (its `.git` is a 92-byte `gitdir:` file) and then clones into a directory that exists, which git
+# answers with 128. Both PR chains died that way on the 2027-01-02 tick.
+file_has "$BIN/vm.sh" 'rev-parse --git-dir' &&
+  note "vm.sh asks git whether the path holds a tree, so a linked worktree is not cloned over" ||
+  fail "vm.sh asks git rather than the filesystem about the project path"
+# shellcheck disable=SC2016 # the single quotes are the point: this is the literal text to find in vm.sh
+! file_has "$BIN/vm.sh" '[ -d "$project/.git" ]' &&
+  note "and the filesystem test that made it clone into an existing directory is gone" ||
+  fail "vm.sh no longer tests -d \$project/.git"
+
 # ---------------------------------------------------------------------------------------
 # The draft, checked rather than trusted: a session that answered `{"path": ...}` made a claim, and
 # this is the node that answers it. All three statuses, and the exit code that goes with each.
@@ -175,6 +186,23 @@ run_it "$BASH" "$BIN/review-check.sh" --nope --path "$tmp/draft.md" --out "$tmp/
 { [ "$rc" -eq 2 ] && has "$out" 'not one of its words'; } &&
   note "review-check.sh refuses an argument it does not know" ||
   fail "review-check.sh refuses an argument it does not know" "exit $rc, output: $out"
+
+# The drafts folder is not versioned, so a run must not write over the last one's text: the file
+# carries the run id and `<name>.latest.md` says which is newest. Only a pass moves the pointer.
+ptr="$tmp/reviews/knative-eventing-rabbitmq-1807.latest.md"
+run_it "$BASH" "$BIN/review-check.sh" --path "$tmp/draft.md" --out "$tmp/out" --run r1 \
+  --node check-draft --min-bytes 200 --latest "$ptr"
+{ [ "$rc" -eq 0 ] && has "$out" "\"latest\":\"$ptr\"" && [ "$(readlink "$ptr")" = "$tmp/draft.md" ]; } &&
+  note "a passing draft moves the .latest pointer to itself" ||
+  fail "a passing draft moves the .latest pointer" \
+    "exit $rc, output: $out, link: $(readlink "$ptr" 2>&1)"
+
+run_it "$BASH" "$BIN/review-check.sh" --path "$tmp/short.md" --out "$tmp/out" --run r2 \
+  --node check-draft --min-bytes 200 --latest "$ptr"
+{ [ "$rc" -eq 1 ] && [ "$(readlink "$ptr")" = "$tmp/draft.md" ]; } &&
+  note "a draft under the byte floor does not pull the pointer off the last real review" ||
+  fail "a draft under the byte floor does not move the pointer" \
+    "exit $rc, link: $(readlink "$ptr" 2>&1)"
 
 # ---------------------------------------------------------------------------------------
 # The state file: one line per item, tab separated, `key  sha  status`. It is the only memory the
@@ -245,6 +273,48 @@ else
   fail "a gh that fails is a failed intake, not an empty one" \
     "exit $rc, output: $out, log: $(cat "$tmp/out/r2/intake.log" 2>/dev/null)"
 fi
+
+# GitHub's `/issues` endpoint answers with pull requests as well: every PR is an issue there. This
+# stub *is* that answer, so the case tests the loop and not a convenient fixture: 1807 arrives twice,
+# once with a head and once without, and the loop must report it once and keep one state line for it.
+mkdir -p "$tmp/gh-dupe"
+cat >"$tmp/gh-dupe/gh" <<'STUB'
+#!/usr/bin/env bash
+# Rows already in the columns intake asks for; `--jq` is not what this stub is testing.
+for arg in "$@"; do
+  case "$arg" in
+    *pulls\?*)
+      printf '1807\t26c7325fe0e0\tmdering\thttps://github.com/x/y/pull/1807\tprefetch\n'
+      exit 0
+      ;;
+    *issues\?*)
+      printf '1807\tmdering\thttps://github.com/x/y/pull/1807\tprefetch\n'
+      printf '1806\tmdering\thttps://github.com/x/y/issues/1806\tprefetch capped\n'
+      exit 0
+      ;;
+  esac
+done
+exit 3
+STUB
+chmod +x "$tmp/gh-dupe/gh"
+
+dupe="$tmp/dupe.tsv"
+run_it env "PATH=$tmp/gh-dupe:$PATH" "$BASH" "$BIN/intake.sh" scan --state "$dupe" \
+  --out "$tmp/out" --run r4 --repo knative-extensions/eventing-rabbitmq
+listed=$(printf '%s' "$out" | grep -c '"number":1807')
+{
+  [ "$rc" -eq 0 ] && [ "$listed" -eq 1 ] && [ "$(grep -c '#1807' "$dupe")" -eq 1 ] &&
+    has "$(<"$dupe")" 26c7325fe0e0 && has "$out" '"number":1806,"kind":"issue"'
+} && note "a pull request listed twice is reported once, and the real issue is still reported" ||
+  fail "a pull request listed twice is reported once" \
+    "exit $rc, listed $listed, state: $(cat "$dupe" 2>/dev/null), output: $out"
+
+file_has "$BIN/intake.sh" 'has("pull_request")' &&
+  note "the issue listing filters on the key that says a row is a pull request" ||
+  fail "the issue listing filters on \`pull_request\`"
+! file_has "$BIN/intake.sh" 'has("pull") | not' &&
+  note "and not on \`pull\`, which is not that key and let every PR through as an issue" ||
+  fail "the issue listing does not filter on \`pull\`"
 
 # ---------------------------------------------------------------------------------------
 # The doc and the definition agree. `NODES` is the one place the shape is written; the table is what

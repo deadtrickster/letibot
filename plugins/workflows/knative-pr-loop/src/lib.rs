@@ -547,13 +547,13 @@ async fn review(ctx: &Ctx, a: &Args, it: Item) -> Value {
     let mut nodes: Vec<Value> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
     let project = format!("{}/{}-{}", a.checkout, it.tail(), it.number);
-    let draft_path = format!(
-        "{}/{}-{}-{}.md",
-        a.review_dir,
-        a.review_prefix,
-        it.tail(),
-        it.number
-    );
+    // A draft never lands on top of another run's draft. The file carries this run's id and a
+    // `<name>.latest.md` symlink points at the newest one that passed its check: on 2027-01-02 a
+    // second chain wrote over the operator's own first look and the earlier text was gone, because
+    // the drafts folder is not versioned.
+    let draft_name = format!("{}-{}-{}", a.review_prefix, it.tail(), it.number);
+    let draft_path = format!("{}/{}.{}.md", a.review_dir, draft_name, a.run);
+    let latest_path = format!("{}/{}.latest.md", a.review_dir, draft_name);
     let proof_script = format!("{}/{}/{}/proof.sh", a.out, a.run, slug(&tag));
 
     // The VM, and the one question that decides the rest of the chain: is this guest untrusted?
@@ -683,7 +683,7 @@ async fn review(ctx: &Ctx, a: &Args, it: Item) -> Value {
     nodes.push(draft.0);
 
     let key = node_key("check draft", &tag);
-    let checked = check_draft(ctx, a, &key, &draft_path).await;
+    let checked = check_draft(ctx, a, &key, &draft_path, &latest_path).await;
     let check_ok = checked["status"] == "pass";
     nodes.push(checked);
 
@@ -955,12 +955,14 @@ async fn draft(
 
 /// Node 12: the file, checked. The loop trusts a file it has read, not an answer that says one was
 /// written.
-async fn check_draft(ctx: &Ctx, a: &Args, key: &str, draft_path: &str) -> Value {
+async fn check_draft(ctx: &Ctx, a: &Args, key: &str, draft_path: &str, latest_path: &str) -> Value {
     let argv = vec![
         "bash".to_string(),
         format!("{}/review-check.sh", a.bin),
         "--path".to_string(),
         draft_path.to_string(),
+        "--latest".to_string(),
+        latest_path.to_string(),
         "--out".to_string(),
         a.out.clone(),
         "--run".to_string(),
@@ -1275,7 +1277,7 @@ person would check by hand, and the `script` path exactly as it is above.",
         author = it.author,
         head = it.head,
         files = files_for_brief(files),
-        nodes = node_lines(nodes),
+        nodes = node_lines(nodes, &a.checkout),
         out = a.out,
         run = a.run,
     )
@@ -1298,7 +1300,7 @@ fn draft_brief(a: &Args, it: &Item, nodes: &[Value], files: &str, draft_path: &s
                 n["node"].as_str().unwrap_or("?"),
                 n["status"].as_str().unwrap_or("?"),
                 n["exit"],
-                short(n["why"].as_str().unwrap_or(""))
+                short(n["why"].as_str().unwrap_or("")).replace(&a.checkout, "<checkout>")
             )
         })
         .collect();
@@ -1330,6 +1332,11 @@ Write the first look to exactly this path, and to nothing else:
 - Do not post. Not a comment, not a review, not a label, not a close. `gh` in this run reads; a
   post under the operator's name is theirs to make, off your draft. Answer `posted: false` because
   that is what you did.
+- Read only the evidence under `{out}/{run}/`: the JSON of each node and the logs it names. A path
+  named in that evidence is a record of what ran somewhere else, not a place to open. Do not read,
+  list or search a checkout, a worktree or any tree of this pull request; the claims you make come
+  from the evidence and from GitHub reads, and a review that quietly went and read the tree is not
+  the review this loop says it ran.
 - Do not build, test or run anything from the pull request's tree. That is the untrusted VM's job
   and it is done; what it found is in the evidence files under `{out}/{run}/`.
 - Say what did not run and why. A review that hides a skipped stage is worse than no review.
@@ -1355,7 +1362,7 @@ Answer with `path`, `verdict` (works, red, needs-work, blocked, info), a one-lin
         head = it.head,
         url = it.url,
         draft_path = draft_path,
-        nodes = node_lines(nodes),
+        nodes = node_lines(nodes, &a.checkout),
         failed = if failed.is_empty() {
             "Nothing went wrong on the chain.".to_string()
         } else {
@@ -1410,7 +1417,7 @@ refused, say so in the question, because that is what the operator has to decide
         tag = tag,
         kind = it.kind,
         have_draft = have_draft,
-        nodes = node_lines(nodes),
+        nodes = node_lines(nodes, &a.checkout),
         row = row,
         out = a.out,
         run = a.run,
@@ -1418,7 +1425,11 @@ refused, say so in the question, because that is what the operator has to decide
 }
 
 /// One line per node, for a brief: the key, what it said, and the kernel it said it on.
-fn node_lines(nodes: &[Value]) -> String {
+///
+/// The checkout's path is masked to `<checkout>`. A session that reads a path out of this list and
+/// opens the tree under it is reading the pull request's code on this host, which is the one thing
+/// the loop's rule forbids; the path is a record of what ran, not a place to look.
+fn node_lines(nodes: &[Value], checkout: &str) -> String {
     if nodes.is_empty() {
         return "(nothing yet)".to_string();
     }
@@ -1438,7 +1449,7 @@ fn node_lines(nodes: &[Value]) -> String {
                     line.push_str(&format!(", why: {}", short(why)));
                 }
             }
-            line
+            line.replace(checkout, "<checkout>")
         })
         .collect::<Vec<_>>()
         .join("\n")

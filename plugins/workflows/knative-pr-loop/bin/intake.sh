@@ -216,8 +216,19 @@ open_items=0
 # What the new state file will hold: one line per open item, with the status it had. `keep` is a
 # newline-joined list, and the file is small enough that a substring test on it is the honest index.
 keep=""
+# The keys this scan has already reported. GitHub's `/issues` endpoint answers with pull requests as
+# well, so one number can arrive from both listings; whichever loop sees it first owns it, and a
+# second chain for the same item would write over the first one's draft.
+reported_keys="|"
 
 keep_one() {
+  # One line per key, whatever the listings said. A key seen twice replaces its line rather than
+  # adding one: `state_line` reads the first match and `mark` writes one `done` for the key, so two
+  # lines for `repo#1807` would be one reviewed item that silently stands for the other.
+  if [ -n "$keep" ] && printf '%s' "$keep" | grep -qF -- "$1	"; then
+    keep=$(printf '%s' "$keep" | grep -F -v -- "$1	")
+    [ -n "$keep" ] && keep+=$'\n'
+  fi
   keep+="$1	$2	$3"$'\n'
 }
 
@@ -279,19 +290,27 @@ for repo in "${repos[@]}"; do
       "$(jstr "$repo")" "$number" "$(jstr "$head")" "$(jstr "$author")" "$(jstr "$url")" \
       "$(jstr "$title")" "${reason:-new}")
     keep_one "$item_key" "$head" pending
+    reported_keys+="|$item_key|"
   done <<<"$pulls"
 
   printf 'intake: reading the open issues of %s\n' "$repo" >>"$log"
+  # GitHub's `/issues` endpoint answers with pull requests as well: every PR is an issue there, and
+  # what says so is the `pull_request` key. `pull` is not that key, and filtering on it lets every
+  # open PR through a second time as an "issue" with no head, which then overwrites the PR's draft
+  # and writes its state line. Measured on the 2027-01-02 tick: 2 PRs and 3 issues came back as 7.
   if ! issues=$(gh api --paginate "repos/$repo/issues?state=open&per_page=100" \
-    --jq '.[] | select(has("pull") | not) | [(.number|tostring), (.user.login // "ghost"), .html_url, (.title // "")] | @tsv' \
+    --jq '.[] | select(has("pull_request") | not) | [(.number|tostring), (.user.login // "ghost"), .html_url, (.title // "")] | @tsv' \
     2>>"$log"); then
     printf 'intake: gh could not read the issues of %s\n' "$repo" >>"$log"
     exit 1
   fi
   while IFS=$'\t' read -r number author url title; do
     [ -n "${number:-}" ] || continue
-    open_items=$((open_items + 1))
     item_key="$repo#$number"
+    case "$reported_keys" in
+      *"|$item_key|"*) continue ;;
+    esac
+    open_items=$((open_items + 1))
     line=$(state_line "$item_key")
     old_status=$(field "$line" 3)
     reason=""

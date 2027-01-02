@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # review-check.sh: the draft file, checked rather than trusted.
 #
-#   review-check.sh --path FILE [--min-bytes 200] --out DIR --run RUN --node NODE
+#   review-check.sh --path FILE [--min-bytes 200] [--latest FILE] --out DIR --run RUN --node NODE
 #
 # A session answering `{"path": "..."}` has made a claim. This node is the loop checking it: the file
 # is there, it is not empty, it is the file we asked for, and here is its hash so a run page can show
@@ -32,6 +32,7 @@ jstr() {
 
 path=""
 min_bytes=200
+latest=""
 out=""
 run=""
 node="check-draft"
@@ -45,6 +46,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --min-bytes)
       min_bytes=$2
+      shift 2
+      ;;
+    --latest)
+      latest=$2
       shift 2
       ;;
     --out)
@@ -109,12 +114,23 @@ else
 fi
 
 printf 'review-check: %s %s (%s bytes)\n' "$status" "$path" "$bytes" >>"$log"
+
+# The pointer moves only on a pass: a run page reads `<name>.latest.md`, and a draft that is short or
+# missing must not pull that pointer off the newest real review onto nothing.
+if [ "$status" = pass ] && [ -n "$latest" ]; then
+  mkdir -p "$(dirname -- "$latest")"
+  if ln -sfn "$path" "$latest" 2>>"$log"; then
+    printf 'review-check: %s -> %s\n' "$latest" "$path" >>"$log"
+  else
+    printf 'review-check: could not point %s at the draft\n' "$latest" >>"$log"
+  fi
+fi
 elapsed=$(($(now_ms) - started))
 
 # `missing` and `fail` are the node's answer, and the exit code says so too: 0 only when the file is
 # what it should be. The workflow reads the JSON either way, so the reason is never lost.
-printf '{"schema":1,"node":"%s","kind":"command","stage":"check draft","status":"%s","path":"%s","bytes":%s,"sha256":"%s","first_line":"%s","min_bytes":%s,"commands":[{"argv":"wc -c, sha256sum and head -1 of the draft","exit":0,"elapsed_ms":%s}],"log_paths":["%s"],"started_ms":%s,"elapsed_ms":%s,"why":"%s"}\n' \
-  "$(jstr "$node_label")" "$status" "$(jstr "$path")" "$bytes" "$(jstr "$hash")" "$(jstr "$first")" \
+printf '{"schema":1,"node":"%s","kind":"command","stage":"check draft","status":"%s","path":"%s","latest":"%s","bytes":%s,"sha256":"%s","first_line":"%s","min_bytes":%s,"commands":[{"argv":"wc -c, sha256sum and head -1 of the draft","exit":0,"elapsed_ms":%s}],"log_paths":["%s"],"started_ms":%s,"elapsed_ms":%s,"why":"%s"}\n' \
+  "$(jstr "$node_label")" "$status" "$(jstr "$path")" "$(jstr "$latest")" "$bytes" "$(jstr "$hash")" "$(jstr "$first")" \
   "$min_bytes" "$elapsed" "$(jstr "$log")" "$started" "$elapsed" "$(jstr "$why")" |
   tee "$json_out"
 

@@ -189,7 +189,23 @@ case "$stage" in
     # The tree the VM mounts is the base branch and nothing else: no `pull/N/head` ref, no PR
     # object, until the guest asks for one. A host that holds agent logins may hold the public base
     # branch of an open-source repository; it must never hold or run a contributor's code.
-    if [ ! -d "$project/.git" ]; then
+    # Does this path already hold a tree? Ask git rather than the filesystem alone: a linked worktree
+    # keeps its `.git` as a `gitdir:` file, and `[ -d .git ]` reads that as "no repo", so the loop
+    # cloned into a directory that exists and git answered 128. Both PR chains died that way on the
+    # 2027-01-02 tick. The directory test stays because it is the cheap one and because a git that
+    # says yes about a path that is not there is not a git worth trusting.
+    if [ -d "$project" ] && git -C "$project" rev-parse --git-dir >/dev/null 2>&1; then
+      run_host "git fetch --no-tags origin $base" git -C "$project" fetch --no-tags origin "$base" || rc=$?
+      run_host "git checkout $base" git -C "$project" checkout "$base" || rc=$?
+      run_host "git reset --hard origin/$base" git -C "$project" reset --hard "origin/$base" || rc=$?
+    elif [ -d "$project" ] && [ -n "$(ls -A -- "$project" 2>/dev/null)" ]; then
+      # Not a repository, and not empty. That is somebody else's directory and it stays as it is:
+      # the loop clones into a path of its own (--checkout is the loop's folder), it does not clear
+      # a path it did not make.
+      printf '{"schema":1,"node":"%s","kind":"command","stage":"up","status":"refused","commands":[],"skipped":[],"facts":{},"log_paths":[],"why":"%s exists, is not empty and is not a git repository: this loop will not write into a directory it does not own"}\n' \
+        "$node_label" "$project" | tee "$json_out"
+      exit 1
+    else
       [ -n "$repo" ] || {
         printf '{"schema":1,"node":"%s","kind":"command","stage":"up","status":"refused","commands":[],"skipped":[],"facts":{},"log_paths":[],"why":"--repo is required to make %s from its base branch"}\n' \
           "$node_label" "$project" | tee "$json_out"
@@ -198,10 +214,6 @@ case "$stage" in
       mkdir -p "$(dirname -- "$project")"
       run_host "git clone --branch $base https://github.com/$repo $project" \
         git clone --branch "$base" "https://github.com/$repo" "$project" || rc=$?
-    else
-      run_host "git fetch --no-tags origin $base" git -C "$project" fetch --no-tags origin "$base" || rc=$?
-      run_host "git checkout $base" git -C "$project" checkout "$base" || rc=$?
-      run_host "git reset --hard origin/$base" git -C "$project" reset --hard "origin/$base" || rc=$?
     fi
     if [ "$rc" -eq 0 ]; then
       printf 'vm: starting an untrusted VM for %s (kernel %s, %s MB, %s vcpu)\n' "$project" "$kernel" "$mem" "$vcpu" >&2
