@@ -14,19 +14,17 @@
     <button class="btn" id="theme" type="button">theme</button>
   </div>
 
-  <!-- Newest first, one line per run: state, workflow, trigger, took, the node it stopped on.
-       The row's id is its link's address and its title; a narrow screen stacks the same fields. -->
-  <div class="order">newest first · one line per run</div>
-  <table class="tbl runs fixed" id="list">
-    <colgroup><col style="width:96px"><col style="width:140px"><col>
-              <col style="width:58px"><col style="width:260px"></colgroup>
+  <!-- Newest first: state, workflow with its start time, trigger, took, and the step it is on or
+       the reason it stopped. The row's id is its link's address and its title; a narrow screen
+       lays the same fields out as tracks. -->
+  <div class="order" id="summary"></div>
+  <table class="tbl runs" id="list">
     <thead><tr>
-      <th>state</th><th>workflow</th><th>trigger</th><th class="num">took</th><th>stopped on</th>
+      <th>state</th><th>workflow</th><th>trigger</th><th class="num">took</th><th>step / reason</th>
     </tr></thead>
     <tbody id="rows"></tbody>
   </table>
   <div class="more" id="more"></div>
-  <p class="foot" id="foot"></p>
 </div>
 <script src="workflow.js"></script>
 </body></html>

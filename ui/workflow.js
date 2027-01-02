@@ -60,6 +60,29 @@
     const d = new Date(ms), p = (n) => String(n).padStart(2, '0');
     return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
+  // The compact start time beside a workflow: the clock today, the date once it is not.
+  function startShort(ms, now) {
+    if (ms == null) return '';
+    const d = new Date(ms), n = new Date(now), p = (x) => String(x).padStart(2, '0');
+    const clock = p(d.getHours()) + ':' + p(d.getMinutes());
+    if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() &&
+        d.getDate() === n.getDate()) return clock;
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + clock;
+  }
+  // A long step name keeps the name of the row it names: the path loses its middle to an
+  // ellipsis, the last segment (`store-retry`, `wt-jobs`, `letibot-profiles`) does not.
+  function splitKey(key) {
+    const s = String(key == null ? '' : key);
+    const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf(':'));
+    if (i < 0 || i === s.length - 1) return [s, ''];
+    return [s.slice(0, i + 1), s.slice(i + 1)];
+  }
+  function midkey(key, cls) {
+    const parts = splitKey(key);
+    return '<span class="midkey' + (cls ? ' ' + cls : '') + '" title="' + esc(key) + '">' +
+      '<span class="kh">' + esc(parts[0]) + '</span>' +
+      (parts[1] ? '<span class="kt">' + esc(parts[1]) + '</span>' : '') + '</span>';
+  }
   function fmtBytes(n) {
     if (n == null) return '—';
     if (n < 1024) return n + ' B';
@@ -162,24 +185,28 @@
 
   function runsRow(r) {
     const stopped = r.stopped_on;
-    let stop = '<span class="dim">—</span>';
+    let stop = '';
     let stopClass = 'c-stop empty';
     if (stopped) {
       stopClass = 'c-stop';
       stop = '<div class="stopcell">' + mark(stopped.state, SSTATE[stopped.state], stopped.state) +
-        '<span class="key" title="' + esc(stopped.key) + '">' + esc(stopped.key) + '</span></div>';
+        midkey(stopped.key) + '</div>';
     } else if (r.why) {
       stopClass = 'c-stop';
       stop = '<div class="stopcell why" title="' + esc(r.why) + '">' + esc(r.why) + '</div>';
     }
     const trig = triggerWords(r.trigger);
+    const started = startShort(r.started_ms, NOW);
     return '<tr class="res' + (r.state === 'unreadable' ? ' unreadable' : '') +
       '" title="' + esc(r.run) + '">' +
       '<td class="c-st">' + mark(r.state) + '</td>' +
       '<td class="c-wf"><a href="run.html?run=' + encodeURIComponent(r.run) + '" title="' +
-        esc(r.run) + '">' + esc(r.workflow) + '</a></td>' +
+        esc(r.run) + '">' + esc(r.workflow) + '</a>' +
+        (started ? '<span class="t" title="' + esc(stamp(r.started_ms)) + '">' + esc(started) +
+          '</span>' : '') + '</td>' +
       '<td class="c-trig' + (trig === '—' ? ' empty' : '') + '" title="' + esc(trig) + '">' +
-        (trig === '—' ? '<span class="dim">—</span>' : esc(trig)) + '</td>' +
+        (trig === '—' ? '<span class="dim">—</span>' : '<span class="trigcell">' + esc(trig) +
+          '</span>') + '</td>' +
       '<td class="num c-took">' + (r.took_ms == null ? '—' : dur(r.took_ms)) + '</td>' +
       '<td class="' + stopClass + '">' + stop + '</td></tr>';
   }
@@ -187,11 +214,11 @@
   async function runsPage() {
     const box = document.getElementById('box');
     const list = document.getElementById('rows');
-    const foot = document.getElementById('foot');
+    const summary = document.getElementById('summary');
     const more = document.getElementById('more');
     const data = await fetchList();
     if (!data || !Array.isArray(data.runs)) {
-      foot.textContent = MODE === 'v1'
+      summary.textContent = MODE === 'v1'
         ? 'GET /v1/workflows did not answer; the bridge may be down.'
         : 'fixtures/runs.json did not load; run tests/web/make-workflow-fixture.mjs.';
       rendered();
@@ -215,17 +242,16 @@
     };
     if (!runs.length) {
       list.insertAdjacentHTML('beforeend',
-        '<tr><td colspan="5" class="dim" style="padding:14px 10px">' +
+        '<tr class="emptyrow"><td colspan="5" class="dim" style="padding:14px 10px">' +
         'no runs on this box yet · <span class="mono">letibot workflow run &lt;name&gt;</span> starts one</td></tr>');
     } else {
       draw(LIMIT);
     }
     const bad = runs.filter((r) => ['failed', 'interrupted', 'stopped', 'unreadable'].includes(r.state)).length;
     const going = runs.filter((r) => r.state === 'running').length;
-    foot.textContent = runs.length + ' run' + (runs.length === 1 ? '' : 's') + ' on this box' +
+    summary.textContent = 'newest first · ' + runs.length + ' run' + (runs.length === 1 ? '' : 's') +
       (going ? ' · ' + going + ' running' : '') +
-      (bad ? ' · ' + bad + ' need a look' : '') +
-      ' · reads ' + (MODE === 'v1' ? 'GET /v1/workflows' : 'fixtures from real run directories');
+      (bad ? ' · ' + bad + ' need a look' : '');
     rendered();
   }
 
@@ -256,10 +282,43 @@
   function nodeMeta(n) {
     const parts = [n.kind];
     if (n.model) parts.push(n.model);
-    if (n.tone === 'bad' && (n.error || n.last_line)) parts.push(n.error || n.last_line);
-    else if (n.took_ms != null) parts.push(dur(n.took_ms));
+    if (n.tone === 'bad' && (n.error || n.last_line)) {
+      parts.push(ERROR_WORD[n.error] || n.error || n.last_line);
+    } else if (n.took_ms != null) parts.push(dur(n.took_ms));
     else if (n.state === 'running' && n.started_ms != null) parts.push(dur(Math.max(0, NOW - n.started_ms)));
     return parts.join(' · ');
+  }
+
+  // The graph is fitted to its frame: the cards narrow until the columns fit, and when even the
+  // narrowest will not, the graph is the stack it already is in words (`after`), so a column is
+  // never hidden and the page never scrolls sideways. True when it stacked.
+  function fitDag(dag, frame) {
+    const cols = dag.querySelectorAll('.col').length;
+    dag.classList.remove('stacked');
+    frame.classList.remove('stacked');
+    if (!cols) return false;
+    const pad = window.innerWidth <= 660 ? 10 : 12;
+    const avail = frame.clientWidth - 2 * pad;
+    const roomy = window.innerWidth <= 900 ? { w: 196, gap: 18 } : { w: 216, gap: 30 };
+    const MINW = 170;
+    let gap = cols > 1 ? roomy.gap : 0;
+    let w = Math.floor((avail - gap * (cols - 1)) / cols);
+    if (w > roomy.w) w = roomy.w;
+    if (w < MINW && cols > 1) {
+      gap = 12;
+      w = Math.floor((avail - gap * (cols - 1)) / cols);
+      if (w > roomy.w) w = roomy.w;
+    }
+    if (w < MINW) {
+      dag.classList.add('stacked');
+      frame.classList.add('stacked');
+      dag.style.removeProperty('--nodew');
+      dag.style.gap = '';
+      return true;
+    }
+    dag.style.setProperty('--nodew', w + 'px');
+    dag.style.gap = gap + 'px';
+    return false;
   }
 
   function drawEdges(dag, edges, els) {
@@ -314,7 +373,7 @@
         b.title = n.key + (n.why ? ' — ' + n.why : '');
         b.innerHTML =
           '<span class="st">' + mark(n.state, n.tone) + '</span>' +
-          '<span class="nm">' + esc(n.label || n.key) + '</span>' +
+          midkey(n.label || n.key, 'nm') +
           '<span class="meta">' + esc(nodeMeta(n)) + '</span>' +
           (n.after && n.after.length
             ? '<span class="after">after ' + esc(n.after.join(', ')) + '</span>' : '');
@@ -326,9 +385,7 @@
     }
     if (!nodes.length) {
       dag.innerHTML = '<span class="lonely">this run asked for no steps</span>';
-      return els;
     }
-    drawEdges(dag, doc.edges, els);
     return els;
   }
 
@@ -340,18 +397,36 @@
       '<dt>' + esc(k) + '</dt><dd>' + v + '</dd>').join('') + '</dl>';
   }
 
-  function winline(label, win, opts) {
-    if (!win) return '<div class="missing">' + esc(label) + ': no file</div>';
-    if (win.bytes === 0) return '<div class="missing">' + esc(label) + ' · empty</div>';
-    const left = Math.max(0, win.bytes - win.end);
-    const more = left ? ' · ' + fmtBytes(left) + ' more' : '';
-    let ctrl = '';
-    if (opts && opts.onNext && left) {
-      ctrl = ' <button class="btn" type="button" data-next="' + esc(label) + '">Next ' +
-        fmtBytes(Math.min(win.end - win.start || 131072, left)) + ' ▸</button>';
+  // The byte range a window covers, in the file's own bytes: short files in rounded units, big
+  // ones exactly, so the last 8 KB of a 2.4 MB stdout does not read "2.4 MB to 2.4 MB".
+  function span(from, to, total) {
+    if (total >= 1048576) return 'bytes ' + num(from) + ' to ' + num(to) + ' of ' + num(total);
+    return fmtBytes(from) + ' to ' + fmtBytes(to) + ' of ' + fmtBytes(total);
+  }
+
+  // One stream of the step's logs. A file that fits its window is shown whole; a bigger one opens
+  // at the latest window (the node's tail) and Start / End move it, with the range always up.
+  function logStream(label, win, file) {
+    if (!win && !file) return '<div class="missing">' + esc(label) + ': no file</div>';
+    const bytes = win ? win.bytes : file.bytes;
+    if (!bytes) return '<div class="missing">' + esc(label) + ' · empty</div>';
+    const whole = win && !win.more && win.start === 0 && win.end === bytes;
+    if (whole) {
+      return '<div class="winline"><span>' + esc(label) + ' · ' + span(0, bytes, bytes) + '</span></div>' +
+        '<pre class="log">' + esc(win.text || '') + '</pre>';
     }
-    return '<div class="winline"><span>' + esc(win.name || label) + ' · ' + fmtBytes(win.start) +
-      ' to ' + fmtBytes(win.end) + ' of ' + fmtBytes(win.bytes) + esc(more) + '</span>' + ctrl + '</div>';
+    const tail = Math.min(bytes, 8192);
+    const atEnd = WIN[label] !== 'start';
+    const from = atEnd ? bytes - tail : (win ? win.start : 0);
+    const to = atEnd ? bytes : (win ? win.end : tail);
+    const text = atEnd ? ((file && file.tail) || '') : ((win && win.text) || '');
+    const left = !atEnd && win ? Math.max(0, bytes - win.end) : 0;
+    const seg = (k, word, on) => '<button class="btn seg" type="button" data-wto="' + label +
+      '" data-to="' + k + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + word + '</button>';
+    return '<div class="winline"><span>' + esc(label) + ' · ' + span(from, to, bytes) +
+      (left ? ' · ' + esc(fmtBytes(left)) + ' more' : '') + '</span>' +
+      '<span class="winctl">' + seg('start', 'Start', !atEnd) + seg('end', 'End', atEnd) + '</span></div>' +
+      '<pre class="log">' + esc(text) + '</pre>';
   }
 
   function fileTail(label, f) {
@@ -366,6 +441,38 @@
     if (typeof answer === 'string') return answer;
     try { return JSON.stringify(answer, null, 1); } catch (e) { return String(answer); }
   }
+
+  function jsonBytes(s) {
+    try { return new TextEncoder().encode(s).length; } catch (e) { return s.length; }
+  }
+
+  // A session's answer: the verdict first, then the reason in prose that wraps (cut at six lines
+  // until "Show full answer"), with the raw JSON folded under both. Anything else is its JSON.
+  function answerBlock(answer) {
+    if (answer == null) return '';
+    const raw = answerText(answer);
+    if (typeof answer === 'string') return '<pre class="log">' + esc(answer) + '</pre>';
+    const named = answer && typeof answer === 'object' && !Array.isArray(answer) &&
+      (typeof answer.verdict === 'string' || typeof answer.reason === 'string');
+    let h = '';
+    if (named) {
+      const reason = typeof answer.reason === 'string' ? answer.reason : '';
+      h += '<div class="ans"><div class="verdicts"><span class="lab">verdict</span>' +
+        '<b class="v">' + esc(typeof answer.verdict === 'string' ? answer.verdict : '—') + '</b></div>';
+      if (reason) {
+        h += '<div class="reasonwrap' + (ANS_OPEN ? ' open' : '') + '">' + esc(reason) + '</div>' +
+          '<button class="btn ans-more" type="button" hidden>Show full answer</button>';
+      }
+      h += '<details class="req"><summary>raw JSON · ' + fmtBytes(jsonBytes(raw)) + '</summary>' +
+        '<pre class="json">' + esc(raw) + '</pre></details></div>';
+      return h;
+    }
+    return '<pre class="json">' + esc(raw) + '</pre>';
+  }
+
+  let WIN = { stdout: 'end', stderr: 'end' };
+  let ANS_OPEN = false;
+  let ANS_LONG = false;
 
   function renderEvidence(panel, node, step) {
     const ev = node.evidence || {};
@@ -383,6 +490,30 @@
         ' · took ' + esc(took) + '</span></div>';
 
     let body = '';
+
+    // The result first: a step that went wrong is why the page was opened, so the host's own word
+    // for it and its account sit on the first screen, above the request that led to it.
+    body += '<h3>Result</h3>';
+    if (ev.exit != null) {
+      const cls = ev.exit === 0 ? 'exit-good' : 'exit-bad';
+      body += '<div class="figs"><span>exit <b class="' + cls + '">' + esc(ev.exit) + '</b></span>' +
+        (ev.truncated ? '<span class="dim">its output was cut at the host\'s cap</span>' : '') + '</div>';
+    } else if (ev.answer != null) {
+      body += answerBlock(ev.answer);
+      if (ev.answer_truncated) {
+        body += '<div class="missing">the answer was cut at 64 KB; the whole one is in the answer file</div>';
+      }
+    } else if (node.state === 'failed') {
+      body += '<div class="result"><span class="word">' +
+        esc(ERROR_WORD[node.error] || node.error || 'failed') + '</span>' +
+        (node.why ? '<span class="why">' + esc(node.why) + '</span>' : '') + '</div>';
+    } else if (node.state === 'running') {
+      body += '<div class="missing">no answer yet</div>';
+    } else if (node.state === 'queued') {
+      body += '<div class="missing">not asked yet</div>';
+    } else {
+      body += '<div class="missing">no outcome recorded</div>';
+    }
 
     // What it was asked: the command as run, or the session's prompt and shape.
     body += '<h3>Asked</h3>';
@@ -409,28 +540,6 @@
       }
     }
 
-    // What it answered: an exit code, a session's answer, or why there is none.
-    body += '<h3>Answered</h3>';
-    if (ev.exit != null) {
-      const cls = ev.exit === 0 ? 'exit-good' : 'exit-bad';
-      body += '<div class="figs"><span>exit <b class="' + cls + '">' + esc(ev.exit) + '</b></span>' +
-        (ev.truncated ? '<span class="dim">its output was cut at the host\'s cap</span>' : '') + '</div>';
-    } else if (ev.answer != null) {
-      body += '<pre class="json">' + esc(answerText(ev.answer)) + '</pre>';
-      if (ev.answer_truncated) {
-        body += '<div class="missing">the answer was cut at 64 KB; the whole one is in the answer file</div>';
-      }
-    } else if (node.state === 'failed') {
-      body += '<div class="figs"><span>' + esc(ERROR_WORD[node.error] || node.error || 'failed') + '</span></div>' +
-        (node.why ? '<div class="missing">' + esc(node.why) + '</div>' : '');
-    } else if (node.state === 'running') {
-      body += '<div class="missing">no answer yet</div>';
-    } else if (node.state === 'queued') {
-      body += '<div class="missing">not asked yet</div>';
-    } else {
-      body += '<div class="missing">no outcome recorded</div>';
-    }
-
     // Timings: the step's own, from the journal's clock.
     body += '<h3>Timings</h3>' + kv([
       ['started', node.started_ms != null ? esc(stamp(node.started_ms)) : '—'],
@@ -453,20 +562,14 @@
       if (figs.length) body += '<h3>Session</h3><div class="figs">' + figs.join('') + '</div>';
     }
 
-    // Logs: the step route's byte windows when they answered, else the node's own tails.
+    // Logs: the windows the step route answered and the tail the node carries. A file bigger than
+    // its window opens at the latest one; Start and End move it and the byte range stays up.
     body += '<h3>Logs</h3>';
     if (step && step.logs) {
-      body += winline('stdout', step.logs.stdout, { onNext: true });
-      if (step.logs.stdout && step.logs.stdout.text) {
-        body += '<pre class="log">' + esc(step.logs.stdout.text) + '</pre>';
-      }
-      body += winline('stderr', step.logs.stderr);
-      if (step.logs.stderr && step.logs.stderr.text) {
-        body += '<pre class="log">' + esc(step.logs.stderr.text) + '</pre>';
-      }
+      body += logStream('stdout', step.logs.stdout, ev.files && ev.files.stdout);
+      body += logStream('stderr', step.logs.stderr, ev.files && ev.files.stderr);
       if (step.logs.answer && step.logs.answer.bytes > 0 && ev.answer == null) {
-        body += winline('answer', step.logs.answer);
-        body += '<pre class="log">' + esc(step.logs.answer.text) + '</pre>';
+        body += logStream('answer', step.logs.answer, ev.files && ev.files.answer);
       }
     } else {
       body += fileTail('stdout', ev.files && ev.files.stdout);
@@ -487,15 +590,42 @@
     }
 
     panel.innerHTML = head + '<div class="body">' + body + '</div>';
+    wirePanel(panel, () => renderEvidence(panel, node, step));
+  }
+
+  // The panel's controls, wired after every render: Start / End move a stream's window and redraw
+  // the panel, "Show full answer" unclamps the reason, and the button stays hidden where the
+  // six lines already hold the whole answer.
+  function wirePanel(panel, redraw) {
+    panel.querySelectorAll('[data-wto]').forEach((btn) => btn.addEventListener('click', () => {
+      WIN[btn.dataset.wto] = btn.dataset.to;
+      redraw();
+    }));
+    const wrap = panel.querySelector('.reasonwrap');
+    const more = panel.querySelector('.ans-more');
+    if (more) {
+      more.addEventListener('click', () => {
+        ANS_OPEN = !ANS_OPEN;
+        if (wrap) wrap.classList.toggle('open', ANS_OPEN);
+        more.textContent = ANS_OPEN ? 'Show less' : 'Show full answer';
+      });
+    }
+    if (wrap && more) {
+      if (!ANS_OPEN) ANS_LONG = wrap.scrollHeight > wrap.clientHeight + 2;
+      if (ANS_LONG) {
+        more.hidden = false;
+        more.textContent = ANS_OPEN ? 'Show less' : 'Show full answer';
+      }
+    }
   }
 
   async function runPage() {
     const wfEl = document.getElementById('wf');
     const stateEl = document.getElementById('state');
     const headEl = document.getElementById('head');
+    const frameEl = document.getElementById('dagwrap');
     const dagEl = document.getElementById('dag');
     const panel = document.getElementById('ev');
-    const foot = document.getElementById('foot');
     const runId = Q.get('run');
     if (!runId) {
       wfEl.textContent = 'no run named';
@@ -516,8 +646,11 @@
     }
     document.title = doc.workflow + ' · ' + doc.run;
     wfEl.textContent = doc.workflow;
+    // The host's `why` tells a reader at the CLI to resume the run; the page offers no such act,
+    // so an interrupted run says only what is true of it here: the runner is gone, nothing answered.
+    const why = doc.state === 'interrupted' ? 'Runner gone · no result recorded' : doc.why;
     stateEl.innerHTML = pill(doc.state) +
-      (doc.why ? ' <span class="dim" style="font-size:12.5px">' + esc(doc.why) + '</span>' : '');
+      (why ? ' <span class="dim" style="font-size:12.5px">' + esc(why) + '</span>' : '');
 
     // --- header: what the run is about, when it started, how far it is, the plumbing folded ---
     const args = doc.args || [];
@@ -539,11 +672,11 @@
         '</time> · on ' + esc(doc.box || '—')],
       ['took', esc(took != null ? dur(took) : '—')],
     ];
-    if (stopped || doc.why) {
+    if (stopped || why) {
       headRows.push([stopped && stopped.state === 'running' ? 'waiting on' : 'stopped on', stopped
         ? mark(stopped.state, SSTATE[stopped.state], stopped.state) + ' <span class="key">' + esc(stopped.key) + '</span>' +
           (stopped.words ? ' <span class="dim">' + esc(stopped.words) + '</span>' : '')
-        : esc(doc.why)]);
+        : esc(why)]);
     }
     headEl.innerHTML =
       kv(headRows) +
@@ -589,6 +722,9 @@
       selected = key;
       const entry = byKey.get(key);
       if (!entry) return;
+      WIN = { stdout: 'end', stderr: 'end' };
+      ANS_OPEN = false;
+      ANS_LONG = false;
       dagEl.querySelectorAll('.node').forEach((el) =>
         el.setAttribute('aria-current', el.dataset.key === key ? 'true' : 'false'));
       if (push) {
@@ -604,40 +740,18 @@
         if (step) stepCache.set(key, step);
         if (selected === key) renderEvidence(panel, entry.n, stepCache.get(key) || null);
       }
-      // A window control moves the byte window of stdout; only the API answers other windows.
-      panel.querySelectorAll('[data-next]').forEach((btn) => btn.addEventListener('click', async () => {
-        const cur = stepCache.get(key);
-        const win = cur && cur.logs && cur.logs.stdout;
-        if (!win || !win.more) return;
-        const next = await fetchStep(runId, entry.i, key, win.end, win.end + (win.end - win.start || 131072));
-        if (next) {
-          stepCache.set(key, next);
-          renderEvidence(panel, entry.n, next);
-          select(key, false);
-        }
-      }));
     }
 
     const els = renderDag(dagEl, doc, selected, (key) => select(key, true));
-    if (selected) {
-      select(selected, false);
-      // Bring the chosen node into view with the least scroll: a run starts on the left, so a
-      // node already on screen leaves the frame where it is.
-      const frame = document.getElementById('dagwrap');
-      const el = els.get(selected);
-      if (frame && el && frame.scrollWidth > frame.clientWidth) {
-        const left = el.offsetLeft, right = left + el.offsetWidth;
-        if (left < frame.scrollLeft + 12) frame.scrollLeft = Math.max(0, left - 12);
-        else if (right > frame.scrollLeft + frame.clientWidth - 12) {
-          frame.scrollLeft = right + 12 - frame.clientWidth;
-        }
-      }
-    }
-    const redraw = () => drawEdges(dagEl, doc.edges, els);
+    if (selected) select(selected, false);
+    // The cards are fitted to the frame, or the graph is stacked; the edges are drawn to whatever
+    // the cards came out as, and again whenever the window changes the fit.
+    const redraw = () => {
+      if (!fitDag(dagEl, frameEl)) drawEdges(dagEl, doc.edges, els);
+    };
+    redraw();
     window.addEventListener('resize', redraw);
 
-    foot.textContent = 'run ' + doc.run + ' · reads ' +
-      (MODE === 'v1' ? 'GET /v1/workflows/' + doc.run : 'fixtures from a real run directory');
     rendered();
   }
 
