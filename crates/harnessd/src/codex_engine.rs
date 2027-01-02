@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use letibot_sessionlog::protocol::CODEX;
@@ -87,16 +87,286 @@ pub fn sandbox_policy(
     )
 }
 
-/// One row a picker lists for Codex, and the box-wide availability check. Codex is only
+/// One row a picker lists for Codex: the word `/models` switches by and the line beside it.
+/// No label, because `codex/<id>` is what a person reads and the facts name the default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub facts: String,
+}
+
+/// One model Codex's own `model/list` names: the id a `codex/<id>` word switches by, what the
+/// picker draws it as, and whether Codex calls it this plan's default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Model {
+    pub id: String,
+    pub display: String,
+    pub default: bool,
+}
+
+/// The `codex` executable on PATH, when this box can run the engine at all. Codex is only
 /// usable where the operator installed it (`scripts/install-codex.sh`) and logged in.
-pub fn available() -> bool {
-    std::env::var_os("PATH").is_some_and(|p| {
-        std::env::split_paths(&p).any(|d| {
+fn on_path() -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p).find_map(|d| {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::metadata(d.join("codex"))
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            let p = d.join("codex");
+            std::fs::metadata(&p)
+                .ok()
+                .filter(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .map(|_| p)
         })
     })
+}
+
+/// The box-wide availability check: a `codex` on PATH.
+pub fn available() -> bool {
+    on_path().is_some()
+}
+
+/// The last catalogue a listing asked for, keyed by the program and home it was asked of: the
+/// picker draws its row on every settings publish, and a spawn per draw is not a listing.
+struct Catalogue {
+    program: PathBuf,
+    home: PathBuf,
+    models: Vec<Model>,
+}
+
+fn catalogue() -> &'static Mutex<Option<Catalogue>> {
+    static C: OnceLock<Mutex<Option<Catalogue>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+/// What one `model/list` answer names: the visible models, in the order Codex listed them.
+/// Unknown fields are ignored, and a model with no id at all is nothing; the default flag is
+/// `isDefault` on the wire, with the snake spelling taken too because the protocol is young.
+pub fn parse_models(result: &Value) -> Vec<Model> {
+    result["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            if m["hidden"].as_bool() == Some(true) {
+                return None;
+            }
+            let id = m["id"]
+                .as_str()
+                .or_else(|| m["model"].as_str())?
+                .trim()
+                .to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let display = m["displayName"]
+                .as_str()
+                .or_else(|| m["display_name"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&id)
+                .to_string();
+            let default = m["isDefault"]
+                .as_bool()
+                .or_else(|| m["is_default"].as_bool())
+                .unwrap_or(false);
+            Some(Model {
+                id,
+                display,
+                default,
+            })
+        })
+        .collect()
+}
+
+/// How long a model listing may take: one short-lived app-server per (program, home), and a
+/// server that says nothing is a box with no catalogue rather than a picker that hangs.
+const MODELS_PATIENCE: Duration = Duration::from_secs(10);
+
+/// Ask one short-lived `codex app-server` for the box's model catalogue (`model/list`, design
+/// §b.3). `home` is the Codex home to ask from, and the billing variables are stripped as for
+/// a session, so an API key on the daemon cannot reroute the listing.
+pub fn query_models(program: &Path, home: &Path) -> Result<Vec<Model>, String> {
+    std::fs::create_dir_all(home)
+        .map_err(|e| format!("could not create `{}`: {e}", home.display()))?;
+    let mut cmd = Command::new(program);
+    cmd.args(["app-server", "--listen", "stdio://"])
+        .env_clear()
+        .envs(child_env(std::env::vars_os()))
+        .env("CODEX_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not start `{}`: {e}", program.display()))?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::Builder::new()
+        .name("codex-models".into())
+        .spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        })
+        .map_err(|e| format!("could not read the listing: {e}"))?;
+    let outcome = (|| -> Result<Vec<Model>, String> {
+        let write = |stdin: &mut std::process::ChildStdin, line: &str| -> Result<(), String> {
+            stdin
+                .write_all(line.as_bytes())
+                .and_then(|()| stdin.write_all(b"\n"))
+                .and_then(|()| stdin.flush())
+                .map_err(|e| format!("could not ask `model/list`: {e}"))
+        };
+        write(
+            &mut stdin,
+            &request_line(
+                "letibot-models-init",
+                "initialize",
+                json!({
+                    "clientInfo": {
+                        "name": "letibot",
+                        "title": "letibot",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                    "capabilities": { "experimentalApi": true },
+                }),
+            ),
+        )?;
+        let deadline = Instant::now() + MODELS_PATIENCE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!(
+                    "Codex did not list its models within {}s",
+                    MODELS_PATIENCE.as_secs()
+                ));
+            }
+            match rx.recv_timeout(left) {
+                Ok(raw) => match parse_in(&raw) {
+                    Some(In::Response { id, error, .. }) if id == "letibot-models-init" => {
+                        if let Some(message) = error {
+                            return Err(format!("Codex refused `initialize`: {message}"));
+                        }
+                        write(
+                            &mut stdin,
+                            &request_line("letibot-models-list", "model/list", json!({})),
+                        )?;
+                    }
+                    Some(In::Response { id, result, error }) if id == "letibot-models-list" => {
+                        if let Some(message) = error {
+                            return Err(format!("Codex refused `model/list`: {message}"));
+                        }
+                        return Ok(parse_models(&result));
+                    }
+                    // The listing is not a session: a request it raises is declined by name,
+                    // and every notification is just the server breathing.
+                    Some(In::Request { id, .. }) => {
+                        let _ = write(
+                            &mut stdin,
+                            &error_line(&id, "letibot is only listing models"),
+                        );
+                    }
+                    _ => {}
+                },
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(format!(
+                        "Codex did not list its models within {}s",
+                        MODELS_PATIENCE.as_secs()
+                    ));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("Codex exited before it listed its models".into());
+                }
+            }
+        }
+    })();
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    outcome
+}
+
+/// The models the last [`refresh_models`] learned for this box: empty before it has answered.
+pub fn models() -> Vec<Model> {
+    catalogue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|c| c.models.clone())
+        .unwrap_or_default()
+}
+
+/// Ask the box's Codex for its catalogue, once per (program, home), and keep the answer for
+/// the picker. `home` is the session's own Codex home; `None` asks from a scratch home of its
+/// own, so a listing never reads the operator's `~/.codex` and still gets Codex's built-in
+/// catalogue (the same default model the plan names). `true` when the rows changed.
+pub fn refresh_models(home: Option<&Path>) -> bool {
+    let Some(program) = on_path() else {
+        return false;
+    };
+    let (home, scratch) = match home {
+        Some(h) => (h.to_path_buf(), false),
+        None => (
+            std::env::temp_dir().join(format!("letibot-codex-catalogue-{}", std::process::id())),
+            true,
+        ),
+    };
+    {
+        let g = catalogue().lock().unwrap_or_else(|e| e.into_inner());
+        if g.as_ref()
+            .is_some_and(|c| c.program == program && c.home == home)
+        {
+            return false;
+        }
+    }
+    let models = query_models(&program, &home).unwrap_or_default();
+    if scratch {
+        let _ = std::fs::remove_dir_all(&home);
+    }
+    let mut g = catalogue().lock().unwrap_or_else(|e| e.into_inner());
+    let changed = match g.as_ref() {
+        Some(c) => c.models != models,
+        None => !models.is_empty(),
+    };
+    *g = Some(Catalogue {
+        program,
+        home,
+        models,
+    });
+    changed
+}
+
+/// Drop the cached catalogue; a test's own fixture only, so no listing outlives its fake.
+#[cfg(test)]
+pub(crate) fn forget_catalogue() {
+    *catalogue().lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The picker's rows for Codex: the engine on Codex's own default first, then one row per
+/// model the box's `model/list` named, the default one marked in its facts. Empty where
+/// `codex` is not on PATH; the plain engine row alone until a catalogue has answered.
+pub fn entries() -> Vec<Entry> {
+    if !available() {
+        return Vec::new();
+    }
+    let mut out = vec![Entry {
+        name: "codex".into(),
+        facts: FACTS.to_string(),
+    }];
+    for m in models() {
+        let facts = match m.default {
+            true => format!("{FACTS} · {} is the default on this plan", m.display),
+            false => FACTS.to_string(),
+        };
+        out.push(Entry {
+            name: format!("codex/{}", m.id),
+            facts,
+        });
+    }
+    out
 }
 
 /// A `/models` word or a stored choice naming Codex: `codex[/model]`, each with an optional

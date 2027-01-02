@@ -1408,6 +1408,11 @@ pub fn models_listing(current: &str) -> Vec<String> {
                 .into(),
         );
     }
+    // Codex is the other engine: the engine on its default, then each model its own
+    // `model/list` names, through the same `/models` word as any other choice.
+    for e in crate::codex_engine::entries() {
+        lines.push(format!("  {:<22} {}   /models {}", e.name, e.facts, e.name));
+    }
     for p in letibot_provider::registry::all(None) {
         let auth = match letibot_provider::keys::resolve(p, None, None) {
             Ok(c) if !c.has_key() => "no key needed (hosting = \"self\")".to_string(),

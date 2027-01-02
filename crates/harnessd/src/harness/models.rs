@@ -1393,6 +1393,11 @@ impl Harness {
     /// session's subagents run on. One function for the daemon's own verb and a subagent's, so a
     /// child's listing cannot say a different set of facts from its parent's.
     pub fn models_listing_reply(&self) -> crate::slash::SlashReply {
+        // A bare `/models` draws Codex's rows too: ask the box's catalogue once per home first,
+        // so the listing offers `codex/<model>` where it has one.
+        if self.follow_codex_models() {
+            self.publish_settings_quietly();
+        }
         let mut lines = crate::slash::models_listing(&self.provider_line());
         lines.push(self.subagents_model_line());
         crate::slash::SlashReply { lines, ok: true }
