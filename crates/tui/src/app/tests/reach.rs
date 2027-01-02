@@ -3,7 +3,7 @@
 //! nothing is latched, and a cloud row with no key goes through the key card with the message.
 
 use super::*;
-use letibot_sessionlog::protocol::{MODEL_KEYLESS_KEY, MODEL_KEYS_KEY, SettingRow};
+use letibot_sessionlog::protocol::{ENGINE_KEY, MODEL_KEYLESS_KEY, MODEL_KEYS_KEY, SettingRow};
 use letibot_sessionlog::testing::wait_until;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -368,6 +368,46 @@ fn a_claude_code_session_sends_on_a_box_with_no_local_model() {
                 row("model", model, CHOICES),
                 row(MODEL_KEYS_KEY, "", &[]),
                 row(MODEL_KEYLESS_KEY, "local,claude", &[]),
+                row(ENGINE_KEY, "claude", &[]),
+                row("endpoint", EP, &[]),
+                row(
+                    "vocab",
+                    "none — the byte vocabulary: a cloud provider's, or no model chosen yet",
+                    &[],
+                ),
+            ],
+        });
+        assert_eq!(
+            send(&mut a, "hi"),
+            Some(Action::Prompt("hi".into())),
+            "{model}"
+        );
+        assert!(a.pick.is_none(), "{model}: no chooser");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing probed");
+}
+
+/// A Codex session is keyless and has no local server either: the operator's first prompt to a
+/// head switched to `codex` was held behind the model chooser instead of going to Codex.
+#[test]
+fn a_codex_session_sends_on_a_box_with_no_local_model() {
+    let mut a = on_local(
+        "",
+        "none — the byte vocabulary: a cloud provider's, or no model chosen yet",
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    stub(&mut a, Arc::new(AtomicBool::new(false)), calls.clone());
+    for model in [
+        "codex",
+        "codex/gpt-6.3-astra",
+        "codex#0199a7c2-5b1e-7c3d-9f00-1a2b3c4d5e6f",
+    ] {
+        a.apply(ServerFrame::Settings {
+            rows: vec![
+                row("model", model, CHOICES),
+                row(MODEL_KEYS_KEY, "", &[]),
+                row(MODEL_KEYLESS_KEY, "local,claude,codex", &[]),
+                row(ENGINE_KEY, "codex", &[]),
                 row("endpoint", EP, &[]),
                 row(
                     "vocab",

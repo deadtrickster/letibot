@@ -64,8 +64,8 @@ impl App {
         let row = |k: &str| self.settings.iter().find(|r| r.key == k);
         let model = row("model")?;
         let first = model.value.split_whitespace().next().unwrap_or("");
-        // Claude Code is keyless but has no server here to probe: its door is the `claude` login.
-        if first == "claude" || first.starts_with("claude/") {
+        // An engine other than letibot's own runs on its own login, with no door here to probe.
+        if row(letibot_sessionlog::protocol::ENGINE_KEY).is_some_and(|r| r.value != "letibot") {
             return None;
         }
         if !self.keyless_choices().iter().any(|k| k == first) {

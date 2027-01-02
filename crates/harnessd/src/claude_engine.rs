@@ -86,6 +86,15 @@ impl Engine {
             )),
         }
     }
+
+    /// The word [`Engine::parse`] takes, and the value of the `engine` settings row.
+    pub fn word(self) -> &'static str {
+        match self {
+            Engine::Letibot => "letibot",
+            Engine::Claude => "claude",
+            Engine::Codex => "codex",
+        }
+    }
 }
 
 /// The picker's line for Claude Code.

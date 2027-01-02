@@ -3862,6 +3862,13 @@ impl Config {
             "--project",
             "the key projects/<key>.db is named by",
         ));
+        // Last: a fact for heads, not a row a person changes here.
+        out.push(row(
+            letibot_sessionlog::protocol::ENGINE_KEY,
+            self.engine.word().to_string(),
+            "--engine or /models",
+            "",
+        ));
         out
     }
 

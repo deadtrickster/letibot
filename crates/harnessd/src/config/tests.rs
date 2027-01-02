@@ -3011,3 +3011,24 @@ fn sessions_differing_in_boundary_and_scratch_share_the_prefix_up_to_the_boundar
         modes - head
     );
 }
+
+/// The settings say which engine runs the turns, so a head decides what to check before a send
+/// from the daemon's word and not from a list of model names it would have to keep.
+#[test]
+fn the_settings_name_the_engine_that_runs_the_turns() {
+    let _env = letibot_testenv::EnvGuard::lock();
+    let mut cfg = Config::for_this_box("/tmp");
+    for (engine, word) in [
+        (crate::claude_engine::Engine::Letibot, "letibot"),
+        (crate::claude_engine::Engine::Claude, "claude"),
+        (crate::claude_engine::Engine::Codex, "codex"),
+    ] {
+        cfg.engine = engine;
+        let rows = cfg.settings("", false, &[]);
+        let row = rows
+            .iter()
+            .find(|r| r.key == letibot_sessionlog::protocol::ENGINE_KEY)
+            .expect("an engine row");
+        assert_eq!(row.value, word);
+    }
+}
