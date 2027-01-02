@@ -293,7 +293,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 86;
+pub const SCHEMA_VERSION: i64 = 87;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -482,6 +482,11 @@ CREATE TABLE IF NOT EXISTS session (
     -- is free — and it is NOT last on purpose: SQLite's `DROP COLUMN` on the last column of this
     -- table is what the store's own fixtures trip over.
     claude_carry_at INTEGER,
+    -- v87; the same for `/models codex`: unix ms of a switch onto Codex whose conversation the
+    -- thread has not been told yet. NULL = nothing owed. Another column because the two engines
+    -- owe their own tells independently: a session can carry the conversation to one and not the
+    -- other.
+    codex_carry_at INTEGER,
     claude_max_turns INTEGER,        -- v80; this session's own cap on Claude Code's turns per
                                      -- prompt. NULL = the file's; 0 = the operator lifted it.
     placement TEXT,                  -- v81; where this session's tools last ran, as
@@ -3575,6 +3580,19 @@ impl Store {
                 self.batch_for(file, projects::PROJECTS_SQL)?;
             }
         }
+        if from < 87 {
+            // v87: a switch onto Codex the conversation has not been carried over for. Additive:
+            // a NULLed column, and every row already here reads as *nothing owed*.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have = self.probe(
+                "SELECT 1 FROM pragma_table_info('session') WHERE name = 'codex_carry_at'",
+            )?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE session ADD COLUMN codex_carry_at INTEGER")?;
+            }
+        }
         Ok(())
     }
 
@@ -5301,6 +5319,33 @@ impl Store {
     pub fn set_claude_carry_at(&self, id: &str, at: Option<i64>) -> Result<()> {
         let n = self.exec(
             "UPDATE session SET claude_carry_at = ?2 WHERE id = ?1",
+            params![id, at],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// The switch onto Codex whose conversation its thread has not been told yet, as the unix ms
+    /// it was made, or `None` when nothing is owed. The same fact as [`Store::claude_carry_at`],
+    /// on its own column: the two engines owe their own carry independently.
+    pub fn codex_carry_at(&self, id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT codex_carry_at FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// Mark a switch onto Codex owed (`Some(ms)`) or say the conversation has been carried (`None`).
+    pub fn set_codex_carry_at(&self, id: &str, at: Option<i64>) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET codex_carry_at = ?2 WHERE id = ?1",
             params![id, at],
         )?;
         if n == 0 {

@@ -844,9 +844,12 @@ pub fn item_rows(item: &Value) -> Vec<TranscriptItem> {
                 tool_calls: vec![letibot_transcript::ToolCall {
                     id: id.clone(),
                     name: name.clone(),
-                    // `arguments` is the raw JSON text as the model emitted it; Codex
-                    // hands it over parsed, so it goes back to text here.
-                    arguments: item["arguments"].to_string(),
+                    // `arguments` is the raw JSON text as the model emitted it; Codex hands
+                    // it over parsed, so a value goes back to text and a string is text already.
+                    arguments: match &item["arguments"] {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    },
                 }],
                 truncated: false,
             }];

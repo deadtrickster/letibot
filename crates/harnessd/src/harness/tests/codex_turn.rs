@@ -672,6 +672,7 @@ fn a_restart_between_the_switch_onto_codex_and_its_turn_carries_once() {
     h.session
         .append_items(&h.engine, &rows, &mut letibot_turn::events::NullSink)
         .expect("the rows append");
+    h.persist().expect("the conversation persists");
     drop(h);
     crate::harness::release_codex("s-codex");
 

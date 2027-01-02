@@ -350,6 +350,22 @@ fn an_mcp_item_names_its_server_and_joins_its_result_text() {
 }
 
 #[test]
+fn an_mcp_item_whose_arguments_are_already_text_keeps_them_verbatim() {
+    let rows = item_rows(&json!({
+        "type": "mcpToolCall", "id": "m2", "server": "leticode", "tool": "room_dm",
+        "arguments": "{\"to\":\"bob\"}", "status": "completed",
+        "result": {"content": []}
+    }));
+    let TranscriptItem::Assistant { tool_calls, .. } = &rows[0] else {
+        panic!("a call row")
+    };
+    assert_eq!(
+        tool_calls[0].arguments, "{\"to\":\"bob\"}",
+        "a string is JSON text already and is not quoted a second time"
+    );
+}
+
+#[test]
 fn a_reasoning_item_is_a_thought_and_an_echoed_user_message_is_nothing() {
     let rows = item_rows(&json!({
         "type": "reasoning", "id": "r1",
