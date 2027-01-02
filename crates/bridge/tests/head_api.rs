@@ -9303,36 +9303,54 @@ fn a_room_ref_resolves_a_seq_to_its_room_its_anchor_and_its_thread() {
     );
 }
 
-/// A ref is a read in the room's own sense: a page that resolves a number a reader clicked must not
-/// quietly mark the room read. The unread count is the fact a reader would notice moving.
+/// The door answers a dm line its reader is not one end of. The person's own page carries refs to
+/// pair lines they were not a party to, and `Dms` already reads every pair on this box: a ref that
+/// broke there would be a dead link on the one screen allowed to follow it. That the frame marks
+/// nothing of the room's is its own rule, tested in the room where it lives.
 #[test]
-fn a_room_ref_is_a_read_and_marks_nothing_seen() {
+fn the_door_resolves_a_dm_line_its_reader_is_not_one_end_of() {
     let _env = lock_env();
-    let world = World::start("rmrefrd", vec![Script::Text("ok".into())]);
-    let room = Coordinator::start("rmrefrd");
+    let world = World::start("rmrefdm", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmrefdm");
     let addr = start_server_full(&world, None, None, Some(room.socket()));
     let writer = seat(&room.socket(), "s-writer");
-    let line = seat_says(&writer, "host", "a line nobody has read yet");
+    let other = seat(&room.socket(), "s-other");
+    let seq = match writer
+        .request(&letibot_room::Request::Dm {
+            id: "d-1".into(),
+            to: "s-other".into(),
+            text: "the gate is red, and here is why".into(),
+            thread: None,
+            attachments: Vec::new(),
+        })
+        .expect("the dm lands")
+    {
+        letibot_room::Response::Said { message, .. } => message.seq,
+        other => panic!("the dm was refused: {other:?}"),
+    };
+    drop(other);
     drop(writer);
 
-    let (_, body) = call(addr, "GET", "/v1/rooms", Some(TOKEN_A), None);
-    let v: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["rooms"][0]["unread"], 1, "{body}");
-
-    let (status, _) = call(
+    let (status, body) = call(
         addr,
         "GET",
-        &format!("/v1/rooms/ref?ref=%23{line}"),
+        &format!("/v1/rooms/ref?ref=%23{seq}"),
         Some(TOKEN_A),
         None,
     );
-    assert_eq!(status, 200);
-
-    let (_, body) = call(addr, "GET", "/v1/rooms", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
     let v: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(
-        v["rooms"][0]["unread"], 1,
-        "resolving a ref read the line, it did not read the room: {body}"
+    assert_eq!(v["room"], "dm", "the number alone answers the dm: {body}");
+    assert_eq!(v["text"], "the gate is red, and here is why", "{body}");
+    assert!(
+        v["author"]
+            .as_str()
+            .is_some_and(|a| a.starts_with("s-writer")),
+        "{body}"
+    );
+    assert!(
+        v["to"].as_str().is_some_and(|t| t.starts_with("s-other")),
+        "{body}"
     );
 }
 
