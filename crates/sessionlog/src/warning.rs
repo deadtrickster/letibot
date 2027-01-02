@@ -1251,6 +1251,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("expect a fresh thread if the session restarts"),
     ),
+    // Codex's MCP server asked an interactive elicitation that is not a tool approval; letibot
+    // declined it, so that MCP call did not run.
+    (
+        "codex_mcp_elicitation",
+        Class::Failure,
+        Action::Do("disable the MCP server's prompts, or use another engine"),
+    ),
     // The token chain does not agree with the ledger, or rows are missing from the
     // store's coverage, or a row a round reports was never announced to the head.
     ("ledger_chain_mismatch", Class::Failure, Action::Developer),
@@ -2436,18 +2443,18 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_159_routine_19_refused_1_warned_and_147_failures() {
+    fn the_table_is_159_routine_19_refused_1_warned_and_148_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 326, "the table's size");
+        assert_eq!(TABLE.len(), 327, "the table's size");
         // 159: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 159, "the limits are routine");
         assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
         // 1: `memory_creep`, the one code that is a measurement of the harness rather than a
-        // fault. It came out of the failures below, which is why that number is 147 now.
+        // fault. It came out of the failures below, which is why that number is 148 now.
         assert_eq!(count(Class::Warned), 1, "the one warning");
-        // 147, and 159 + 19 + 1 + 147 is the 326 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 147);
+        // 148, and 159 + 19 + 1 + 148 is the 327 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 148);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
