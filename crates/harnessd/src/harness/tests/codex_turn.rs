@@ -159,21 +159,212 @@ fn a_failed_codex_turn_fails_the_turn_with_codexs_own_message() {
 }
 
 #[test]
-fn an_approval_codex_asks_is_declined_for_now_and_the_turn_goes_on() {
+fn an_approval_under_allow_all_is_admitted_and_the_turn_goes_on() {
     let (own, bin) = a_box_with_codex("ask");
     let cfg = a_cfg(&own);
     let mut h = open(&cfg);
     let _ = h.run_on_codex(Choice::default(), Vec::new());
-    let out =
-        turn(&mut h, "FAKE-CODEX-ASK then answer").expect("the turn goes on after the decline");
+    let out = turn(&mut h, "FAKE-CODEX-ASK then answer")
+        .expect("the turn goes on after the approval is admitted");
     assert_eq!(out.text, "FAKE-CODEX-ANSWER");
-    // The decline went back over the wire; slice 3 turns it into a card.
     let stdin = std::fs::read_to_string(bin.join("stdin")).expect("codex was asked");
     assert!(
-        stdin.contains("no approval cards for Codex yet"),
-        "the ask was declined: {stdin}"
+        stdin.contains(r#""decision":"approved""#),
+        "the approval went back admitted: {stdin}"
+    );
+    assert!(
+        !stdin.contains("no approval cards for Codex yet"),
+        "the ask was not auto-declined: {stdin}"
+    );
+    assert!(
+        h.hub.snapshot().open_decisions.is_empty(),
+        "allow-all raised no card: {:?}",
+        h.hub.snapshot().open_decisions
     );
     crate::harness::release_codex("s-codex");
+}
+
+/// A person at the gate who refuses every call with a fixed reason.
+struct RefuseWith(&'static str);
+
+impl letibot_tools::adjudicate::Adjudicator for RefuseWith {
+    fn decide(
+        &self,
+        req: &letibot_tools::adjudicate::AdjudicationRequest,
+    ) -> letibot_tools::adjudicate::AdjudicationDecision {
+        let id = if req.options.iter().any(|o| o.id == "deny_and_tell") {
+            "deny_and_tell"
+        } else if req.options.iter().any(|o| o.id == "deny") {
+            "deny"
+        } else {
+            "reject_once"
+        };
+        letibot_tools::adjudicate::AdjudicationDecision::selected(req, id, "human:test", self.0)
+    }
+
+    fn describe(&self) -> String {
+        "asked at the head: a test".into()
+    }
+}
+
+#[test]
+fn an_approval_the_gate_refuses_carries_its_reason_back_to_codex() {
+    let (own, bin) = a_box_with_codex("ask-deny");
+    let mut cfg = a_cfg(&own);
+    cfg.session_id = "s-codex-ask-deny".into();
+    cfg.mode = Mode::WRITES_ALLOWED;
+    cfg.seat = crate::config::Seat::Coder;
+    cfg.unconfined = true;
+    cfg.allow_bash = false;
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let mut h = Harness::open_with(
+        &parts,
+        cfg.clone(),
+        letibot_sessionlog::Hub::new(&cfg.session_id),
+        Some(Box::new(RefuseWith("REASON-FOR-CODEX"))),
+        None,
+    )
+    .expect("the session opens");
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    let out =
+        turn(&mut h, "FAKE-CODEX-ASK then answer").expect("the fake continues after the refusal");
+    assert_eq!(out.text, "FAKE-CODEX-ANSWER");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("codex was asked");
+    assert!(
+        stdin.contains(r#""denied""#),
+        "the refusal went back: {stdin}"
+    );
+    assert!(
+        stdin.contains("REASON-FOR-CODEX"),
+        "the refusal carries the gate's reason: {stdin}"
+    );
+    crate::harness::release_codex("s-codex-ask-deny");
+}
+
+#[test]
+fn a_writes_allowed_session_puts_codexs_approval_on_a_card() {
+    let (own, bin) = a_box_with_codex("ask-card");
+    let mut cfg = a_cfg(&own);
+    cfg.session_id = "s-codex-ask-card".into();
+    cfg.mode = Mode::WRITES_ALLOWED;
+    cfg.seat = crate::config::Seat::Coder;
+    cfg.unconfined = true;
+    cfg.allow_bash = false;
+    let hub = letibot_sessionlog::Hub::new(&cfg.session_id);
+    let caps = letibot_sessionlog::protocol::Caps {
+        can_decide: true,
+        ..Default::default()
+    };
+    let head = hub.attach("tui", "operator", caps, 0).head_id;
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let mut h = Harness::open_with(&parts, cfg.clone(), hub.clone(), None, None)
+        .expect("the session opens");
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    let answerer = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            if let Some(card) = hub.snapshot().open_decisions.first().cloned() {
+                hub.submit(
+                    &head,
+                    "c1",
+                    0,
+                    letibot_sessionlog::hub::CommandKind::Answer {
+                        req_id: card.req_id,
+                        reply: letibot_sessionlog::hub::Reply::Permission {
+                            option_id: "allow_once".into(),
+                            pattern: None,
+                            note: None,
+                            bounded: false,
+                        },
+                    },
+                );
+                return true;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Codex's approval raised no card"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
+    let out = turn(&mut h, "FAKE-CODEX-ASK then answer").expect("the card is answered");
+    assert!(answerer.join().expect("the answerer thread"));
+    assert_eq!(out.text, "FAKE-CODEX-ANSWER");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("codex was asked");
+    assert!(
+        stdin.contains(r#""decision":"approved""#),
+        "the card's allow went back approved: {stdin}"
+    );
+    assert!(h.hub.snapshot().open_decisions.is_empty());
+    crate::harness::release_codex("s-codex-ask-card");
+}
+
+#[test]
+fn a_patch_approval_goes_through_the_gate_too() {
+    let (own, bin) = a_box_with_codex("patch");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    let out = turn(&mut h, "FAKE-CODEX-PATCH then answer")
+        .expect("the turn goes on after the patch is admitted");
+    assert_eq!(out.text, "FAKE-CODEX-ANSWER");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("codex was asked");
+    assert!(
+        stdin.contains(r#""decision":"approved""#),
+        "the patch went back admitted: {stdin}"
+    );
+    crate::harness::release_codex("s-codex");
+}
+
+#[test]
+fn an_mcp_tool_approval_goes_through_the_gate() {
+    let (own, bin) = a_box_with_codex("mcp-ask");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    let out = turn(&mut h, "FAKE-CODEX-MCP then answer")
+        .expect("the turn goes on after the MCP call is admitted");
+    assert_eq!(out.text, "FAKE-CODEX-ANSWER");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("codex was asked");
+    assert!(
+        stdin.contains(r#""action":"accept""#),
+        "the MCP tool approval went back accepted: {stdin}"
+    );
+    crate::harness::release_codex("s-codex");
+}
+
+#[test]
+fn an_mcp_tool_approval_the_gate_refuses_carries_its_reason() {
+    let (own, bin) = a_box_with_codex("mcp-deny");
+    let mut cfg = a_cfg(&own);
+    cfg.session_id = "s-codex-mcp-deny".into();
+    cfg.mode = Mode::WRITES_ALLOWED;
+    cfg.seat = crate::config::Seat::Coder;
+    cfg.unconfined = true;
+    cfg.allow_bash = false;
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let mut h = Harness::open_with(
+        &parts,
+        cfg.clone(),
+        letibot_sessionlog::Hub::new(&cfg.session_id),
+        Some(Box::new(RefuseWith("MCP-REASON"))),
+        None,
+    )
+    .expect("the session opens");
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    let out =
+        turn(&mut h, "FAKE-CODEX-MCP then answer").expect("the fake continues after the refusal");
+    assert_eq!(out.text, "FAKE-CODEX-ANSWER");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("codex was asked");
+    assert!(
+        stdin.contains(r#""action":"decline""#),
+        "the MCP tool approval went back declined: {stdin}"
+    );
+    assert!(
+        stdin.contains("MCP-REASON"),
+        "the refusal carries the gate's reason: {stdin}"
+    );
+    crate::harness::release_codex("s-codex-mcp-deny");
 }
 
 #[test]

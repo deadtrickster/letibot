@@ -248,6 +248,139 @@ pub fn error_line(id: &Value, message: &str) -> String {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32001, "message": message}}).to_string()
 }
 
+/// The two approval families Codex asks its host about: a command to run and a patch to apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalKind {
+    Command,
+    Patch,
+}
+
+/// What one approval request's method name asks for. Both the current v2 names and the legacy
+/// v1 ones map onto the same gate; anything else is not an approval letibot knows how to route.
+pub fn approval_kind(method: &str) -> Option<ApprovalKind> {
+    match method {
+        "execCommandApproval" | "item/commandExecution/requestApproval" => {
+            Some(ApprovalKind::Command)
+        }
+        "applyPatchApproval" | "item/fileChange/requestApproval" => Some(ApprovalKind::Patch),
+        _ => None,
+    }
+}
+
+/// The command one approval request asks about: a string on v2, an argv on v1.
+pub fn approval_command(params: &Value) -> Option<String> {
+    if let Some(command) = params["command"].as_str().filter(|c| !c.trim().is_empty()) {
+        return Some(command.to_string());
+    }
+    let argv: Vec<String> = params["command"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    (!argv.is_empty()).then(|| letibot_tools::command_of_argv(&argv))
+}
+
+/// The paths one patch approval touches: the legacy `fileChanges` keys, the `grantRoot` a v2
+/// request names, and whichever paths the fileChange item already reported. The first path
+/// outside the session's workspace comes first, so the gate judges the reach it really asks for.
+pub fn approval_paths(params: &Value, workspace: &Path, known: &[String]) -> Vec<String> {
+    let mut paths: Vec<String> = params["fileChanges"]
+        .as_object()
+        .into_iter()
+        .flat_map(|o| o.keys().cloned())
+        .collect();
+    if let Some(root) = params["grantRoot"]
+        .as_str()
+        .filter(|r| !r.trim().is_empty())
+    {
+        paths.push(root.to_string());
+    }
+    paths.extend(known.iter().cloned());
+    paths.sort();
+    paths.dedup();
+    let ws = workspace.display().to_string();
+    paths.sort_by_key(|p| p.starts_with('/') && !p.starts_with(&ws));
+    paths
+}
+
+/// The file paths a `fileChange` item or `patchUpdated` notification names, keyed by its item
+/// id. A v2 fileChange approval carries no paths; this is where the turn keeps them for it.
+pub fn file_change_paths(method: &str, params: &Value) -> Option<(String, Vec<String>)> {
+    let (id, changes) = match method {
+        "item/started" | "item/completed" if params["item"]["type"] == "fileChange" => {
+            (params["item"]["id"].as_str()?, &params["item"]["changes"])
+        }
+        "item/fileChange/patchUpdated" => (params["itemId"].as_str()?, &params["changes"]),
+        _ => return None,
+    };
+    let paths: Vec<String> = changes
+        .as_array()?
+        .iter()
+        .filter_map(|c| c["path"].as_str())
+        .filter(|p| !p.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    (!paths.is_empty()).then(|| (id.to_string(), paths))
+}
+
+/// A command or patch approval's call id, as the gate's record names it.
+pub fn approval_call_id(params: &Value) -> String {
+    for key in ["itemId", "callId", "approvalId"] {
+        if let Some(id) = params[key].as_str().filter(|s| !s.trim().is_empty()) {
+            return id.to_string();
+        }
+    }
+    "codex-approval".to_string()
+}
+
+/// The server, tool and arguments of an MCP tool approval elicitation, when the request is one.
+/// Codex carries the approval in `_meta.codex_approval_kind = "mcp_tool_call"`; any other
+/// elicitation is the server's own question and is not a permission letibot routes.
+pub fn mcp_tool_approval(params: &Value) -> Option<(String, String, Value)> {
+    let meta = params.get("_meta")?;
+    if meta.get("codex_approval_kind").and_then(Value::as_str) != Some("mcp_tool_call") {
+        return None;
+    }
+    let server = params["serverName"].as_str()?.to_string();
+    let tool = meta.get("tool_name")?.as_str()?.to_string();
+    let tool_params = meta.get("tool_params").cloned().unwrap_or(Value::Null);
+    Some((server, tool, tool_params))
+}
+
+/// The answer to an `mcpServer/elicitation/request`: accept or decline, with a refusal's reason
+/// in `_meta`.
+pub fn mcp_elicitation_response_line(id: &Value, answer: &Result<(), String>) -> String {
+    let mut result = json!({
+        "action": if answer.is_ok() { "accept" } else { "decline" },
+        "content": null,
+        "_meta": null,
+    });
+    if let Err(reason) = answer {
+        result["_meta"] = json!({"reason": reason});
+    }
+    response_line(id, result)
+}
+
+/// What the gate said, as the answer Codex receives. Legacy v1 responses carry a refusal's
+/// reason in `ReviewDecision::Denied`; v2 decisions have no reason field, so a refusal there is
+/// `decline` and the reason is still sent under `reason` for a host that reads it.
+pub fn approval_response_line(id: &Value, method: &str, answer: &Result<(), String>) -> String {
+    let legacy = matches!(method, "execCommandApproval" | "applyPatchApproval");
+    if legacy {
+        let decision = match answer {
+            Ok(()) => json!("approved"),
+            Err(reason) => json!({"denied": {"rejection": reason}}),
+        };
+        return response_line(id, json!({"decision": decision}));
+    }
+    let mut result = json!({"decision": if answer.is_ok() { "accept" } else { "decline" }});
+    if let Err(reason) = answer {
+        result["reason"] = json!(reason);
+    }
+    response_line(id, result)
+}
+
 // ---------------------------------------------------------------------------
 // Mapping
 // ---------------------------------------------------------------------------
@@ -616,6 +749,9 @@ impl Launch {
         let mut params = json!({
             "cwd": cwd.display().to_string(),
             "approvalPolicy": self.approval_policy,
+            // 0.180 defaults eligible workspace-write threads to its own auto-reviewer; letibot
+            // is the gate, so approval requests are routed to this host.
+            "approvalsReviewer": "user",
             "sandbox": self.sandbox,
         });
         if let Some(m) = &self.model {

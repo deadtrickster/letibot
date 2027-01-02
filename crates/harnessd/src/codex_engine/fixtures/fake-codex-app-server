@@ -83,8 +83,18 @@ while IFS= read -r line; do
 		case $line in
 		*FAKE-CODEX-ASK*)
 			# The real server asks with a numeric id: a different id space from letibot's strings.
-			printf '{"jsonrpc":"2.0","id":0,"method":"execCommandApproval","params":{"command":"rm -rf /fake","reason":"FAKE-CODEX-ASKED"}}\n'
+			printf '{"jsonrpc":"2.0","id":0,"method":"execCommandApproval","params":{"command":["python3","-c","print(1)"],"reason":"FAKE-CODEX-ASKED"}}\n'
 			# It waits on its host's answer before the rows go on.
+			IFS= read -r answer || exit 0
+			printf '%s\n' "$answer" >>"$dir/stdin"
+			;;
+		*FAKE-CODEX-PATCH*)
+			printf '{"jsonrpc":"2.0","id":1,"method":"applyPatchApproval","params":{"callId":"patch-%s","conversationId":"fake","fileChanges":{"/tmp/fake-patch.txt":{"type":"add","content":"x"}},"reason":"FAKE-CODEX-PATCHED"}}\n' "$n"
+			IFS= read -r answer || exit 0
+			printf '%s\n' "$answer" >>"$dir/stdin"
+			;;
+		*FAKE-CODEX-MCP*)
+			printf '{"jsonrpc":"2.0","id":2,"method":"mcpServer/elicitation/request","params":{"serverName":"leticode","threadId":"t","mode":"form","message":"Allow room_dm?","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"room_dm","tool_params":{"to":"cc@letibot","text":"up"}}}}\n'
 			IFS= read -r answer || exit 0
 			printf '%s\n' "$answer" >>"$dir/stdin"
 			;;
