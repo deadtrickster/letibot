@@ -3,8 +3,8 @@
 //! crosses the boundary. Look-only: clicking would need a DevTools session.
 //!
 //! A page that keeps a connection open (SSE, websockets, a long poll) must not hold the capture:
-//! Chrome's `--virtual-time-budget` pauses virtual time while a fetch is pending, so the settled
-//! pass is wall-clock capped and a load-time pass follows it. Whatever was painted is returned.
+//! Chrome's `--virtual-time-budget` pauses virtual time while a fetch is pending, so the settle pass
+//! over DevTools waits on the page's own signals and a load-time pass follows it as the fallback.
 //!
 //! Google Chrome's `--headless=new` hangs on live http(s) URLs on lab2x1 (it connects and sends
 //! nothing), so discovery prefers Playwright's `chrome-headless-shell` and falls back down the
@@ -30,10 +30,14 @@ const DEADLINE: Duration = Duration::from_secs(60);
 const DOM_BYTES: usize = 48 * 1024;
 /// How much of the page's visible text the model is given.
 const MAX_TEXT_CHARS: usize = 4_000;
-/// How long the settle helper gets on top of `wait_ms`: ~0.1 s for the browser to open
-/// its DevTools socket, and ~3 s for one picture of a page that keeps a connection open
-/// (measured; no capture parameter changes it). Past this the CLI passes run, as always.
-const SETTLE_GRACE_MS: u64 = 4_000;
+/// The settle pass waits for the page's own signals; this bound is the failure path, the wait
+/// that gives up and says what it was waiting for. A caller's `wait_ms` does not shorten it: a
+/// page still working is not a page that failed.
+const SETTLE_BOUND_MS: u64 = 10_000;
+/// The helper's shell cap on top of the settle bound: ~0.1 s (8 s under load) for the browser to
+/// open its DevTools socket, the bound itself, and ~3 s for one picture of a page that keeps a
+/// connection open (measured; no capture parameter changes it).
+const SETTLE_GRACE_MS: u64 = 12_000;
 
 /// The settle pass, as a small `python3` program the script writes into its own
 /// scratch directory. It is a separate program because the browser has to be
@@ -56,10 +60,14 @@ still had to do, and a headless page reports itself hidden so its timers are
 clamped to one-second buckets, which makes the race worse than it looks.
 
 This drives the same Chrome over CDP instead: the page is marked focused so its
-timers run at normal speed, and the document is re-read until it has held still
-for a quiet period, with the caller's wait as the bound. Only then is the picture
-taken. Exits non-zero when it could not get there, and the shell falls back to
-the command-line passes.
+timers run at normal speed, and the document is waited on for an observable
+signal - the load event, the network drained of ordinary fetches, and no change
+to the document across a fixed number of animation frames (a count of DOM events,
+not a wall clock, so a loaded box stretches the quiet window rather than
+shortening it). A page holding a stream open never drains its network, so its
+signal is the first non-empty text node. The wall-clock bound is the failure path
+only, and it says what it was waiting for. Exits non-zero when it could not get
+there, and the shell falls back to the command-line passes.
 """
 import base64
 import json
@@ -72,10 +80,55 @@ import sys
 import time
 import http.client
 
-QUIET_MIN_MS = 60      # shorter than this, and an idling page looks settled
-QUIET_MAX_MS = 300     # longer than this, and a live page never settles
+QUIET_FRAMES = 4      # consecutive unchanged frames: the settle signal
 SOCK_TIMEOUT = 25.0
-PORT_TIMEOUT = 8.0     # how long Chrome gets to open its DevTools port
+PORT_TIMEOUT = 8.0    # how long Chrome gets to open its DevTools port
+
+# Runs at document start in every page: the state the settle loop reads is counts of
+# DOM events (frames, changes, the first text), never a duration.
+INSTALL = r"""
+(() => {
+  const s = { changes: 0, frames: 0, quiet: 0, text: 0, state: '', href: '', html: '' };
+  window.__letibot = s;
+  let dirty = true, last = null;
+  try {
+    new MutationObserver(() => { dirty = true; }).observe(document, {
+      subtree: true, childList: true, characterData: true, attributes: true,
+    });
+  } catch (e) {}
+  const tick = () => {
+    s.frames++;
+    let changed = false;
+    if (dirty) {
+      dirty = false;
+      let now = '';
+      try { now = document.documentElement ? document.documentElement.outerHTML : ''; } catch (e) {}
+      if (now !== last) { last = now; s.html = now; s.changes++; changed = true; }
+    }
+    const state = document.readyState;
+    if (changed || state !== s.state || s.text === 0) {
+      const b = document.body;
+      try { s.text = b && b.innerText ? b.innerText.trim().length : 0; } catch (e) {}
+      s.state = state;
+      s.href = location.href;
+    }
+    s.quiet = changed ? 0 : s.quiet + 1;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})();
+"""
+
+PROBE = (
+    "JSON.stringify(window.__letibot ? [window.__letibot.state, location.href,"
+    " window.__letibot.changes, window.__letibot.frames, window.__letibot.quiet,"
+    " window.__letibot.text] : null)"
+)
+MARKUP = (
+    "JSON.stringify([document.readyState, location.href, document.documentElement"
+    " ? document.documentElement.outerHTML"
+    " : (window.__letibot && window.__letibot.html) || ''])"
+)
 
 
 class WSError(Exception):
@@ -158,6 +211,20 @@ class CDP:
         self.ws = ws
         self.alive = alive
         self.next_id = 0
+        self.events = []
+
+    def _read(self, timeout):
+        self.ws.sock.settimeout(max(0.001, timeout))
+        try:
+            msg = self.ws.recv()
+        except socket.timeout:
+            return None
+        if not msg:
+            return None
+        try:
+            return json.loads(msg)
+        except ValueError:
+            return None
 
     def call(self, method, params=None, timeout=25.0):
         self.next_id += 1
@@ -168,20 +235,37 @@ class CDP:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise WSError("%s timed out" % method)
-            self.ws.sock.settimeout(min(left, 1.0))
-            try:
-                msg = self.ws.recv()
-            except socket.timeout:
+            obj = self._read(min(left, 1.0))
+            if obj is None:
                 if not self.alive():
                     raise WSError("browser exited")
                 continue
-            if not msg:
-                continue
-            obj = json.loads(msg)
             if obj.get("id") == mine:
                 if "error" in obj:
                     raise WSError("%s: %s" % (method, obj["error"]))
                 return obj.get("result", {})
+            if obj.get("method"):
+                self.events.append(obj)
+
+    def pump(self, wait):
+        """Collect DevTools events for up to `wait` seconds, returning once one arrives."""
+        got = 0
+        deadline = time.monotonic() + wait
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 and not self.ws.buf:
+                break
+            obj = self._read(max(0.001, left))
+            if obj is None:
+                if not self.alive():
+                    raise WSError("browser exited")
+                if got:
+                    break
+                continue
+            if obj.get("method"):
+                self.events.append(obj)
+                got += 1
+        return got
 
 
 def page_target(port, alive, deadline):
@@ -202,20 +286,9 @@ def page_target(port, alive, deadline):
     return None
 
 
-# Read together so the state, the address and the markup cannot come from three
-# different documents. about:blank is the page we started, not the one we
-# navigated to, and it is as complete and unchanged as any other.
-PROBE = (
-    "JSON.stringify([document.readyState, location.href,"
-    " document.documentElement ? document.documentElement.outerHTML : ''])"
-)
-
-
 def main():
-    url, out_png, out_html, flags_file, wait_arg, window, mode, browser = sys.argv[1:9]
-    wait_ms = max(1, int(wait_arg))
-    quiet = min(QUIET_MAX_MS, max(QUIET_MIN_MS, wait_ms // 4))
-    budget = max(wait_ms, 500) / 1000.0
+    url, out_png, out_html, flags_file, bound_arg, window, mode, browser = sys.argv[1:9]
+    bound = max(1, int(bound_arg)) / 1000.0
 
     with open(flags_file) as fh:
         flags = [line.rstrip("\n") for line in fh if line.strip()]
@@ -261,6 +334,9 @@ def main():
             return 4
         m = re.match(r"ws://([\d.]+):(\d+)(/\S+)", target)
         cdp = CDP(WS(m.group(1), int(m.group(2)), m.group(3), SOCK_TIMEOUT), alive)
+        cdp.call("Page.enable")
+        cdp.call("Network.enable")
+        cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": INSTALL})
         # A headless page says it is hidden, which clamps its timers to
         # one-second buckets; claiming focus is what lets its scripts run.
         cdp.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
@@ -276,36 +352,69 @@ def main():
             pass  # best effort: the window size the browser was started with still applies
         cdp.call("Page.navigate", {"url": url})
 
-        prev = None
-        stable_for = 0.0
-        dom = ""
-        quieted = False
-        deadline = time.monotonic() + budget
-        poll = max(0.02, quiet / 1000.0 / 3.0)
-        while time.monotonic() < deadline:
-            state = None
+        requests = {}
+
+        def absorb(evs):
+            for ev in evs:
+                name = ev.get("method")
+                p = ev.get("params") or {}
+                rid = p.get("requestId")
+                if name == "Network.requestWillBeSent" and rid:
+                    rtype = p.get("type") or ""
+                    requests[rid] = {
+                        "type": rtype,
+                        "url": (p.get("request") or {}).get("url", ""),
+                        "stream": rtype in ("EventSource", "WebSocket"),
+                        "done": False,
+                    }
+                elif name == "Network.responseReceived" and rid and rid in requests:
+                    r = p.get("response") or {}
+                    rtype = p.get("type") or requests[rid]["type"]
+                    mime = (r.get("mimeType") or "").lower()
+                    requests[rid]["type"] = rtype
+                    if mime.startswith("text/event-stream") or rtype in ("EventSource", "WebSocket"):
+                        requests[rid]["stream"] = True
+                elif name == "Network.webSocketCreated" and rid and rid in requests:
+                    requests[rid]["stream"] = True
+                elif name in ("Network.loadingFinished", "Network.loadingFailed") and rid in requests:
+                    requests[rid]["done"] = True
+
+        def probe():
             try:
                 res = cdp.call("Runtime.evaluate", {"expression": PROBE, "returnByValue": True}, 5)
                 value = (res.get("result") or {}).get("value")
-                state = json.loads(value) if value else None
+                return json.loads(value) if value else None
             except (WSError, ValueError):
-                state = None  # mid-navigation: the next read will do
-            if state and len(state) == 3 and state[1] != "about:blank":
-                ready, _, markup = state
-                if markup and markup == prev:
-                    stable_for += poll
-                else:
-                    stable_for = 0.0
-                dom = markup
-                prev = markup
-                if ready == "complete" and stable_for >= quiet / 1000.0:
-                    quieted = True
-                    break
-            elif not alive():
-                sys.stderr.write("browser exited while settling\n")
-                return 4
-            time.sleep(poll)
-        if not dom:
+                return None
+
+        quieted = False
+        state = None
+        deadline = time.monotonic() + bound
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            cdp.pump(min(left, 0.04))
+            evs, cdp.events = cdp.events, []
+            absorb(evs)
+            state = probe()
+            if not state or len(state) != 6:
+                if not alive():
+                    sys.stderr.write("browser exited while settling\n")
+                    return 4
+                continue
+            ready, href, changes, frames, quiet, text = state
+            if href in ("", "about:blank"):
+                continue
+            pending = [r for r in requests.values() if not r["done"] and not r["stream"]]
+            streams = [r for r in requests.values() if r["stream"]]
+            if ready != "complete" or quiet < QUIET_FRAMES:
+                continue
+            content = (text > 0) if streams else (not pending)
+            if content:
+                quieted = True
+                break
+        if state is None or state[1] in ("", "about:blank"):
             sys.stderr.write("the page never gave a document\n")
             return 5
 
@@ -319,21 +428,44 @@ def main():
                 fh.write(base64.b64decode(data))
         # Re-read: the text handed back should be the document the picture was
         # taken of, even if the page moved again in between.
-        try:
-            res = cdp.call("Runtime.evaluate", {"expression": PROBE, "returnByValue": True}, 5)
-            state = json.loads((res.get("result") or {}).get("value") or "[]")
-            if len(state) == 3 and state[2]:
-                dom = state[2]
-        except (WSError, ValueError):
-            pass
+        dom = ""
+        for _ in range(2):
+            try:
+                res = cdp.call("Runtime.evaluate", {"expression": MARKUP, "returnByValue": True}, 5)
+                got = json.loads((res.get("result") or {}).get("value") or "[]")
+                if len(got) == 3 and got[2]:
+                    dom = got[2]
+                    break
+            except (WSError, ValueError):
+                pass
+        if not dom:
+            sys.stderr.write("no document after settle\n")
+            return 5
         with open(out_html, "w") as fh:
             fh.write(dom[: 512 * 1024])
         if not quieted:
-            with open(out_html + ".moving", "w") as fh:
-                fh.write("1")
-        sys.stderr.write("settled in %.0fms (quiet %dms, dom %d bytes, %s)\n"
-                         % ((time.monotonic() - t0) * 1000, quiet, len(dom),
-                            "quiet" if quieted else "still changing"))
+            ready, href, changes, frames, quiet, text = state
+            pending = [r for r in requests.values() if not r["done"] and not r["stream"]]
+            streams = [r for r in requests.values() if r["stream"]]
+            if ready != "complete":
+                why = "the document was still %s" % (ready or "loading")
+            elif pending:
+                why = "waiting for %d pending request%s: %s" % (
+                    len(pending), "" if len(pending) == 1 else "s",
+                    ", ".join(r["url"] for r in pending[:3]),
+                )
+            elif streams:
+                why = "waiting for the first text from %d open stream%s" % (
+                    len(streams), "" if len(streams) == 1 else "s")
+            else:
+                why = "waiting for the document to hold still for %d frames (it changed %d times in %d frames)" % (
+                    QUIET_FRAMES, changes, frames)
+            with open(out_html + ".waited", "w") as fh:
+                fh.write(why)
+        sys.stderr.write("settled in %.0fms (%s, dom %d bytes, %s)\n"
+                         % ((time.monotonic() - t0) * 1000,
+                            "unchanged for %d frames" % QUIET_FRAMES if quieted else why,
+                            len(dom), "quiet" if quieted else "still changing"))
         return 0
     except WSError as exc:
         sys.stderr.write("devtools: %s\n" % exc)
@@ -504,16 +636,16 @@ base_flags() {
 EOF
 }
 
-# The settled capture, over DevTools. Its own note file says whether the document
-# went quiet or the wait ran out with the page still moving.
+# The settled capture, over DevTools. Its note file says what the wait was still
+# waiting for when the bound ran out.
 settle_attempt() {
   dir=$1
   ad="$d/$dir"
   mkdir -p "$ad"
   base_flags "$ad/flags"
-  run_capped "${SCREEN_SETTLE_CAP:-10}" python3 "$settle_py" "$SCREEN_URL" "$ad/out.png" \
-    "$ad/dom.html" "$ad/flags" "$SCREEN_WAIT" "$SCREEN_W,$SCREEN_H" "$SCREEN_MODE" "$chrome" \
-    >"$ad/log" 2>&1
+  run_capped "${SCREEN_SETTLE_CAP:-22}" python3 "$settle_py" "$SCREEN_URL" "$ad/out.png" \
+    "$ad/dom.html" "$ad/flags" "${SCREEN_SETTLE_BOUND:-$SCREEN_WAIT}" "$SCREEN_W,$SCREEN_H" \
+    "$SCREEN_MODE" "$chrome" >"$ad/log" 2>&1
   if [ "$SCREEN_MODE" = dom ]; then
     [ -s "$ad/dom.html" ]
   else
@@ -566,8 +698,8 @@ while IFS= read -r chrome; do
   note=""
   if [ -n "$settle_py" ] && settle_attempt "$p-settle"; then
     use="$p-settle"
-    if [ -f "$d/$p-settle/dom.html.moving" ]; then
-      note="the page kept changing; this is what it looked like when the wait ended"
+    if [ -s "$d/$p-settle/dom.html.waited" ]; then
+      note="$(head -c 300 "$d/$p-settle/dom.html.waited"); this is what it looked like when the wait ended"
     fi
   fi
   if [ -z "$use" ]; then
@@ -774,11 +906,15 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<Captured, Bo
             "SCREEN_SETTLE".to_string(),
             if settle_enabled() { "1" } else { "0" }.to_string(),
         ),
-        // The helper bounds itself by `wait`; this is the backstop for a browser
-        // that answers its DevTools port and then does nothing.
+        // The helper's own bound is the settle failure path; this is the backstop for a
+        // browser that answers its DevTools port and then does nothing.
+        (
+            "SCREEN_SETTLE_BOUND".to_string(),
+            wait.max(SETTLE_BOUND_MS).to_string(),
+        ),
         (
             "SCREEN_SETTLE_CAP".to_string(),
-            seconds(wait + SETTLE_GRACE_MS),
+            seconds(wait.max(SETTLE_BOUND_MS) + SETTLE_GRACE_MS),
         ),
     ];
     // The spawn clears its environment; carry the operator's override through by name.
@@ -1079,11 +1215,10 @@ mod tests {
         );
     }
 
-    /// A page that keeps moving must be said so, and the browser must be asked when
-    /// it stopped rather than given a budget and hoped for: the command line has no
-    /// settle signal, and a headless page reports itself hidden so its timers land in
-    /// one-second buckets, which is how a page that renders from a script gets caught
-    /// mid-render. The helper runs first and the command-line passes follow it.
+    /// The settle pass must decide "rendered" from signals the page itself gives - the load
+    /// event, the network drained, unchanged animation frames, a stream's first text - and never
+    /// from a wall-clock quiet period: the command line has no settle signal and a headless page
+    /// clamps timers to one-second buckets. The helper runs first and the command-line passes follow.
     #[test]
     fn the_script_asks_the_browser_when_the_page_has_settled() {
         let run = script();
@@ -1103,9 +1238,25 @@ mod tests {
             .find("attempt \"$p-one\" 1")
             .expect("no settled command-line pass");
         assert!(asked < told, "the command line runs before the helper");
-        // A page that never goes quiet is returned with a note, not as if it settled.
-        assert!(run.contains("dom.html.moving"));
-        assert!(run.contains("the page kept changing"));
+        // The observable signals: the document is observed from its start, its requests are
+        // counted, and the quiet window is a number of animation frames.
+        assert!(run.contains("Page.addScriptToEvaluateOnNewDocument"));
+        assert!(run.contains("Network.enable"));
+        assert!(run.contains("MutationObserver"));
+        assert!(run.contains("requestAnimationFrame(tick)"));
+        assert!(run.contains("quiet < QUIET_FRAMES"));
+        assert!(
+            !run.contains("time.sleep(poll)"),
+            "the settle loop is waiting out a quiet period in wall-clock time again"
+        );
+        // The bound is the failure path and says what it was waiting for.
+        assert!(run.contains("dom.html.waited"));
+        assert!(run.contains("this is what it looked like when the wait ended"));
+        assert!(
+            run.contains("\"${SCREEN_SETTLE_BOUND:-$SCREEN_WAIT}\""),
+            "the helper is not handed the settle bound"
+        );
+        assert!(super::SETTLE_BOUND_MS >= 10_000);
     }
 
     /// Both kinds of pass drive one browser with one set of flags: the keychain
