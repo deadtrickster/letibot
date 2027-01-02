@@ -3,6 +3,7 @@
 # beside itself, and speaks enough JSON-RPC to answer the handshake, a thread, and a turn whose
 # text is FAKE-CODEX-ANSWER. Never the real Codex, and never the network.
 # Markers in a turn's words:
+#   FAKE-CODEX-REASON a reasoning item (summary FAKE-THOUGHT) before the tool call and answer.
 #   FAKE-CODEX-TOOL  a commandExecution item (output FAKE-TOOL-OUTPUT) before the answer.
 #   FAKE-CODEX-ASK   a server→client approval request (numeric id 0); the turn's rows wait for
 #                    letibot's answer, the way the real server waits on its host.
@@ -76,6 +77,11 @@ while IFS= read -r line; do
 		case $line in
 		*FAKE-CODEX-WARN*)
 			printf '{"jsonrpc":"2.0","method":"warning","params":{"message":"FAKE-CODEX-WARNED"}}\n'
+			;;
+		esac
+		case $line in
+		*FAKE-CODEX-REASON*)
+			printf '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"reasoning","id":"rs-fake-%s","summary":["FAKE-THOUGHT"],"content":[]}}}\n' "$n"
 			;;
 		esac
 		case $line in
