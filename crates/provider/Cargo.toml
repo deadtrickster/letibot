@@ -28,6 +28,11 @@ sha2 = "0.10"
 [dev-dependencies]
 # A fake provider for the tests: the same hand-rolled server shape the flowy
 # tests use, so a test needs no network and no key.
+# A test's own scratch directory, and a spawn with the session's doors off: the chat-template
+# render spawns python3.
+letibot-testenv.workspace = true
+# `apparatus::present`, the tree's one door for "python3 with jinja2 is not on this box".
+letibot-tokencore.workspace = true
 
 [features]
 # The loopback doors and waits the tests use, for the daemon's tests too.
