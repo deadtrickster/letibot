@@ -368,7 +368,7 @@ fn a_multi_hunk_edit_opens_on_its_first_change_and_keeps_the_later_hunks() {
         // The seam is the row's own: `+N diff rows · /t unfolds it`, from rano's fold.
         let seam = screen
             .lines()
-            .find(|l| l.contains("diff rows · /t unfolds it"))
+            .find(|l| l.contains(" diff row") && l.contains("· /t unfolds it"))
             .unwrap_or_else(|| panic!("no seam under the folded card, split={split}:\n{screen}"));
         assert!(seam.contains("+"), "the seam lost its count: {seam}");
     }

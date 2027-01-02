@@ -79,7 +79,7 @@ fn an_edit_card_shows_the_lines_it_removes_and_adds() {
         "the diff is under the ladder:\n{screen}"
     );
     assert!(
-        !screen.contains("diff rows"),
+        !screen.contains("diff row"),
         "a small diff was folded:\n{screen}"
     );
 }
@@ -100,7 +100,7 @@ fn a_write_of_a_new_file_shows_its_lines() {
         );
     }
     assert!(
-        !screen.contains("diff rows"),
+        !screen.contains("diff row"),
         "five lines were folded:\n{screen}"
     );
 }
@@ -121,7 +121,7 @@ fn a_huge_diff_folds_with_a_count_and_alt_d_opens_it() {
     );
     let fold = folded
         .lines()
-        .find(|l| l.contains("diff rows · alt-d shows the whole diff"))
+        .find(|l| l.contains(" diff row") && l.contains("· alt-d shows the whole diff"))
         .unwrap_or_else(|| panic!("no fold line:\n{folded}"));
     let hidden: usize = fold
         .split("+")

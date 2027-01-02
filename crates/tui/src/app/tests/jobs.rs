@@ -1125,7 +1125,7 @@ fn a_jobs_completion_draws_the_files_it_changed() {
     a.refold();
     let open = a.screen(120, 40).join("\n");
     assert!(
-        open.contains("GAMMA") && !open.contains("diff rows"),
+        open.contains("GAMMA") && !open.contains("diff row"),
         "open, the whole change and nothing elided:\n{open}"
     );
 }

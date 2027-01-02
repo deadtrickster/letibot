@@ -225,7 +225,9 @@ fn a_detected_diff_is_drawn_as_the_edit_card_draws_one() {
         "the card's own fold keeps the first rows: {kept:?}"
     );
     // The edit card's own seam, counting what it hid.
-    let seam = format!("… +{} diff rows · /t unfolds it", drawn.len() - 8);
+    let hidden = drawn.len() - 8;
+    let rows = if hidden == 1 { "row" } else { "rows" };
+    let seam = format!("… +{hidden} diff {rows} · /t unfolds it");
     assert_eq!(
         folded.last().map(|l| l.trim()),
         Some(seam.as_str()),
@@ -234,7 +236,7 @@ fn a_detected_diff_is_drawn_as_the_edit_card_draws_one() {
 
     let open = rows(Fold::Open);
     assert!(
-        !open.iter().any(|r| r.contains("diff rows")),
+        !open.iter().any(|r| r.contains("diff row")),
         "nothing is elided when it is open: {open:?}"
     );
     assert!(
@@ -305,7 +307,7 @@ fn two_changed_files_are_two_diffs_each_drawn_as_an_edit_card() {
         "the change itself is drawn for each file: {both}"
     );
     assert!(
-        !open.iter().any(|r| r.contains("diff rows")),
+        !open.iter().any(|r| r.contains("diff row")),
         "nothing is elided when it is open: {open:?}"
     );
 }
@@ -368,7 +370,7 @@ fn a_checkout_there_and_back_draws_one_line_and_no_diff() {
         1,
         "the git line, once:\n{screen}"
     );
-    assert!(!screen.contains("diff rows"), "no diff:\n{screen}");
+    assert!(!screen.contains("diff row"), "no diff:\n{screen}");
     assert!(
         !screen.contains("by the command, not `edit`"),
         "a sweep that netted nothing says only its git line:\n{screen}"
@@ -402,7 +404,7 @@ fn a_sed_on_two_files_draws_one_note_and_two_diffs() {
     a.refold();
     let open = a.screen(120, 40).join("\n");
     assert!(open.contains("a.txt") && open.contains("b.txt"), "{open}");
-    assert!(!open.contains("diff rows"), "open draws them:\n{open}");
+    assert!(!open.contains("diff row"), "open draws them:\n{open}");
 }
 
 /// A `git stash` that leaves the tree changed: the git line, and the net-changed file's diff.

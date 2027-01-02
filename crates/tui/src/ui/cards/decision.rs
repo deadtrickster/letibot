@@ -370,10 +370,7 @@ impl App {
                 0 => continue,
                 hidden => format!(
                     "  {}",
-                    crate::i18n::tf(
-                        "card.diff.more",
-                        &[("n", &hidden.to_string()), ("key", CARD_DIFF_KEY)],
-                    )
+                    crate::i18n::count("card.diff.more", hidden).replace("{key}", CARD_DIFF_KEY)
                 ),
             };
             out.push(row(
