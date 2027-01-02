@@ -2640,8 +2640,26 @@ fn a_ref_names_the_line_and_the_room_the_writer_did_not_name() {
         "the room is part of the answer"
     );
     assert_eq!(message.text, "the migration is done");
-    // The row is drawn as the room draws every row it hands a reader: the author spelled `name@box`.
-    assert_eq!(message.author, "s-a1@lab2x1");
+    // The row is the one a read of that room hands back. How an author is spelled is the room's
+    // business and not the ref's; what matters is that a line is not drawn two ways.
+    let read = match op.call(Request::Read {
+        room: project_room(A),
+        since: 0,
+        last: None,
+        thread: None,
+        before: None,
+    }) {
+        Response::History(h) => h.rows,
+        other => panic!("the operator reads the project: {other:?}"),
+    };
+    assert_eq!(
+        message.author,
+        read.iter()
+            .find(|m| m.seq == line.seq)
+            .expect("the line is in its room")
+            .author,
+        "the ref's row is the room's own row"
+    );
     assert_eq!(root, line.seq, "a line nobody answered is its own root");
     assert_eq!(
         thread.iter().map(|m| m.seq).collect::<Vec<_>>(),

@@ -5111,8 +5111,8 @@ fn rooms_ref_route(stream: &mut TcpStream, server: &Server, path_and_query: &str
             stream,
             400,
             "invalid_ref",
-            "`ref` is the reference itself: `?ref=%2312171` for `#12171`, or `%23lab1x1%23…` for a \
-             line on another box",
+            "`ref` is the reference itself: `?ref=%2312171` for `#12171`, or `?ref=lab1x1%2312171` \
+             for a line on another box",
         );
     };
     match server.rooms.resolve_ref(&raw) {

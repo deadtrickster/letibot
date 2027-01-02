@@ -9235,6 +9235,239 @@ fn the_room_routes_are_owner_only() {
     }
 }
 
+/// One line said under a root, so a ref to it has a thread to answer with.
+fn seat_replies(who: &letibot_room::client::Client, room: &str, text: &str, root: u64) -> u64 {
+    match who
+        .request(&letibot_room::Request::Say {
+            id: format!("t-{root}"),
+            room: room.into(),
+            text: text.into(),
+            to: None,
+            thread: Some(root),
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: letibot_room::SayKind::Announce,
+        })
+        .expect("the reply lands")
+    {
+        letibot_room::Response::Said { message, .. } => message.seq,
+        other => panic!("the seat was refused: {other:?}"),
+    }
+}
+
+/// A reader holding `#<seq>` and nothing else: the door answers the line, the room it was said in,
+/// the root it hangs from and the thread it hangs in. The room is in the answer rather than the
+/// request because the box counts every room with one counter, which is the whole reason a writer of
+/// a ref never had to name one.
+#[test]
+fn a_room_ref_resolves_a_seq_to_its_room_its_anchor_and_its_thread() {
+    let _env = lock_env();
+    let world = World::start("rmref", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmref");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let root = seat_says(&writer, "host", "the plan for the migration");
+    let line = seat_replies(&writer, "host", "the first step is done", root);
+    drop(writer);
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/rooms/ref?ref=%23{line}"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ref"], format!("#{line}"), "{body}");
+    assert_eq!(
+        v["host"], "lab2x1",
+        "the answer says which box answered: {body}"
+    );
+    assert_eq!(v["seq"], line, "{body}");
+    assert_eq!(v["room"], "host", "the room comes back: {body}");
+    assert_eq!(v["author"], "s-writer", "{body}");
+    assert_eq!(v["text"], "the first step is done", "{body}");
+    assert_eq!(v["root"], root, "the line hangs from its root: {body}");
+    assert_eq!(v["url"], format!("/room/host?msg={line}"), "{body}");
+    let thread: Vec<Value> = v["thread"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["seq"].clone())
+        .collect();
+    assert_eq!(
+        thread,
+        vec![json!(root), json!(line)],
+        "oldest first: {body}"
+    );
+}
+
+/// A ref is a read in the room's own sense: a page that resolves a number a reader clicked must not
+/// quietly mark the room read. The unread count is the fact a reader would notice moving.
+#[test]
+fn a_room_ref_is_a_read_and_marks_nothing_seen() {
+    let _env = lock_env();
+    let world = World::start("rmrefrd", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmrefrd");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let line = seat_says(&writer, "host", "a line nobody has read yet");
+    drop(writer);
+
+    let (_, body) = call(addr, "GET", "/v1/rooms", Some(TOKEN_A), None);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rooms"][0]["unread"], 1, "{body}");
+
+    let (status, _) = call(
+        addr,
+        "GET",
+        &format!("/v1/rooms/ref?ref=%23{line}"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200);
+
+    let (_, body) = call(addr, "GET", "/v1/rooms", Some(TOKEN_A), None);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["rooms"][0]["unread"], 1,
+        "resolving a ref read the line, it did not read the room: {body}"
+    );
+}
+
+/// A chip cannot show a record, and a client should not have to cut one: the answer carries the
+/// first line short, and the whole of it beside it.
+#[test]
+fn a_resolved_ref_cuts_the_excerpt_and_keeps_the_whole_line() {
+    let _env = lock_env();
+    let world = World::start("rmrefcut", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmrefcut");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let long = "x".repeat(200);
+    let line = seat_says(&writer, "host", &long);
+    drop(writer);
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/rooms/ref?ref=%23{line}"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["text"], long, "the whole line is still the line: {body}");
+    let excerpt = v["excerpt"].as_str().unwrap();
+    assert_eq!(excerpt.chars().count(), 161, "{excerpt}");
+    assert!(excerpt.ends_with('…'), "{excerpt}");
+    assert!(excerpt.starts_with("xxxx"), "{excerpt}");
+}
+
+/// A number this box never issued is nowhere - not in one room and everywhere in the others, because
+/// the counter is the box's, not the room's.
+#[test]
+fn a_room_ref_the_box_never_issued_is_404() {
+    let _env = lock_env();
+    let world = World::start("rmrefno", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmrefno");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    seat_says(&writer, "host", "one line, and no other");
+    drop(writer);
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/ref?ref=%239999",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "unknown_ref", "{body}");
+}
+
+/// A ref may name another box. This one answers for its own log and refuses the other by name, with
+/// the door to ask at, because the peer link between boxes carries messages and not reads - so a
+/// ref is not a thing this box may quietly forward.
+#[test]
+fn a_room_ref_naming_another_box_names_the_door_to_ask() {
+    let _env = lock_env();
+    let world = World::start("rmrefbox", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmrefbox");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/ref?ref=lab1x1%2312171",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "ref_other_box", "{body}");
+    let why = v["error"]["message"].as_str().unwrap();
+    assert!(why.contains("lab1x1"), "it says which box: {why}");
+    assert!(why.contains("/v1/rooms/ref"), "and where to ask it: {why}");
+}
+
+/// A `ref` that is not a reference is refused at the door, before a frame is sent: `#` alone, a word
+/// after the `#`, and zero - which the room's counter never issues - are all the same mistake.
+#[test]
+fn a_room_ref_that_is_not_a_reference_is_400() {
+    let _env = lock_env();
+    let world = World::start("rmrefbad", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmrefbad");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    for query in [
+        "",
+        "ref=",
+        "ref=%23",
+        "ref=%23abc",
+        "ref=%230",
+        "ref=nonsense",
+    ] {
+        let path = if query.is_empty() {
+            "/v1/rooms/ref".to_string()
+        } else {
+            format!("/v1/rooms/ref?{query}")
+        };
+        let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+        assert_eq!(status, 400, "{path}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], "invalid_ref", "{path}: {body}");
+    }
+}
+
+/// Every room route is the owner's, and this one more so than most: it reads any line on the box,
+/// including a dm line neither end of it is party to, because the person's own page carries refs to
+/// those. A token that is not the owner's gets the door's answer, not a hint about the number.
+#[test]
+fn a_room_ref_a_non_owner_token_cannot_read() {
+    let _env = lock_env();
+    let world = World::start("rmrefown", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmrefown");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let line = seat_says(&writer, "host", "a line only the owner may resolve");
+    drop(writer);
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/rooms/ref?ref=%23{line}"),
+        Some(TOKEN_B),
+        None,
+    );
+    assert_eq!(status, 403, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "not_owner", "{body}");
+}
+
 /// A picture goes into the coordinator's blob store, a line names it, the line reads back with its
 /// attachment and a `blob:` ref in its words, and the bytes come back by id with an immutable
 /// cache. A file that is not a picture and an id that is not a blob are refused before the room.
