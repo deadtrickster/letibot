@@ -637,8 +637,8 @@ fn a_slow_median_pauses_the_job_too() {
         Ok(r#"{"verdict":"none"}"#.into())
     });
     let rows = Arc::new(Rows::default());
-    // Slow against the budget, yet far inside the deadline: a tighter deadline turned slow
-    // answers into missed ones on a loaded box.
+    // Slow against the 200 ms budget, yet far inside the deadline: a 300 ms deadline left 50 ms
+    // of margin, and a loaded box turned the slow answers into missed ones.
     let timing = Timing {
         deadline: Duration::from_secs(3),
         ..fast()

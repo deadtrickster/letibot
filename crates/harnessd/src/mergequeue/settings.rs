@@ -1488,7 +1488,9 @@ mod reference_tests {
 
     /// A `[queue]` with every key the reference documents, plus `[queue.claude]`, read by EVERY
     /// reader of that table: the queue's own and the model's. A documented key one reader has never
-    /// heard of refuses the whole table, so the document comes from the reference, not typed out.
+    /// heard of refuses the whole table, and the project's reviewer cannot start. The document is
+    /// built from the reference rather than typed out, so it says what the reference says the day a
+    /// key is added.
     #[test]
     fn the_documented_queue_table_loads_in_every_reader() {
         let mut doc = String::new();
