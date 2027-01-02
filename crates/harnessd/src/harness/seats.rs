@@ -4,9 +4,11 @@
 //! daemon: a fleet is several hosts driving one llama-server, and only the server knows how many of
 //! its requests are working. The reading — the `/metrics` gauges, the `/props` cap, the `/slots`
 //! fallback — its cache and the said-once rule are [`letibot_provider::seats`]; this is the three
-//! decisions a session takes from it — a MOVE onto a full door is refused with the numbers, a full
-//! door is skipped as a `[fallback]` candidate, and a round already on one waits, said, until a
-//! seat frees or the bound is spent.
+//! decisions a session takes from it — an automatic MOVE onto a full door (a `[fallback]`, a limit's
+//! way back) is refused with the numbers and a full door is skipped as a `[fallback]` candidate,
+//! an explicit switch always applies and its answer says the round waits for a seat (the operator's
+//! ruling, 2027-01-02: "revert it, if i told it to switch it must switch"), and a round on a full
+//! door waits, said, until a seat frees or the bound is spent.
 //!
 //! `Harness::open` is deliberately NOT guarded: that path is also the resume path, and refusing a
 //! resume would strand a stored session that nothing can move. A spawn onto a full box reaches the
@@ -101,6 +103,29 @@ pub(crate) fn move_refused(
     (taken >= capacity).then_some((taken, capacity))
 }
 
+/// The same question in the form a `/models` name spells it: a door named, no `ProviderConfig` yet.
+/// Free of `Harness` so an answer composed where the ask is taken reads the door the move will.
+pub(crate) fn move_refused_by_name(
+    name: &str,
+    now: &str,
+    file: Option<&std::path::Path>,
+    hub: &Hub,
+) -> Option<(usize, usize)> {
+    let (provider, model) = crate::slash::split_model_name(name);
+    let pc = crate::config::ProviderConfig {
+        name: provider,
+        model,
+        ..Default::default()
+    };
+    move_refused(Some(&pc), now, file, hub)
+}
+
+/// What an explicit switch's answer adds when its target door is full: the switch stands anyway and
+/// the round waits for a seat there.
+pub(crate) fn seat_wait_clause(busy: usize, capacity: usize) -> String {
+    format!("it is {busy}/{capacity} busy now, the turn waits for a seat")
+}
+
 /// The `model_seat_full` line: the numbers, and what the door's key is.
 pub(crate) fn seat_full_warn(target: &str, busy: usize, capacity: usize) -> String {
     format!(
@@ -150,12 +175,12 @@ impl Harness {
 
     /// The same question in the form a `[fallback]` list spells it: a `/models` name, no door yet.
     pub(crate) fn no_seat_for_by_name(&self, name: &str) -> Option<(usize, usize)> {
-        let (provider, model) = crate::slash::split_model_name(name);
-        self.no_seat_for(&crate::config::ProviderConfig {
-            name: provider,
-            model,
-            ..Default::default()
-        })
+        move_refused_by_name(
+            name,
+            &self.model_name(),
+            self.cfg.providers_file.as_deref(),
+            &self.hub,
+        )
     }
 
     /// What the server says about one door's seats, WITHOUT the exemption a move gets: `(taken,

@@ -496,28 +496,32 @@ pub(crate) fn resolve_line(
     }
 }
 
-/// A mid-turn `models NAME when` line resolved and checked BEFORE its pending sentence is said, so
-/// the answer is the one that will happen: a move onto a full door is refused here (R711) and only
-/// a switch this session can make is stashed. `Err` is the refusal; `--subagents` and a fold skip.
+/// A mid-turn switch line as it was answered: the target it names, and the target door's seats
+/// when its server says every one is working.
+pub(crate) struct Promised {
+    pub target: String,
+    pub full: Option<(usize, usize)>,
+}
+
+/// A mid-turn `models NAME when` line resolved - and its door's seats read - BEFORE its pending
+/// sentence is said, so the answer is the one that will happen: an explicit switch always applies
+/// (the operator's ruling, 2027-01-02), and a full target door is said in the answer with the
+/// numbers the round will wait behind. `Err` is a name this session cannot resolve; `--subagents`
+/// and a fold skip the seat reading.
 pub(crate) fn line_to_promise(
     line: &str,
     file: Option<&std::path::Path>,
     now: &str,
     hub: &Hub,
     when: SwitchWhen,
-) -> Result<(Option<ProviderConfig>, String, bool), String> {
+) -> Result<Promised, String> {
     let (choice, target, subagents) = resolve_line(line, file)?;
-    if subagents || when == SwitchWhen::OnCompaction {
-        return Ok((choice, target, subagents));
-    }
-    if let Some((busy, capacity)) = super::seats::move_refused(choice.as_ref(), now, file, hub) {
-        hub.warn(
-            "model_seat_full",
-            super::seats::seat_full_warn(&target, busy, capacity),
-        );
-        return Err(super::seats::seat_full_said(&target, busy, capacity));
-    }
-    Ok((choice, target, subagents))
+    let full = if subagents || when == SwitchWhen::OnCompaction {
+        None
+    } else {
+        super::seats::move_refused(choice.as_ref(), now, file, hub)
+    };
+    Ok(Promised { target, full })
 }
 
 /// The whole of `/models NAME when` on the asking thread: resolve, pose with each choice's cost,
@@ -1080,7 +1084,7 @@ impl Harness {
             // round the answer is read at, so neither is made here. `pend_switch_at` keeps the
             // moment, which is what decides which of the two doors takes it.
             let said = self.switch_ask.take_line_warned(&asked.target, asked.when);
-            self.pend_switch_at_said(asked.choice, asked.target, asked.when, !said);
+            self.pend_switch_at_said(asked.choice, asked.target, asked.when, !said, false);
             return Ok(true);
         }
         let target = asked.target.clone();

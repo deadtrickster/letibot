@@ -167,14 +167,14 @@ fn said(h: &Harness, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// The server says all three seats are working: the move onto the door is refused with the numbers,
-/// and the session is left exactly where it was.
+/// The server says all three seats are working: an unasked move (a `[fallback]`'s, a limit's way
+/// home) onto the door is refused with the numbers, and the session is left exactly where it was.
 #[test]
 fn a_full_door_is_not_switched_to_and_the_numbers_are_said() {
     let (url, _) = slots_server(200, &slot_list(3, 3));
     let (mut h, _bx) = opened_on("seat-full", &doors(&url, 3));
     let err = h
-        .set_provider(Some(on("capped")))
+        .set_provider_unasked(Some(on("capped")))
         .expect_err("all three of its seats are working");
     let msg = err.to_string();
     assert!(
@@ -242,7 +242,7 @@ fn the_server_sets_the_capacity_when_it_lists_fewer_seats_than_the_key() {
     let (url, _) = slots_server(200, &slot_list(1, 1));
     let (mut h, _bx) = opened_on("seat-one-slot", &doors(&url, 3));
     let err = h
-        .set_provider(Some(on("capped")))
+        .set_provider_unasked(Some(on("capped")))
         .expect_err("the box has one slot and it is working");
     assert!(
         err.to_string().contains("1/1"),
@@ -286,7 +286,7 @@ fn the_gauges_carry_the_numbers_a_full_door_is_refused_with() {
     let (url, answer) = slots_server_with_metrics(200, &slot_list(1, 1), Some(&gauges(2, 0)));
     let (mut h, _bx) = opened_on("seat-ondemand-full", &doors(&url, 2));
     let err = h
-        .set_provider(Some(on("capped")))
+        .set_provider_unasked(Some(on("capped")))
         .expect_err("the gauges say both seats are working");
     assert!(
         err.to_string().contains("2/2"),
@@ -301,7 +301,7 @@ fn the_gauges_carry_the_numbers_a_full_door_is_refused_with() {
     };
     std::thread::sleep(std::time::Duration::from_millis(2200));
     let err = h
-        .set_provider(Some(on("capped")))
+        .set_provider_unasked(Some(on("capped")))
         .expect_err("a request queued inside the server takes the second seat");
     assert!(
         err.to_string().contains("2/2"),
@@ -658,7 +658,7 @@ fn a_round_waits_when_this_box_holds_every_seat_its_key_allows() {
 
 /// A MOVE onto a door this box has filled with its own requests is refused with the numbers,
 /// though the server's reading still calls every seat free: the key bounds this box's rounds
-/// on the door, and a move that would add a fifth is the same overrun in another shape.
+/// on the door, and an unasked move that would add a fifth is the same overrun in another shape.
 #[test]
 fn a_move_onto_a_door_this_box_itself_has_filled_is_refused() {
     let (url, _) = slots_server(200, &slot_list(3, 0));
@@ -667,7 +667,7 @@ fn a_move_onto_a_door_this_box_itself_has_filled_is_refused() {
         .map(|_| letibot_provider::seats::take(&url, Some(3)).expect("a seat under the key"))
         .collect();
     let err = h
-        .set_provider(Some(on("capped")))
+        .set_provider_unasked(Some(on("capped")))
         .expect_err("all three seats are this box's own open requests");
     let msg = err.to_string();
     assert!(

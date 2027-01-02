@@ -3656,8 +3656,8 @@ mod queue;
 pub(crate) mod refusal;
 mod room;
 // The seats a model server has, counted at the SERVER (`GET /slots`) so a fleet's other
-// hosts count too. Refuses a move onto a full door, skips one as a `[fallback]` candidate, and
-// waits out a round already on it, said.
+// hosts count too. Refuses an automatic move onto a full door, skips one as a `[fallback]`
+// candidate, lets an explicit switch stand and say the turn waits, and waits out a round on it.
 pub(crate) mod seats;
 // Every tool result is bounded at write in BYTES by the cap its tool renders under.
 mod claude_turn;

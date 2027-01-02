@@ -318,7 +318,7 @@ impl Harness {
                 // The UNGATED door: this is a waypoint on the road to a fleet model, not a switch the operator asked
                 // for, and the gated door would see a prompt in flight, record `local` as pending and then move the
                 // endpoint under it. A fleet switch cannot arrive inside a turn anyway.
-                self.set_provider_now(None)?;
+                self.set_provider_now(None, false)?;
                 self.move_local_endpoint(&want, m)
             }
             LocalSwitch::OtherWeights {
@@ -763,23 +763,43 @@ impl Harness {
     /// Switch what answers this session's turns, underneath the conversation: `None` is the local server, and the
     /// transcript, ledger and tools are untouched. In flight the request is PENDING, since a mid-round switch re-issues
     /// the round carrying the rest of the old turn. A provider built for the model already on is a rebuild, not a switch.
+    /// This is the EXPLICIT door (`/models` at a head, a lead's `leticode_model`): it always applies, and a full target
+    /// door only means the round waits for a seat there (the operator's ruling, 2027-01-02).
     pub fn set_provider(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
     ) -> Result<String, HarnessError> {
-        self.enter_door(choice, false)
+        self.enter_door(choice, false, true)
     }
 
-    /// [`Harness::set_provider`]; `coming_back` is a resume's return to the door the session was on.
+    /// [`Harness::set_provider`] for a move nobody chose - a `[fallback]`'s way home, a limit's own
+    /// move back: the one door still refused when the target door's server says every seat works.
+    pub(crate) fn set_provider_unasked(
+        &mut self,
+        choice: Option<crate::config::ProviderConfig>,
+    ) -> Result<String, HarnessError> {
+        self.enter_door(choice, false, false)
+    }
+
+    /// [`Harness::set_provider`]; `coming_back` is a resume's return to the door the session was on,
+    /// and `asked` is whether a person or a seat chose the move - an explicit switch applies onto a
+    /// full door, an automatic one is refused there.
     fn enter_door(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
         coming_back: bool,
+        asked: bool,
     ) -> Result<String, HarnessError> {
         if self.prompt_in_flight.load(Ordering::SeqCst) {
             let target = model_name_of(&choice);
             if target != self.model_name() {
-                return Ok(self.pend_switch(choice, target));
+                return Ok(self.pend_switch_at_said(
+                    choice,
+                    target,
+                    SwitchWhen::TurnEnd,
+                    true,
+                    !asked,
+                ));
             }
             // Choosing the model already on while a switch waits is the way to call it off: the
             // turn ends on this model, and so does every turn after it. The switch card's cancel
@@ -794,7 +814,7 @@ impl Harness {
         // replaced is named.
         let before = self.model_name();
         let waiting = self.pending_switch.take();
-        let mut line = self.enter_door_now(choice, coming_back)?;
+        let mut line = self.enter_door_now(choice, coming_back, asked)?;
         // A switch made with nothing in flight has no moment of the card's to name: it was taken
         // between turns, and that is what is said rather than one of the four invented.
         self.session_registry.note_model_taken(
@@ -885,34 +905,33 @@ impl Harness {
     /// Record a switch for the end of this turn and say so: the sentence is both the return value and a
     /// `model_switch_pending` warning, so a head that did not type it has it on the status line. Durable
     /// first (`keep_the_switch`), and a switch it replaces is named.
-    pub(crate) fn pend_switch(
-        &mut self,
-        choice: Option<crate::config::ProviderConfig>,
-        target: String,
-    ) -> String {
-        self.pend_switch_at(choice, target, SwitchWhen::TurnEnd)
-    }
-
-    /// [`Self::pend_switch`] for a named moment. A second record for the same target is a PROMOTION
-    /// - the pending line's shortcuts - and says so once, in the one sentence the head draws.
     pub(crate) fn pend_switch_at(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
         target: String,
         when: SwitchWhen,
     ) -> String {
-        self.pend_switch_at_said(choice, target, when, true)
+        self.pend_switch_at_said(choice, target, when, true, false)
     }
 
-    /// [`Self::pend_switch_at`] with `announce` false when the head has already been told.
+    /// [`Self::pend_switch_at`] with `announce` false when the head has already been told, and
+    /// `forced` true for a move nobody chose (`[fallback]`), which keeps the seat refusal.
     pub(crate) fn pend_switch_at_said(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
         target: String,
         when: SwitchWhen,
         announce: bool,
+        forced: bool,
     ) -> String {
         let now = self.model_name();
+        // An explicit switch stands over a full door and the answer says the round waits for a
+        // seat there; a forced move is refused at its moment, so it promises nothing of the kind.
+        let full = if forced {
+            None
+        } else {
+            self.no_seat_for_by_name(&target)
+        };
         // The row the switch is, written first, so a daemon that dies before the turn ends leaves it
         // for the next one - and it carries the MOMENT, because a restart must resume both the
         // target and when it stands (`restore_pending_switch`).
@@ -928,7 +947,7 @@ impl Harness {
             }
             _ => String::new(),
         };
-        let mut said = format!("{promoted}{}", pending_said(&now, &target, when));
+        let mut said = format!("{promoted}{}", pending_said_with(&now, &target, when, full));
         if let Some(gone) = put.as_ref().and_then(|p| p.replaced.last()) {
             said.push_str(&format!(
                 " It replaces the pending switch to {}.",
@@ -940,7 +959,7 @@ impl Harness {
             choice,
             model: target,
             when,
-            forced: false,
+            forced,
         });
         if announce {
             self.hub.warn("model_switch_pending", said.clone());
@@ -1088,14 +1107,16 @@ impl Harness {
     fn set_provider_now(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
+        asked: bool,
     ) -> Result<String, HarnessError> {
-        self.enter_door_now(choice, false)
+        self.enter_door_now(choice, false, asked)
     }
 
     fn enter_door_now(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
         coming_back: bool,
+        asked: bool,
     ) -> Result<String, HarnessError> {
         // A switch clears the measured ratio in both directions: a measurement made on one model is not evidence about
         // another, and carrying it across presents a stale measurement as a current one. The old pair is kept as an
@@ -1111,14 +1132,19 @@ impl Harness {
             // window and vocabulary, re-seated, not a provider clear. `set_own_server` is this arm.
             None => self.set_own_server(true),
             Some(pc) => {
-                // A door whose SERVER says every seat is working is not moved onto. The count
-                // is the server's own, so it holds the sessions other hosts are driving at the same
-                // box — the ones nobody can see from here, which is why the key asks the machine
-                // instead of counting this daemon's own. The numbers are the answer: "full" without
-                // them cannot be told apart from a door that was never reachable.
-                // A session coming back is not a move: its round waits for a seat there, as it did
-                // before the daemon ended.
-                if !coming_back && let Some((busy, capacity)) = self.no_seat_for(&pc) {
+                // A door whose SERVER says every seat is working is not moved onto by a move
+                // nobody chose: refused with the numbers, since "full" without them cannot be told
+                // apart from a door that was never reachable, and the count is the server's own so
+                // it holds the sessions other hosts are driving there. An EXPLICIT switch always
+                // applies (the operator's ruling, 2027-01-02), and its answer says the round waits
+                // for a seat there. A session coming back is not a move: its round waits for a
+                // seat there, as it did before the daemon ended.
+                let full = if coming_back {
+                    None
+                } else {
+                    self.no_seat_for(&pc)
+                };
+                if !asked && let Some((busy, capacity)) = full {
                     let target = model_name_of(&Some(pc.clone()));
                     self.hub.warn(
                         "model_seat_full",
@@ -1168,6 +1194,12 @@ impl Harness {
                 // it came from the LOCAL server's `/props`, so leaving it there measured a cloud
                 // conversation against the llama-server's window.
                 line.push_str(&self.retune_window(&pc));
+                if let Some((busy, capacity)) = full {
+                    line.push_str(&format!(
+                        "; {}",
+                        super::seats::seat_wait_clause(busy, capacity)
+                    ));
+                }
                 // After everything that can fail, and before anything reads it.
                 self.note_the_way_back();
                 self.carry_the_scale();
@@ -1283,7 +1315,8 @@ impl Harness {
         let back = TurnModelBack {
             provider: self.cfg.provider.clone(),
         };
-        self.set_provider_now(target).map_err(|e| e.to_string())?;
+        self.set_provider_now(target, false)
+            .map_err(|e| e.to_string())?;
         Ok(Some(back))
     }
 
@@ -1292,7 +1325,7 @@ impl Harness {
         if model_name_of(&back.provider) == self.model_name() {
             return Ok(());
         }
-        self.set_provider_now(back.provider)
+        self.set_provider_now(back.provider, false)
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
@@ -2194,7 +2227,7 @@ impl Harness {
         let moment = pending.when;
         let before = self.model_name();
         let mut warms = false;
-        match self.set_provider_now(pending.choice) {
+        match self.set_provider_now(pending.choice, !pending.forced) {
             Ok(line) => {
                 // Say on the record WHICH moment this landed at, for a reader of this session that
                 // is not this session: a parent's `task_model` answer can only say *queued*, and the
@@ -2397,7 +2430,7 @@ impl Harness {
             self.cfg.providers_file.as_deref(),
         ) {
             Ok((crate::slash::ModelChoice::Metered(choice), _)) => {
-                match self.enter_door(Some(choice), true) {
+                match self.enter_door(Some(choice), true, false) {
                     Ok(_) => Some(format!("restored to {stored}")),
                     Err(e) => Some(format!("could not restore {stored}: {e}")),
                 }
@@ -2893,6 +2926,23 @@ pub(crate) fn pending_said(now: &str, target: &str, when: SwitchWhen) -> String 
             "turns go to {target} when this session next compacts; {now} writes the summary and \
              the switch stands where the fold lands"
         ),
+    }
+}
+
+/// [`pending_said`] with the target door's seats folded in when its server says every one is
+/// working: an explicit switch stands anyway, and the answer says the round waits for a seat there.
+pub(crate) fn pending_said_with(
+    now: &str,
+    target: &str,
+    when: SwitchWhen,
+    full: Option<(usize, usize)>,
+) -> String {
+    let said = pending_said(now, target, when);
+    match full {
+        Some((busy, capacity)) => {
+            format!("{said}; {}", super::seats::seat_wait_clause(busy, capacity))
+        }
+        None => said,
     }
 }
 
