@@ -614,17 +614,16 @@ fn a_read_only_status_chain_is_the_sessions_even_with_a_subshell() {
     }
 }
 
-/// The half of that same line that asks, and why it stays asked: `same-code` is a program layer A
-/// has never heard of, and `Unknown` is the one intent the owned rung refuses and the one no grant
-/// can be taken on ([`crate::grant::NotCovered::Unknown`]) — which is why that run's card withheld
-/// `allow_always` too. A wrapper does not hide it and a chain of reads beside it does not cover it.
+/// A program layer A has never heard of still asks: `Unknown` is the one intent the owned rung
+/// refuses and the one no grant can be taken on ([`crate::grant::NotCovered::Unknown`]). A wrapper
+/// does not hide it and a chain of reads beside it does not cover it.
 #[test]
 fn an_unclassified_program_in_a_chain_of_reads_still_asks() {
     let sha = "e15c21433f04562c864e3f2624df3811ce7ac819";
     for command in [
-        format!("same-code . {sha}"),
-        format!("time same-code . {sha}"),
-        format!("cd /w && git rev-parse HEAD && time same-code . {sha}"),
+        format!("frobnicate . {sha}"),
+        format!("time frobnicate . {sha}"),
+        format!("cd /w && git rev-parse HEAD && time frobnicate . {sha}"),
     ] {
         assert!(
             automode(&command).is_err(),

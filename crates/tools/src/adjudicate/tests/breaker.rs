@@ -150,7 +150,7 @@ fn an_admission_clears_the_direction_so_the_breaker_is_not_a_permanent_ban() {
     assert!(matches!(g.admit(&bash(&args)), GateDecision::Refuse { .. }));
     assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
     // The loop closed, so the count is gone and the next refusal starts over.
-    let args = json!({"command": "/usr/bin/awk {print} /home/dead/a.txt"});
+    let args = json!({"command": "/usr/bin/awk 'BEGIN{system(\"true\")}' /home/dead/a.txt"});
     assert!(matches!(g.admit(&bash(&args)), GateDecision::Refuse { .. }));
     assert!(g.breaker.open_directions().is_empty());
 }
