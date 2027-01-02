@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# **A theme recolours the head, and a line it cannot use is said, not obeyed.**
-#
-# `head.toml` names a theme in `themes/` beside it and adds one `color.` line of its own; the
-# replayed session's operator row is the role the theme overrides (`user_block`), in an exact
-# colour, so what reaches the terminal is truecolor. `screen -e` reads the cells' SGR back.
+# A theme recolours the head, and a line it cannot use is said, not obeyed. `head.toml` names a
+# theme in `themes/` and adds a `color.` line; the operator row (`user_block`) reaches the
+# terminal as truecolor, and `screen -e` reads the cells' SGR back.
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 mkdir -p "$CONFIG/letibot/themes"

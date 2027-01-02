@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# **A merge-queue entry is reviewed by a gatekeeper subagent, and the verdict lands on its row.**
-#
-# The operator, 2026-10-09: entries had waited ten hours and more, because the queue asked a
-# reviewer nobody could start. Now the review runs as a hidden child of the session the entry
-# came from. Driven end to end on a real daemon: the queue's ring, the host's spawn, the child's
-# turn on the scripted model (`GATEKEEPER` in fakemodel.py), and the verdict written back.
-# Local only: it runs the release daemon with a model server of its own.
+# A merge-queue entry is reviewed by a gatekeeper subagent (a hidden child of the session the
+# entry came from), and the verdict lands on its row. Local only: release daemon plus its own
+# scripted model (`GATEKEEPER` in fakemodel.py).
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 
 [ -x "$ROOT/target/release/harnessd" ] || { echo "acceptance: cargo build --release first"; exit 2; }

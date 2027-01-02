@@ -1,10 +1,7 @@
 #!/bin/sh
-# Format-check the Rust files a change touches, and nothing else.
-#
-#     sh scripts/check-fmt.sh <base-rev>      e.g. origin/main, or a push's `before`
-#
-# The tree is not rustfmt-clean, so `cargo fmt --all -- --check` would fail for reasons
-# unrelated to the change. An unresolvable base fails rather than passes.
+# Format-check the Rust files a change touches, and nothing else.  usage: check-fmt.sh <base-rev>
+# (e.g. origin/main, or a push's `before`). The tree is not rustfmt-clean, so a whole-tree
+# `cargo fmt --all -- --check` fails for unrelated reasons; an unresolvable base fails too.
 set -eu
 
 base=${1:-}

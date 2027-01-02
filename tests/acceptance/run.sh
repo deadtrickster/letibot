@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# **Every acceptance spec, against the real head in tmux.** Exits non-zero when any fails.
-#
-#   cargo build -p letibot-tui --bin letibot-tui && tests/acceptance/run.sh
-#   LETIBOT_TUI=target/release/letibot-tui tests/acceptance/run.sh editor-pane
-#   tests/acceptance/run.sh --local             # and local/: a VM, firecode - this box only
-#
-# A spec is `tests/acceptance/*.sh` other than `lib.sh` and this file; naming some runs
-# only those. See `lib.sh` for the driver and `docs/tui-testing.md` for the method.
+# Every acceptance spec, against the real head in tmux; exits non-zero when any fails. Naming
+# specs runs only those; `--local` adds local/ (a VM, firecode; this box only). See `lib.sh`
+# for the driver and `docs/tui-testing.md` for the method. `LETIBOT_TUI` names the binary.
 set -u
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 command -v tmux >/dev/null || { echo "acceptance: tmux is not installed"; exit 2; }

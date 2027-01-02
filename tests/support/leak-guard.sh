@@ -1,13 +1,6 @@
-# The guard behind every fake daemon the shell suites start, and the reason a run leaves none.
-#
-# `tests/support/lbt_stub.py` is the fake's own way out; this is the mechanism beside it, and the
-# only one that reaches a fake the run still holds a pid for: SIGKILL to the whole process group.
-# A suite sources it, points it at the run directory every fake names in its argv, and calls
-# `leak_guard` from its own trap:
-#
-#   . "$ROOT/tests/support/leak-guard.sh"
-#   guard_setup "$T"
-#   trap 'leak_guard; rm -rf "$T"' EXIT
+# The guard behind every fake daemon the shell suites start: `tests/support/lbt_stub.py` is the
+# fake's own way out; this is the only one that reaches a fake the run still holds a pid for,
+# SIGKILL to its process group. A suite calls `guard_setup "$T"` and `leak_guard` from its trap.
 #
 # shellcheck shell=bash
 
@@ -43,10 +36,9 @@ ours() { # `PID PGID` of every process of this user whose argv names the run dir
 }
 
 leak_guard() { # SIGKILL every fake of this run, and nothing that is not one
-  # A fake is a process whose argv names this run's directory, so a recycled pid in the register
-  # is never signalled. Its group goes with it: a deaf fake refuses SIGTERM, and its workers
-  # outlive a kill of the leader alone. A registered leader already gone still names its group.
-  # The guard's own shell and its group are never a fake's.
+  # A fake's argv names this run's directory, so a recycled pid is never signalled. Its group
+  # goes with it: a deaf fake refuses SIGTERM and its workers outlive a kill of the leader alone.
+  # A registered leader already gone still names its group; the guard's own group never is one.
   local _pid _pgid _reg _found _self
   guard_root_ok || return 0
   _found="$(ours)"

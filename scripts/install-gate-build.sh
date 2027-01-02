@@ -1,22 +1,7 @@
 #!/bin/sh
-# Install what the gate built into the directory the launcher starts from.
-#
-#     sh scripts/install-gate-build.sh
-#
-# The last step of the merge gate, after `cargo build --release --bins`. No arguments: both
-# directories are facts about the checkout.
-#
-# The gate builds in `<worktree>/target` (`GATE_TARGET_DIR`), while `scripts/letibot` execs from
-# the main tree's `target/release`. Without this step a green landing leaves the daemon on an
-# old binary.
-#
-# It copies the artifact the gate judged rather than building main: the gate runs before the
-# fast-forward. If the push fails after a green gate, this directory holds an unlanded build
-# until the next landing replaces it.
-#
-# The names are read from the built tree's `install.sh` (`BINARIES=`), never restated.
-# Copy beside, then rename: `cp` over a running executable fails with `Text file busy`, and a
-# rename keeps running processes on their inode. `$$` in the temp name keeps two gates apart.
+# Install what the gate built into the directory the launcher starts from: the last merge-gate
+# step. The gate builds in `<worktree>/target` (`GATE_TARGET_DIR`) and the launcher execs main's
+# `target/release`; names come from `install.sh`; copy beside then rename avoids a busy binary.
 set -eu
 
 # Does this binary link llama.cpp? `otool -L` on a Mac, `readelf` on Linux (which is what the
@@ -76,9 +61,9 @@ same_dir() {
   [ "$(cd "$1" 2>/dev/null && pwd -P)" = "$(cd "$2" 2>/dev/null && pwd -P)" ]
 }
 
-# **A gate whose install step was not told where the build went installs nothing.** Run by hand in
-# the main tree, `built` is `dest`, so every `cp` is a binary onto itself and the last line still
-# says installed. Refused, with the variable that names the real build.
+# A gate whose install step was not told where the build went installs nothing: run by hand in the
+# main tree, `built` is `dest`, so every `cp` is a binary onto itself and the last line still says
+# installed. Refused, naming the variable that says where the build went.
 if same_dir "$built" "$dest"; then
   echo "install-gate-build: $built and $dest are one directory, so this copies every binary onto" >&2
   echo "  itself and installs nothing: pass CARGO_TARGET_DIR=<the directory the build went to>." >&2
@@ -125,10 +110,9 @@ for name in harnessd letibot-tui; do
 done
 
 mkdir -p "$dest"
-# **A cloud-only daemon must not silently replace a local one.** A plain `cargo build` is
-# cloud-only now, so a gate step that lost its `--features local` would install a daemon with no
-# llama.cpp over a box that serves local models, and nothing would say so until a session asked
-# for one. Refused here, where the two binaries are both in hand.
+# A cloud-only daemon must not silently replace a local one: a plain `cargo build` is cloud-only,
+# so a gate step that lost `--features local` would install a daemon with no llama.cpp over a box
+# that serves local models. Refused here, where both binaries are in hand.
 if [ -x "$dest/harnessd" ] && [ -x "$built/harnessd" ] &&
   [ -z "${LETIBOT_ALLOW_CLOUD_DAEMON:-}" ] &&
   links_llama "$dest/harnessd" && ! links_llama "$built/harnessd"; then
@@ -143,17 +127,9 @@ fi
 installed=""
 launchers_installed=""
 
-# **A rebuilt binary is a different app to the operating system, and on macOS that is the Local
-# Network permission.** A linker-signed Mach-O's designated requirement is a cdhash - the bytes -
-# so every build is an app whose permission was never given, and nothing re-prompts for it. One
-# that names a certificate has the SAME requirement whatever the bytes are. So the identity is
-# read off the binary this install replaces and put back on the new one: no variable to set, and a
-# box signed by hand keeps what it was given. `$1` is the copy about to be renamed into place, `$2`
-# the binary it replaces, `$3` the name it lands on.
-#
-# **This body is `install.sh`'s, byte for byte** - `tests/install.sh` compares them, because a gate
-# that installs an unsigned daemon does the same damage as an installer that does, and the launcher
-# execs whichever of the two binaries it finds first.
+# A rebuilt Mach-O is a new app to macOS Local Network when it is ad hoc signed (its cdhash is the
+# bytes), so the replaced binary's signing identity is put on the new one: `$1` copy, `$2` replaced,
+# `$3` name. This body is `install.sh`'s, byte for byte: `tests/install.sh` compares them.
 sign_keeping_identity() {
   command -v codesign >/dev/null 2>&1 || return 0
   new=$1
@@ -243,8 +219,8 @@ for name in $launchers; do
 done
 
 # The role names of `letibot-multi` (install.sh's ROLE_LINKS) are made here, as an install makes
-# them: `harnessd` looks for `letibot-askpass` beside itself. The lean build of a role wins: `sudo -A`
-# starts it inside a 64 MiB cgroup, and a local multicall's libraries alone are past that.
+# them: `harnessd` looks for `letibot-askpass` beside itself. A role's own lean build wins over
+# the multicall because `sudo -A` starts it inside a 64 MiB cgroup.
 roles=$(sed -n 's/^ROLE_LINKS="\(.*\)"$/\1/p' "$tree/install.sh" | head -1)
 for name in $roles; do
   if [ -x "$built/$name" ] && ! cmp -s "$built/$name" "$built/letibot-multi"; then
@@ -269,21 +245,9 @@ echo "install-gate-build: built from $tree at $(git -C "$tree" rev-parse --short
 "$dest/harnessd" --version
 "$dest/letibot-tui" --version
 
-# **The Claude Code plugin: the delivery of the last landing, and a drift check.** Claude Code keys
-# a plugin copy by the manifest version and refuses to refresh the version it already holds, so a
-# landing that touched `claude-plugin/` reached no box until someone ran the `claude plugin`
-# commands by hand (TODO.md R413). `--repo` is the MAIN tree, not this worktree: the box's
-# marketplace is registered against the checkout, and installing from a gate worktree would put a
-# tree that is about to be thrown away behind that name. So this installs main's plugin — which,
-# once a landing has merged, IS the change that just landed; the box picks the last landing up at
-# the next gate, with nothing to remember.
-#
-# **It warns rather than reds the gate.** A box whose marketplace points at a different checkout,
-# or whose Claude Code cannot be reached, is that box's condition and not the branch under review —
-# and a merge gate that is red forever for it teaches people to ignore the gate. The script's own
-# lines name the stale path and the command that fixes it; `sh scripts/claude-plugin-sync.sh
-# --check` is what proves it afterwards, and `install.sh` (where the plugin IS this install's
-# business) does end on it.
+# Sync main's Claude Code plugin, not this worktree's: the box's marketplace is registered to the
+# checkout, and Claude Code refuses to refresh a version it already holds. `--repo` is main.
+# Warns rather than reds the gate (a box's condition, not the branch's); `install.sh` does end on it.
 if [ -d "$main/claude-plugin" ] && [ -f "$main/scripts/claude-plugin-sync.sh" ]; then
   sh "$main/scripts/claude-plugin-sync.sh" --repo "$main" || {
     echo "install-gate-build: the plugin this box's Claude Code loads is NOT $main's copy." >&2

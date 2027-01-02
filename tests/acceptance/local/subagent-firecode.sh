@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# **A subagent in a firecode VM, end to end** - LOCAL ONLY: it boots a VM, needs firecode on
-# this box, and is in no gate. `tests/acceptance/run.sh --local` runs it.
-#
-# The real launcher, daemon and head, on the scripted model (`fakemodel.py`): the parent
-# calls `task(where: firecode)`, the child runs `uname -s` in its shell, and the parent says
-# what the child reported. `Linux` coming back to a Mac is the proof the command ran in the
-# guest and not on the host. Found two defects the day it was written: firecode had no
-# `layer inherit`, and died silently with HOME cleared on macOS (no getent).
-# Wide, so the task row keeps its placement in view rather than an ellipsis.
+# A subagent in a firecode VM, end to end - local only, needs firecode, in no gate; run with
+# `tests/acceptance/run.sh --local`. The parent calls `task(where: firecode)`, the child runs
+# `uname -s`, and `Linux` back on a Mac proves the command ran in the guest. Wide for the task row.
 ACCEPTANCE_COLS="${ACCEPTANCE_COLS:-200}"
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 

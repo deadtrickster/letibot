@@ -1,28 +1,23 @@
 #!/bin/sh
-# Make this box's Claude Code plugin be the repository's copy (TODO.md R413).
+# Make this box's Claude Code plugin be the repository's copy.
 #
 #     sh scripts/claude-plugin-sync.sh                 # update the installed plugin, then verify
 #     sh scripts/claude-plugin-sync.sh --check         # verify only, run nothing
 #     sh scripts/claude-plugin-sync.sh --write-version # put the content stamp in the manifest
 #     sh scripts/claude-plugin-sync.sh --check-version # the guard: is the manifest's stamp current?
 #
-# **Why this exists.** Claude Code installs a plugin from a marketplace into
-# `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/` and keys that copy by the manifest
-# version alone. Measured on 2.1.335 with a directory marketplace: at the same version both
-# `plugin install` and `plugin update` refuse to touch the cache ("already installed ... nothing to
-# update"), and a cache at a HIGHER version is never replaced either. So a pane fix landed in the
-# repo reached no box until someone ran the two commands by hand (R413: nothing since 2026-11-23).
+# Claude Code keys its installed plugin copy by the manifest version alone, at
+# ~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/: at a version the box already holds,
+# neither `plugin install` nor `plugin update` touches it, and a cache at a higher version is
+# never replaced either. So a fix landed in this repository reaches no box until the version moves.
 #
-# **What makes it refresh.** Only a version that differs moves the cache — measured in both
-# directions, including a downgrade. So the manifest version carries a stamp of the plugin's own
-# content (`0.7.2+<10 hex>`, semver build metadata, which Claude compares as text and turns into a
-# fresh cache directory `0.7.2-<stamp>`). `--check-version`, which `tests/claude-plugin.sh` runs,
-# is what makes forgetting to regenerate impossible rather than silent.
+# Only a differing version moves the cache, so the manifest version carries a stamp of the
+# plugin's own content: `0.7.2+<10 hex>`, semver build metadata, which Claude compares as text and
+# turns into a fresh cache directory. `tests/claude-plugin.sh` runs the guard on that stamp.
 #
-# **What the verify is.** A whole-tree content hash of `<repo>/claude-plugin` against the
-# `installPath` recorded in `~/.claude/plugins/installed_plugins.json`. The two trees are byte
-# copies of each other when the install worked, so an unequal hash is a stale copy, whatever the
-# version said. It fails naming the path.
+# The verify hashes every byte of `<repo>/claude-plugin` against the `installPath` recorded in
+# `~/.claude/plugins/installed_plugins.json`: an unequal hash is a stale copy whatever the
+# version said, and it fails naming the path.
 set -eu
 
 prog=${0##*/}
@@ -64,10 +59,9 @@ need python3 || die "python3 is needed to hash the plugin and read Claude's inst
 if [ -z "$repo" ]; then
   repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 else
-  # An absolute `--repo` is resolved too, not taken as given: both sides of the marketplace
-  # comparison below go through `pwd -P`, and a checkout reached by a symlinked path is the same
-  # repository as one reached by its real path. Comparing a resolved path to an unresolved one
-  # refuses a box that is fine.
+  # An absolute `--repo` is resolved, not taken as given: both sides of the marketplace comparison
+  # below go through `pwd -P`, and a checkout reached through a symlink is the same repository as
+  # one reached by its real path. Comparing the two forms refuses a box that is fine.
   repo=$(CDPATH= cd -- "$repo" 2>/dev/null && pwd -P) ||
     die "--repo $repo is not a directory I can read"
 fi
@@ -237,9 +231,9 @@ stale() {
   warn "$prog: the plugin Claude Code will load is NOT this repository's copy."
   warn "  loaded from  $1"
   warn "  its stamp    $2   (this repository's is $want_stamp)"
-  # The version beside the stamp tells the two cases apart: the same version with different bytes
-  # is R413 itself (a same-version cache is never refreshed); a DIFFERENT version with different
-  # bytes means claude copied some other tree, and the marketplace is where to look.
+  # The version beside the stamp tells the two cases apart: same version and different bytes is a
+  # cache that was never refreshed. A different version means Claude copied some other tree: the
+  # marketplace is where to look.
   warn "  its version  $recorded_version   (this repository's manifest says $want_version)"
   warn "  manifest at  $repo/claude-plugin"
   warn "  A same-version cache is never refreshed, so the version has to move for the copy to"
@@ -302,10 +296,9 @@ else
   # a reason to stop the sync: what decides it is the hash of the installed copy below.
   claude plugin marketplace update "$market" ||
     warn "$prog: claude plugin marketplace update $market did not succeed - continuing, the installed copy is verified below"
-  # The refresh, which only does anything because the manifest version carries the stamp.
-  #
-  # A box where the plugin is not installed yet answers `not installed`, and may answer it with a
-  # non-zero exit: that is the install case, not a failure. Anything else non-zero is.
+  # The refresh only does anything because the manifest version carries the stamp. A box where the
+  # plugin is not installed yet answers `not installed`, possibly with a non-zero exit: that is the
+  # install case, not a failure. Anything else non-zero is.
   if out=$(claude plugin update "$plugin@$market" -y 2>&1); then
     rc=0
   else

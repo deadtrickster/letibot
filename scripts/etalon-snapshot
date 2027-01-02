@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Preserve the etalon: extract, prove the redaction, compress, checksum, and write a
-# manifest that says exactly what this snapshot is.
-#
-# Plan: docs/guard-corpus-plan.md section 7. The corpus is the operator's redacted
-# conversations, so it is kept off the repo, under ~/.local/share/letibot/etalon/ plus one rsync
-# copy. The raw sources hold live credentials and are never snapshotted.
-#
-# A snapshot is named by date and the extractor's commit. Its manifest records the redaction
-# checks and their results: a snapshot whose checks did not run is not a snapshot.
+# Preserve the etalon: extract, prove the redaction, compress, checksum, and write a manifest.
+# A snapshot whose redaction checks did not run is not a snapshot. The corpus is the operator's
+# redacted conversations: kept off the repo, and never from a raw source, which holds secrets.
 #
 # Usage: scripts/etalon-snapshot [--dest DIR]
 set -euo pipefail

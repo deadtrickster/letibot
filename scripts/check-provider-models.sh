@@ -1,14 +1,7 @@
 #!/bin/sh
-# Does each preset's `fallback_model` name a model its provider offers?
-#
-# `fallback_model` is used when the models.dev catalogue is unreadable. APIs silently alias
-# retired names onto live ones, so a stale fallback keeps working until the alias is dropped.
-# This asks each provider's `/models` and requires every fallback in the answer: accepted is
-# not offered, so it never POSTs a completion.
-#
-# A provider with no key is skipped, loudly. `LETIBOT_REQUIRE_PROVIDERS=1` makes skips failures.
-#
-# Usage:  sh scripts/check-provider-models.sh
+# Does each preset's `fallback_model` name a model its provider offers? APIs alias retired names
+# onto live ones, so a stale fallback keeps working until the alias is dropped. The check asks
+# each provider's `/models`, never a completion; `LETIBOT_REQUIRE_PROVIDERS=1` fails the skips.
 set -eu
 
 REQUIRE="${LETIBOT_REQUIRE_PROVIDERS:-}"

@@ -1,30 +1,7 @@
 #!/bin/sh
-# quick-tests.sh [--print|--print-command]: the quick gate's test step. It reads the paths this run
-# changed out of $LETIBOT_GATE_CHANGED (one per line, written by the gate), maps them to the crates
-# they belong to, and runs nextest over those crates AND everything that depends on them - so a
-# change to a core crate still runs its callers' tests, while a change to one leaf crate does not
-# pay for the suite.
-#
-#     sh scripts/quick-tests.sh                  # run it
-#     sh scripts/quick-tests.sh --print          # say what it would aim at, and run nothing
-#     sh scripts/quick-tests.sh --print-command  # say the whole command line, one word per line
-#
-# **The feature set is the one the tree is TESTED in.** A vocabulary test opens with
-# `let Some(_) = ...::vocab_gguf() else { return; }`, and a build without `local` answers `None`
-# there - so a step that built without it ran none of those tests and passed anyway. R520 found
-# thirteen `letibot-harnessd` reds that had sat on main unseen for exactly that: the full gate is
-# the only other step that passes `--features local`, and it had produced no verdict in three
-# weeks. The clippy step beside this one already builds this feature set, so a branch that cannot
-# be built with it is red before this step is reached.
-#
-# **A skip is never silent.** Where the box holds the vocabulary the full gate measures against,
-# this step sets `LETIBOT_REQUIRE_APPARATUS=1`, which turns a missing-apparatus skip into a
-# failure; where it does not, it says which apparatus is missing, in the run's own output, rather
-# than passing quietly.
-#
-# **No test can hang the step.** nextest runs each test in a process of its own under
-# `.config/nextest.toml`'s `gate` profile, which kills a test still going after ten 60-second
-# periods. The profile is named here and never left to whatever `default` has come to.
+# The quick gate's test step: reads changed paths from $LETIBOT_GATE_CHANGED and runs nextest over
+# those crates plus their dependents, with `--features local` and the `gate` profile. --print and
+# --print-command show the plan; a missing apparatus is said or fails with LETIBOT_REQUIRE_APPARATUS.
 set -eu
 mode=run
 case ${1:-} in
@@ -48,10 +25,9 @@ pkg_of() {
   awk -F'"' '/^\[package\]/ { p = 1; next } /^\[/ { p = 0 } p && $1 ~ /^name *= *$/ { print $2; exit }' \
     "$1/Cargo.toml" 2>/dev/null
 }
-# What a path can break. Everything is a crate unless it is one of the few places whose reach is
-# known: `scripts/` and the root `tests/` are the shell suites, which the tools crate carries; the
-# built-in guests are compiled by the harnessd build script; and a manifest or the nextest profile
-# reaches every crate, so a change to one runs everything.
+# What a path can break. Everything is a crate unless its reach is known: `scripts/` and the root
+# `tests/` are the shell suites the tools crate carries; the built-in guests are compiled by the
+# harnessd build script; a manifest or the nextest profile reaches every crate.
 pkgs=""
 all=no
 nothing=yes

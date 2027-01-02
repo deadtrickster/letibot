@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2088 # a literal a remote command line carries, and a tilde the flag must refuse
-# **rrun, from its argv to the build, with no host in between.** The launcher's flags become one
-# remote command line a stub ssh records, and the runner builds what it was handed; the case behind
-# both is a run that waited on the lock and must still build its own code rather than another's.
-#
-# `ssh` on the PATH is a file that records what it was sent, so nothing here reaches a host.
-#
-#   tests/rrun.sh            # from the repo root; exits non-zero on a failure
+# rrun from argv to build, with no host in between: the launcher's flags become one remote
+# command line a stub ssh records, and the runner builds what it was handed -- the case behind
+# both is a run that waited on the lock and must still build its own code, not another's.
 set -u
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 RRUN="$ROOT/scripts/rrun"
@@ -22,9 +18,9 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$T/bin" "$T/home/.config/letibot" "$T/files"
-# **The stub ssh.** A `cat > path` is a payload, so its bytes are kept under their own name and a
-# case can read back what rrun shipped; a `cat .../status.json` is the watcher's read, and the run
-# it asks about has ended. Everything else only has to exit 0.
+# The stub ssh. A `cat > path` is a payload: its bytes are kept under their own name, so a case
+# can read back what rrun shipped; a `cat .../status.json` is the watcher's read, and the run it
+# asks about has ended. Everything else only has to exit 0.
 cat > "$T/bin/ssh" << 'STUB'
 #!/usr/bin/env python3
 import os
@@ -331,8 +327,8 @@ else
   note "a stopped run with --clean-target still gives its dir back"
 fi
 
-# **The other half of that**: a run stopped while it is still QUEUED has built nothing in the dir and
-# must not remove it, because the dir belongs to the run ahead of it.
+# The other half of that: a run stopped while it is still queued has built nothing in the dir
+# and must not remove it, because the dir belongs to the run ahead of it.
 new_run "$T/r-hold"
 start_runner "$T/r-hold" "$T/target-shared" "$(json_steps "until [ -f $T/release-hold ]; do sleep 0.05; done")"
 reaches "$T/r-hold" running "a run holds a shared dir"

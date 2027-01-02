@@ -1,11 +1,7 @@
 #!/bin/sh
-# Clippy for a gate, on sources made stale on purpose.
-#
-# cargo's fingerprint ignores the arguments after `--`, so a unit already built by plain clippy
-# or check is fresh for `-D warnings` and nothing is linted. Touching each member's root makes
-# its units stale. Dependencies are left alone: cargo caps their lints.
-#
-#     sh scripts/clippy-gate.sh <clippy arguments...>
+# Clippy for a gate: cargo's fingerprint ignores the arguments after `--`, so a unit that plain
+# clippy or check already built is fresh for `-D warnings` and nothing is linted. Touching each
+# member's root makes its units stale; dependencies are left alone, since cargo caps their lints.
 set -eu
 
 members=$(cargo metadata --no-deps --format-version 1 |

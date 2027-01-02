@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# The launcher's model-to-endpoint lookup, run against stub binaries: `letibot "q"` execs a
-# harnessd stub that prints its argv, with a throwaway HOME and a providers.toml per case.
-# Nothing listens, and the launcher must still start rather than gate on a model.
-#   tests/launcher.sh            # from the repo root; exits non-zero on a failure
+# The launcher's model-to-endpoint lookup against stub binaries: `letibot "q"` execs a harnessd
+# stub that prints its argv, with a throwaway HOME and a providers.toml per case. Nothing listens,
+# and the launcher must still start rather than gate on a model. Run it from the repo root.
 set -u
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 LAUNCHER="$ROOT/scripts/letibot"
 T="$(mktemp -d)"
-# The fake daemons cannot outlive this run, and neither half of that is enough on its own: each
-# stub carries its own way out (`support/lbt_stub.py`: the owner poll and a bounded life), and the
-# guard behind them SIGKILLs the whole process group - the only thing that reaches a `--deaf` stub.
-# Ten deaf fakes found alive on lab1x2 on 2026-12-23 came from this file: the guard sent SIGTERM,
-# which that stub refuses by design, and the stubs started under `env -i` had no owner to poll.
+# The fake daemons cannot outlive this run, and neither half alone is enough: each stub carries its
+# own way out (`support/lbt_stub.py`: the owner poll and a bounded life), and the guard behind them
+# SIGKILLs the whole process group: a `--deaf` stub refuses SIGTERM, so nothing less reaches it.
 # shellcheck source=tests/support/leak-guard.sh
 . "$ROOT/tests/support/leak-guard.sh"
 LBT_OWNER="" # this run owns its fakes outright; `guard_setup` keeps an owner it was handed for
@@ -102,25 +99,18 @@ for d in /usr/sbin /sbin; do [ -d "$d" ] && RUN_PATH="$RUN_PATH:$d"; done
 # which is also what a real box has — and nothing touches the operator's data directory.
 ROOM_SOCK="$T/room/room.sock"
 mkdir -p "$T/room" "$T/xdgdata"
-# run NAME PROVIDERS_TOML [ARGS...] -- the launcher's combined output for one case. RUN_STUB_PROPS is
-# what the stub `curl` (THE BOX'S LOCAL MODEL section) answers `/props` with; RUN_ENV is extra
-# NAME=VALUE pairs for the cases that set a variable, one a line. A SCALAR on purpose: it is
-# prefixed to the call, and bash does not carry a prefixed ARRAY assignment into a function (it
-# arrives as nothing, measured here), nor will shfmt parse one.
-# LANG=C in a case's environment: with no LANG, bash asks CFLocale whenever it resets its locale
-# (at startup, after a temporary `LC_ALL=C cmd` as `pid_started` does) and Homebrew's bash 5.3.20
-# on this macOS segfaults there (~1 start in 100, rc 139). MEASURED 2026-12-02, model section x10:
-# 11 empty outputs without it, none with it.
+# run NAME PROVIDERS_TOML [ARGS...] -- one case's launcher output. RUN_STUB_PROPS is what the
+# stub `curl` answers `/props` with; RUN_ENV is extra NAME=VALUE pairs per line, scalar because
+# bash drops a prefixed array assignment. LANG=C: Homebrew's bash segfaults on a locale reset.
 run() {
   local toml="$1" kv
                    shift
   printf '%s' "$toml" > "$T/home/.config/letibot/providers.toml"
   env_extra=()
   while IFS= read -r kv; do [ -n "$kv" ] && env_extra+=("$kv"); done <<<"${RUN_ENV:-}"
-  # Every model file is looked for under $T/models, on every box: one row's default is lab2x1's
-  # /build/models, and a case that meant that file's absence was red on that box alone.
-  # `env -i` is on purpose: nothing of this harness reaches the launcher. The two leak guards are
-  # the exception, because the daemon the launcher starts inherits them and must answer to THIS run.
+  # Model files are looked for under $T/models on every box: one row's default is lab2x1's
+  # /build/models, so a case that meant its absence was red on that box alone. `env -i` keeps the
+  # harness out; the leak guards pass so the daemon answers to this run.
   (cd "${RUN_WS:-$T/ws}" && env -i PATH="${RUN_PATH_EXTRA:-}$RUN_PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" \
     LBT_OWNER="$LBT_OWNER" LBT_TTL="$LBT_TTL" \
     LETIBOT_BIN="$T/bin" LETIBOT_ENDPOINT= STUB_ARGV="$T/argv.log" STUB_PROPS="${RUN_STUB_PROPS:-}" LANG=C \
@@ -327,9 +317,9 @@ model = "qwen-3.8-flash-next"
 expect "a block split in two is one block" "$out" "--endpoint 127.0.0.1:59996( |$)"
 
 # ---------------------------------------------------------------------------------------
-# HELP AND MISTAKES, WHICH NEED NO DAEMON.
-# `--help` after a verb is that verb's page, and a missing argument is named. Asserted as shape:
-# non-zero exit, the mistake named, the verb's page named, no wall of text.
+# Help and mistakes, which need no daemon: `--help` after a verb is that verb's page.
+# A missing argument is named. Asserted as shape: non-zero exit, the mistake named, the verb's
+# page named, no wall of text.
 refusal() { # refusal NAME RC OUTPUT FIRST SECOND -- a mistake, in two lines and no wall
   local name="$1" rc="$2" out="$3" first="$4" second="$5" why=""
   if [ "$rc" -eq 0 ]; then
@@ -507,12 +497,9 @@ out="$(run '' --dense "one question")"
 expect "a flag's model with no home is named" "$out" "no endpoint for this run: --dense asked"
 expect "  ...and the daemon is started anyway" "$out" "^harnessd "
 
-# A `--model` NAMING A DOOR IS A PROVIDER RUN, AND THE ASK IS A FUNCTION. The launcher does not
-# carry a list of doors: it asks the binary (`harnessd --providers`). That ask sat at a line above
-# the function answering it, so `--model glm` printed "door_named: command not found" and then
-# resolved `glm` as a LOCAL model -- the turns went to a local server that has no such model, or
-# the run was told it had no endpoint. The stub answers `--providers`, so what is checked here is
-# the launcher's own reading of the answer.
+# A `--model` naming a door is a provider run. The launcher carries no door list: it asks the
+# binary (`harnessd --providers`). The stub answers it, so these cases check the launcher's own
+# reading; a door resolved as a local model sends the turns to a server that does not have it.
 out="$(run '' --model glm "one question")"
 refuse "a --model naming a door asks without a missing function" "$out" "command not found"
 refuse "  ...and is not resolved as a local model" "$out" "no endpoint for this run"
@@ -529,10 +516,9 @@ out="$(run '' --model not-a-door "one question")"
 expect "a name no door answers is looked up as a model" "$out" "no endpoint for this run: --model not-a-door asked"
 refuse "  ...and the ask is not a missing function" "$out" "command not found"
 
-# THE LAUNCHER RAISES THE OPEN-FILE LIMIT, AND ITS CHILD IS WHAT SHOWS IT.
-# Darwin's soft 256 is too few for the daemon, and only the parent can raise it. A child sees at
-# least the request, or the launcher names both numbers. The hard limit is untouched, and a soft
-# limit already above the request is left alone. The request is read from the launcher.
+# The launcher raises the open-file limit; only the parent can, and its child is what shows it.
+# Darwin's soft 256 is too few for the daemon. The hard limit is untouched, and a soft limit
+# already above the request is left alone. The request is read from the launcher, not restated.
 asked="$(sed -n 's/^OPEN_FILES_WANTED=\([0-9][0-9]*\).*/\1/p' "$LAUNCHER" | head -1)"
 # limit_case NAME SOFT OUTPUT — rule 1, once, for the one-shot path and the daemon path.
 limit_case() { # limit_case NAME SOFT OUTPUT
@@ -614,15 +600,9 @@ out="$(run "$LOCAL_ONLY" "one question")"
 refuse "a home with nothing serving and no provider is not refused" "$out" "nothing serving"
 expect "  ...and the daemon is started on that home" "$out" "^harnessd .*--endpoint 127.0.0.1:59999"
 
-# THE BOX'S LOCAL MODEL IS THE FILE'S, NOT A CONSTANT. lab2x1 switched its box model to darwin
-# (darwin.service on 8083, `[model."local.darwin"]` alias `darwin-180b`, `[default] model` naming it)
-# and `letibot` there still bound `--model qwen-3.8-flash-next`: the default was a constant, and the
-# endpoint lookup ran for the CONSTANT, so `/props` was never asked on a box with no block for it.
-# The order that wins, each pinned below: a flag (--model, --glm, --dense) > $LETIBOT_MODEL > what
-# the server at the resolved endpoint says it serves (/props) > `[default] model` when it names a
-# declared local model > the one [model."local.*"] block > the constant. A server answers through a
-# stub `curl` that prints $STUB_PROPS for `/props` (and answers `/health` when it is set), so these
-# cases need nothing listening, on any box.
+# The box's local model is the file's, not a constant. What wins, each pinned below: a flag
+# (--model, --glm, --dense) > $LETIBOT_MODEL > /props on the resolved endpoint > [default] model
+# naming a declared local model > the one [model."local.*"] block > the constant.
 mkdir -p "$T/curlbin"
 cat >"$T/curlbin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -728,10 +708,9 @@ expect "a model's file is the vocabulary under LETIBOT_MODELS_DIR, wherever the 
 refuse "  ...and not under the home's models, where it is too" "$out" "--vocab $T/home/models"
 rm -rf "$T/models" "$T/home/models"
 
-# (c) What the server SAYS wins over the file: the block names flash-next on 59997, the server on it
-# names POCKET-Darwin -- darwin's row: alias darwin-180b, dialect qwen. Its vocab is darwin's own
-# shard 1, looked for under LETIBOT_MODELS_DIR like every row's: not there, so none is passed; the
-# Qwen apparatus variable names another copy of the same tokenizer.
+# (c) The server's answer wins over the file: the block names flash-next on 59997, /props there
+# names POCKET-Darwin -- darwin's row, alias darwin-180b, dialect qwen. Its vocab is darwin's own
+# shard 1, looked for under LETIBOT_MODELS_DIR like every row's, so none is passed here.
 out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" run "$LOCAL_HOME_ONLY" "one question")"
 expect "a /props model_path of POCKET-Darwin maps to its row: --model darwin-180b, dialect qwen" "$out" \
   "^harnessd --dialect qwen --model darwin-180b .*--endpoint 127\.0\.0\.1:59997( |$)"
@@ -953,10 +932,9 @@ expect "  ...and two targets are refused" "$out" "takes one daemon"
 rm -f "$T/run/letibot/"*.json
 
 # ---------------------------------------------------------------------------
-# WHAT A START OPENS, AND WHAT A HEAD'S EXIT MAY NOT DO.
-# 1. A plain start passes no `--session`: only `--continue`/`--session` name one. Pinned on argv.
-# 2. A head's exit leaves its daemon listening, and `--new` on a live folder starts no second one.
-# 3. `--new` with no daemon up asks the head for no second session.
+# A start opens one session and a head's exit may not end the daemon: a plain start passes no
+# `--session` (only `--continue`/`--session` name one, pinned on argv). A head's exit leaves its
+# daemon listening, and `--new` starts no second one; with no daemon up it asks the head for none.
 if command -v python3 > /dev/null 2>&1; then
   # A daemon stub that LISTENS (so the launcher's start poll succeeds), writes every invocation's
   # argv down, and stays until this test kills it.
@@ -1286,11 +1264,9 @@ PYTTY
   expect "  ...and says what it forgot" "$out" "forgot claude-e90320f4"
   refuse "  ...and starts no daemon" "$(daemon_argv)" "--session"
 
-  # 5b. A FLAG AFTER A REOPEN VERB is a flag in the wrong place. The flag loop is ABOVE the verb, so
-  # nothing has read the word, and below the verb `$@` is a one-shot's prompt: `letibot --session ID
-  # --mode allow-all --model x` ran a NEW one-shot on the box's default model with `--mode allow-all
-  # --model x` as its first message, and the session the operator meant was never opened (#4700, on
-  # arangodb1). Refused by name, with the order that works, and nothing started.
+  # 5b. A flag after a reopen verb is a flag in the wrong place: the flag loop is above the verb,
+  # so nothing has read the word, and below it `$@` is a one-shot's prompt: the words become its
+  # first message instead of opening the session. Refused by name, with the order that works.
   for spec in "--session s-1791394076177451000" "--continue" "--new"; do
     d="$T/flagafter"
     mkdir -p "$d"
@@ -1463,11 +1439,9 @@ PYTTY
   expect "  ...and the pick opens that session" "$(daemon_argv)" "--session s-twin-2( |\$)"
   stop_case "$T/farws"
 
-  # AN ID IS RESOLVED BY THE SAME LOOKUP A NAME IS, and that is what keeps the daemon on the
-  # SESSION's folder. The reported defect: `--continue s-<id>` from `~/Projects` started a daemon
-  # for `~/Projects`, which opened the session, found its writer row held by the folder's own
-  # daemon, and ended the head with "daemon shutting down". The stub answers a full id the way
-  # `--find-session` does for one: `there`, with the row's own folder.
+  # An id is resolved by the same lookup a name is, and that is what keeps the daemon on the
+  # session's folder: a daemon for the cwd finds the writer row held by the folder's own daemon
+  # and ends it. The stub answers a full id the way `--find-session` does: `there`, its folder.
   mkdir -p "$T/hereid"
   for verb in --continue --session; do
     # A folder per verb: the previous case's daemon may still be on its way out.
@@ -1526,12 +1500,9 @@ PYTTY
   stop_case "$T/hereid"
 
   # -----------------------------------------------------------------------------------------
-  # A FOLDER'S SESSIONS ARE FOUND WHEREVER THEY LIVE. A seat's daemon records the key of the folder
-  # IT served, so a folder inside a repository holds sessions whose history is in the REPOSITORY's
-  # project file and not in the folder's own hash: the operator's planner-loop, whose 279-row
-  # conversation sat in arangodb's file, was told "the session(s) are all sub-sessions" by
-  # `--restart` and started nothing. `$T/here-sessions` is that store for the stub: one
-  # `id<TAB>project` row per session the folder has, newest first.
+  # A folder's sessions are found wherever they live. A seat's daemon records the key of the
+  # folder it served, so one inside a repository holds sessions whose history is in the repo's
+  # project file. `$T/here-sessions` is the stub's store: `id<TAB>project` rows, newest first.
   mkdir -p "$T/elsewhere"
   printf 's-elsewhere\t0790e23e4a60\n' > "$T/here-sessions"
   fresh
@@ -1556,11 +1527,9 @@ PYTTY
   expect "  ...and on that session" "$(daemon_argv)" "--session s-elsewhere-id( |\$)"
   stop_case "$T/elsewhere-id"
 
-  # A PACKAGE COMES BACK AS ITS SEAT'S. A session a seat started over MCP (`--parent-seat`, which a
-  # bridge passes when it opens the worktree's daemon) records the seat on its own row, and
-  # `--parent-seat` is nowhere else once that daemon is gone. A start that reopened the session
-  # without it brought the package back as the operator's own top-level session: out of its seat's
-  # subtree, and every fact that reads the seat - the tree table, the room, `is_a_package` - wrong.
+  # A package comes back as its seat's. A session a seat started over MCP records the seat on its
+  # own row via `--parent-seat`, the only place it survives that daemon. A reopen without it lands
+  # as the operator's top-level session, and every fact that reads the seat is then wrong.
   mkdir -p "$T/package"
   printf 's-package-1\t0790e23e4a60\n' > "$T/here-sessions"
   printf 's-package-1\tcc@stroppy-io:factory\n' > "$T/package-seat"
@@ -1658,20 +1627,16 @@ PYTTY
   for d in "$T/plain" "$T/cont" "$T/new"; do stop_case "$d"; done
 
   # -------------------------------------------------------------------------
-  # THE LOCAL PORT'S MODEL vs A DAEMON ON A REMOTE DOOR. arangodb1, 2026-12-15: a session
-  # started on the `kimi-code-global` door was refused by `letibot --continue s-...`: the launcher
-  # compared the daemon's bound model with what the LOCAL llama.cpp server serves, and that is a
-  # server a door's token ids never reach. The same refusal's "Fix:" line said `letibot --stop`,
-  # which ends every session living in that daemon - one of them the session being attached to.
-  # One local block is the endpoint the launcher resolves, and the stub `curl` answers its /props.
+  # The local port's model vs a daemon on a remote door: a door's token ids never reach the local
+  # llama.cpp server, so its served model decides nothing here; and the refusal's Fix must not
+  # be `--stop`, which ends every session in that daemon, the one being attached to among them.
   LOCAL_DARWIN_FILE='[model."local.darwin"]
 url = "http://127.0.0.1:8083"
 model = "darwin-180b"
 '
   # A daemon that LISTENS and carries a real start's argv: `socket_pids` finds it, and the
-  # launcher reads the bound model and the provider off the running process rather than off a
-  # record. `--bash` is on its line so the attach path does not pause on the "started without
-  # --bash" warning and its five seconds.
+  # launcher reads the bound model and provider off the process, not off a record. `--bash` keeps
+  # the attach path from pausing on the "started without --bash" warning and its five seconds.
   cat > "$T/bin/fake-daemon.py" <<'STUB'
 #!/usr/bin/env python3
 import os, socket, sys
@@ -1832,10 +1797,9 @@ else
   echo "skip the start/--new cases: no python3 to listen on a unix socket"
 fi
 
-# restart_keeps_model_and_provider: a restart opens the daemon it stopped, so the model and the
-# provider it was STARTED with come off the record. The record's pid is one no process can have,
-# so nothing is stopped and the case is the start alone. This is above the stop cases because they
-# replace the printing harnessd stub with a python daemon that never prints its argv.
+# A restart opens the daemon it stopped, so the model and provider it was started with come off
+# the record. Its pid is one no process can have, so nothing stops and the case is the start
+# alone. It sits above the stop cases, which swap in a python daemon that never prints argv.
 mkdir -p "$T/restart-model" "$T/home/logs" "$T/run/letibot"
 _rm_ws="$(cd "$T/restart-model" && pwd -P)"
 _rm_key="$(printf '%s' "$_rm_ws" | key12)"
@@ -1849,10 +1813,9 @@ expect "a restart keeps the provider the daemon was started with" "$_rm_started"
   "^harnessd .*--provider glm( |$)"
 expect "  ...and the model" "$_rm_started" "^harnessd .*--model glm-5\.1( |$)"
 refuse "  ...and it did not stop the daemon a stale pid named" "$out" "^stopped "
-# The same record with the model a DOOR and no provider: the restart re-runs the flags the daemon
-# was started with, so this is the `--model` ask once more, one process later, on the path the
-# operator's `/restart` takes. A missing function here sends the new daemon to a local model that
-# does not exist instead of to the door the record names.
+# The same record with a DOOR as the model and no provider: the restart re-runs the daemon's
+# start flags, so the `--model` ask happens again one process later, on the path `/restart`
+# takes: a missing function sends the new daemon to a local model that does not exist.
 printf '{"pid": 4000000000, "workspace": "%s", "socket": "%s", "model": "glm"}' \
   "$_rm_ws" "$T/run/letibot/$_rm_key.sock" > "$T/run/letibot/$_rm_key.json"
 : > "$T/argv.log"
@@ -2001,10 +1964,9 @@ STUB
     "$T/run/letibot/$key.json" 2> /dev/null | head -1)" 2> /dev/null || true
   rm -f "$T/run/letibot/"*.json
 
-  # A restart is ALL OR NOTHING: the signal goes first, the daemon taking the restart marker is the
-  # proof it heard it, and nothing is interrupted until then. A restart therefore never calls
-  # `--interrupt-all` - the daemon's own stop ends its turns - and the stub refuses it by name so a
-  # regression that reintroduces the interrupt is a failed case and not a silent extra.
+  # A restart is all or nothing: the signal goes first, and the daemon taking the restart marker
+  # is the proof it heard it; nothing is interrupted until then. A restart therefore never calls
+  # `--interrupt-all` (the daemon's own stop ends its turns); the stub refuses that by name.
   cat > "$T/bin/letibot-tui" << 'STUB'
 #!/usr/bin/env bash
 for a in "$@"; do
@@ -2038,14 +2000,9 @@ STUB
     "$T/run/letibot/$(printf '%s' "$(cd "$T/restart" && pwd -P)" | key12).json" 2> /dev/null | head -1)" 2> /dev/null || true
   rm -f "$T/run/letibot/"*.json
 
-  # AND A STOP THAT CANNOT COMPLETE INTERRUPTS NOTHING. A daemon that takes SIGTERM and does
-  # nothing with it (what a mask inherited across `exec` looks like from outside) is exactly the
-  # case that spent a turn for a daemon that was never replaced: five seconds, a refusal, and the
-  # turn still running on a daemon that is still up.
-  #
-  # Its restart MARKER stays. A signal cannot be recalled, so a daemon that takes it a moment later
-  # must still stop as a restart - keeping its host jobs for the next one - and removing the marker
-  # here turned that late take into a plain stop that ended them.
+  # A stop that cannot complete interrupts nothing: a daemon that ignores SIGTERM (a mask
+  # inherited across `exec`) keeps its turn running; the refusal names that nothing was stopped.
+  # Its marker stays: a signal cannot be recalled, so a late take must still read as a restart.
   mkdir -p "$T/deaf"
   deaf_pid="$(slow_daemon "$T/deaf" --deaf)"
   out="$(RUN_WS="$T/deaf" run "$DEFAULT_ONLY" --restart)"
@@ -2062,10 +2019,9 @@ STUB
   kill "$deaf_pid" 2> /dev/null || true
   rm -f "$T/run/letibot/"*.json
 
-  # A DAEMON THAT TAKES THE SIGNAL LATE IS STILL A RESTART. The five-second wait is a refusal to
-  # start over a daemon that is still up, not a licence to remove its marker: the signal goes out
-  # once, and the daemon that takes it six seconds later must read it as a restart - keeping the
-  # host jobs - and not as a plain stop that ends them.
+  # A daemon that takes the signal late is still a restart: the five-second wait is a refusal to
+  # start over a live daemon, not a licence to remove its marker: the signal goes out once, and a
+  # daemon that takes it later must read it as a restart, host jobs kept, not a plain stop.
   mkdir -p "$T/late"
   late_pid="$(slow_daemon "$T/late" --late)"
   out="$(RUN_WS="$T/late" run "$DEFAULT_ONLY" --restart)"
@@ -2124,10 +2080,9 @@ STUB
   kill "$absent_pid" 2> /dev/null || true
   rm -f "$T/run/letibot/"*.json
 
-  # A RECORD NAMES THE DAEMON, NOT THE PROCESS THAT ACQUIRED THE FOLDER CLAIM. The flock is an
-  # open file description inherited across fork: a live parent holds it while the daemon rewrites
-  # the lock file with its own pid, so /proc/locks names the parent. `--new` must record the
-  # daemon's pid, and `--restart` must proceed on the old record that named the parent.
+  # A record names the daemon, not the process that acquired the folder claim: the flock is an
+  # open file description inherited across fork, so a live parent holds it and /proc/locks names
+  # the parent. `--new` records the daemon's pid; `--restart` proceeds on the old record.
   mkdir -p "$T/bin-lock" "$T/lockfold"
   cp "$ROOT/tests/support/lbt_stub.py" "$T/bin-lock/" # its daemon stub imports the wait loop
   cp "$T/bin/letibot-multi.default" "$T/bin-lock/letibot-multi"
@@ -2298,10 +2253,9 @@ refuse "  ...and no daemon is started for this folder" "$out" "^harnessd "
 rm -f "$T/run/letibot/migrated-s-4242.json"
 
 # ---------------------------------------------------------------------------
-# THE LAUNCHER STARTS THE BOX'S ROOM, before a session opens, since `room` is seated at open.
-# A run starts one and a second finds it; `--daemons`/`--ls` see it; a failed start prints the
-# coordinator's words and the run goes on; `--room --stop` and `--stop --all` stop it.
-# One per box is the lease's guarantee, measured in `crates/room/src/lease.rs`.
+# The launcher starts the box's room before a session opens, since `room` is seated at open.
+# One per box, which the lease guarantees (`crates/room/src/lease.rs`): a run starts one and a
+# second finds it; `--daemons`/`--ls` see it; a failed start is said and the run goes on.
 if command -v python3 > /dev/null 2>&1; then
   room_argv() { grep '^room ' "$T/room-argv.log" 2> /dev/null || true; }
   # The room-capable daemon stub, restored — the sections above replace `$T/bin/harnessd`
@@ -2454,15 +2408,9 @@ STUB
   fi
   cp "$T/bin/harnessd" "$T/bin/letibot-tui"
 
-  # A SCRATCH ROOM LEAVES THE BOX'S RUNTIME DIR ALONE. A scratch HOME moves the room's DATA dir -
-  # socket, lease, chat - and does NOT move `$XDG_RUNTIME_DIR`, which belongs to the uid. The room's
-  # name is the HOST, so a scratch room and the box's own room derive the SAME socket name in their
-  # own data dirs, and one pointer name is all a shared runtime dir holds: on 2026-12-30 a
-  # screenshot run with HOME under /tmp/qe wrote `room-lab2x1-h-khaprov-com-3ae2b753.json` into
-  # /run/user/1000/letibot pointing at a /tmp socket, and the live box's `--ls` and `--stop N` read
-  # that. The pointer therefore lives BESIDE THE SOCKET, with everything else the room owns.
-  # `$T/run` is the box's runtime dir here, `$T/scratch-data` the scratch one, and neither room has
-  # a `LETIBOT_ROOM_SOCKET`: the socket is the launcher's own derivation from its data dir.
+  # A scratch room leaves the box's runtime dir alone: a scratch HOME moves the room's data dir
+  # but not `$XDG_RUNTIME_DIR`, which is the uid's, and the room is named by the host -- so a
+  # scratch room and the box's room want one pointer name there. It lives beside the socket.
   room_stub
   room_kill
   # Where each room's socket IS, from the launcher's own words (`--room --stop` with nothing
@@ -2596,14 +2544,9 @@ STUB
   expect "the launcher derives the room's socket from the host, as the Rust does" "$out" \
     "no room on this box \(.*/room-macbook-pro-45a1c8db.sock\)"
 
-  # A DATA DIR TOO DEEP FOR A SOCKET PATH. `sun_path` caps a filesystem socket path at 104 bytes on
-  # macOS and 108 on Linux, so a data dir under a long HOME — a macOS `$TMPDIR`, a deep scratch
-  # tree — makes `<data dir>/room-<host key>.sock` a path the kernel refuses: the bind dies with
-  # `AF_UNIX path too long` and the room never starts. The socket goes in a short directory of its
-  # own under /tmp (mode 0700), keyed by a hash of the data dir so two scratch HOMEs never share
-  # one, and the pointer beside the data dir names it. THE DATA DIR HERE CROSSES 104 BYTES ON
-  # LINUX TOO, so the gate catches the fault on either platform; the case above (a short data dir)
-  # is unchanged.
+  # A data dir too deep for a socket path: `sun_path` caps it at 104 bytes on macOS and 108 on
+  # Linux, so a long HOME makes the bind die with `AF_UNIX path too long`. The socket goes in a
+  # short /tmp directory (mode 0700) keyed by a hash of the data dir, so HOMEs never share one.
   deep_data="$T/deep"
   for i in 1 2 3 4 5 6 7 8 9 10 11; do
     deep_data="$deep_data/room-socket-long-path-$i"
@@ -2940,10 +2883,9 @@ STUB
 fi
 
 # ---------------------------------------------------------------------------
-# A RESTART REOPENS THE SESSIONS THE STOPPING DAEMON SERVED, IN THEIR OWN FOLDER. A parent
-# folder and a worktree under it are two daemons; `/restart` must not let a newer worktree row
-# stand in for the parent's session, and a retargeted (or symlinked) session's folder is where
-# the replacement daemon runs - never the cwd the head happened to be launched from.
+# A restart reopens the sessions the stopping daemon served, each in its own folder: a parent
+# folder and a worktree under it are two daemons: a newer worktree row may not stand in for the
+# parent's session, and the replacement daemon runs where the session lives, not the head's cwd.
 if command -v python3 > /dev/null 2>&1; then
   mkdir -p "$T/r583/bin" "$T/r583/run"
   cat > "$T/bin/harnessd" << 'STUB'

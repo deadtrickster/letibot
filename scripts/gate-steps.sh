@@ -1,9 +1,7 @@
 #!/bin/sh
 # gate-steps.sh [--quick|--full|--merge] [FILE]: print one tier of the gate's steps out of an
-# AGENTS.md (FILE, or stdin), one per line; exit 1 when it declares none. The reading of
-# `gate_section`/`parse_gates` (tools/src/gatekeeper.rs), held to it by
-# `gate_steps_sh_reads_what_the_queue_reads`. `--merge` (the default) is what a project with one
-# section declares; `--quick` and `--full` resolve their fallbacks the way the queue does.
+# AGENTS.md (FILE, or stdin), one per line; exit 1 when none. The reading is the queue's
+# (`gate_section`/`parse_gates`, tools/src/gatekeeper.rs); `--merge` is the default tier.
 set -u
 tier=merge
 case ${1:-} in

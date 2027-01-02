@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Capture the two heads' panes every second and keep every frame, to see what a head draws.
-#   letibot  tmux 1:2  - this session's head
-#   leticl   tmux 1:4  - the reference head
-# One file per sample, named by the second, so a restart shows as the frame where the pane changes.
+# Capture the two heads' panes every second and keep every frame, to see what a head draws:
+# `letibot` tmux 1:2 (this session's head) and `leticl` tmux 1:4 (the reference head). One file
+# per sample, named by the second, so a restart shows as the frame where the pane changes.
 set -u
 
 OUT="${OUT:-/tmp/headwatch}"

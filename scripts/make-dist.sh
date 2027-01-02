@@ -1,42 +1,13 @@
 #!/bin/sh
-# Package built binaries as the release asset `install.sh` asks for.
-#
-#   scripts/make-dist.sh <target-triple> [outdir] [--cloud|--local]
-#
-# Two assets, and install.sh asks for one of them by name:
-#
-#   letibot-<triple>.tar.gz         CLOUD, the default install: the seven programs, no libraries
-#   letibot-<triple>-local.tar.gz   the same programs linking llama, plus its four libraries
-#
-# `--cloud` is the default here because it is the default everywhere a person installs letibot.
-# A cloud archive carries no library and no binary of it may link one; a local one carries the
-# four and its `harnessd` must link `libllama`. Both are checked below rather than assumed.
-# `scripts/check-dist-names.sh` holds the two names to install.sh's.
-#
-# install.sh expects the binaries at the archive root.
-#
-# `letibot-askpass` is a link to `letibot-multi` that install.sh makes, and must sit beside
-# `harnessd`: `sudo::install()` looks for it there. `letibot-m1` and the `letibot-render*`
-# binaries are measurement and fidelity seams, not runtime, so they are left out.
-#
-# The four llama libraries are the transitive closure (taken with `ldd` on an `$ORIGIN`-only
-# build), two levels deep:
-#
-#     harnessd      -> libllama.so.0
-#     libllama.so.0 -> libggml.so.0, libggml-base.so.0
-#     libggml.so.0  -> libggml-cpu.so.0, libggml-base.so.0
-#     libggml-cpu.so.0 -> libggml-base.so.0
-#
-# `libggml-cuda.so` is not in the set: CUDA is off in the release build. `harnessd`'s runpath
-# is `$ORIGIN`, so a package missing any of them dies at exec on a box without llama.cpp.
-# `LETIBOT_LLAMA_LIB` names the directory they are copied from, the one the build linked.
+# make-dist.sh <target-triple> [outdir] [--cloud|--local]: package built binaries as the release
+# asset `install.sh` asks for. `--cloud` (default) is seven programs and no library; `--local`
+# links llama.cpp and carries its four from `LETIBOT_LLAMA_LIB`; `check-dist-names.sh` holds names.
 
 set -eu
 
-# The archive's contents, in one place. install.sh must agree (`check-dist-names.sh`), because
-# the installer and the archive come from different refs. The set is the contract, not the order.
-# The launcher is in the archive: install.sh tells the user to run `letibot`, and shipping it
-# here keeps the script and the binaries on one tag. It is staged from `scripts/`.
+# The archive's contents, in one place. install.sh must agree (`check-dist-names.sh`): the
+# installer and the archive come from different refs. The set is the contract, not the order. The
+# launcher is staged from `scripts/` so script and binaries ship on one tag.
 ARCHIVE_BINARIES="harnessd letibot-tui letibot-multi letibot leticode letibot-mcp letibot-acp"
 ARCHIVE_LIBRARIES="libllama.so.0 libggml.so.0 libggml-cpu.so.0 libggml-base.so.0"
 # The same four for an `*-apple-darwin` triple, which install.sh's LIBRARIES_DARWIN
@@ -167,10 +138,9 @@ for so in $local_libs; do
 done
 chmod 755 "$stage"/*
 
-# **The flavor of the archive, read off the staged bytes.** Both directions are refused here
-# because both are silent on a user's machine: a cloud asset whose harnessd links libllama dies
-# at exec on the box that downloaded it precisely because it has no llama.cpp, and a `-local`
-# asset whose harnessd links none is a local install that cannot run a local model.
+# The flavor of the archive is read off the staged bytes. Both directions are refused because both
+# are silent on a user's machine: a cloud harnessd linking libllama dies at exec where there is no
+# llama.cpp, and a `-local` harnessd linking none cannot run a local model.
 staged_programs=""
 for want in $ARCHIVE_BINARIES; do
   case "$want" in letibot | leticode) continue ;; esac
@@ -216,14 +186,9 @@ if [ "$flavor" = local ]; then
   fi
 fi
 
-# The libraries must not depend on an absolute path. `DT_RUNPATH` is not inherited by a
-# library's dependencies, so a `libllama.so.0` with an absolute runpath finds its siblings only
-# on the build box. The fix is at llama.cpp build time (`-DCMAKE_INSTALL_RPATH='$ORIGIN'`), or
-# `patchelf --set-rpath '$ORIGIN'` on the staged copies. The operator's tree is never rewritten.
-# macOS: the same guarantees in Mach-O terms, and the Linux checks below are skipped. Each staged
-# dylib must use `@rpath/<name>` and `@loader_path`; `install_name_tool` fixes the copy and
-# `codesign -s -` re-signs it, since Apple silicon will not load an unsigned dylib. Then every
-# dependency is either `@rpath/` and staged, or the OS's (`/usr/lib`, `/System/Library`).
+# The libraries must not depend on an absolute path: `DT_RUNPATH` is not inherited by a library's
+# dependencies. Fix at build time (`-DCMAKE_INSTALL_RPATH='$ORIGIN'`) or with `patchelf` on the
+# staged copies; macOS dylibs need `@rpath`/`@loader_path` and re-signing after `install_name_tool`.
 if [ "$darwin" = 1 ]; then
   for so in $ARCHIVE_LIBRARIES; do
     f="$stage/$so"
@@ -332,10 +297,9 @@ else
 
   chmod 644 "$stage"/lib*.so.0 2>/dev/null || true
 
-  # The closure check: every `DT_NEEDED` of every staged ELF is either staged or provided by the
-  # base system per `ldconfig`. Not an `ldd` run: `ldd` resolves through the binary's runpath,
-  # which carries the build directory, so it would find a missing library on the build box.
-  # No `ldconfig` (musl) skips with a line saying so; the package targets glibc anyway.
+  # The closure check: every `DT_NEEDED` of every staged ELF is staged or provided by the base
+  # system per `ldconfig`; not `ldd`, whose runpath carries the build directory. No `ldconfig`
+  # (musl) skips with a line saying so; the package targets glibc anyway.
   system_libs=""
   if command -v ldconfig >/dev/null 2>&1; then
     system_libs=$(ldconfig -p 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
@@ -387,10 +351,9 @@ else
         candidates="$candidates $need"
       done
     done
-    # What install.sh promises to check for, read from the file rather than restated, and the
-    # list that belongs to THIS flavor: a local archive's host libraries are HOST_LIBS, a cloud
-    # archive's are HOST_LIBS_CLOUD (SQLite alone), which is also the list install.sh's own
-    # `prebuilt` plan is held to.
+    # What install.sh promises to check for, read from the file rather than restated, and the list
+    # for THIS flavor: HOST_LIBS for local, HOST_LIBS_CLOUD (SQLite alone) for cloud, which is
+    # also the list install.sh's own `prebuilt` plan is held to.
     if [ "$flavor" = local ]; then
       host_var=HOST_LIBS
     else

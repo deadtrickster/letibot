@@ -1,15 +1,7 @@
 #!/bin/sh
-# Proves `install.sh`'s host-runtime check can fail.
-#
-#     sh scripts/check-host-runtime.sh
-#
-# A fake `ldconfig` first on PATH lies about the host, then the install's verdict is checked:
-#   A.  none of the three            -> refuses, and names SQLite alone (the cloud plan)
-#   A2. none of the three, LETIBOT_LOCAL=1 -> refuses, and names all three
-#   B.  only libgomp.so.1            -> refuses, naming SQLite and not the one that is there
-#   C.  all three (no curl)          -> the host check does not fire
-# B proves each library is asked about separately. C proves the check is not refuse-all. A and A2
-# are the two prebuilt plans: the cloud asset needs one host library, the local one three.
+# Proves `install.sh`'s host-runtime check can fail, and that it can pass: a fake `ldconfig` first
+# on PATH lies about which host libraries exist, and the install's verdict is checked for each case
+# below. The cloud asset needs one of those libraries, the local one (`LETIBOT_LOCAL=1`) three.
 set -eu
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

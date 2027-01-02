@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015 # note and fail both answer 0, so `COND && note || fail` arms are exclusive
-# **install.sh against a stub cargo and a stub curl**: what lands under which name, and which
-# of the four installs (`prebuilt`, `prebuilt-local`, `cloud`, `local`) a machine gets.
-#
-# The launcher and the multicall are separate files, and no path through the installer may put a
-# compiled binary under a launcher's name. Each case runs the real install.sh in a throwaway tree.
-#
-#   tests/install.sh      # from the repo root; exits non-zero on a failure
+# install.sh against a stub cargo and a stub curl: what lands under which name, and which of the
+# four installs (`prebuilt`, `prebuilt-local`, `cloud`, `local`) a machine gets. No path through
+# the installer may put a compiled binary under a launcher's name. Run from the repo root.
 set -u
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 T="$(mktemp -d)"
@@ -20,10 +16,9 @@ fail() {
   fails=$((fails + 1))
 }
 
-# A compiled binary to put where the build's output goes. It has to run under ANY name, because
-# the installer copies it as `harnessd`, `letibot-tui`, `letibot-multi`: this box's `true` is
-# coreutils' own multicall and answers `coreutils: unknown program 'harnessd'`, so a candidate is
-# copied under that name and asked for its version before it is used.
+# A compiled binary for where the build's output goes. It must run under any name: this box's
+# `true` is coreutils' own multicall and answers `coreutils: unknown program 'harnessd'`, so a
+# candidate is copied under each name the installer uses and asked for its version before use.
 pick_elf() {
   probe="$T/probe"
   mkdir -p "$probe"
@@ -248,8 +243,8 @@ if prebuilt_reached "$out" "old archive"; then
 fi
 
 # --- which install this machine gets ---------------------------------------------------------
-# **The default is CLOUD on every path.** `--plan` is the dry run: it prints the answer and
-# downloads, builds and copies nothing.
+# The default is cloud on every path. `--plan` is the dry run: it prints the answer and downloads,
+# builds and copies nothing.
 bare="$T/bare/install.sh"
 plan_is() { # plan_is DESCRIPTION EXPECTED [NAME=value ...]
   desc="$1"
@@ -360,12 +355,9 @@ if prebuilt_reached "$out" "stale libraries"; then
 fi
 
 # --- a rebuilt binary keeps the app macOS granted Local Network to ---------------------------------
-# **A rebuilt binary is a different app to macOS.** A linker-signed Mach-O's designated requirement
-# is a `cdhash` - the bytes - so every build loses the Local Network grant and nothing re-prompts;
-# one naming a certificate has the same requirement whatever the bytes. So the installer reads the
-# identity off the binary it REPLACES and puts that back on the new one. `codesign` is a shell
-# script here, because this suite runs where the real one cannot: the rule under test is the
-# requirement the two calls make, not the signature bytes.
+# A linker-signed Mach-O's designated requirement is its `cdhash`, so a rebuild is a new app to
+# macOS: the Local Network grant is lost and nothing re-prompts. The installer re-applies the
+# replaced binary's identity. `codesign` is a stub: the rule is the requirement, not the bytes.
 cat >"$T/stubs/codesign" <<'STUB'
 #!/bin/sh
 #   -d -r- FILE                            the requirement staged as FILE.req
@@ -554,12 +546,9 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------
-# **From a checkout, an install moves the Claude Code plugin too (TODO.md R413).** Claude Code keys
-# its copy of a plugin by the manifest version and refuses to refresh the version it already holds,
-# so a pane fix landed in the repo reached no box until someone ran the `claude plugin` commands by
-# hand. The sync is a stub here: what is worth proving is that an install from a checkout runs it,
-# and that a box it leaves stale is an install that ENDS — not one that says a line and calls it
-# done, which is how R413 stayed silent for eleven days.
+# From a checkout, an install moves the Claude Code plugin too (the sync here is a stub): Claude
+# Code keys its copy of a plugin by the manifest version and refuses to refresh the version it
+# already holds. A box the sync leaves stale is an install that ends, not one that says a line.
 checkout "$T/plugin"
 mkdir -p "$T/plugin/claude-plugin"
 cat >"$T/plugin/scripts/claude-plugin-sync.sh" <<'SYNC'

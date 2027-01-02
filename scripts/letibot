@@ -1,59 +1,7 @@
 #!/usr/bin/env bash
-# One command to start chatting: brings up harnessd if it is not already up,
-# then attaches the TUI head to it. The daemon owns the session, the ledger and the model
-# connection; a head can close mid-turn and reattach, and a second head can attach at once.
-#
-#   letibot                     attach, or start this folder's daemon on a NEW session
-#                               (never a resume: that is --continue's, and only its)
-#   letibot --continue          reopen the newest session in THIS workspace. Takes no argument;
-#                               a session id after it is read as --session ID (and said);
-#                               a session NAME (its /rename title) after it opens that one,
-#                               here first, else in any folder (asked before moving there).
-#   letibot --continue claude-ID  continue a Claude Code conversation (`cc-ID`, or a unique id
-#                               prefix) on the Claude engine; the second time reopens that session.
-#                               `oc-ID` imports an opencode one onto letibot's own model.
-#   letibot --forget claude-ID  remove the session that import made; the transcript stays and
-#                               the next --continue imports it again
-#   letibot --session ID|NAME   reopen a particular one; a NAME is a /rename title: exact
-#                               (any case), else a unique prefix, in THIS workspace first
-#                               and then in every folder (asked before moving there)
-#   letibot --sessions          what is on disk, grouped: your conversations first, then the
-#                               harness's own work (subagents, the review queue, packages,
-#                               one-shots) one line each with a count. A session put out of
-#                               sight is left out: --archived lists it, --archived-only alone
-#   letibot --new [TITLE]       start a fresh session in the running daemon (with none up, the
-#                               one the plain start opened IS this fresh session)
-#   letibot --rename ID TITLE   name a stored session
-#   letibot --delete ID         remove a stored session that has no rows
-#   letibot --archive ID [REASON]  put a stored session out of sight and KEEP it: the rows
-#                               stay and --session ID opens it again
-#   letibot --unarchive ID      put it back in the list
-#   letibot --migrate ID --to HOST   move this session's whole daemon to a host, or back
-#                               with `--to local` (docs/remote-hosts.md RH4). The session's
-#                               socket is forwarded back here, so --session attaches to it
-#   letibot "some prompt"       one-shot: run it, print, exit (no TUI); 0 = nothing left running
-#   letibot -- WORDS            the same, and `--` is what makes it safe: the flags and the verbs
-#                               end there, so a prompt may begin with any word at all. A first word
-#                               that looks like a command and is none (`whereis`) is refused rather
-#                               than billed as a turn — see `launcher_word_guard`.
-#   letibot --glm               GLM's dialect+vocab; providers.toml names the address
-#   letibot --listen WORDS      mute or unmute a folder project's repositories before the start:
-#                               -REPO, +REPO, only REPO|this, all (then the usual command runs)
-#   letibot --stop              stop the daemon
-#   letibot --restart           stop it keeping its host background jobs, start a new one on
-#                               the newest session, and let that one take the jobs back
-#   letibot --room              the box's room: start its coordinator if none is serving, and say
-#                               what it is (`--room --stop` stops it). One per box, not per folder
-#   letibot --status            is it up, and on what
-#
-# Reopening works with a daemon up or not:
-#   no daemon    start harnessd with `--session ID`; it replays the stored tokens into a new
-#                ledger, verifies the hash chain, and refuses by name if it does not reproduce.
-#   daemon up    ask it over the socket (`letibot-tui --resume ID`), as the ctrl-s picker does.
-#                Restarting the daemon would take down every other session.
-#
-# Each folder's daemon logs to ~/logs/harnessd-<folder hash>.log (~/logs/harnessd.log names
-# which file a start went to); the socket lives in $XDG_RUNTIME_DIR.
+# One command to start chatting: start harnessd if it is not up, then attach the TUI head.
+# The daemon owns the session, ledger and model connection; a head can close mid-turn and
+# reattach. `letibot --help` lists flags and verbs; reopening works with or without a daemon.
 
 set -euo pipefail
 
@@ -89,10 +37,9 @@ raise_open_files() { # raise_open_files ASKED
 }
 raise_open_files "$OPEN_FILES_WANTED"
 
-# This launcher's own path, exported for the head it starts: `/restart` runs `letibot --restart`,
-# and the head's own exe is the binary it was exec'd as (`target/release/letibot-tui`) - a `letibot`
-# beside THAT can be the Rust multi-role binary, not this script. Resolved, so a head running in
-# the session's folder can still exec the script it was started from.
+# This launcher's path, exported for the head it starts: `/restart` runs `letibot --restart`,
+# and the head's own exe is the binary it was exec'd as, which may be the Rust multi-role binary
+# rather than this script. Resolved so a head in the session's folder can still exec this script.
 _self="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 case "$_self" in
   /*) ;;
@@ -132,15 +79,9 @@ export LETIBOT_BIN="$BIN"
 # letibot-tui. A substitute head must speak `--socket S [--resume ID | --new-session TITLE]`.
 HEAD="${LETIBOT_HEAD:-$BIN/letibot-tui}"
 
-# One daemon per folder, tmux-style. The workspace is the git toplevel inside a checkout,
-# else the current directory. Its daemon's socket is named by the workspace path, and a record
-# beside it (pid, role, model, start) lets `--status`, `--stop` and `--ls` act on this
-# folder's daemon by pid, never on every harnessd on the box.
-#
-#   letibot                     connect to this folder's daemon, or start one
-#   letibot --attach [DIR]      connect only; refuse to start one
-#   letibot --ls                every folder's daemon and the live sessions inside it
-#   letibot --stop [--all]      this folder's daemon (or all of them)
+# One daemon per folder, tmux-style: the workspace is the git toplevel inside a checkout, else
+# $PWD. Its socket is named by the workspace path, and a record beside it (pid, role, model,
+# start) lets `--status`, `--stop` and `--ls` act on this folder's daemon by pid, never every one.
 WORKSPACE="${LETIBOT_WORKSPACE:-$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || echo "$PWD")}"
 # A failed cd must not leave this empty: an empty workspace is a socket key everything
 # shares and a `--scope` that matches every session. A pruned worktree can be gone.
@@ -192,10 +133,9 @@ pid_alive() { # pid_alive PID
   fi
   [ -d "/proc/$1" ]
 }
-# Does this pid's own signal mask BLOCK SIGTERM? `/proc/<pid>/status` prints `SigBlk` as a hex
-# bitmask, and a mask survives `exec` - so a daemon a parent handed one to is told apart from a slow
-# one without signalling anything. SIGTERM is bit 14, the 4th hex digit from the right (0x4 of it).
-# No `/proc` (macOS), or no answer: nothing claimed.
+# Does this pid's own signal mask block SIGTERM? `/proc/<pid>/status` prints `SigBlk` as a hex
+# bitmask that survives `exec`, so a daemon handed one is told apart from a slow one without
+# signalling it. SIGTERM is bit 14 (0x4 of the 4th hex digit from the right); no `/proc`, no claim.
 blocked_sigterm() { # blocked_sigterm PID
   local mask digit
   mask="$(sed -n 's/^SigBlk:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null | tr -d '[:space:]')"
@@ -216,10 +156,9 @@ pid_argv() { # pid_argv PID
   [ -r "/proc/$1/cmdline" ] || return 1
   tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null
 }
-# The socket a daemon ITSELF was started on, read off its argv. `$SOCKET` is what a head talks to,
-# and inside a session that is `$LETIBOT_SOCKET` - the PEER socket - while the daemon's own is the
-# one it named: the restart marker is looked for beside THIS one, or the daemon never sees it and
-# its jobs end as a plain stop ends them.
+# The socket a daemon itself was started on, read off its argv: inside a session `$SOCKET` is the
+# peer socket (`$LETIBOT_SOCKET`), not the daemon's own, and the restart marker is looked for
+# beside the daemon's own or it never sees it and its jobs end as a plain stop ends them.
 daemon_socket() { # daemon_socket PID
   local prev="" w
   while IFS= read -r w; do
@@ -249,10 +188,8 @@ socket_pids() { # socket_pids PATH
   printf '%s\n' "$listing" | grep -F "$1" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true
 }
 # When a process started and when a file was written, as epoch seconds; empty if unknown.
-# The locale goes to the CHILD through `env`, never as a temporary shell assignment: when one ends,
-# bash restores LC_ALL and resets its locale through gettext, which asks CFLocale on this macOS, and
-# Homebrew's bash 5.3.20 segfaults there (~1 call in 100, rc 139: `dispose_temporary_env` ->
-# `reset_locale_vars` in ~/Library/Logs/DiagnosticReports). `--status` and `--stop` reach this.
+# The locale goes to the child through `env`, never as a temporary assignment: bash resets its
+# locale through gettext on macOS, where Homebrew's bash 5.3.20 segfaults (`--status`, `--stop`).
 pid_started() { # pid_started PID
   if [ "$HOST_OS" = Darwin ]; then
     local l
@@ -282,16 +219,9 @@ file_mtime() { # file_mtime PATH
 epoch_fmt() { # epoch_fmt SECONDS FORMAT
   if [ "$HOST_OS" = Darwin ]; then date -r "$1" "$2"; else date -d "@$1" "$2"; fi
 }
-# Run a command as the leader of a new session, detached from this terminal. macOS has the
-# system call and not the command, and perl's POSIX module is on every Mac.
-#
-# On Linux also in a systemd scope of its own: `setsid` makes a session, not a cgroup, and a
-# daemon left in a tmux window's scope is OOM-killed with the window.
-# `Delegate=yes` lets the daemon make its own leaf and memory-capped job tree.
-# `OOMPolicy=continue`: a job killed at its cap must not stop the daemon's scope.
-# `--expand-environment=no`: systemd-run otherwise rewrites `$X` in the arguments.
-# With no user manager the scope cannot be made, `scope_ok` says so with the manager's own
-# answer, and the daemon reports its tool calls as uncapped. The probe is bounded.
+# Run a command as the leader of a new session, detached from this terminal (macOS has the call,
+# not the command). On Linux also in a systemd scope, since a tmux window's scope takes the daemon
+# on OOM. `Delegate=yes`, `OOMPolicy=continue`, `--expand-environment=no`; no manager, no scope
 SCOPE_PROBE_SECONDS=2
 SCOPE_WHY=""
 # A command that cannot outlive `SCOPE_PROBE_SECONDS`. `timeout` is coreutils and is absent on a
@@ -332,12 +262,9 @@ scope_probe_start() {
     ) </dev/null >/dev/null 2>&1 &
   )
 }
-# Waits up to `SCOPE_PROBE_SECONDS` for the answer, with one live line on a terminal so a slow
-# manager does not look like a hung launcher. 0 when it answered.
-# Bounds are wall clock: on a loaded box each `sleep 0.1` runs long, and counted ticks stretched
-# a two-second bound into eight. START is EPOCHREALTIME's digits, or empty where bash has none
-# (macOS's bash 3.2), and then the ticks I are counted after all.
-# left_us SECONDS START I -- microseconds left of a bound of SECONDS; zero or less is past it.
+# Waits up to `SCOPE_PROBE_SECONDS` for the answer, with one live line on a terminal; 0 when it
+# answered. Bounds are wall clock: `sleep 0.1` runs long on a loaded box. START is EPOCHREALTIME's
+# digits, empty where bash has none (macOS 3.2, then ticks I count); `left_us` is microseconds left.
 left_us() {
   if [ -n "$2" ]; then
     local t=${EPOCHREALTIME//[.,]/}
@@ -434,10 +361,9 @@ scope_run() { # scope_run UNIT-STEM
 # is bounded too; past the bound the scope is given up and the command runs without one.
 SCOPE_JOIN_SECONDS=5
 SCOPE_PID=""
-# The leader alone is not the tree: a `systemd-run` that is a wrapper (a shim on PATH, a script)
-# starts the scope in a child, and killing the wrapper leaves that child holding THIS caller's
-# stdout and stderr - which turns `x=$(letibot ...)` into a wait for a stub's own `sleep`. Children
-# die first, while their parent is still alive to be found by ppid; the leader dies last.
+# The leader alone is not the tree: a `systemd-run` that is a wrapper starts the scope in a child,
+# and killing the wrapper leaves that child holding this caller's stdout and stderr, turning
+# `x=$(letibot ...)` into a wait for the stub's `sleep`. Children die first; the leader dies last.
 scope_kill_tree() { # scope_kill_tree PID
   local pid=$1 kids i=0
   while [ "$i" -lt 10 ]; do
@@ -566,8 +492,8 @@ SHARED_LOG="$HOME/logs/harnessd.log"
 LOG="${LETIBOT_LOG:-$HOME/logs/harnessd-$KEY.log}"
 
 # The daemon needs no GPU: it links libllama only for the tokenizer, but ggml opens a CUDA
-# context on every card at load (about 1.1 GB). Inference is the model server's.
-# Set for harnessd only, not exported, so a later child that wants a GPU still gets one.
+# context on every card at load (about 1.1 GB). Inference is the model server's. Set for
+# harnessd only, not exported, so a later child that wants a GPU still gets one.
 NOGPU=(env CUDA_VISIBLE_DEVICES=)
 
 die() {
@@ -610,11 +536,9 @@ live_session_count() {
   printf '%s' "$n"
 }
 
-# What to say about a daemon that has sessions in it. A restart is the only way to change what
-# was fixed when harnessd STARTED, and a restart ends every session living in that daemon - so
-# while any is live the stop is NOT offered here. (arangodb1, 2026-12-15: a `Fix: leticode --stop`
-# line was printed over a working session, and following it ended it.) 0 when something is live or
-# the daemon would not say; 1 when it answered "none", which is where a restart line is honest.
+# What to say about a daemon that has sessions in it. A restart is the only way to change what was
+# fixed when harnessd started, and it ends every session in that daemon, so while any is live the
+# stop is not offered here. Returns 0 when something is live or the daemon would not say, else 1.
 live_daemon_warning() {
   local n
   n="$(live_session_count)"
@@ -638,12 +562,9 @@ need() { # need WHAT VERB
          run \`$ME $2 --help\` for what it takes"
 }
 
-# A flag typed AFTER a reopen verb. The flag loop is above the verb, so nothing has read this word,
-# and whatever is left of `$@` after one is the ONE-SHOT's prompt: `letibot --session ID --mode
-# allow-all --model x` ran a new one-shot on the box's default model with `--mode allow-all --model
-# x` as its first message, and the session the operator meant was never opened (#4700). Refused by
-# name, with the order that works. `--` before the words still means the words: that is what it is
-# for, and the caller has already taken it off `$@`.
+# A flag typed after a reopen verb: the flag loop is above the verb, so nothing has read it, and
+# what is left of `$@` is the one-shot prompt. Refused by name with the order that works; `--`
+# before the words still means the words, and the caller has already taken it off `$@`.
 reopen_flag_refused() { # reopen_flag_refused WORD VERB_AND_ID
   die "$1 is a flag, and after \`$2\` a word is that session's one-shot prompt, not a flag.
          put the flags first:  $ME ${*:3} $2
@@ -984,19 +905,9 @@ EOF
 # Help before anything: no network, no daemon probe, no vocabulary. Unknown `--` words are
 # refused rather than sent as a one-shot prompt, which would be a billed model turn.
 
-# The flags this parser reads, in one list; the help is generated from it.
-#
-# One row per flag: `NAME[,NAME...]|TIER|VALUE|NOTE`.
-#   NAME   every spelling, space separated; the first is the one the help prints
-#   TIER   daily   `letibot --help` - the seven a person types, and nothing else
-#          more    `letibot --help all`
-#          config  the setting lives in a file; using the flag prints the key to set
-#   VALUE  the placeholder for the word it consumes, or empty when it takes none (which is
-#          also what keeps a value like `--mem` from being read as a flag of ours)
-#   NOTE   one line: what it is for, or for `config`, the key and the file
-#
-# The guard below reads only this list, and `tests/launcher.sh` checks every flag both help
-# pages print. A new flag is added here first.
+# The flags this parser reads; the guard reads only this list, and tests/launcher.sh checks both
+# help pages. One row per flag: `NAME[,NAME...]|TIER|VALUE|NOTE` - NAME every spelling;
+# TIER daily/more/config (config prints the key); VALUE placeholder or empty; NOTE one line.
 flags_table() {
   cat <<'EOF'
 --help -h help         |daily |       |this page; `--help all` for every other flag
@@ -1303,22 +1214,9 @@ ROLE="${LETIBOT_ROLE:-leticode}"
 # so every write would refuse with "nobody answered".
 ADJ="${LETIBOT_ADJUDICATOR:-head}"
 
-# Approval policy, which is not the role. The mode is a daemon property, fixed at start.
-#
-# The launcher passes NOTHING by default: the daemon's own answer is the project's stored mode
-# (`/mode` writes it), and that is `automode` where nothing is stored (`modes-two`). Choosing a
-# mode here overrode the store and sent every bash call to a head that is often not attached,
-# which fails closed - `writes-allowed` was the launcher's default and never the operator's.
-#
-# `always-ask` (harnessd's default for a project nobody has answered for,
-# `letibot_tools::mode::UNSEEN_PROJECT`) has grant scope `Once`, so "allow for the session"
-# records nothing and every edit asks. `writes-allowed` has grant scope `Session`: approving a
-# class approves it until the daemon stops.
-#
-#   letibot --mode N   read-only | always-ask | writes-allowed | automode |
-#                      automode-edits | allow-all
-#   letibot --ask      every write asks, every time
-#   LETIBOT_MODE=N     the same, by env
+# Approval policy, not the role: a daemon property fixed at start. The launcher passes nothing by
+# default, so the project's stored mode (`/mode`) applies, `automode` where none is stored.
+# `--mode N`, `--ask` or `LETIBOT_MODE=N` win; `always-ask` grants Once, `writes-allowed` Session.
 MODE="${LETIBOT_MODE:-}"
 
 # The guard model for `supervised` (model and operator) and `automode` (model only). Both need
@@ -1328,16 +1226,9 @@ SUPERVISE="${LETIBOT_SUPERVISE:-}"
 ORACLE="${LETIBOT_ORACLE:-}"
 ORACLE_BUDGET="${LETIBOT_ORACLE_BUDGET_MS:-}"
 
-# The shell is on by default for every seat that can carry one: a coder that cannot run its
-# tests is not useful. Every exec call still asks (or the guard model answers at automode),
-# and the preapproved list runs unasked.
-# The confined view's `$HOME` is a fresh tmpfs, so `~/.cargo` and `~/.rustup` are granted
-# read-only, named here rather than compiled in, since readable means readable into the
-# transcript. Neither holds credentials.
-#
-#   letibot              a shell, and the toolchain granted read-only into it
-#   letibot --no-bash    no shell
-#   LETIBOT_BASH=        the same, by env (any non-empty value seats one)
+# The shell is on by default for every seat that can carry one: every exec call asks (or the guard
+# answers at automode) and the preapproved list runs unasked. `~/.cargo` and `~/.rustup` are granted
+# read-only into the confined view. `--no-bash` or any non-empty `LETIBOT_BASH` seats none.
 BASH_ON="${LETIBOT_BASH-1}"
 
 # `web_fetch`: curl egress behind the tool, reader-mode extracted and rendered as markdown.
@@ -1395,14 +1286,9 @@ default_provider() { # default_provider [KEY]
   providers_kv | awk -F '\t' -v want="${1:-provider}" '$1 == "default" && $2 == want { print $3; exit }'
 }
 
-# Every `[model."..."]` block that serves one alias, one `name<TAB>host:port` line per block,
-# in file order. Mirrors `local_models` (crates/provider/src/keys.rs):
-#
-#   * `url` is the address, `endpoint` an accepted synonym (`url` wins when both are present);
-#   * the alias is the block's `model` value, else the block's name;
-#   * scheme and path are dropped (`http://h:p/v1` is `h:p`), as `parse_local_url` does.
-#
-# Blocks without an address are sampling profiles, not homes, and are not listed.
+# Every `[model."..."]` block that serves one alias, one `name<TAB>host:port` line per block, in
+# file order; `url` (or `endpoint`) is the address, the alias is the block's `model` else its name,
+# scheme and path are dropped. Blocks without an address are sampling profiles, not homes.
 model_home() { # model_home ALIAS — matching blocks, `name<TAB>host:port` each
   providers_kv | awk -F '\t' -v want="$1" '
     function hp(s) {
@@ -1429,21 +1315,9 @@ model_home() { # model_home ALIAS — matching blocks, `name<TAB>host:port` each
   '
 }
 
-# Which model and where it lives: env vars, a --glm/--dense flag or the server's /props pick it,
-# and its providers.toml block gives the address. A wrong vocab or dialect does not fail loudly,
-# so the explicit flags stay for a server still loading. LETIBOT_DIALECT/MODEL/VOCAB win.
-#
-# What the server's /props `model_path` is, as one table both the lookup and its refusal read,
-# one row a line: `glob|dialect|alias|vocab`. The glob is lowercase and the path is lowercased
-# before the match, so a path spells its family any way it likes. The vocab is the file the
-# daemon tokenises with, so it must be the model's OWN tokenizer, shard 1: the two apparatus
-# variables name another copy first, the way `scripts/gate-env.sh` lists them (`LETIBOT_VOCAB_GGUF`
-# is Qwen's and serves every row that tokenizes with Qwen's). Darwin is Flash-Next with retrained
-# attention and keeps Qwen's tokenizer; its own shard 1 is the 10.9 MB file darwin.service loads
-# on lab2x1, which is where that box keeps it.
-#
-# Where the model files are looked for: $LETIBOT_MODELS_DIR is one directory for every row and
-# flag below. Unset, each keeps its own: ~/models, or /build/models for darwin's shard 1.
+# Which model and where it lives: env vars, a --glm/--dense flag or /props picks it, and its
+# providers.toml block gives the address; LETIBOT_DIALECT/MODEL/VOCAB win. MODEL_PATHS is
+# `glob|dialect|alias|vocab` (glob lowercase, vocab the model's own shard-1 tokenizer).
 MODELS_DIR="${LETIBOT_MODELS_DIR:-$HOME/models}"
 MODEL_PATHS="glm-5.3-flash|glm|glm-5.3-flash|${LETIBOT_GLM_GGUF:-$MODELS_DIR/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf}
 flash-next|qwen|qwen-3.8-flash-next|${LETIBOT_VOCAB_GGUF:-$MODELS_DIR/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}
@@ -1487,9 +1361,8 @@ model_paths_known() {
 }
 
 # Every `[model."local.*"]` block with an address, `alias<TAB>name<TAB>host:port` a line in file
-# order, read as `model_home` reads a block: the alias is the block's `model` value, else its name.
-# This is the list of local models the box DECLARES, which is what the default is taken from
-# when `[default]` does not name one (`box_local_model`).
+# order, read as `model_home` reads a block. This is what the box DECLARES, which the default is
+# taken from when `[default]` does not name one (`box_local_model`).
 local_homes() {
   providers_kv | awk -F '\t' '
     function hp(s) {
@@ -1517,20 +1390,8 @@ local_homes() {
 }
 
 # The local model this box's providers.toml means by default: `ALIAS<TAB>WHERE` for the first
-# source that speaks, else empty, and then the constant stands.
-#
-#   * `[default] model = "ALIAS"`, when ALIAS is a declared local model -- a `[model."…"]` block
-#     with an address serves it (`model_home`). `[default]` is the sentence the operator wrote
-#     ABOUT the default, so it is asked first, whatever provider it names beside the model: a
-#     `[default]` naming a cloud door's model (`provider = "deepseek"`, `model = "deepseek-chat"`)
-#     is about the turns and has no block, so it does not count and is not a refusal either.
-#   * the one `[model."local.*"]` block with an address, when there is exactly one: a box that
-#     declares a single local model means it. Two are a choice the file has not made.
-#
-# Why the file and not `/props` first: the server can only be asked once an address is known, and
-# the address comes from the block named for the model -- so the file decides WHICH server to ask,
-# and the server decides what it serves (`model_by_path`, below). `LETIBOT_MODEL`, `--model` and
-# `--glm`/`--dense` all win over everything here.
+# source that speaks, else empty. `[default] model` wins when it is a declared local model, else
+# the one local block with an address; flags and env win over this, and /props decides what serves.
 box_local_model() {
   local m homes name
   m="$(default_provider model)"
@@ -1549,22 +1410,16 @@ box_local_model() {
 
 # A door this build ships (`deepseek`, `glm-coding`, `kimi`), asked of the daemon rather than
 # listed here: `--providers` reads the preset table, so a door added there is known here too.
-# Defined HERE, beside the other provider readers and above the flag loop: `--model` asks it while
-# the flags are still being parsed, and a function defined further down the file is not one a line
-# above it can call.
+# Defined above the flag loop because `--model` asks it while the flags are still being parsed.
 door_named() { # door_named NAME
   [ -x "$BIN/harnessd" ] || return 1
   "$BIN/harnessd" --providers 2>/dev/null |
     awk -v want="$1" '$1 == want { found = 1 } END { exit !found }'
 }
 
-# The starting model, in the order that wins: a flag (--glm, --dense, --model; the loop below),
-# then $LETIBOT_MODEL with $LETIBOT_DIALECT/$LETIBOT_VOCAB beside it, then what the server at the
-# resolved endpoint says it serves (/props, below), then the box's providers.toml (`box_local_model`),
-# then the constant. A model taken from the file brings its row's dialect and vocabulary when the
-# table knows its alias: a file naming glm-5.3-flash means GLM's template too. --glm/--dense
-# overwrite all three in the flag loop; /props refines them only when neither env nor a flag
-# has spoken.
+# The starting model, in the order that wins: a flag (--glm, --dense, --model), then
+# $LETIBOT_MODEL with $LETIBOT_DIALECT/$LETIBOT_VOCAB, then /props at the resolved endpoint, then
+# the box's providers.toml, then the constant. A file model brings its row's dialect and vocab.
 DIALECT="${LETIBOT_DIALECT:-qwen}"
 MODEL="${LETIBOT_MODEL:-}"
 VOCAB=""
@@ -1776,9 +1631,8 @@ while [ $# -gt 0 ]; do
 done
 
 # A `--model` that names a door, or a `door/MODEL` pair, is a provider run: the turns leave the
-# box, so no local endpoint is looked up for it, and the daemon resolves the model (a bare door
-# name is that door's default - `deepseek -> deepseek/deepseek-flash`). Asked of the binary,
-# whose `--providers` is the one reader of the preset table; a list here would drift.
+# box, so no local endpoint is looked up, and the daemon resolves the model (a bare door name is
+# that door's default). Asked of the binary's `--providers`, so the preset table has one reader.
 if [ -z "$PROVIDER_SET" ] && [ -n "$MODEL_OVERRIDE" ]; then
   case "$MODEL_OVERRIDE" in
     */*)
@@ -1899,19 +1753,15 @@ EOF
   esac
 }
 
-# Ask the server what it serves (/props). It refines DIALECT/MODEL/VOCAB only when nothing
-# else has spoken; a server naming another model wins for those, and the endpoint stays.
-# A server whose model_path has no row is not read as anything: SERVED_PATH keeps what it said
-# for the refusal where a daemon is about to be started on it ("a server this launcher has no
-# row for", below) -- binding the qwen dialect and vocabulary to weights that are not Qwen's
-# sends token ids from the wrong tokenizer, and every turn would come back http 400.
+# Ask the server what it serves (/props). It refines DIALECT/MODEL/VOCAB only when nothing else
+# has spoken; a server naming another model wins for those, and the endpoint stays. A model_path
+# with no row is kept in SERVED_PATH for the refusal, not bound to Qwen's tokenizer.
 DETECTED=""
 SERVED_PATH=""
 if [ -z "${LETIBOT_DIALECT:-}${LETIBOT_MODEL:-}${LETIBOT_VOCAB:-}" ] && [ -z "$MODEL_FLAG" ] && [ -n "$ENDPOINT" ]; then
-  # One `curl` and a `sed`, not a `curl` piped into an interpreter: this is on the
-  # path that runs before the screen exists. `|| :` keeps a dead server's exit code
-  # (curl fails, pipefail carries it) from aborting under `set -e`: nothing serving
-  # is the daemon's story on the next turn, and the launcher never gates on a model.
+  # One `curl` and a `sed`, not a `curl` piped into an interpreter: this is on the path that runs
+  # before the screen exists. `|| :` keeps a dead server's exit code from aborting under `set -e`:
+  # nothing serving is the daemon's story on the next turn, and the launcher never gates on a model.
   SERVED_PATH="$(curl -sf -m 2 "http://$ENDPOINT/props" 2>/dev/null |
     sed -n 's/.*"model_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)" || :
   if [ -n "$SERVED_PATH" ]; then
@@ -1925,9 +1775,8 @@ if [ -n "$DETECTED" ]; then
   VOCAB="${DETECTED##*|}"
 fi
 
-# The model flag: an override names it; a provider without one takes the
-# preset's default (passing the LOCAL alias to a cloud provider was measured as
-# a 400 naming the models the provider does have); otherwise the local alias.
+# The model flag: an override names it; a provider without one takes the preset's default
+# (a local alias sent to a cloud provider is a 400 naming its models); otherwise the local alias.
 if [ -n "$MODEL_OVERRIDE" ]; then
   MODEL_ARGS=(--model "$MODEL_OVERRIDE")
 elif [ -n "$PROVIDER_SET" ]; then
@@ -1982,9 +1831,8 @@ pid_is_daemon() { # pid_is_daemon PID SOCKET
   pid_argv "$1" | awk -v s="$2" 'index($0, "harnessd") { h = 1 } $0 == s { f = 1 } END { exit !(f || h) }'
 }
 # Is a daemon there, without running a head. No `| grep -q` under pipefail: an early grep exit
-# SIGPIPEs `ss` into 141. The claim is read from the lock FILE first (harnessd wrote its own pid
-# into it, FolderClaim::write_pid) and `/proc/locks` second, so a daemon on its way out is still
-# seen. Line shape: `4: FLOCK ADVISORY WRITE <pid> <maj:min:inode> 0 EOF`.
+# SIGPIPEs `ss` into 141. Read the lock FILE first (FolderClaim::write_pid wrote the pid) and
+# `/proc/locks` second, so a daemon on its way out is still seen.
 folder_lock_pid() { # prints the pid holding this folder's claim, or fails
   # Linux only, and failing is the macOS answer rather than an error: there is no
   # `/proc/locks` and no GNU `stat -c`, so this returns 1 and `daemon_pid` falls back to
@@ -2108,11 +1956,9 @@ version_skew_or_continue() {
 # daemon is stopped; a name would stop every harnessd on the box.
 record_write() {
   rundir
-  # The model the daemon was HANDED, not the local vocab's default: a `--restart` opens the daemon
-  # it stopped, so what it was started with is what the record has to carry. The point and the
-  # grants are written down for the same reason, and one more user: `letibot --migrate` reads this
-  # file to hand a moved session's daemon the seat it ran with, and a session that moved without
-  # its shell or its point could not run a command on the box it landed on.
+  # The model the daemon was handed, not the local vocab's default: a `--restart` opens the daemon it
+  # stopped, so what it was started with is what the record carries. The point and grants are written
+  # for `--migrate` too, which hands a moved session's daemon the seat it ran with.
   python3 - "$RECORD" "$WORKSPACE" "$SOCKET" "$1" "$ROLE" "${MODEL_OVERRIDE:-$MODEL}" "$DIALECT" "${BASH_ON:-}" "$(answers_now)" "$PROVIDER_NAME" "${MODE:-}" "${GRANTS_RO:-}" <<'PY'
 import json, sys, time
 rec, ws, sock, pid, role, model, dialect, bash, answers, provider, mode, grants = sys.argv[1:13]
@@ -2148,10 +1994,9 @@ json_field() { # json_field KEY FILE
 record_field() { json_field "$1" "$RECORD"; }
 record_field_of() { json_field "$2" "$1"; }
 
-# A number from `--ls`, or a directory, resolved to that daemon's socket. `--ls` numbers
-# daemons in $RUNDIR order; a directory or no argument (this folder) still works.
-#
-# Sets WORKSPACE, KEY, SOCKET and RECORD, the four the rest of this script reads.
+# A number from `--ls`, or a directory, resolved to that daemon's socket. `--ls` numbers daemons in
+# $RUNDIR order; a directory or no argument (this folder) still works. Sets WORKSPACE, KEY, SOCKET
+# and RECORD, the four the rest of this script reads.
 retarget() {
   local want="$1" n=0 r ws sock rec
   case "$want" in
@@ -2192,10 +2037,9 @@ retarget() {
   RECORD="${rec:-$RUNDIR/$KEY.json}"
   [ -n "${LETIBOT_LOG:-}" ] || LOG="$HOME/logs/harnessd-$KEY.log"
 }
-# A session NAME (its /rename title or slug) to SESSION, this folder first and then every
-# folder in the store. A prefix, an archived session and a hit elsewhere are all OFFERED, never
-# taken: the answer decides where the daemon runs, what its tools can touch, and which
-# conversation the next thing typed lands in. Defined after `retarget`, which it calls.
+# A session NAME (its /rename title or slug) to SESSION, this folder first and then every folder
+# in the store. A prefix, an archived session and a hit elsewhere are all OFFERED, never taken:
+# the answer decides where the daemon runs, what its tools can touch, and which conversation.
 tilde() { # tilde PATH -- $HOME shown as ~
   # shellcheck disable=SC2088 # the literal ~ is the display form
   case "$1" in
@@ -2422,20 +2266,17 @@ restart_live_sessions() {
     printf '%s\n' "$id"
   done <<<"$all"
 }
-# parent_seat_of ID -- the SEAT that started this session, from its own row (`--show-session`'s
-# `parent_seat`). Empty for a conversation a person started, and on a binary that predates the fact.
-# A package a seat started records its seat when the daemon opens it, and `--parent-seat` lives in
-# that daemon's command line and nowhere else - so without this a package reopened by a later start
-# comes back as the operator's own top-level session and leaves its seat's subtree for good.
+# parent_seat_of ID -- the seat that started this session, from its row (`parent_seat`), empty for
+# a person's conversation. `--parent-seat` lives only in the daemon's command line, so without this
+# a package reopened by a later start comes back as a top-level session, out of its seat's subtree.
 parent_seat_of() { # parent_seat_of ID
   [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
   "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
     awk '$1 == "parent_seat" && $2 != "-" { print $2; exit }' || true
 }
-# provider_of ID -- the provider DOOR this session's row records it answering from (`name` or
-# `name/model`), or empty for one that answers on the local server. A session on a door sends no
-# token ids to that server, so what the server serves is not a fact about it - which is what the
-# bound-vs-serving check below has to know before it refuses an attach.
+# provider_of ID -- the provider door this session's row records (`name` or `name/model`), or
+# empty for one answering on the local server. A door session sends no token ids to that server,
+# so what it serves is not a fact about it, which the bound-vs-serving check below must know.
 provider_of() { # provider_of ID
   [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
   "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
@@ -2623,10 +2464,8 @@ room_dir_digest() { # room_dir_digest DATA_DIR
   fi
 }
 # `letibot_room::lease::room_dir` in bash: the data dir while `room-<host key>.sock` fits in
-# `sun_path`, else a short directory of the room's own - `/tmp/letibot-<uid>/<twelve hex>`, or the
-# door `$LETIBOT_ROOM_SHORT_DIR` names - keyed by the data dir so two rooms never share one. A
-# macOS `$TMPDIR` (`/var/folders/...`) or a deep `$HOME` makes the derived path past the cap, and
-# a socket over it is `AF_UNIX path too long`: the room would not start at all.
+# `sun_path`, else a short directory of the room's own (`/tmp/letibot-<uid>/<twelve hex>`, or
+# `$LETIBOT_ROOM_SHORT_DIR`), keyed by the data dir so two rooms never share one.
 room_dir() { # room_dir DATA_DIR SOCKET_NAME
   local direct="$1/$2"
   if [ "$(printf '%s' "$direct" | LC_ALL=C wc -c | tr -d ' ')" -lt "$(room_socket_max)" ]; then
@@ -2638,14 +2477,9 @@ room_dir() { # room_dir DATA_DIR SOCKET_NAME
 room_paths() {
   [ -n "$ROOM_SOCKET" ] && return 0
   local key
-  # The record `--ls`, `--stop N` and `--stop --all` read, kept beside the DATA directory and NOT
-  # in `$RUNDIR`. `$XDG_RUNTIME_DIR` belongs to the uid, so a scratch HOME - a package, a test -
-  # leaves it on the box's real runtime dir while the room's own name, the HOST, is the same in
-  # both: two rooms, one record name. On 2026-12-30 a scratch room under /tmp/qe wrote
-  # `/run/user/1000/letibot/room-lab2x1-....json` naming a /tmp socket, and the live box read its
-  # own room out of that. A room's pointer goes where the room lives; and when the socket itself
-  # is the short one `room_dir` picks (a data dir past `sun_path`), the pointer stays here - a
-  # regular file has no length cap - and its `socket` field names the socket it found.
+  # The record `--ls`, `--stop N` and `--stop --all` read, kept beside the DATA directory and not
+  # in `$RUNDIR`: `$XDG_RUNTIME_DIR` belongs to the uid, so a scratch HOME would write the same
+  # host-named record as the live box. A pointer here has no length cap and names its socket.
   if [ -n "${LETIBOT_ROOM_SOCKET:-}" ]; then
     ROOM_SOCKET="$LETIBOT_ROOM_SOCKET"
     ROOM_RECORD="${ROOM_SOCKET%.sock}.json"
@@ -2801,8 +2635,7 @@ room_start() {
 # The record `--ls` and `--stop` read: the folder daemons' flat JSON with `role: room`,
 # which tells the two apart.
 room_record_write() { # room_record_write PID
-  # The record's directory is the room's own, beside its socket; make that, not the runtime dir,
-  # which this record no longer touches.
+  # The record's directory is the room's own, beside its socket; make that, not the runtime dir.
   mkdir -p "$(dirname "$ROOM_RECORD")" 2>/dev/null || return 0
   python3 - "$ROOM_RECORD" "$(dirname "$ROOM_SOCKET")/room-workspace" "$ROOM_SOCKET" "$1" <<'PY'
 import json, sys, time
@@ -3051,10 +2884,9 @@ case "${1:-}" in
     shift
     exec "${NOGPU[@]}" "$BIN/harnessd" --providers "$@"
     ;;
-  # The return trip, the one write into a file another program owns.
-  # `--handover SESSION DIR` writes a transcript `claude --resume <path>` opens;
-  # `--note TRANSCRIPT TEXT` appends one line after taking a proven backup;
-  # `--revert TRANSCRIPT BACKUP` puts it back, byte for byte.
+  # The return trip, the one write into a file another program owns. `--handover SESSION DIR` writes
+  # a transcript `claude --resume <path>` opens; `--note TRANSCRIPT TEXT` appends one line after a
+  # proven backup; `--revert TRANSCRIPT BACKUP` puts it back, byte for byte.
   --handover)
     [ $# -ge 3 ] || need "SESSION DIR" --handover
     exec "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --handover "$2" "$3"
@@ -3288,8 +3120,7 @@ $_restart_live_ids
 EOF
     # restart_ready -- every check a restart can make before it touches anything. A restart is all
     # or nothing: a turn spent on a daemon that is then never replaced is worse than a refusal, so
-    # each refusal here says which check failed and that nothing was interrupted.
-    # Sets RESTART_SOCKET: the socket the DAEMON named, which is where the marker goes.
+    # each refusal says which check failed and that nothing was interrupted. Sets RESTART_SOCKET.
     restart_ready() {
       local pid listening recorded
       if ! live; then
@@ -3328,9 +3159,8 @@ EOF
          Nothing was signalled and no turn was interrupted; \`letibot --ls\` lists what is here."
       fi
       # The record is what the restart re-opens the daemon with (model, provider) and what a box
-      # without `ss`/`lsof` stops by pid. A record naming a process that is ALIVE and is not the
-      # daemon is the one that would hit the wrong process; one naming a pid that is gone is a
-      # leftover, and `--stop` removes it.
+      # without `ss`/`lsof` stops by pid. A record naming a live process that is not the daemon would
+      # hit the wrong process; one naming a gone pid is a leftover, and `--stop` removes it.
       recorded="$(record_field pid)"
       if [ -n "$recorded" ] && [ "$recorded" != "$pid" ] && pid_alive "$recorded"; then
         # The launcher that spawned harnessd can inherit the claim's descriptor and stay alive
@@ -3354,10 +3184,9 @@ EOF
       : >"$marker" || die "the restart marker could not be written at $marker
          Nothing was signalled and no turn was interrupted."
       if ! LETIBOT_WORKSPACE="$WORKSPACE" LETIBOT_STOP_REASON="letibot --restart" LETIBOT_RESTART_STEPS=1 "$0" --stop; then
-        # The marker STAYS. The signal is already sent and cannot be recalled, so a daemon that
-        # takes it a moment later must still stop as a RESTART - keeping its host jobs for the
-        # next one - and not as a plain stop that ends them. `--stop` has said why nothing was
-        # interrupted; this says what the kept marker is for.
+        # The marker stays: the signal is already sent and cannot be recalled, so a daemon that
+        # takes it a moment later must still stop as a restart, keeping its host jobs, not as a
+        # plain stop that ends them. `--stop` has said why nothing was interrupted; this says why.
         echo "letibot: nothing was started over the daemon, and its restart marker is kept:" >&2
         echo "         a daemon that takes the signal later stops as a restart (keeping its host" >&2
         echo "         jobs), and a plain \`letibot\` in this folder starts the replacement." >&2
@@ -3413,10 +3242,9 @@ EOF
     [ "$STOP_ALL" = 1 ] && STOP_REASON="$STOP_REASON --all"
     [ "$FORCE" = 1 ] && STOP_REASON="$STOP_REASON --force"
     [ -n "$STOP_AT" ] && STOP_REASON="$STOP_REASON $STOP_AT"
-    # interrupt SOCKET -- abort the daemon's running turns; on failure INTR_FAILED holds why.
-    # Not `|| true`: a failed interrupt is why a daemon then goes on past SIGTERM,
-    # and the sentence after it has to say so instead of blaming the signal. A restart never gets
-    # here: its turns are ended by the daemon's own stop, AFTER the signal is known to be heard.
+    # interrupt SOCKET -- abort the daemon's running turns; on failure INTR_FAILED holds why. Not
+    # `|| true`: a failed interrupt is why a daemon then goes on past SIGTERM, and the sentence
+    # after it has to say so. A restart never gets here: its turns end by the daemon's own stop.
     INTR_FAILED=""
     # Where a restart's log readings begin: taken BEFORE its signal, so what the daemon says as it
     # starts stopping is this stop's and not a previous run's.
@@ -3432,10 +3260,10 @@ EOF
         echo "letibot: the interrupt did not go through: $INTR_FAILED" >&2
       fi
     }
-    # restart_heard PID -- signal the daemon and wait for it to TAKE the signal. The restart marker
+    # restart_heard PID -- signal the daemon and wait for it to take the signal. The restart marker
     # it removes is the only proof a daemon heard it (a mask inherited across `exec` leaves the
-    # signal pending for ever, and no check before the signal can see that). Returns 1 with
-    # NOTHING interrupted: the turns are still running on a daemon that is still up.
+    # signal pending for ever, and no check before the signal can see that). Returns 1 with nothing
+    # interrupted: the turns are still running on a daemon that is still up.
     restart_heard() {
       local pid="$1" marker i=0
       # Beside the socket the DAEMON named, not the one this process resolved: inside a session
@@ -3492,13 +3320,9 @@ EOF
       fi
       echo "  $3    sends SIGKILL; the record is kept until it is gone" >&2
     }
-    # stop_one LINE PID LOG ADVICE [SIGNALLED] -- signal one daemon and wait for it as long as this
-    # verb promises, relaying what it says it is waiting for. `--force` keeps its five seconds and
-    # then SIGKILLs; a plain stop waits STOP_TENTHS and never kills. Returns 0 when it is gone.
-    # A restart passes SIGNALLED=1: its signal went out in `restart_heard`, and a second one is the
-    # daemon's own `exiting now` arm, which settles nothing. Its log lines are read from
-    # RESTART_LOG_FROM, taken before that signal, or the first thing the daemon says about stopping
-    # would be before the window and never relayed.
+    # stop_one LINE PID LOG ADVICE [SIGNALLED] -- signal one daemon and wait as this verb promises.
+    # `--force` SIGKILLs after five seconds; a plain stop waits STOP_TENTHS and never kills. A restart
+    # passes SIGNALLED=1; its log lines start at RESTART_LOG_FROM, taken before that signal.
     stop_one() {
       local line="$1" pid="$2" log="$3" advice="$4" signalled="${5:-}" from waited marker
       if [ "$signalled" = 1 ] && [ -n "$RESTART_LOG_FROM" ]; then
@@ -3506,10 +3330,9 @@ EOF
       else
         from="$(log_at "$log")"
       fi
-      # A plain stop clears a marker a RESTART left behind: the signal this stop is about to send is
+      # A plain stop clears a marker a restart left behind: the signal this stop is about to send is
       # a plain one, and its daemon must end its host jobs rather than keep them for a replacement
-      # nobody is starting. A restart passes SIGNALLED=1 - its signal has gone out already, and the
-      # marker is what makes it a restart.
+      # nobody is starting. A restart passes SIGNALLED=1, so its marker stays.
       if [ "$signalled" != 1 ]; then
         marker="$(daemon_socket "$pid" || true)"
         [ -n "$marker" ] && rm -f "$marker.restart"
@@ -3596,11 +3419,9 @@ EOF
     need_where
     if p="$(daemon_pid)"; then
       if [ "$RESTART_STEPS" = 1 ]; then
-        # A restart is all or nothing: the signal goes FIRST, and nothing is interrupted until
-        # the daemon has shown it heard it (it takes the marker beside its socket). Its own stop
-        # then ends the turns - `Registry::close_for_restart` interrupts every session with one in
-        # flight - so a daemon that cannot take the signal leaves its turn RUNNING instead of
-        # spending it for a replacement that never comes.
+        # A restart is all or nothing: the signal goes first, and nothing is interrupted until the
+        # daemon shows it heard it (it takes the marker beside its socket). Its own stop then ends
+        # the turns, so a daemon that cannot take the signal leaves its turn running instead of spending it.
         RESTART_LOG_FROM="$(log_at "$LOG")"
         restart_heard "$p" || exit 1
       else
@@ -3696,8 +3517,7 @@ EOF
   migrate)
     # `--store` is appended as the `--migrate` arm does, because the move needs the store this
     # launcher already resolved and `--help` returns before the flag is read. The STORE, not this
-    # folder's project file: a session's own row names the file its history is in, and the folder
-    # the command was typed in is not where the session lives.
+    # folder's project file: a session's own row names the file its history is in.
     [ -x "$BIN/letibot-multi" ] || die "no letibot-multi at $BIN (the migration verb lives there)"
     exec "$BIN/letibot-multi" "$@" --store "$STORE"
     ;;
@@ -3803,10 +3623,9 @@ WANT_NEW=0
 # decides one thing, at the end: a start has already opened the fresh session a `--new` asked
 # for, so the head must not ask for a second one. See the exec at the bottom.
 STARTED=0
-# Whether THIS invocation named a session to reopen, and the words it named it with. A reopen verb
-# takes its argument and nothing else: what follows it is a flag typed in the wrong place or a
-# one-shot prompt, and `reopen_flag_guard` below tells them apart. `reopen_flag_refused` quotes the
-# words back as the order that works.
+# Whether this invocation named a session to reopen, and the words it named it with. A reopen verb
+# takes its argument and nothing else: what follows it is a flag in the wrong place or a one-shot
+# prompt, and `reopen_flag_guard` below tells them apart. `reopen_flag_refused` quotes the order.
 REOPEN=0
 REOPEN_CMD=""
 # Extra sessions a --restart handed on: the stopping daemon's other live sessions, in the same
@@ -3860,19 +3679,16 @@ case "${1:-}" in
     # Only when no id was given.
     if [ -z "$SESSION" ]; then
       # `--any-origin`: the folder's own conversation whatever started it. A session a seat opened
-      # over the socket (`--parent-seat`, which is how a coding agent's bridge starts one) records
-      # `origin = package`, and the strict pick refuses that word - so a folder holding a live
-      # conversation was told "these are all sub-sessions" and `--restart` stopped its daemon and
-      # started nothing.
+      # over the socket (`--parent-seat`, how a bridge starts one) records `origin = package`, which
+      # the strict pick refuses, so a folder with a live conversation was told "all sub-sessions".
       if ! SESSION="$("${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --latest-session --any-origin --scope "$WORKSPACE")"; then
         echo "letibot: no session with anything in it under $WORKSPACE." >&2
         echo '         "letibot --sessions" lists what is on disk; plain "letibot" starts a new one.' >&2
         exit 1
       fi
-      # THE NEWEST ONE IS NOT ALWAYS THIS FOLDER'S: the scope is a path prefix, so from a folder
-      # of repositories it picks a session of one of them. The id it picked is an id like any
-      # other, and it opens where its daemon is - not in a daemon started for the folder that
-      # merely contains that one.
+      # The newest one is not always this folder's: the scope is a path prefix, so from a folder of
+      # repositories it picks a session of one of them. The id it picked opens where its daemon is,
+      # not in a daemon started for the folder that merely contains that one.
       resolve_named "$SESSION" id || exit 1
     fi
     ;;
@@ -3898,10 +3714,9 @@ case "${1:-}" in
     ;;
 esac
 
-# The wall for a flag after a reopen verb. Below this `$@` is the one-shot's prompt, so a word that
-# starts with `-` is a flag nobody read: `letibot --session ID --mode allow-all` ran a NEW one-shot
-# on the box's default model with the flag as its message (#4700). A `--` is the person saying the
-# words are a prompt, and is taken off here so the prompt is the words without it.
+# The wall for a flag after a reopen verb. Below this `$@` is the one-shot's prompt, so a word
+# starting with `-` is a flag nobody read: `letibot --session ID --mode allow-all` ran a new
+# one-shot on the default model with the flag as its message. `--` says the words are a prompt.
 if [ "$REOPEN" = 1 ] && [ $# -gt 0 ] && [ "$PROMPT_ONLY" != 1 ]; then
   if [ "$1" = -- ]; then
     shift
@@ -3912,11 +3727,9 @@ if [ "$REOPEN" = 1 ] && [ $# -gt 0 ] && [ "$PROMPT_ONLY" != 1 ]; then
   fi
 fi
 
-# THE SESSION'S ROWS ARE IN THE PROJECT FILE ITS OWN ROW RECORDS, which for a folder inside a
-# repository is the REPOSITORY's key and not the hash of the folder the person is standing in. A
-# daemon opened on the folder's key reads another file, and the resume dies `store: not found:
-# transcript`. `--project` says which one to open, and it is passed only when the two differ: a
-# box with one project per folder spawns exactly the daemon it spawned before.
+# The session's rows are in the project file its own row records, which for a folder inside a
+# repository is the repository's key, not the folder's hash; a daemon on the folder's key reads
+# another file and the resume dies `store: not found: transcript`. `--project` when they differ.
 PROJECT_ARGS=()
 PARENT_SEAT_ARGS=()
 if [ -n "$SESSION" ] && [ -n "$KEY" ] && { [ $# -gt 0 ] || ! live; }; then
@@ -3924,11 +3737,9 @@ if [ -n "$SESSION" ] && [ -n "$KEY" ] && { [ $# -gt 0 ] || ! live; }; then
   if [ -n "$_session_project" ] && [ "$_session_project" != "$KEY" ]; then
     PROJECT_ARGS=(--project "$_session_project")
   fi
-  # AND A PACKAGE COMES BACK AS ITS SEAT'S. `--parent-seat` is the daemon's command-line word: a
-  # session a bridge started with one has it in its ROW and nowhere else, so a start that does not
-  # pass it again reopens the package as a top-level session - out of its seat's subtree, with the
-  # tree table, the room and `is_a_package` all reading the wrong answer. Read here because this is
-  # the one place a daemon is about to be started; a live daemon already knows its own seat.
+  # And a package comes back as its seat's. `--parent-seat` is the daemon's command-line word: a
+  # session a bridge started with one has it in its row and nowhere else, so a start that does not
+  # pass it reopens the package as a top-level session, out of its seat's subtree.
   _refusal="$(reopen_refusal_of "$SESSION")"
   if [ -n "$_refusal" ]; then
     die "$SESSION is not reopened: $_refusal.
@@ -3979,13 +3790,9 @@ if [ -z "$ENDPOINT" ] && [ -z "$PROVIDER_SET" ] && [ -z "$(default_provider prov
   } |
     sed 's/^/letibot: /' >&2
 fi
-# The one model fact the launcher DOES refuse on, and only where a daemon is about to be started
-# on the server (a plain start, --continue/--session/--new with none up, a one-shot): the verbs
-# above --status, --stop and an attach to a running daemon never reach here, and theirs are
-# bound already. A server whose /props names a model_path with no row in MODEL_PATHS is not read
-# as Qwen -- that binding sends token ids from the wrong tokenizer, and the check below refuses
-# the same mismatch on a daemon that is already running. The table is printed, so the fix is one
-# row; the env vars are the way past it for one run.
+# The one model fact the launcher refuses on, and only where a daemon is about to start on the
+# server: a /props model_path with no row in MODEL_PATHS is not read as Qwen, which would bind
+# the wrong tokenizer. The table is printed; the env vars are the way past it for one run.
 if [ -n "$SERVED_PATH" ] && [ -z "$DETECTED" ] && [ -z "$PROVIDER_SET" ] && [ -z "$(default_provider provider)" ]; then
   die "the server at $ENDPOINT is serving a model this launcher has no row for:
   model_path = $SERVED_PATH
@@ -4009,11 +3816,7 @@ fi
 
 # The running daemon's model must be the one on the port: --dialect/--model/--vocab are fixed at
 # its start, and a mismatch gets `Prompt contains invalid tokens` from llama.cpp. That is a fact
-# only about a daemon whose token ids GO to that port: one handed a provider door answers over
-# HTTPS with the door's own tokenizer, and the local endpoint is a binding its turns never reach
-# (harnessd's own banner says so in those words). Measured on arangodb1, 2026-12-15: a session on
-# `kimi-code-global/k3.1-pro` was refused for a llama.cpp server it never talks to. Refuse with
-# the fix.
+# only about a daemon whose token ids go to that port; a provider door answers over HTTPS.
 daemon_models() {
   # Only the pids actually LISTENING on OUR socket. A stale daemon whose path was
   # rebound out from under it still shows in `ps`, and killing or trusting the
@@ -4026,11 +3829,9 @@ daemon_models() {
   done
 }
 
-# Does the daemon on this socket answer from a PROVIDER DOOR? Read off the argv of the pids
-# actually LISTENING - the same set `daemon_models` binds by, and the live process rather than a
-# record a later start may have rewritten. `--provider NAME` names the door (the launcher's own
-# `--provider`, and what the bridge puts on a package's daemon); a `--model` value carrying a `/`
-# is `door/MODEL`, which harnessd splits into that same thing.
+# Does the daemon on this socket answer from a provider door? Read off the argv of the pids
+# actually listening, the same set `daemon_models` binds by: `--provider NAME` names the door, and
+# a `--model` value carrying a `/` is `door/MODEL`, which harnessd splits the same way.
 daemon_answers_from_door() {
   local pids pid prev w
   pids="$(socket_pids "$SOCKET")"
@@ -4111,12 +3912,9 @@ if [ "$PROMPT_ONLY" = 1 ] && [ "${1:-}" = -- ]; then
   [ $# -gt 0 ] || die "\`--\` asks for a prompt and none was given: $ME -- \"what to do\""
 fi
 
-# A first argument shaped like a command, and answered by nothing, is a typo — and a typo is not a
-# turn to bill. `letibot whereis` printed the daemon's start-up lines and opened a session on the
-# word (TODO R428), because a word with no arm was, until here, a prompt whatever it looked like.
+# A first argument shaped like a command, and answered by nothing, is a typo, not a turn to bill.
 # The multicall owns the answer (the words are its words, and the nearest match is computed where
-# the list lives); this is the launcher's sentence about it. A prompt is still one quoted argument,
-# and `--` is still the way to mean any word at all.
+# the list lives); this is the launcher's sentence about it. `--` still means any word at all.
 launcher_word_guard() {
   if [ "$PROMPT_ONLY" = 1 ]; then
     return 0
@@ -4362,11 +4160,9 @@ if ! live; then
   [ -n "$_rec_pid" ] || _rec_pid="$(socket_pids "$SOCKET" | sed -n 1p || true)"
   [ -n "$_rec_pid" ] || _rec_pid="$DPID"
   record_write "$_rec_pid"
-  # This head attaches by being the head of this daemon, with no `--resume` and no
-  # `--new-session`: the start already opened the session. Asking again would leave the daemon
-  # holding two, and the next plain attach would land on the empty one.
-  # A restart asked from inside a head (`/restart`): that head reattaches by itself, so none is
-  # started here.
+  # This head attaches by being the head of this daemon, with no `--resume` and no `--new-session`:
+  # the start already opened the session, and asking again would leave the daemon holding two. A
+  # restart asked from inside a head (`/restart`) reattaches by itself, so none is started here.
   if [ "${LETIBOT_NO_HEAD:-0}" = 1 ]; then
     [ "$RESTART_STEPS" = 1 ] && step_line "restart: up, no head started"
     exit 0

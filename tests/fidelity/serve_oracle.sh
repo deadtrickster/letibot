@@ -1,46 +1,7 @@
 #!/usr/bin/env bash
-# Bring up the /apply-template oracle the W3 gate diffs against.
-#
-# TWO THINGS THAT ARE NOT OPTIONAL
-#
-# 1. It must be a DIRECTLY LAUNCHED single-model server. `/apply-template` is
-#    proxied in router mode (server.cpp:239 maps post_apply_template to
-#    models_routes->proxy_post), so pointing the gate at the router tests the
-#    router. That is UNVERIFIED-6 and this is the day-one workaround for it.
-#
-# 2. It costs no inference. `/apply-template` runs the same
-#    oaicompat_chat_params_parse as /v1/chat/completions and touches no slot, no
-#    sequence and no GPU (server-context.cpp:7745). That is why this can run in CI
-#    on every commit.
-#
-# MODE: substitute (default) — a small model carrying GLM's template
-# ------------------------------------------------------------------
-# GLM-5.3-Flash is 199.7 GB and this box does not have room for it beside the Qwen
-# that is serving on 8080 (13 GB free on GPU0, 108 GB of host RAM). So the oracle is
-# a ~0.8 GB model started with --chat-template-file pointed at GLM's own jinja, on
-# CPU, on a port of its own.
-#
-# What that changes, exhaustively:
-#
-#   * `bos_token` / `eos_token` jinja globals come from the substitute's vocab.
-#     GLM's template references NEITHER (grep it), so nothing reads them.
-#   * common_chat_template_direct_apply strips a leading bos_token when the vocab
-#     says add_bos. GLM's GGUF has no tokenizer.ggml.add_bos_token key and a BPE
-#     vocab defaults to add_bos=false (llama-vocab.cpp:1815, :2600), so no strip
-#     happens for GLM — and the substitute's bos is not "[gMASK]" either, so no
-#     strip happens here.
-#   * Everything else the render depends on — the template source, the caps derived
-#     from it, the message normalisation, the tool-schema reconstruction, the jinja
-#     engine — is model-independent code in the same binary.
-#
-# So the substitute is faithful for template fidelity. It is NOT faithful for token
-# ids, and this rig deliberately does not test those: RenderSpan is text and control
-# tokens precisely so that this check needs no vocab.
-#
-# MODE: real — `MODE=real serve_oracle.sh start`
-# ----------------------------------------------
-# Uses ~/bin/glm-flash-server on the same free port. Correct when the box has room.
-# Everything above stops mattering.
+# Bring up the /apply-template oracle the W3 gate diffs against. It must be a directly launched
+# single-model server (router mode proxies /apply-template) and costs no inference. MODE=substitute
+# (default) uses a small model carrying GLM's template; MODE=real uses ~/bin/glm-flash-server.
 
 set -euo pipefail
 

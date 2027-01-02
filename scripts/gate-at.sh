@@ -44,10 +44,9 @@ L=${LETIBOT_GATE_LOGS:-${TMPDIR:-/tmp}/letibot-gate}
 N=$(basename "$W")
 mkdir -p "$L" || exit 2
 cd "$W" || exit 2
-# The record a hand gate leaves while it runs - the same `key=value` shape a queue gate's run
-# directory holds, so a reader on this box lists the hand gate beside the queue's: who (`hand`),
-# which tip, which step. It sits under the box's gate lock, where hand and queue gates already
-# agree to take turns.
+# The record a hand gate leaves while it runs: the same `key=value` shape as a queue gate's run
+# directory, so a reader on this box lists the hand gate beside the queue's. It sits under the
+# box's gate lock, where hand and queue gates already agree to take turns.
 RD=${LETIBOT_GATE_RUN_DIR:-$(dirname "$LOCK")/gate-runs}/$N
 mkdir -p "$RD" || exit 2
 # Set here, and replaced below once the scratch dir exists: a refusal between the two must not leave a
@@ -171,10 +170,9 @@ if [ -n "$leaks" ]; then
   printf '%s\n' "$leaks" | sed 's/^/LEAKED: /'
   exit 3
 fi
-# A landing that DELETES, RENAMES or REWRITES a test is not GREEN until a person says the rewrite is
-# intended (R557). Deliberately not a `Merge gate:` step: those are read from BASE, so a step written
-# on a branch could not gate the branch that adds it, and the queue would run it on every branch -
-# there, the reviewer is the one who answers for a changed test, with the same detector.
+# A landing that deletes, renames or rewrites a test is not GREEN until a person says the rewrite
+# is intended. Deliberately not a `Merge gate:` step: those are read from BASE, so a step written
+# on a branch could not gate the branch that adds it, and the queue's reviewer answers for one.
 rc=0
 CARGO_TARGET_DIR="$TD" sh scripts/check-test-changes.sh "$BASE_SHA" "$SHA" || rc=$?
 if [ "$rc" != 0 ]; then

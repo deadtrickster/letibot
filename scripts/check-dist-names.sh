@@ -73,10 +73,9 @@ if [ -n "$gap" ]; then
   echo "  Those installs fall back to a source build, which is by design." >&2
 fi
 
-# The installer is served from `main` and the archive from `releases/latest`, two refs. So
-# install.sh's BINARIES + LIBRARIES and make-dist.sh's ARCHIVE are read from their files and
-# compared as sets, both ways. A copy of either list here would be a third place to drift.
-# `LIBRARIES` is the local archive's set: a cloud archive carries none of them.
+# install.sh is served from `main` and the archive from `releases/latest`, so its BINARIES and
+# LIBRARIES and make-dist.sh's ARCHIVE are read from their own files and compared as sets, both
+# ways: a copy here would be a third place to drift. `LIBRARIES` ships only in the local archive.
 install_files=""
 for var in BINARIES LIBRARIES; do
   v=$(sed -n "s/^$var=\"\(.*\)\"$/\1/p" "$repo/install.sh" | head -1)
@@ -139,10 +138,9 @@ if [ "$(printf '%s\n' $inst_darwin | sort)" != "$(printf '%s\n' $pack_darwin | s
   exit 1
 fi
 
-# **The two asset NAMES, which is the other half of the same contract.** install.sh asks for
-# `letibot-<triple>.tar.gz` by default and `letibot-<triple>-local.tar.gz` when asked for a local
-# install; make-dist.sh produces exactly those. The suffix is a constant in both files, so it is
-# read from both rather than restated here.
+# The two asset names are the other half of the same contract: install.sh asks for the plain
+# `letibot-<triple>.tar.gz` by default and `letibot-<triple>-local.tar.gz` for a local install, and
+# make-dist.sh produces exactly those. The suffix is read from both files, not restated here.
 inst_suffix=$(sed -n 's/^ASSET_SUFFIX_LOCAL="\(.*\)"$/\1/p' "$repo/install.sh" | head -1)
 pack_suffix=$(sed -n 's/^ASSET_SUFFIX_LOCAL="\(.*\)"$/\1/p' "$repo/scripts/make-dist.sh" | head -1)
 if [ -z "$inst_suffix" ] || [ -z "$pack_suffix" ]; then
@@ -168,7 +166,7 @@ if ! grep -qF 'letibot-$triple$ASSET_SUFFIX_LOCAL.tar.gz' "$repo/scripts/make-di
   exit 1
 fi
 
-# Every workflow that publishes must build BOTH assets: the cloud one under the default name and
+# Every workflow that publishes must build both assets: the cloud one under the default name and
 # the local one beside it. One without the other is an install that 404s or a local model nobody
 # can install prebuilt, and neither shows up until a user tries.
 for want in --cloud --local; do
@@ -182,7 +180,7 @@ done
 launchers=$(sed -n 's/^LAUNCHERS="\(.*\)"$/\1/p' "$repo/install.sh" | head -1)
 roles=$(sed -n 's/^ROLE_LINKS="\(.*\)"$/\1/p' "$repo/install.sh" | head -1)
 
-# Every binary the LAUNCHER runs must be one install.sh copies, on every platform: a name it execs
+# Every binary the launcher runs must be one install.sh copies, on every platform: a name it execs
 # and the installer never installs is a command that answers "no such file" on a fresh box. The
 # names are read off `$BIN/<name>` in scripts/letibot, which is the one place it spells them.
 # shellcheck disable=SC2016 # `$BIN` is the launcher's own text, not this script's variable

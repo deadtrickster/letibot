@@ -1,13 +1,7 @@
 #!/bin/sh
-# Does the release tag agree with the version compiled into the binaries?
-#
-#     sh scripts/check-tag.sh v0.1.1
-#
-# A tag ahead of the compiled version makes an update check offer the same release forever.
-# The version is the workspace's (`[workspace.package] version`), which every crate inherits.
-# The tag is `$1` so the check runs by hand; CI passes `$GITHUB_REF_NAME`.
-#
-# Exit 0 when they agree, 1 when they do not, 2 when the tag is not `vN.N.N`.
+# Does the release tag ($1, so CI passes `$GITHUB_REF_NAME`) agree with the version compiled into
+# the binaries, which is the workspace's `[workspace.package] version`? A tag ahead of it makes
+# the update check offer the same release forever. Exit 0 agree, 1 disagree, 2 mis-shaped tag.
 set -eu
 
 # `set -u` plus an explicit test rather than `${1:?}`: the shell's own message for

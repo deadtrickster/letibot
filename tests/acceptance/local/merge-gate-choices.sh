@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# **The project's agent can see its repository's merge gate and the choices for one.**
-#
-# The operator, 2026-10-09: *"make the gate configurable per repo, and let main project agent
-# manage it … all heuristics can be presented as choices"*. A real session, seated as leticode,
-# calls `merge_gate` in a repository with a Makefile `test` target and a workflow that runs on a
-# push, and what it gets back names both, says there is no gate yet, and gives the section to
-# write. A workflow is only a choice when it judges a BRANCH (R62): a tag's release is not a gate.
+# The project's agent can see its repository's merge gate and the choices for one: a session
+# calls `merge_gate` in a repo with a Makefile `test` target and a push workflow, and gets both
+# named, no gate yet, and the section to write. A workflow counts only when it judges a branch.
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 [ -x "$ROOT/target/release/harnessd" ] || { echo "acceptance: cargo build --release first"; exit 2; }
 

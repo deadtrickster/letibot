@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# **A session above its repositories: the assigned queue serves them, holds an entry for its
-# gate, and the project's agent is told on its own.**
-#
-# The operator, 2026-10-09: *"agent can be running inside repo or level above it"*, *"let main
-# project agent manage it"*. The session's root is a plain directory with a repository `app` in
-# it and `[queue] serve = ["app"]` assigning it; an entry from `app` is reviewed (the scripted
-# gatekeeper accepts), held because `app` has no gate on main, and the session's model is woken
-# with the notice and asks `merge_gate` about `app` without being prompted. Then the gate lands
-# on `app`'s main and the entry lands too.
+# A session above its repositories: `[queue] serve = ["app"]` in a plain directory with an `app`
+# repo; an entry from `app` is reviewed, held while `app` has no gate on main, and the session's
+# model is woken and asks `merge_gate` unprompted. Then the gate and entry land on `app`'s main.
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 [ -x "$ROOT/target/release/harnessd" ] || {
   echo "acceptance: cargo build --release first"

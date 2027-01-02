@@ -1,12 +1,7 @@
 #!/bin/sh
-# Refresh the vendored model snapshot from models.dev, and say what to change.
-#
-# The snapshot is the floor of the catalogue chain (crates/provider/src/catalogue.rs):
-#   LETIBOT_MODELS_JSON -> ~/.cache/letibot/models.json -> opencode's -> the snapshot.
-# It carries every provider a preset can switch to, and nothing else.
-#
-# Afterwards set SNAPSHOT_FETCHED in crates/provider/src/catalogue.rs to the date printed.
-# With --cache the trimmed file is also written to ~/.cache/letibot/models.json.
+# Refresh the vendored model snapshot from models.dev and say what to change. The snapshot is the
+# floor of the catalogue chain (crates/provider/src/catalogue.rs); set SNAPSHOT_FETCHED there to
+# the printed date. --cache also writes ~/.cache/letibot/models.json.
 set -eu
 dir=$(cd "$(dirname "$0")/.." && pwd)
 out="$dir/crates/provider/data/models-snapshot.json"

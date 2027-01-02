@@ -1,94 +1,7 @@
 #!/bin/sh
-# Installs letibot.
-#
-#   curl -fsSL https://raw.githubusercontent.com/deadtrickster/letibot/main/install.sh | sh
-#
-# **THE DEFAULT INSTALL IS CLOUD-ONLY.** The daemon serves a provider - DeepSeek, GLM, Grok or any
-# OpenAI-compatible endpoint - and links no llama.cpp: no C++ runtime, no OpenMP, and no C++
-# toolchain behind a source build. A LOCAL model is opt-in, two ways:
-#
-#   LETIBOT_LOCAL=1                          the release asset that carries llama.cpp's libraries
-#   LETIBOT_LLAMA_DIR=... LETIBOT_LLAMA_LIB=...  a source build against your own llama.cpp
-#
-# `--plan` prints which of those this machine would get, and changes nothing.
-#
-# # WHAT THIS PUTS ON YOUR MACHINE, said before it does it
-#
-#   $PREFIX/harnessd           the daemon — the session, the gate, the model connection
-#   $PREFIX/letibot-tui        the head — the terminal interface you look at
-#   $PREFIX/letibot-multi      every role of the Rust binary, picked by argv[0] or the first word
-#   $PREFIX/letibot-askpass    what `sudo`, `ssh` and `git` run to ask for a password: its own
-#                              small build, or a hardlink to letibot-multi from an archive
-#   $PREFIX/letibot-secret     the generic helper: `letibot-secret ask --for "what uses it"`
-#   $PREFIX/letibot            the command you type: starts the daemon if needed, attaches a head
-#   $PREFIX/leticode           the same, seated as leticode (shell and web_fetch on, automode-edits)
-#   $PREFIX/letibot-mcp        the Claude Code bridge: the MCP server the `leticode` plugin runs
-#   $PREFIX/letibot-acp        the ACP adapter Zed and Neovim launch
-#
-# A LOCAL install adds llama.cpp's four libraries beside them, and a cloud one needs none of them:
-#
-#   $PREFIX/libllama.so.0      the tokenizer, which the daemon links
-#   $PREFIX/libggml.so.0       llama.cpp's compute layer, which libllama links
-#   $PREFIX/libggml-cpu.so.0   the CPU backend, which libggml links
-#   $PREFIX/libggml-base.so.0  and its base
-#
-# `$PREFIX` is `LETIBOT_INSTALL_DIR`, defaulting to `~/.local/bin`.
-#
-# # THE CLAUDE CODE PLUGIN, which is a second install and says so
-#
-# `letibot-mcp` is what the `leticode` plugin runs (TODO.md R117, `claude-plugin/`), and the
-# plugin is installed by Claude Code rather than by this script: `/plugin install leticode
-# --marketplace deadtrickster/letibot`. `--help` prints that line, and the closing block prints
-# it once the bridge has landed, so the one thing a person has to do next is in front of them.
-#
-# **FOUR libraries on a LOCAL install, and the fourth is easy to miss**: `libllama.so.0` needs
-# `libggml.so.0`, and `libggml.so.0` needs `libggml-cpu.so.0`. A package without
-# that last one starts, gets as far as libggml, and dies with
-# `libggml-cpu.so.0: cannot open shared object file`.
-#
-# **The libraries go in the same directory as the binaries, and they are not
-# clutter.** `harnessd` links `libllama.so.0` for the tokenizer, and its build
-# script bakes `$ORIGIN` into the runpath — so the daemon finds them beside itself
-# and runs on a machine that has no llama.cpp at all. Splitting them into
-# `~/.local/lib` would need a second mechanism to find them, and this is the one
-# that was measured to work.
-#
-# **A cloud install REMOVES those four from `$PREFIX` when an older local install left them
-# there.** They sit where `$ORIGIN` looks, so a stale `libllama.so.0` beside a daemon that links
-# none is a directory claiming this box runs a local model about a build that cannot. Nothing
-# else in `$PREFIX` is touched, and the removal is said in one line.
-#
-# # WHAT IT DOES NOT INSTALL
-#
-# **A model server.** letibot is a harness: it talks to an OpenAI-compatible
-# endpoint, a llama.cpp `llama-server` by default on `127.0.0.1:8080`, or a cloud
-# provider. Both are yours to provide, and this script says so at the end rather
-# than leaving you to find out from a connection error.
-#
-# # HOW IT GETS THE BINARIES
-#
-#   1. the release asset for this platform — no toolchain needed
-#   2. a build from a checkout, if this script is being run from one
-#   3. a clone of the default branch, built from source
-#
-# **(1) is the cloud asset** (`letibot-<triple>.tar.gz`); `LETIBOT_LOCAL=1` asks instead for
-# `letibot-<triple>-local.tar.gz`, which is the same binaries linking llama plus its four
-# libraries. **(2) and (3) build cloud-only unless a llama.cpp is named**, and that source path
-# needs `cargo` and a C compiler (the tree-sitter grammars are C) in every case, and a **built
-# llama.cpp checkout** - `LETIBOT_LLAMA_DIR` (holding `include/llama.h`) and `LETIBOT_LLAMA_LIB`
-# (holding `libllama.so.0`) - for a local one. That is a real prerequisite and it is named here,
-# checked before the build starts, and reported in this script's own words rather than as a
-# `llama.h not found` from inside cargo.
-#
-# Environment:
-#   LETIBOT_INSTALL_DIR   where everything goes   (default: ~/.local/bin)
-#   LETIBOT_VERSION       tag or branch           (default: the default branch)
-#   LETIBOT_FROM_SOURCE   set to anything to skip the download and build instead
-#   LETIBOT_LOCAL         set to anything for a LOCAL install (llama.cpp, local models)
-#   LETIBOT_LLAMA_DIR     a llama.cpp checkout    (a local source build: required)
-#   LETIBOT_LLAMA_LIB     its lib directory       (a local source build: required)
-#   LETIBOT_SIGN_IDENTITY a codesigning identity  (macOS: keeps the Local Network permission)
-#
+# Installs letibot: the daemon, the head, the launchers and the Claude Code bridge, into
+# LETIBOT_INSTALL_DIR (default ~/.local/bin). The default install is cloud-only and links no
+# llama.cpp. `--help` lists what lands and the variables this reads; `--plan` changes nothing.
 set -eu
 
 REPO="deadtrickster/letibot"
@@ -96,29 +9,9 @@ REPO="deadtrickster/letibot"
 INSTALL_DIR="${LETIBOT_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${LETIBOT_VERSION:-}"
 
-# The three binaries and the FOUR libraries, as `scripts/make-dist.sh` packages
-# them. `scripts/check-dist-names.sh` holds this list, the workflow and the
-# packaging script to each other, so a rename in one place fails in CI.
-# **`letibot` is last and it is the one the closing line names**, so an archive
-# without it installs cleanly and then answers `command not found` to the command
-# this script told the user to type. MEASURED by the operator on the real one-liner:
-# seven files landed, both binaries printed their versions, and the launcher was not
-# among them — while `scripts/letibot` had been tracked for hours.
-#
-# It ships in the archive with everything else (see `make-dist.sh`, which decides
-# that) so the script and the binaries come from ONE ref.
-#
-# **`leticode` is the second launcher, and it was missing the same way.** The operator,
-# 2026-10-18: *"install script in repo doesnt install leticode"* — `scripts/leticode`
-# (letibot seated as leticode, the default seat) was tracked and never copied, so a fresh
-# install answered `leticode: command not found`. It is a script beside `letibot`, which
-# it execs; every rule below for the launcher holds for it ([`is_launcher`]).
-#
-# **`letibot-mcp` is the Claude Code bridge** (`crates/bridge`, TODO.md R117): the MCP server the
-# `leticode` plugin names by bare name, resolved from PATH — so this directory is where it has to
-# be. It joins `letibot` in the OPTIONAL set below: an archive published before the bridge existed
-# installs everything else and says the plugin cannot run yet, rather than dying on a file that
-# release never carried.
+# What the archive carries. `scripts/check-dist-names.sh` holds this list, the packaging script and
+# the release workflow to each other. `letibot` and `leticode` are repository scripts, shipped in
+# the same archive so launcher and binaries come from one ref; `letibot-mcp` is optional below.
 BINARIES="harnessd letibot-tui letibot-multi letibot leticode letibot-mcp letibot-acp"
 # The names in BINARIES that are repository scripts, not build products.
 LAUNCHERS="letibot leticode"
@@ -130,55 +23,25 @@ is_launcher() {
   return 1
 }
 LIBRARIES="libllama.so.0 libggml.so.0 libggml-cpu.so.0 libggml-base.so.0"
-# **What a LOCAL linux install carries; a cloud one carries none of them.** The variable keeps
-# its name because `scripts/check-dist-names.sh`, `scripts/make-dist.sh` and the release workflow
-# read this line to hold the names to each other, and the `-local` asset is that same set.
-#
-# **The same four on macOS, in Mach-O's spelling.** MEASURED 2026-10-07 with `otool -L` on
-# a CPU-only llama.cpp build: libllama needs libggml, libggml-base and libggml-cpu, all
-# `@rpath/` with an `@loader_path` rpath, which is `$ORIGIN` in dyld's words. A Metal or
-# BLAS build adds libggml-metal and libggml-blas; the release builds CPU-only for the
-# same reason Linux's does — the daemon tokenises and runs no model.
+# What a LOCAL linux install carries; a cloud one carries none. `scripts/check-dist-names.sh`,
+# `scripts/make-dist.sh` and the release workflow read this line to keep the names equal. On macOS
+# the same four in Mach-O spelling, CPU-only: the daemon tokenises and runs no model.
 LIBRARIES_DARWIN="libllama.0.dylib libggml.0.dylib libggml-cpu.0.dylib libggml-base.0.dylib"
-# **The two published asset names, and this is the half `install.sh` asks for.** The default is the
-# cloud one; `-local` carries the four libraries above. `scripts/check-dist-names.sh` holds this
-# suffix to `scripts/make-dist.sh`'s, because the installer is served from `main` and the asset
-# comes from a tag, so the only tie between them is that both name the same file.
+# The suffix a local install asks for; the default is the cloud asset. The installer is served from
+# `main` and the asset comes from a tag, so `scripts/check-dist-names.sh` holds this suffix to the
+# one `scripts/make-dist.sh` writes.
 ASSET_SUFFIX_LOCAL="-local"
 HOST_OS=$(uname -s)
 if [ "$HOST_OS" = Darwin ]; then
   LIBRARIES=$LIBRARIES_DARWIN
 fi
 
-# **THE LIBRARIES THE BINARIES NEED *FROM THE HOST*, and why this list is three.**
-#
-# The archive carries the four llama libraries. Everything else they link has to
-# come from the machine they land on, and MEASURED against the released asset, that
-# set is:
-#
-#   libc.so.6  libm.so.6  libgcc_s.so.1  ld-linux-*.so.*    every glibc Linux
-#   libstdc++.so.6    the C++ runtime    libllama, libggml, libggml-base, libggml-cpu
-#   libgomp.so.1      OpenMP             libggml-base, libggml-cpu
-#   libsqlite3.so.0   SQLite             harnessd
-#
-# The first line is on any glibc system by definition. **The last three are not**:
-# they arrive with a toolchain, or with software that happens to need them, and a
-# minimal container has none of them. Without this check the install reports success
-# and then `harnessd` dies at exec with `cannot open shared object file` — after
-# every file has been copied, and with nothing naming the library.
-#
-# **NAMED, NOT BUNDLED, and that is deliberate.** A shipped libstdc++ is a
-# compatibility claim nobody has measured: it has to match the host's libc, and one
-# older than the host's fails worse and more mysteriously than a missing one.
-# libgomp and libsqlite3 are the same argument. So this names what is missing and
-# how to get it — a line a person can paste.
+# libstdc++, libgomp and libsqlite3: linked by the archive's libraries but not shipped, and a
+# minimal container has none. Without this check the install reports success and `harnessd` dies at
+# exec naming no library. Named, not bundled: a shipped libstdc++ must match the host's libc.
 HOST_LIBS="libstdc++.so.6 libgomp.so.1 libsqlite3.so.0"
-# **And a CLOUD-ONLY build needs one of them.** libstdc++ and libgomp are llama.cpp's —
-# the C++ runtime and OpenMP that libllama and libggml link — and a build without the
-# `local` feature links no llama at all. What is left is SQLite, which harnessd links for
-# the store. MEASURED 2026-10-07 on the macOS cloud build (otool -L: libSystem, libiconv,
-# libsqlite3 and nothing else) and checked against the sources: every tree-sitter grammar
-# compiles C, and the `cpp(true)` in their build scripts is a commented-out template.
+# A cloud-only build links no llama.cpp, so of those three only SQLite remains:
+# harnessd links it for the store.
 HOST_LIBS_CLOUD="libsqlite3.so.0"
 
 say() { printf '%s\n' "$*"; }
@@ -191,14 +54,9 @@ die() {
 }
 need() { command -v "$1" >/dev/null 2>&1; }
 
-# Is this a glibc system at all?
-#
-# The shipped binaries name `libc.so.6` and `ld-linux-<arch>.so.2`. On musl the
-# loader is `ld-musl-<arch>.so.1` instead — so no glibc loader means the prebuilt
-# assets cannot run HERE whatever else is installed, which is a DIFFERENT sentence
-# from "you are missing libgomp" and deserves its own.
-# The oldest glibc the published binaries run on: the release builds on ubuntu-22.04, and
-# its workflow refuses a binary that asks for a newer symbol than this.
+# Is this a glibc system? The binaries name `libc.so.6` and `ld-linux-<arch>.so.2`; musl loads
+# `ld-musl-<arch>.so.1`, so no glibc loader means the assets cannot run here whatever else is
+# there. Oldest glibc the published binaries run on: the release builds on ubuntu-22.04.
 GLIBC_MIN="2.35"
 
 # This machine's glibc as `2.39`, or nothing when it cannot be told.
@@ -224,21 +82,14 @@ have_glibc() {
   return 1
 }
 
-# Can THIS machine's loader find $1? 0 yes, 1 no.
-#
-# Deliberately no third "could not tell" that refuses: a check which fails when it
-# cannot check would refuse boxes that are perfectly fine, which is worse than the
-# mystery it replaces. The run at the end is the backstop, and it now names the
-# library the loader actually wanted.
+# Can this machine's loader find $1? 0 yes, 1 no. No third "could not tell": a check that
+# fails when it cannot check refuses boxes that are fine, which is worse than the mystery it
+# replaces. The run at the end is the backstop, and it names the library the loader wanted.
 host_has_lib() {
   if need ldconfig; then
-    # Matched in the shell rather than piped through `grep -q`, which is the
-    # shape this tree already uses for this exact question (`socket_is_listening`
-    # in `scripts/letibot`). `grep -q` exits on the first match and SIGPIPEs
-    # whoever is writing, and `pipefail` then reports the writer's 141 as the
-    # answer — measured there as a live daemon reported dead about one run in
-    # ten. install.sh does not set pipefail today; the pattern costs nothing and
-    # does not depend on that staying true.
+    # Matched in the shell rather than piped through `grep -q`, which exits on the first match and
+    # SIGPIPEs the writer, so `pipefail` would report the writer's 141 as the answer. Same shape as
+    # `socket_is_listening` in `scripts/letibot`.
     case "$(ldconfig -p 2>/dev/null)" in
       *"$1"*) return 0 ;;
       *) return 1 ;;
@@ -255,32 +106,14 @@ host_has_lib() {
   return 1
 }
 
-# **Refuse before anything is downloaded or copied — and refuse for what THIS run installs.**
-#
-# This is the sentence install.sh already had one level down — "a daemon whose
-# `libllama.so.0` is missing dies at exec with `cannot open shared object file`" —
-# applied to the libraries that are NOT in the archive. The value is turning an
-# exit-127 mystery into a line a person can paste.
-#
-# `$1` is what is about to be installed, because the four plans need different things:
-#
-#   prebuilt        the cloud asset - the default: glibc binaries linking no llama, so a glibc
-#                   loader and HOST_LIBS_CLOUD. Checked before the download.
-#   prebuilt-local  the `-local` asset: glibc binaries carrying llama, so a glibc loader and all
-#                   of HOST_LIBS. Checked before the download.
-#   local           a source build linking the operator's llama.cpp: HOST_LIBS, and no glibc
-#                   check - the binaries are built HERE, against whatever libc this is.
-#   cloud           a source build with no llama.cpp: HOST_LIBS_CLOUD only. It asked for
-#                   libgomp on a box that would never load it, and refused a cloud-only
-#                   install over a library only a local model needs.
+# Refuse before anything is downloaded or copied, and for what THIS run installs: the cloud plans
+# need a glibc loader plus HOST_LIBS_CLOUD, the local ones HOST_LIBS, and a source build skips the
+# glibc check because its binaries are built here, against whatever libc this is.
 require_host_runtime() {
   plan="$1"
-  # **macOS needs nothing from this list.** Everything the binaries and the four
-  # libraries link outside the archive is part of the OS — libc++, libsqlite3, libiconv,
-  # libSystem, and the Accelerate/Metal/Foundation frameworks (`otool -L`, measured on
-  # the same build as LIBRARIES_DARWIN) — so there is no glibc to find and no package
-  # to name. What a Mac can lack is the Command Line Tools, and only the launcher feels
-  # it: it writes its daemon record with python3, which on macOS arrives with them.
+  # macOS needs nothing from this list: everything linked outside the archive is part of the OS, so
+  # there is no glibc to find and no package to name. What a Mac can lack is the Command Line Tools,
+  # and only the launcher feels it: it writes its daemon record with python3, which comes with them.
   if [ "$HOST_OS" = Darwin ]; then
     if ! xcode-select -p >/dev/null 2>&1; then
       warn "note: the Command Line Tools are not installed, and the \`letibot\` launcher
@@ -368,14 +201,9 @@ asset_triple() {
   printf '%s' "$triple"
 }
 
-# **What this run will install**, decided the way `main` decides it, before anything is fetched.
-# A checkout, LETIBOT_FROM_SOURCE or a platform with no asset builds from source; anything else
-# downloads. Either half is `local` when a local model is asked for (see `local_requested`):
-#
-#   prebuilt        the cloud asset, the default
-#   prebuilt-local  the `-local` asset, which carries llama.cpp's four libraries
-#   cloud           a source build linking no llama
-#   local           a source build against the llama.cpp the two variables name
+# What this run will install, decided the way `main` decides it, before anything is fetched: a
+# checkout, LETIBOT_FROM_SOURCE or a platform with no asset builds from source, anything else
+# downloads, and either half is `local` when a local model is asked for (`local_requested`).
 install_plan() {
   if local_checkout >/dev/null || [ -n "${LETIBOT_FROM_SOURCE:-}" ] || ! asset_triple >/dev/null; then
     if local_requested; then printf 'local'; else printf 'cloud'; fi
@@ -398,11 +226,9 @@ plan_installs_llama() {
   return 1
 }
 
-# A checkout to build from, or nothing: the directory holding this script, if it
-# holds letibot's own Cargo.toml. The `name = "letibot"`-shaped test is what keeps
-# a stray `Cargo.toml` in the current directory from being mistaken for the
-# project — when this is piped into `sh`, `$0` is `sh` and the directory is the
-# caller's.
+# A checkout to build from, or nothing: the directory holding this script, if it holds letibot's
+# own workspace Cargo.toml. The workspace test is what keeps a stray `Cargo.toml` from passing for
+# the project: piped into `sh`, `$0` is `sh` and the directory is the caller's.
 local_checkout() {
   # shellcheck disable=SC1007 # an empty CDPATH for this cd only, so it cannot print a path
   dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || return 1
@@ -414,8 +240,8 @@ local_checkout() {
   fi
 }
 
-# **The published asset this plan downloads.** The cloud one is the name the default install asks
-# for; `-local` is the one that carries the four libraries, and only LETIBOT_LOCAL asks for it.
+# The published asset this plan downloads. The cloud name is what the default install asks for;
+# `-local` carries the four libraries.
 asset_name() { # asset_name TRIPLE PLAN
   if plan_installs_llama "$2"; then
     printf '%s' "letibot-$1$ASSET_SUFFIX_LOCAL.tar.gz"
@@ -424,12 +250,9 @@ asset_name() { # asset_name TRIPLE PLAN
   fi
 }
 
-# The prebuilt release asset for this platform, extracted, or nothing.
-#
-# Returning non-zero is a normal outcome, not an error: a platform with no
-# published asset falls through to the source build, and so does a `-local`
-# asset a release does not carry - which the source path then refuses for the
-# llama.cpp it was not given, rather than installing a cloud build unasked.
+# The prebuilt release asset for this platform, extracted, or nothing. Non-zero is a normal
+# outcome: a platform with no published asset falls through to the source build, and so does a
+# `-local` asset a release does not carry, which the source path then refuses for its llama.cpp.
 try_prebuilt() {
   tmp="$1"
   triple=$(asset_triple) || return 1
@@ -441,12 +264,9 @@ try_prebuilt() {
   fi
   need curl || return 1
   need tar || return 1
-  # `-q` FIRST, and it is not cosmetic: curl reads ~/.curlrc, so a single
-  # `insecure` line there turns certificate verification off for every curl the
-  # user runs — measured (in rano, whose installer this is ported from): exit 0
-  # with the curlrc, exit 60 without it. Downloading binaries that are then
-  # executed is not a place to inherit somebody's debugging shortcuts.
-  # `--proto`/`--proto-redir` keep both hops on HTTPS.
+  # `-q` first, and not cosmetic: curl reads ~/.curlrc, so one `insecure` line there turns
+  # certificate verification off for every curl this user runs, and downloading a binary to exec is
+  # not the place to inherit a debugging shortcut. `--proto` keeps both hops on HTTPS.
   curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$tmp/$name" "$url" 2>/dev/null || return 1
   mkdir -p "$tmp/unpacked" || return 1
   tar -xzf "$tmp/$name" -C "$tmp/unpacked" 2>/dev/null || return 1
@@ -455,18 +275,9 @@ try_prebuilt() {
   printf '%s' "$tmp/unpacked"
 }
 
-# **A launcher the archive does not carry is fetched from the repository at the
-# release's own tag.** The operator, 2026-10-18, after `leticode` joined BINARIES:
-# *"leticode appeared but didnt make its way into ~/.local/bin"* — `releases/latest`
-# was v0.3.0, packaged before leticode was, so the install said it was absent and
-# left it out. The scripts are repository files (`make-dist.sh` stages them from
-# `scripts/`), and `scripts/leticode` is in the tree at v0.3.0, so the copy at the
-# TAG is the one that archive would have held: the script and the binaries still
-# come from one ref. `releases/latest` is resolved to its tag first for the same
-# reason — `main`'s copy could expect a flag that release's binaries do not have.
-#
-# Best effort: a name the tag does not have either stays absent, and the install
-# loop says so exactly as before.
+# A launcher the archive does not carry is fetched from the repository at the release's own tag: the
+# script and the binaries then come from one ref. `releases/latest` is resolved to its tag first,
+# because `main`'s copy could expect a flag that release's binaries do not have. Best effort.
 launchers_from_the_tag() {
   dir="$1"
   tag="$VERSION"
@@ -515,17 +326,9 @@ put_file() { # put_file SRC NAME
   mv -f "$INSTALL_DIR/$2.new.$$" "$INSTALL_DIR/$2" || die "cannot write $INSTALL_DIR/$2"
 }
 
-# **A rebuilt binary is a different app to the operating system, and on macOS that is the Local
-# Network permission.** A linker-signed Mach-O's designated requirement is a cdhash - the bytes -
-# so every build is an app whose permission was never given, and nothing re-prompts for it. One
-# that names a certificate has the SAME requirement whatever the bytes are. So the identity is
-# read off the binary this install replaces and put back on the new one: no variable to set, and a
-# box signed by hand keeps what it was given. `$1` is the copy about to be renamed into place, `$2`
-# the binary it replaces, `$3` the name it lands on.
-#
-# **This body is `scripts/install-gate-build.sh`'s, byte for byte** - `tests/install.sh` compares
-# them, because a gate that installs an unsigned daemon does the same damage as an installer that
-# does, and the launcher execs whichever of the two binaries it finds first.
+# A rebuilt binary is a different app to macOS: a linker-signed cdhash is the requirement, so
+# the Local Network permission is never re-granted. Re-sign with the identity of the binary this
+# replaces. This body is `scripts/install-gate-build.sh`'s byte for byte (tests/install.sh).
 sign_keeping_identity() {
   command -v codesign >/dev/null 2>&1 || return 0
   new=$1
@@ -620,10 +423,9 @@ build_from_source() {
   Or drop LETIBOT_LOCAL and let the install download the prebuilt binaries instead.
   Nothing has been built or copied."
   fi
-  # **No llama.cpp named: a CLOUD-ONLY build, not a refusal.** llama.cpp is only the
-  # tokenizer a LOCAL model needs; a daemon whose turns go to a provider keeps its
-  # ledger in the byte vocabulary and links no llama at all (harnessd's `local` feature,
-  # off in the default build). So a box with Rust and a provider key installs and runs.
+  # No llama.cpp named is a CLOUD-ONLY build, not a refusal: llama.cpp is only the tokenizer a
+  # local model needs; provider turns keep their ledger in the byte vocabulary and link no llama
+  # (harnessd's `local` feature, off by default). Rust plus a provider key installs and runs.
   if [ -z "$llama_dir" ]; then
     warn "No llama.cpp named (LETIBOT_LLAMA_DIR/LETIBOT_LLAMA_LIB), so this is a CLOUD-ONLY
   build: turns go to a provider (--provider deepseek|glm|grok, or [default] in
@@ -667,10 +469,9 @@ build_from_source() {
   printf '%s' "$out"
 }
 
-# **The Claude Code plugin's lines, in ONE place.** `--help` prints them before anything is
-# installed and `main`'s closing block prints them once the bridge has landed (TODO.md R117,
-# `claude-plugin/`), so a person is never told two different ways to install it. Tests read the
-# install line from `--help`'s output rather than restating it.
+# The Claude Code plugin's lines in ONE place: `--help` prints them before anything installs and
+# `main`'s closing block after the bridge lands, so a person is never told two different
+# ways to install it. Tests read the install line from `--help` rather than restating it.
 plugin_lines() {
   say "Then, in Claude Code, install the leticode plugin -- one line:"
   say "  /plugin install leticode --marketplace deadtrickster/letibot"
@@ -791,16 +592,9 @@ main() {
       from=$(try_prebuilt "$tmp") || from=""
     fi
     if [ -z "$from" ]; then
-      # **Name `curl` FIRST, because it is the absence that actually explains
-      # this.** MEASURED on a minimal box (no curl, no wget, no git, no tar),
-      # where the message used to be "no git found: needed to fetch the source".
-      # That is true and misleading: the asset path returns quietly when curl
-      # is missing, so by the time control reaches here the user is being told
-      # to install git — the tool they cannot fetch either — while the one tool
-      # whose absence turned a one-step install into a source build is unnamed.
-      #
-      # `wget` is not a substitute and this says so, because it is the first
-      # thing a person on a minimal image tries.
+      # Name `curl` first: it is the absence that explains this. The asset path returns quietly
+      # without it, so the old "no git found" message sent a person to install a tool they also
+      # cannot fetch, and `wget` is not a substitute (the first thing a minimal image tries).
       need curl || die "no curl found, and there is no prebuilt install without it.
   curl downloads the release asset; wget is not a substitute.
     Debian/Ubuntu   apt-get install -y curl
@@ -822,18 +616,9 @@ main() {
   fi
 
   mkdir -p "$INSTALL_DIR" || die "cannot create $INSTALL_DIR"
-  # **`letibot` may be absent, and that is a RELEASE being old rather than an
-  # archive being broken.** The launcher joined the archive after `v0.1.1` was
-  # published, and `releases/latest` is whatever it is — so a user installing today
-  # from that release gets everything except this file. Installing the rest and
-  # saying so is the honest answer; refusing the whole install would leave them
-  # with nothing and no way to get it.
-  #
-  # Every OTHER name is required, because those are the files `harnessd` needs.
-  #
-  # **`letibot-mcp` and `letibot-acp` are the exceptions besides the launchers**, for the same
-  # reason and one more: a published archive predates them, and each is a SECOND install a box
-  # could well skip - the bridge for Claude Code, the adapter for an editor that speaks ACP.
+  # `letibot` may be absent because the RELEASE is old, not the archive broken: the launcher
+  # joined after v0.1.1 and `releases/latest` is whatever it is, so install the rest and say so.
+  # `letibot-mcp` and `letibot-acp` are optional too; every other name harnessd needs is required.
   have_launcher=1
   have_bridge=0
   for want in $BINARIES; do
@@ -881,10 +666,9 @@ main() {
     fi
   done
   role_copies "$from"
-  # **What an install that carries no llama does with the four files an older one left.** They sit
-  # beside the binaries, which is where the loader's `$ORIGIN` looks, so a stale `libllama.so.0`
-  # beside a daemon that links none is a directory claiming this box runs a local model about a
-  # build that cannot. Only these four names are removed, and only from $INSTALL_DIR.
+  # An install that carries no llama removes the four libraries an older local install left beside
+  # the binaries: that is where the loader's `$ORIGIN` looks, and a stale `libllama.so.0` claims a
+  # local model for a build that cannot run one. Only these four names, only in $INSTALL_DIR.
   stale=""
   if plan_installs_llama "$PLAN"; then
     for so in $LIBRARIES; do
@@ -905,12 +689,9 @@ main() {
     say "  - removed the llama libraries an older local install left here:$stale"
     say "    (this build links none; LETIBOT_LOCAL=1 puts them back)"
   fi
-  # **A Mac's own llama.cpp is usually a Metal build**, and its libllama then also names
-  # libggml-metal and libggml-blas. The release asset is CPU-only and has none, but a
-  # source install links whatever LETIBOT_LLAMA_LIB holds — so on macOS every further
-  # `@rpath/` library the installed ones name is copied too, from the same place, and a
-  # name that is nowhere is refused here rather than at the daemon's first exec.
-  # A cloud install has none of the four, so there is nothing to walk.
+  # A Mac's llama.cpp is usually a Metal build, so its libllama also names libggml-metal and
+  # libggml-blas. On macOS every further `@rpath/` library the installed ones name is copied from
+  # the same place, and a name that is nowhere is refused here rather than at the first exec.
   if [ "$HOST_OS" = Darwin ] && plan_installs_llama "$PLAN"; then
     for so in $LIBRARIES; do
       for dep in $(otool -L "$INSTALL_DIR/$so" | sed -n 's|^[[:space:]]*@rpath/\([^ ]*\) .*|\1|p'); do
@@ -925,15 +706,9 @@ main() {
     done
   fi
 
-  # **Say the version rather than assuming.** A binary that cannot run is a
-  # failure this script would otherwise report as success — and this is also the
-  # first real proof that the libraries landed, because a daemon whose
-  # `libllama.so.0` is missing dies at exec with `cannot open shared object file`
-  # before it can print anything.
-  # `2>&1` and a message that reads the loader's own words: the old one blamed
-  # "its libraries are $LIBRARIES, beside it", which are present — the failure it
-  # was printing is almost always a HOST library the pre-flight above could not
-  # see. The loader names it exactly, so this quotes the loader.
+  # Print the version rather than assume the install worked: a binary that cannot run is a failure
+  # this script would otherwise report as success, and it is the first proof the libraries landed.
+  # The loader's words are quoted: it names exactly what is missing, usually a HOST library.
   got=$("$INSTALL_DIR/harnessd" --version 2>&1) || die "installed $INSTALL_DIR/harnessd, but it does not run.
   $got
 
@@ -973,18 +748,9 @@ main() {
   esac
 
   say ""
-  # **What is installed is a harness and a head, NOT a working chat.** Both need a
-  # model behind them, and saying so here is the difference between a user who
-  # knows what the next step is and one who types `letibot` and reads a connection
-  # error. The operator measured the same gap from the other side on
-  # `debian:stable-slim`: the install lands, and the first thing that stops you is
-  # a model rather than a package.
-  #
-  # **But the next step is `letibot`, not a flag.** This used to send a bare box to
-  # llama-server or `--provider`, and the launcher refused without one; the operator,
-  # 2026-10-18: *"idk why i even have to do --provider. horrible ux - we already have
-  # models chooser and keys asker"*. The head asks now, on the first message, and saves
-  # the answer — so the advice is to run it, with the local server as the other door.
+  # What is installed is a harness and a head, not a working chat: both need a model. The next
+  # step is `letibot` itself, not a flag: the head asks which model on the first message and
+  # saves the answer. A local llama-server is the other door (LETIBOT_LOCAL=1 at install).
   if plan_installs_llama "$PLAN"; then
     say "What you have now: a daemon, a head, and the libraries they link — not a"
     say "MODEL. On the first message letibot asks for one: a cloud model, whose key it"
@@ -1004,20 +770,16 @@ main() {
   if [ "$have_launcher" = 1 ]; then
     say "Then run:  letibot"
   else
-    # The closing line must name something that IS there. An archive built
-    # before the launcher joined it installs everything else, and telling the
-    # user to run a command this release does not carry is the exact defect
-    # this branch exists to stop repeating.
+    # The closing line must name something that IS there: an archive predating the launcher
+    # installs everything else, so telling the user to run `letibot` would be a lie.
     say "This release predates the \`letibot\` launcher, so it was not installed."
     say "Run the head directly for now, or install a release that has it:"
     say "  $INSTALL_DIR/letibot-tui"
   fi
   say ""
-  # **From a checkout, this install moves the plugin too.** Claude Code keys its copy of a plugin
-  # by the manifest version and refuses to refresh a copy at the version it already holds, so a
-  # pane fix reached no box until someone ran the two `claude plugin` commands by hand (TODO.md
-  # R413). An install is where that step belongs. A downloaded archive carries no `claude-plugin/`,
-  # so there the printed line below is all there is to go on.
+  # From a checkout, this install moves the plugin too: Claude Code keys its copy by the manifest
+  # version and refuses to refresh a copy at the version it already holds, so a pane fix reached no
+  # box until someone ran the two `claude plugin` commands by hand. An archive has none.
   if [ "$have_bridge" = 1 ]; then
     tree=$(local_checkout) || tree=""
     if [ -n "$tree" ] && [ -d "$tree/claude-plugin" ] &&
@@ -1026,10 +788,9 @@ main() {
         die "the leticode plugin on this box is not this checkout's copy - see the lines above."
     fi
   fi
-  # **The Claude Code plugin, which this script cannot install.** Claude Code installs its
-  # own plugins, so the honest next step is its own command plus the flag the channel still
-  # needs. Both lines are printed by `--help` too, and `tests/claude-plugin.sh` reads them
-  # from there rather than restating them.
+  # The Claude Code plugin is not this script's to install: Claude Code installs its own, so the
+  # next step is its command plus the flag the channel still needs. `tests/claude-plugin.sh` reads
+  # both lines from `--help` rather than restating them.
   if [ "$have_bridge" = 1 ]; then
     plugin_lines
   else

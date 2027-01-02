@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# The fake daemons of the shell suites may not outlive the run that started them. Measured
-# 2026-12-23 on lab1x2: ten `python3 <tmp>/bin/harnessd --workspace <tmp>/deaf` processes, between
-# four hours and five days old — the `--deaf` stub of `tests/launcher.sh`, left behind by runs that
-# never reached their own kill. This suite judges the two files that make that impossible:
-# `tests/support/lbt_stub.py` (the fake's own ways out) and `tests/support/leak-guard.sh` (the
-# guard behind it). Every fake here IGNORES SIGTERM, so no case passes by being polite.
-#   tests/fixture-leak.sh          # from the repo root; exits non-zero on a failure
+# The fake daemons of the shell suites may not outlive the run that started them. This suite
+# judges the two files that make that impossible: tests/support/lbt_stub.py (the fake's own ways
+# out) and tests/support/leak-guard.sh (the guard). Every fake ignores SIGTERM.
 set -u
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 T="$(mktemp -d)"
@@ -42,11 +38,9 @@ wait_gone() {
   gone "$1"
 }
 
-# --- 1. the guard ends a deaf fake a case never killed --------------------------------------
-# The Drop-guard shape: the fake is still up when the run aborts (here `exit 7`, the way a
-# panicking case unwinds into its trap), and the guard is the only thing between it and four days
-# on a socket. The fake keeps the OUTER run as its owner on purpose: if the guard did nothing, the
-# owner poll would not come to the rescue either, so this measures the guard and not a leak.
+# 1. the guard ends a deaf fake a case never killed. The fake is still up when the run aborts
+# (`exit 7`, as a panicking case unwinds into its trap), and keeps the outer run as its owner on
+# purpose, so the owner poll cannot rescue it: this measures the guard, not a leak.
 abort_rc=0
 bash -c '
   . "$1/tests/support/leak-guard.sh"
@@ -68,10 +62,8 @@ else
   no "  ...and that run really aborted: exit ${abort_rc:-0}, wanted 7"
 fi
 
-# --- 2. a fake whose owner is killed leaves on its own --------------------------------------
-# `kill -9` leaves the owner no trap to run, so this is the case the guard cannot reach, and the
-# one that answers "could a SIGKILLed test binary leave one behind?". The fake here answers to the
-# intermediate run, which is the one that dies.
+# 2. a fake whose owner is killed leaves on its own. `kill -9` leaves no trap to run, so the guard
+# cannot reach this case; the fake answers to the intermediate run, which is the one that dies.
 bash -c '. "$1/tests/support/leak-guard.sh"; guard_setup "$2"; LBT_OWNER=$$; export LBT_OWNER
   python3 "$3" --deaf --socket "$2/c2.sock" > /dev/null 2>&1 &
   printf "%s\n" "$!" > "$2/c2.pid"
@@ -108,10 +100,9 @@ else
   no "a deaf fake reaches its own bounded lifetime: pid $c3 ignored its LBT_TTL"
 fi
 
-# --- 4. the guard kills the group, not only the leader --------------------------------------
-# A fake that forked workers survives a kill of its own pid, which is exactly what a Drop guard
-# that knows only the child it spawned leaves behind: workers still listening on the run's socket.
-# The guard signals the process group, which the fake joined before it forked.
+# 4. the guard kills the group, not only the leader. A fake that forked workers survives a kill of
+# its own pid, which is what a Drop guard knowing only its spawned child leaves behind: workers
+# still on the run's socket. The guard signals the process group the fake joined before forking.
 python3 "$STUB" --deaf --children 2 --socket "$T/c4.sock" > "$T/c4.kids" 2>&1 &
 c4=$!
 disown "$c4"

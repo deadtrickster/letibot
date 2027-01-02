@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# **One Esc in a subagent's session goes back up to the parent** — a FINISHED subagent's
-# too, which the daemon no longer lists with its parent (`0c841de` was the first fix; this
-# spec is the operator's *"Esc from subagent doesnt go up, we fixed it once already"*,
-# 2026-10-08). The real launcher, daemon and head on the scripted model.
+# One Esc in a subagent's session goes back up to the parent, a finished subagent's too. The
+# real launcher, daemon and head on the scripted model.
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 ACCEPTANCE_COLS="${ACCEPTANCE_COLS:-160}"
 [ -x "$ROOT/target/release/harnessd" ] || { echo "acceptance: cargo build --release first"; exit 2; }

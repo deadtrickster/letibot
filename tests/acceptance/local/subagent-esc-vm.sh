@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# **One Esc in a RUNNING subagent's session goes up — and does not arm the interrupt.**
-# The operator, 2026-10-08: *"i went to subagent and then wanted to get back to the main
-# session - pressed esc and it didnt work, pressed second time - subagent stopped"*. The
-# child's turn is held open by the scripted model, so it is mid-turn when the spec walks in.
+# One Esc in a RUNNING subagent's session goes up and does not arm the interrupt. The child's
+# turn is held open by the scripted model, so it is mid-turn when the spec walks in.
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 ACCEPTANCE_COLS="${ACCEPTANCE_COLS:-160}"
 [ -x "$ROOT/target/release/harnessd" ] || { echo "acceptance: cargo build --release first"; exit 2; }

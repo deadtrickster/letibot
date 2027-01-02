@@ -1,12 +1,7 @@
 #!/bin/bash
-# A crate's tests must leave nothing in the temp dir. Runs `cargo test -p <crate>` with TMPDIR at a
-# fresh directory of its own, then fails naming every entry left there, and every new entry in
-# /tmp itself whose name is one of ours (code that writes `/tmp` literally, not via TMPDIR).
-#
-#     bash scripts/check-tmp-leaks.sh <crate> [cargo test args ...]
-#
-# The /tmp half compares two listings, so another suite running on the box at the same time can
-# put a name there; the TMPDIR half is this run's alone.
+# A crate's tests must leave nothing in the temp dir: `cargo test -p <crate>` runs with TMPDIR at a
+# fresh directory of its own, and /tmp itself is diffed for names this tree writes there directly.
+# The /tmp half compares two listings, so another suite on the box can put a name in it.
 set -u
 
 [ "$#" -ge 1 ] || {

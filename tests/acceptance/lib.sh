@@ -1,24 +1,7 @@
 #!/usr/bin/env bash
-# **The acceptance suite's driver: the real head in a real terminal, read back as a screen.**
-#
-# Playwright's shape for a terminal: start the binary in a private tmux server, act on it
-# with keys and mouse reports a terminal would send, locate things by the text on screen,
-# and wait for the screen rather than sleeping a guessed number of seconds. A spec sources
-# this file and reads as steps:
-#
-#   start --replay "$FIXTURES/edit.jsonl"
-#   wait_for "Edited notes.txt"
-#   press C-]
-#   wait_for "Review notes.txt"
-#   click "Edited notes.txt"
-#   expect_not "content not loaded"
-#
-# Why tmux and not a pty in a test: tmux IS a terminal emulator, so the bytes the head
-# writes are interpreted the way Ghostty interprets them, and `capture-pane` is the screen a
-# person sees. `docs/tui-testing.md` is the method; this is it as a library.
-#
-# Every server is private (`-L`), named per run, and killed on exit, so a spec never attaches
-# to a session it did not start and never leaves one behind.
+# The acceptance suite's driver: the real head in a private tmux server, acted on with keys and
+# mouse reports and read back with `capture-pane`, the screen a person sees; every server is
+# named per run and killed on exit. A spec sources this and reads as steps (docs/tui-testing.md).
 set -u
 
 ACCEPTANCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -59,9 +42,8 @@ _t() { tmux -L "$SERVER" "$@"; }
 screen() { _t capture-pane -p -t acc "$@" 2>/dev/null; }
 
 # The run's own HOME: the head's prefs and rano's config are read from here, never from the
-# person running the suite, so a spec sees the same screen on their laptop as on the box that
-# last ran it. A spec that needs a setting writes it into $CONFIG first (rano's is
-# $CONFIG/rano/config.toml).
+# person running the suite, so a spec sees the same screen everywhere. A spec that needs a
+# setting writes it into $CONFIG first (rano's is $CONFIG/rano/config.toml).
 CONFIG="$WORK/home/.config"
 mkdir -p "$CONFIG"
 
@@ -76,10 +58,9 @@ start() {
   _t new-session -d -s acc -x "$COLS" -y "$ROWS" "$cmd"
 }
 
-# fake_model -- the scripted model (`fakemodel.py`) on a port of its own, and the run's
-# providers.toml pointing deepseek at it as the default, so a whole session — parent and
-# subagents — runs on it with no network, no key and no cost. Its requests are logged to
-# $WORK/model.log.
+# fake_model -- the scripted model (`fakemodel.py`) on a port of its own, with the run's
+# providers.toml pointing deepseek at it, so a whole session runs with no network, key or cost.
+# Requests are logged to $WORK/model.log.
 fake_model() {
   FAKEMODEL_LOG="$WORK/model.log" python3 "$ACCEPTANCE/fakemodel.py" "$WORK/model.port" \
     >"$WORK/model.out" 2>&1 &
@@ -91,10 +72,9 @@ fake_model() {
     "$(cat "$WORK/model.port")" >"$CONFIG/letibot/providers.toml"
 }
 
-# session_env CMD... -- CMD with the run's environment and nothing else: its HOME, its data
-# directory, its runtime dir, the repository's launcher scripts first on PATH, and firecode's
-# directory when there is one. The daemon this starts is the run's alone, and the guard makes
-# it say so: a launcher that fell back to the operator's store would refuse rather than write.
+# session_env CMD... -- CMD with the run's environment and nothing else: its HOME, data and
+# runtime dirs, the repository's launcher scripts first on PATH, firecode's directory when there
+# is one. The guard makes a launcher that fell back to the operator's store refuse rather than write.
 session_env() {
   local path="$ROOT/scripts:/usr/bin:/bin:/usr/sbin:/sbin"
   command -v firecode >/dev/null 2>&1 && path="$(dirname "$(command -v firecode)"):$path"

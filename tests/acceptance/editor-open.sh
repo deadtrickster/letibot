@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# **ctrl-e: the editor on an empty prompt, on any file** — with nothing in the conversation to
-# open it on, and end-of-line again the moment there is text in the prompt.
+# ctrl-e opens the editor on an empty prompt, on any file, and end-of-line again once the prompt
+# has text.
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 for i in $(seq 1 30); do echo "line $i"; done > "$WORK/notes.txt"

@@ -1,16 +1,7 @@
 #!/usr/bin/env bash
-# The PNG half of the TUI reflow gate. The test writes every frame as HTML sized to the
-# terminal it was drawn for (see `crates/tui/src/app/tests/reflow_shot.rs`); this turns each
-# one into a PNG with headless Chrome, which is the same capture-pane-to-pipe pipeline a
-# pane screenshot uses, with the browser as the only external piece.
-#
-#   TUI_REFLOW_SHOTS=~/parity-shots/tui-reflow \
-#     cargo test -p letibot-tui write_the_frames
-#   scripts/tui-reflow-png.sh ~/parity-shots/tui-reflow
-#
-# Every .html under the directory becomes a .png beside it, at the pixel size the file
-# declares in its own <meta name="letibot-shot" content="WxH"> tag - so the sheet's size is
-# the test's arithmetic on the font metrics, not a guess made here.
+# Turn the TUI reflow test's HTML frames (crates/tui/src/app/tests/reflow_shot.rs) into PNGs with
+# headless Chrome, at the WxH in each file's <meta name="letibot-shot"> tag.
+# Usage: TUI_REFLOW_SHOTS=DIR cargo test -p letibot-tui write_the_frames; tui-reflow-png.sh DIR
 set -euo pipefail
 
 DIR="${1:-$HOME/parity-shots/tui-reflow}"

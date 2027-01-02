@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Copy a project's in-tree notes (.letibot/notes/*.md, on disk and committed) into the notes
-# checkout under the project's key, and commit them there. The project tree is not changed.
-#
-#   scripts/migrate-notes.sh PROJECT [--repo DIR] [--remote URL] [--push]
-#
-#   --repo DIR    the notes checkout (default: $XDG_DATA_HOME/letibot/notes or
-#                 ~/.local/share/letibot/notes, as the daemon's default)
-#   --remote URL  clone it from URL when DIR does not exist yet, else add it as origin
-#   --push        push the checkout to origin when done (otherwise: letibot notes push)
+# Copy a project's in-tree notes (.letibot/notes/*.md) into the notes checkout under the project's
+# key and commit them there; the project tree is untouched. Usage: scripts/migrate-notes.sh
+# PROJECT [--repo DIR] [--remote URL] [--push]; --repo defaults to the daemon's notes checkout.
 set -euo pipefail
 
 die() {

@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015 # every check here is `COND && note || fail`; note and fail both answer 0, so the arms are exclusive
-# **What can be proved about the Claude Code plugin without Claude Code.** The plugin (TODO.md
-# R117, `claude-plugin/`) is two JSON files, two skills and one line of `install.sh`, so the suite
-# walks those and nothing here starts `claude`: the manifest names the server the install puts on
-# PATH, the channel binds to a server that exists, every skill the plugin carries is one Claude
-# Code can load, and the line the docs print is the line `install.sh --help` prints.
-#
-#   tests/claude-plugin.sh      # from the repo root; exits non-zero on a failure
+# What can be proved about the Claude Code plugin without Claude Code: `claude-plugin/` is two
+# JSON files, two skills and one line of `install.sh`, and nothing here starts `claude`. Run
+# `tests/claude-plugin.sh` from the repo root; exits non-zero on a failure.
 set -u
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 PLUGIN="$ROOT/claude-plugin"
@@ -75,16 +71,15 @@ done
 [ -n "$(field "$MANIFEST" 'd.get("author", {}).get("name")')" ] && note "the manifest names an author" ||
   fail "the manifest names an author" "absent"
 
-# **The plugin's version is the workspace's, plus a stamp of this content** (R413). A version here
-# PINS the copy Claude Code loads: at the version a box already holds it refuses to refresh it, so
-# the number alone could not carry a pane fix without a release. The base is still the workspace's
-# (the drift `check-tag.sh` exists for), and the `+<stamp>` part is checked against the files below.
+# The plugin's version is the workspace's plus a stamp of this content: Claude Code will not
+# refresh a version it already holds, so the number alone cannot carry a pane fix without a
+# release. The base is the workspace's (`check-tag.sh`); the `+<stamp>` is checked against the files.
 ws="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$ROOT/Cargo.toml" | head -1)"
 pv="$(field "$MANIFEST" 'd.get("version")')"
 [ -n "$ws" ] && has "$pv" "$ws+" && note "the plugin version is based on the workspace's ($pv)" ||
   fail "the plugin version is based on the workspace's" "plugin is '$pv', [workspace.package] is '$ws'"
 
-# **The command is the bridge, by bare name.** `letibot-mcp` is what `install.sh` puts in
+# The command is the bridge, by bare name: `letibot-mcp` is what `install.sh` puts in
 # `~/.local/bin`, so the manifest names it rather than a path only one box has.
 servers="$(field "$MANIFEST" '",".join(d.get("mcpServers", {}).keys())')"
 [ "$servers" = leticode ] && note "the plugin declares one MCP server, leticode" ||
@@ -108,7 +103,7 @@ chan_keys="$(field "$MANIFEST" '",".join(sorted(d.get("channels", [{}])[0].keys(
 [ "$chan_keys" = "displayName,server" ] && note "the channel entry carries only server and displayName" ||
   fail "the channel entry carries only server and displayName" "keys are '$chan_keys'"
 
-# The room waiter: the plugin's half of what used to be a per-seat Monitor command.
+# The room waiter: a monitored `letibot-mcp room-wait` on messages for this seat.
 monitor="$(field "$MANIFEST" 'd.get("experimental", {}).get("monitors", [{}])[0].get("command", "")')"
 has "$monitor" "letibot-mcp room-wait" && note "the room waiter is a monitored room-wait" ||
   fail "the room waiter is a monitored room-wait" "'$monitor'"
@@ -116,9 +111,8 @@ has "$monitor" "--attention to_me" && note "  ...on messages for this seat" ||
   fail "  ...on messages for this seat" "'$monitor'"
 has "$(field "$MANIFEST" 'd.get("experimental", {}).get("monitors", [{}])[0].get("name", "")')" "room-waiter" &&
   note "  ...named room-waiter" || fail "  ...named room-waiter" "unnamed or renamed"
-# **A live channel makes the waiter redundant, and the loop must not start one every two seconds.**
-# 40 is the waiter's answer for that (rooms.rs CHANNEL_DELIVERS), so a loop that does not read it is
-# a `letibot-mcp` process every ~2 s for the session's life - measured on a serenedb seat.
+# A live channel makes the waiter redundant, and the loop must not start one every two seconds:
+# 40 is the waiter's answer for that (rooms.rs CHANNEL_DELIVERS), so the loop reads it.
 has "$monitor" "40)" && note "  ...and it says what exit 40 means" ||
   fail "  ...and it says what exit 40 means" "'$monitor'"
 has "$monitor" "sleep 3600" && note "  ...sleeping long instead of restarting on it" ||
@@ -133,7 +127,7 @@ has "$nag" "letibot-mcp todo-wait" && note "the todo nag is a monitored todo-wai
 has "$(field "$MANIFEST" 'd.get("experimental", {}).get("monitors", [{}, {}])[1].get("name", "")')" "todo-nag" &&
   note "  ...named todo-nag" || fail "  ...named todo-nag" "unnamed or renamed"
 
-# **A top-level key Claude Code does not read is stripped with a warning, not refused**, so a typo
+# A top-level key Claude Code does not read is stripped with a warning, not refused, so a typo
 # would load and do nothing. The list is the manifest reference's Fields table.
 allowed="\$schema name displayName version description author homepage repository license keywords metadata icon documentationUrl supportUrl privacyPolicyUrl termsOfServiceUrl defaultEnabled dependencies settings userConfig types channels skills commands agents hooks mcpServers lspServers outputStyles workflows experimental"
 unknown="$(field "$MANIFEST" '",".join(sorted(k for k in d if k not in sys.argv[3].split()))' "$allowed")"
@@ -226,17 +220,9 @@ for said in "$ROOT/README.md" "$PLUGIN/README.md"; do
   fi
 done
 
-# ---------------------------------------------------------------------------------------
-# **What the panes read, and who reads it.** The plugin's panes (the packages, the seat's todos,
-# the followed transcript) used to refresh themselves by calling the bridge's `leticode_list`,
-# `leticode_status`, `todos` and `leticode_transcript` tools every five seconds, over the seat's own
-# MCP connection. The engine reports a plugin MCP call back to the session, so a seat that had
-# called nothing received a stream of background task completions it never asked for - one per
-# minute for an hour, for a session that had closed hours earlier, because the followed id lived
-# only in the plugin's own atom and nothing there ever dropped it (TODO R400). The reads now happen
-# INSIDE the bridge, which publishes a board file the pane reads. Without Claude Code this proves
-# the shape: no bridge tool call for a pane refresh, a named board to read, the follow written
-# where the bridge can delete it, one clock, and an `unfollowed` verdict for a session that ended.
+# What the panes read, and who reads it: the panes read a board file the bridge publishes rather
+# than calling bridge tools every five seconds, and write their follow request where the bridge
+# can delete it. Without Claude Code this proves that shape, plus an `unfollowed` verdict.
 PANE="$PLUGIN/hooks/register.tsx"
 [ -f "$PANE" ] && note "the plugin's pane module is there" || fail "the pane module is there" "no $PANE"
 pane="$(cat "$PANE" 2>/dev/null)"
@@ -257,13 +243,9 @@ has "$pane" "pollArmed" && note "the poll is armed once per plugin host, not onc
 has "$pane" "unfollowed" && note "a transcript whose session ended is said, and dropped" ||
   fail "a transcript whose session ended is said, and dropped" "no unfollowed handling in register.tsx"
 
-# ---------------------------------------------------------------------------------------
-# **R413: the version is the cache key, so it has to carry the content.** Claude Code installs a
-# plugin into `cache/<marketplace>/<plugin>/<version>/` and, measured on 2.1.335, refuses to touch
-# a copy at the version it already holds — `install` says "already installed", `update` says
-# "nothing to update", and only a DIFFERENT version (even a lower one) makes it copy. So the version
-# carries a stamp of the plugin's own bytes, and `--check-version` is what makes a landing that
-# changed a pane and not the version fail instead of reaching nobody.
+# The version is the cache key, so it has to carry the content: Claude Code refuses to touch a
+# plugin copy at a version it already holds, and only a different version makes it copy. The
+# manifest carries a stamp of the plugin's own bytes; `--check-version` makes a stale one fail.
 SYNC="$ROOT/scripts/claude-plugin-sync.sh"
 [ -f "$SYNC" ] && note "scripts/claude-plugin-sync.sh is there" ||
   fail "scripts/claude-plugin-sync.sh is there" "no $SYNC"
@@ -273,8 +255,8 @@ st=$?
 [ "$st" -eq 0 ] && note "the manifest carries this content's stamp ($(field "$MANIFEST" 'd.get("version")'))" ||
   fail "the manifest carries this content's stamp" "exit $st: $said"
 
-# **And it can fail.** A copy of the plugin with the stamp dropped from the version is the exact
-# tree a landing produces when nobody regenerates it, and the guard has to name it.
+# And it can fail: a copy with the stamp dropped from the version is the tree a landing produces
+# when nobody regenerates it, and the guard has to name it.
 T="$(mktemp -d "${TMPDIR:-/tmp}/claude-plugin-r413.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 cp "$ROOT/Cargo.toml" "$T/Cargo.toml"
@@ -290,14 +272,9 @@ else
   fail "a manifest left behind the content is refused" "exit $st: $said"
 fi
 
-# ---------------------------------------------------------------------------------------
-# **The verify, against a fake `~/.claude`.** `--check` reads the record Claude Code writes and
-# hashes what that record points at, so the whole stale-cache case is provable without Claude Code
-# and without touching this box's plugin. The two cases are the two R413 said were silent: a copy
-# whose bytes differ at the version already installed, and a copy that matches.
-# install_record PATH -- a one-plugin installed_plugins.json pointing at PATH. The cache's PARENT
-# is made here; the version directory itself is the caller's to fill, or to leave absent for the
-# case where the plugin was never copied into it.
+# The verify, against a fake `~/.claude`: `--check` reads Claude Code's record and hashes what it
+# points at. install_record PATH writes a one-plugin installed_plugins.json pointing at PATH and
+# makes the cache's parent; the caller fills or leaves absent the version directory.
 install_record() {
   mkdir -p "$T/home/.claude/plugins" "$(dirname "$1")"
   printf '{"version":2,"plugins":{"leticode@leticode":[{"scope":"user","installPath":"%s","version":"0.7.2"}]}}\n' \
@@ -312,7 +289,7 @@ st=$?
 [ "$st" -eq 0 ] && note "a cache that matches the repository passes" ||
   fail "a cache that matches the repository passes" "exit $st: $said"
 
-# The stale one: R400's pane fix, absent from the copy the box loads.
+# The stale one: the pane fix absent from the copy the box loads.
 printf '\n// the copy on disk is the OLD one, before the pane fix\n' >>"$CACHE/hooks/register.tsx"
 said="$(HOME="$T/home" sh "$SYNC" --repo "$ROOT" --check 2>&1)"
 st=$?

@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015 # note and fail both answer 0, so `COND && note || fail` arms are exclusive
-# **install-gate-build.sh against a real main tree, worktree and build directory**: the build it is
-# told about goes in, a by-hand build in a worktree goes in, and the two ways the step can install
-# nothing are refused by name.
-#
-#   tests/install-gate-build.sh      # from the repo root; exits non-zero on a failure
+# install-gate-build.sh against a real main tree, worktree and build directory: the build it is
+# told about goes in, a by-hand build in a worktree goes in, and the ways the step can install
+# nothing are refused by name. Run from the repo root; exits non-zero on a failure.
 set -u
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 T="$(mktemp -d)"
@@ -38,10 +36,8 @@ answers() { # answers FILE -- the build directory the installed binary names
   [ -x "$1" ] && "$1" --version 2>/dev/null | grep -qF "$2"
 }
 
-# ---------------------------------------------------------------------------------------
 # The trees: a main checkout, a linked worktree cut from it (what the gate builds in), and the
 # build directory `CARGO_TARGET_DIR` names.
-# ---------------------------------------------------------------------------------------
 main=$T/main
 mkdir -p "$main/scripts"
 cp "$ROOT/scripts/install-gate-build.sh" "$main/scripts/"
@@ -114,10 +110,8 @@ else
     "$(ls -l "$dest/leticode" 2>&1); content: $(cat "$dest/leticode" 2>&1)"
 fi
 
-# ---------------------------------------------------------------------------------------
 # By hand in a worktree, with no CARGO_TARGET_DIR: the worktree's own target is the build, which
 # is the legitimate run the two refusals below must not catch.
-# ---------------------------------------------------------------------------------------
 hand=$T/gate-hand
 git -C "$main" worktree add -q "$hand" -b hand
 built_all "$hand/target/release"
@@ -136,10 +130,8 @@ else
   fail "a role with no lean build is the multicall under its name" "$(ls -li "$dest" 2>&1)"
 fi
 
-# ---------------------------------------------------------------------------------------
 # Source and destination are one directory: the copy is a binary onto itself and the last line
 # still says installed. Refused, naming the variable that says where the build went.
-# ---------------------------------------------------------------------------------------
 st=0
 out="$(cd "$main" && env -u CARGO_TARGET_DIR sh scripts/install-gate-build.sh 2>&1)" || st=$?
 if [ "$st" != 0 ] && printf '%s' "$out" | grep -q 'one directory' &&
@@ -177,11 +169,9 @@ else
   fail "and the newer installed daemon is still the one that runs" "$("$dest/harnessd" --version 2>&1)"
 fi
 
-# ---------------------------------------------------------------------------------------
 # A rebuilt binary keeps the app macOS granted Local Network to: the identity is read off the
 # binary this step replaces, so a box signed by hand keeps what it was given. `codesign` is a
-# shell script here - the rule under test is which requirement the copy ends up with.
-# ---------------------------------------------------------------------------------------
+# shell script here; the rule under test is which requirement the copy ends up with.
 mkdir -p "$T/sign"
 cat >"$T/sign/codesign" <<'STUB'
 #!/bin/sh
@@ -247,12 +237,9 @@ else
     "$(cat "$T/sign.log" 2>&1)"
 fi
 
-# ---------------------------------------------------------------------------------------
-# **The plugin rides the gate, and a stale one does not red it (TODO.md R413).** The step runs the
-# repository's own sync against the MAIN tree — the checkout the box's Claude Code marketplace is
-# registered against — so a landing that touched `claude-plugin/` reaches the box at the next gate
-# with nothing to remember. A box whose marketplace points elsewhere, or whose Claude Code cannot be
-# reached, is that box's condition and not the branch under review: the line is loud, the gate lands.
+# The plugin rides the gate, and a stale one does not red it: the step syncs against the MAIN tree,
+# where the box's marketplace points. A box whose marketplace points elsewhere or whose Claude Code
+# cannot be reached is that box's condition, not the branch's: the line is loud, the gate lands.
 mkdir -p "$main/claude-plugin"
 cat >"$main/scripts/claude-plugin-sync.sh" <<'SYNC'
 #!/bin/sh
