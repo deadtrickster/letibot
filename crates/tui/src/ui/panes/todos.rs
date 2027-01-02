@@ -512,7 +512,7 @@ impl App {
 fn decision_lead(n: &TodoNeed) -> String {
     format!(
         "answer on page {} · ",
-        clean_line(&crate::app::todos::decision_place(n))
+        clean_line(&crate::app::decision_place(n))
     )
 }
 
@@ -685,7 +685,7 @@ fn need_words(n: &TodoNeed) -> String {
         // line says whose it is and where the read found the vetting; the verdict itself is written
         // on the page, so this row is never something the head can answer with `enter`.
         TodoNeed::Decision { progress, .. } => {
-            let what = clean_line(&crate::app::todos::decision_place(n));
+            let what = clean_line(&crate::app::decision_place(n));
             match progress {
                 Some(line) if !line.is_empty() => {
                     format!("the operator's decision on {what} — {}", clean_line(line))
