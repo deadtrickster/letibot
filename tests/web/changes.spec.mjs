@@ -231,3 +231,26 @@ test('back restores the scroll place', async ({ page }) => {
     .toBeGreaterThan(300);
   watch.assert();
 });
+
+test('at 720 and 900 the code takes the width: the lists fold above it', async ({ page }) => {
+  const watch = watchConsole(page);
+  for (const width of [720, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/changes.html');
+    await expect(page.getByRole('heading', { name: 'Commits' })).toBeVisible();
+    const pane = await page.locator('#diffs').boundingBox();
+    // A typical line is about 80 columns of 12.5px mono plus the gutters.
+    expect(pane.width, `the diff pane at ${width}`).toBeGreaterThanOrEqual(width - 40);
+    const lists = await page.locator('#files').boundingBox();
+    expect(lists.y, `the file list sits above the diffs at ${width}`).toBeLessThan(pane.y);
+    await expect(page.locator('#files-details')).not.toHaveAttribute('open', '');
+    await expect(page.getByRole('button', { name: 'Side by side' })).toBeHidden();
+    await assertNoSidewaysScroll(page, `the changes page at ${width}`);
+  }
+  // Split view is offered where each half still holds a line.
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(page.getByRole('button', { name: 'Side by side' })).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByRole('button', { name: 'Side by side' })).toBeVisible();
+  watch.assert();
+});
