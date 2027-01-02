@@ -173,6 +173,10 @@ pub(super) fn cases() -> Vec<Case> {
             name: "rooms-refs",
             build: rooms_refs,
         },
+        Case {
+            name: "rooms-ref-pane",
+            build: rooms_ref_pane,
+        },
     ]
 }
 
@@ -893,6 +897,39 @@ fn rooms_refs() -> (App, Expect) {
         ),
     );
     (a, Expect::default().vis("newest ref"))
+}
+
+/// The thread pane a `#<seq>` opens, at every window: the one room surface whose rows carry four
+/// things at once - a seq, a clock, an author and a body - and the one the reader asked for, so what
+/// it gives up at sixty columns is a choice rather than an accident of the scroll.
+fn rooms_ref_pane() -> (App, Expect) {
+    let (mut a, _) = rooms_refs();
+    a.open_link("room:#40");
+    let root = super::rooms::msg(
+        38,
+        "host",
+        "s-b",
+        "session",
+        "when does the migration land?",
+    );
+    let line = super::rooms::msg(40, "host", "s-a", "session", "the migration is done");
+    super::rooms::reply_as(
+        &mut a,
+        "ref:40",
+        serde_json::json!({
+            "type": "resolved_ref",
+            "host": "lab2x1",
+            "message": line,
+            "root": 38,
+            "thread": [root, line],
+        }),
+    );
+    (
+        a,
+        Expect::default()
+            .vis_from("the migration is done", 80, 24)
+            .vis_from("thread #38, oldest first", 80, 24),
+    )
 }
 
 // ─────────────────────────────── the checks ───────────────────────────────
