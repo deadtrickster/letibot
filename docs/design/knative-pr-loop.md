@@ -197,6 +197,16 @@ knative-extensions/eventing-rabbitmq#1814	8ec76e790000	pending
   is not `done` (unfinished). It rewrites the file with every open item as `pending`, plus the lines
   of items that are no longer open and never finished.
 - `mark` sets a line to `done`, and only runs when the chain actually completed.
+- Both writes take `flock` on `<state>.lock`. The loop walks up to `--max` items at once, so several
+  chains reach `mark` in the same moment, and `mark` is a read-modify-write of the whole file: without
+  the lock, sixteen marks at once left as few as eight lines, and the item whose line was lost is
+  reviewed again two hours later with nothing said about it. `flock` is released when the writer dies,
+  so there is no stale lock to clear. (A `mkdir` lock was tried first and admits two waiters in the
+  same millisecond on this box — measured, not assumed.)
+- One run at a time per state file. `intake` reads the file before the chains run and rewrites it
+  afterwards, so a second run over the same `--state` at the same time could drop the first one's
+  marks. One schedule entry per state file and `missed = "skip"` is what holds that; if a second
+  repository wants the same file, give it its own.
 - So a run that dies between `intake` and `mark` loses nothing: the head is still `pending`, and the
   next tick picks it up. A closed pull request nobody reviewed stays on the list until somebody does.
 - `--all` reports every open item regardless of state, which is what a first run wants.

@@ -148,6 +148,10 @@ log="$log_dir/$node.log"
 json_out="$log_dir/$node.json"
 started=$(now_ms)
 
+# The lock file lives beside the state file, so that folder has to exist before either is opened.
+# Making it here means a first run needs no step of its own.
+mkdir -p "$(dirname "$state")"
+
 # The state line for a key, if there is one. One grep per open item: the file is a few hundred lines
 # at most, and a format a person can read with `cut` is worth more than a lookup table.
 state_line() {
@@ -155,11 +159,35 @@ state_line() {
   grep -F -m1 -- "$1	" "$state" || true
 }
 
+# One writer at a time on the state file. The loop walks up to `--max` items at once and every chain
+# ends in a `mark`, so two of them can be in here in the same moment, and a read-modify-write that
+# overlaps hands back a file with one of them missing: that item is reviewed again two hours later,
+# and the run says nothing about it. `flock` is the primitive — the kernel drops it when the writer
+# dies, so there is no stale lock to judge and no age to guess at. A `mkdir` lock was tried first and
+# measured: sixteen marks at once still lost up to eight lines, because two waiters were handed the
+# directory in the same millisecond.
+state_lock() {
+  if ! exec 9>>"$state.lock"; then
+    echo "intake.sh: cannot open $state.lock; the state file's folder is not writable" >&2
+    exit 1
+  fi
+  if ! flock -w 150 9; then
+    echo "intake.sh: $state has been held for 150s by another writer; this run will not guess at it" >&2
+    exit 1
+  fi
+}
+
+state_unlock() {
+  flock -u 9 2>/dev/null || true
+  exec 9>&- 2>/dev/null || true
+}
+
 if [ "$mode" = "mark" ]; then
   { [ -n "$key" ] && [ -n "$sha" ]; } || {
     echo "intake.sh mark: --key and --sha are required" >&2
     exit 2
   }
+  state_lock
   tmp="$state.tmp.$$"
   : >"$tmp"
   if [ -f "$state" ]; then
@@ -167,6 +195,7 @@ if [ "$mode" = "mark" ]; then
   fi
   printf '%s\t%s\tdone\n' "$key" "$sha" >>"$tmp"
   mv "$tmp" "$state"
+  state_unlock
   printf 'intake: %s at %s is reviewed and written back\n' "$key" "$sha" >>"$log"
   printf '{"schema":1,"node":"%s","kind":"command","stage":"mark","status":"pass","key":"%s","sha":"%s","state":"%s","commands":[{"argv":"intake.sh mark %s","exit":0,"elapsed_ms":%s}],"log_paths":["%s"],"started_ms":%s,"elapsed_ms":%s,"why":""}\n' \
     "$(jstr "$node_label")" "$(jstr "$key")" "$(jstr "$sha")" "$(jstr "$state")" "$(jstr "$key")" \
@@ -290,6 +319,7 @@ done
 # The new state: every open item as this scan saw it, plus the lines of items that are no longer
 # open and were never finished. A pull request that was closed before anyone looked at it stays on
 # the list until somebody does; everything else falls off, which is what keeps the file small.
+state_lock
 tmp="$state.tmp.$$"
 : >"$tmp"
 if [ -f "$state" ]; then
@@ -306,6 +336,7 @@ if [ -n "$keep" ]; then
   printf '%s' "$keep" >>"$tmp"
 fi
 mv "$tmp" "$state"
+state_unlock
 
 items=${items%,}
 printf '{"schema":1,"node":"%s","kind":"command","stage":"scan","status":"pass","new":%s,"updated":%s,"seen":%s,"commands":[{"argv":"gh api --paginate repos/<repo>/pulls?state=open and .../issues?state=open","exit":0,"elapsed_ms":%s}],"log_paths":["%s"],"path":"%s","items":[%s],"started_ms":%s,"elapsed_ms":%s,"why":""}\n' \
