@@ -7,7 +7,8 @@
 //! the one [`super::prefill_estimate`] guesses from the prompt size and the speed this door showed.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -236,6 +237,108 @@ pub(crate) struct PrefillWatch {
     on_the_stream: bool,
     streamed: Arc<AtomicBool>,
     progress: Arc<AtomicBool>,
+    /// The test's end of a driven pace; `None` on the wall clock.
+    driver: Option<Driver>,
+}
+
+/// What the watch reads as "now". Production is the wall clock; a test drives a clock of its own so
+/// nothing this module proves is a fact about how loaded the box was.
+#[derive(Clone)]
+struct Clock {
+    base: Instant,
+    /// Milliseconds a driven clock has been advanced; `None` reads the wall clock.
+    fake: Option<Arc<AtomicU64>>,
+}
+
+impl Clock {
+    fn wall() -> Clock {
+        Clock {
+            base: Instant::now(),
+            fake: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn driven() -> Clock {
+        Clock {
+            base: Instant::now(),
+            fake: Some(Arc::new(AtomicU64::new(0))),
+        }
+    }
+
+    fn now(&self) -> Instant {
+        match &self.fake {
+            Some(ms) => self.base + Duration::from_millis(ms.load(Ordering::SeqCst)),
+            None => Instant::now(),
+        }
+    }
+
+    /// Where a round's elapsed time starts: the clock's own zero, so a driven clock reads the same
+    /// whether the watch thread started before or after the test moved it on.
+    fn origin(&self) -> Instant {
+        self.base
+    }
+}
+
+/// How a watch spends the time between two polls, and what it reads as now. Production parks the
+/// thread for the interval and is released by `finish`; a driven watch waits on a beat channel the
+/// test sends, so every poll happens because the test asked for it.
+struct Pace {
+    every: Duration,
+    clock: Clock,
+    /// `None` in production. A driven watch receives one `go` per poll and answers with one `done`,
+    /// which is how a test knows the poll it asked for has finished.
+    beat: Option<Beat>,
+}
+
+struct Beat {
+    go: Receiver<()>,
+    done: SyncSender<()>,
+}
+
+/// The test's end of a driven [`Pace`]; held by the watch so `finish` closes it.
+#[cfg_attr(not(test), allow(dead_code))]
+struct Driver {
+    go: SyncSender<()>,
+    done: Receiver<()>,
+    clock: Clock,
+}
+
+impl Pace {
+    fn wall(every: Duration) -> Pace {
+        Pace {
+            every,
+            clock: Clock::wall(),
+            beat: None,
+        }
+    }
+
+    /// Before a poll: production goes straight on; a driven watch waits for the test's beat.
+    /// `false` is a stop: the round is over or the beat channel is closed.
+    fn before(&self, stop: &AtomicBool) -> bool {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        match &self.beat {
+            None => true,
+            Some(b) => b.go.recv().is_ok(),
+        }
+    }
+
+    /// After a poll: production waits out the interval (interruptible by `finish`); a driven watch
+    /// says the poll is done and goes back to its beat.
+    fn rest(&self, stop: &AtomicBool) -> bool {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        match &self.beat {
+            None => {
+                std::thread::park_timeout(self.every);
+                !stop.load(Ordering::SeqCst)
+            }
+            Some(b) => b.done.send(()).is_ok(),
+        }
+    }
 }
 
 impl PrefillWatch {
@@ -249,6 +352,26 @@ impl PrefillWatch {
         round: Round,
         every: Duration,
     ) -> Self {
+        Self::start_paced(
+            hub,
+            authority,
+            on_the_stream,
+            round,
+            Pace::wall(every),
+            None,
+        )
+    }
+
+    /// [`PrefillWatch::start`] with a pace the caller owns: a driven pace waits for the test's beat
+    /// before every poll and reads the test's clock, so nothing here is timed by the box.
+    fn start_paced(
+        hub: Arc<Hub>,
+        authority: Option<String>,
+        on_the_stream: bool,
+        round: Round,
+        pace: Pace,
+        driver: Option<Driver>,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let mut watch = PrefillWatch {
             stop,
@@ -257,6 +380,7 @@ impl PrefillWatch {
             on_the_stream,
             streamed: round.streamed.clone(),
             progress: round.progress.clone(),
+            driver,
         };
         let Some(door) = authority.filter(|a| !a.trim().is_empty()) else {
             return watch;
@@ -277,7 +401,7 @@ impl PrefillWatch {
         ep.connect_timeout = Duration::from_millis(500);
         let flag = watch.stop.clone();
         watch.handle = Some(std::thread::spawn(move || {
-            let started = Instant::now();
+            let started = pace.clock.origin();
             let stream_only = plan == Plan::Stream;
             if stream_only {
                 // A door whose stream carries the bar is never polled while its stream is alive.
@@ -289,7 +413,7 @@ impl PrefillWatch {
                         door,
                         ep,
                         stop: flag,
-                        every,
+                        pace,
                         queue: None,
                     },
                     round,
@@ -320,7 +444,7 @@ impl PrefillWatch {
                             door,
                             ep,
                             stop: flag,
-                            every,
+                            pace,
                             queue: Some(Plan::Nothing),
                         },
                         round,
@@ -341,6 +465,7 @@ impl PrefillWatch {
             let mut seen: Option<u64> = None;
             // False while the round has no turn id yet: the caller must not count the reading as
             // said, or a poll that beat the turn id is never published.
+            let clock = pace.clock.clone();
             let publish = |(processed, total, cache): Reading| -> bool {
                 let Some(turn_id) = turn.lock().ok().and_then(|t| t.clone()) else {
                     return false;
@@ -351,7 +476,7 @@ impl PrefillWatch {
                         total,
                         cache,
                         processed,
-                        time_ms: started.elapsed().as_millis() as u64,
+                        time_ms: clock.now().saturating_duration_since(started).as_millis() as u64,
                         estimated: false,
                     },
                 });
@@ -389,6 +514,9 @@ impl PrefillWatch {
                 }
             };
             while !flag.load(Ordering::SeqCst) {
+                if !pace.before(&flag) {
+                    break;
+                }
                 if streamed.load(Ordering::SeqCst) {
                     if !stream_only {
                         done(last);
@@ -442,7 +570,9 @@ impl PrefillWatch {
                     }
                     Ok(None) => {}
                 }
-                rest(&flag, every);
+                if !pace.rest(&flag) {
+                    break;
+                }
             }
             if !stream_only {
                 done(last);
@@ -451,8 +581,11 @@ impl PrefillWatch {
         watch
     }
 
-    pub(crate) fn finish(self) {
+    pub(crate) fn finish(mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // Closing the beat channel wakes a driven watch now, without the poll this round would
+        // otherwise have waited for.
+        self.driver.take();
         if let Some(h) = self.handle {
             h.thread().unpark();
             let _ = h.join();
@@ -466,6 +599,58 @@ impl PrefillWatch {
         {
             demote(door);
         }
+    }
+
+    /// A watch whose polls and clock the test drives: each `beat` runs one poll to its end, so what
+    /// the watch publishes is the same fact at any load. Only this module's tests build one.
+    #[cfg(test)]
+    fn start_driven(
+        hub: Arc<Hub>,
+        authority: Option<String>,
+        on_the_stream: bool,
+        round: Round,
+        every: Duration,
+    ) -> Self {
+        let (go, go_rx) = std::sync::mpsc::sync_channel(0);
+        let (done_tx, done) = std::sync::mpsc::sync_channel(1);
+        let clock = Clock::driven();
+        let pace = Pace {
+            every,
+            clock: clock.clone(),
+            beat: Some(Beat {
+                go: go_rx,
+                done: done_tx,
+            }),
+        };
+        Self::start_paced(
+            hub,
+            authority,
+            on_the_stream,
+            round,
+            pace,
+            Some(Driver { go, done, clock }),
+        )
+    }
+
+    /// Run one poll to its end and wait for it. `false` when the watch has ended.
+    #[cfg(test)]
+    fn beat(&self) -> bool {
+        let Some(driver) = &self.driver else {
+            return false;
+        };
+        if driver.go.send(()).is_err() {
+            return false;
+        }
+        driver.done.recv().is_ok()
+    }
+
+    /// Move a driven watch's clock on by `ms`.
+    #[cfg(test)]
+    fn advance(&self, ms: u64) {
+        let Some(offset) = self.driver.as_ref().and_then(|d| d.clock.fake.as_ref()) else {
+            panic!("a wall-clock watch cannot be advanced");
+        };
+        offset.fetch_add(ms, Ordering::SeqCst);
     }
 }
 
@@ -496,7 +681,7 @@ struct Silent {
     door: String,
     ep: letibot_http::Endpoint,
     stop: Arc<AtomicBool>,
-    every: Duration,
+    pace: Pace,
     /// Where the depth of the line is asked. `None` asks the door at the grace below; a door the
     /// caller has just watched answer nothing is `Some(Plan::Nothing)`, and is not asked again.
     queue: Option<Plan>,
@@ -522,9 +707,11 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
         door,
         ep,
         stop: flag,
-        every,
+        pace,
         mut queue,
     } = s;
+    let every = pace.every;
+    let elapsed = || pace.clock.now().saturating_duration_since(started);
     let estimate = round.estimate.filter(|e| e.to_read() > 0);
     if estimate.is_none() && queue == Some(Plan::Nothing) {
         return;
@@ -542,19 +729,30 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
     // land beside its own, and a door measured by this watch never saw one at all.
     let mut published = false;
     loop {
+        if !pace.before(&flag) {
+            // The round can end between two ticks, and a bar the door's last frame closed must
+            // still leave `processed == total` behind it.
+            if round.streamed.load(Ordering::SeqCst)
+                && published
+                && let Some(e) = estimate
+            {
+                publish(&hub, &round, e.done(elapsed()));
+            }
+            return;
+        }
         // The first token closes the bar, and it is checked BEFORE the round-over flag: a round that
         // ends between two ticks must still leave `processed == total` as the last frame the head
         // read, rather than a guess stranded at forty per cent while the answer streams.
         if round.streamed.load(Ordering::SeqCst) {
             if published && let Some(e) = estimate {
-                publish(&hub, &round, e.done(started.elapsed()));
+                publish(&hub, &round, e.done(elapsed()));
             }
             return;
         }
         if round.progress.load(Ordering::SeqCst) || flag.load(Ordering::SeqCst) {
             return;
         }
-        if queue.is_none() && started.elapsed() >= grace {
+        if queue.is_none() && elapsed() >= grace {
             queue = Some(queue_plan_of(&door, &ep));
             if estimate.is_none() && queue == Some(Plan::Nothing) {
                 return;
@@ -585,30 +783,23 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
                 Ok(None) => queued = false,
             }
         }
-        if Instant::now() >= next {
-            next = Instant::now() + ESTIMATE_TICK;
+        if pace.clock.now() >= next {
+            next = pace.clock.now() + ESTIMATE_TICK;
             // No guessed bar while the door itself says the request is still in line.
             let in_line = place_said(&hub.session_id(), &door) == Some(true);
             if let Some(f) = prefill_estimate::frame(
                 estimate,
                 !measured(&round) && !queued && !in_line,
-                started.elapsed(),
+                elapsed(),
                 rate,
             ) {
                 published = true;
                 publish(&hub, &round, f);
             }
         }
-        rest(&flag, every);
-    }
-}
-
-/// Wait out one poll interval, or less when the round ends: [`PrefillWatch::finish`] joins this
-/// thread, so a plain sleep would hold every round's end for the rest of the interval. The flag is
-/// read first because a poll may have used up the wake.
-fn rest(stop: &AtomicBool, every: Duration) {
-    if !stop.load(Ordering::SeqCst) {
-        std::thread::park_timeout(every);
+        if !pace.rest(&flag) {
+            return;
+        }
     }
 }
 
@@ -933,9 +1124,11 @@ mod tests {
                 ..round(false, false)
             },
         );
-        // The probe and enough of the polling loop after it that the depth has been published
-        // and read more than once at the same value: the wait is the loop's own requests, not
-        // a wall-clock sleep that a loaded box can outlast.
+        // The door is asked only once the grace has passed, and then on every beat the watch is
+        // given: the wait is the watch's own polls, not a wall-clock sleep the box can outlast.
+        w.advance(60);
+        assert!(w.beat(), "the watch never polled /slots");
+        assert!(w.beat(), "the watch stopped polling a door that answers");
         let polls = || {
             asked
                 .lock()
@@ -944,11 +1137,7 @@ mod tests {
                 .filter(|p| p.as_str() == "/slots")
                 .count()
         };
-        assert!(
-            crate::testing::wait_until(crate::testing::PATIENCE, || polls() >= 5),
-            "the watch never polled /slots: {} poll(s)",
-            polls()
-        );
+        assert!(polls() >= 2, "the watch polled /slots {} time(s)", polls());
         let depths = queue(&hub);
         w.finish();
         assert_eq!(
@@ -963,7 +1152,7 @@ mod tests {
         let slots = booked_slots(1);
         let (at, _asked) = serve_paths(move |p| (p == "/slots").then(|| slots.clone()));
         let (hub, w) = watch(at, false, round(false, false));
-        std::thread::sleep(Duration::from_millis(120));
+        assert!(w.beat(), "the watch never polled the door");
         let depths = queue(&hub);
         w.finish();
         assert_eq!(depths, vec![1], "polling /slots says the depth: {depths:?}");
@@ -982,7 +1171,10 @@ mod tests {
                 ..round(false, false)
             },
         );
-        std::thread::sleep(Duration::from_millis(120));
+        // The door is asked for its queue only after the grace has passed, and that poll is the
+        // one that says the depth.
+        w.advance(60);
+        assert!(w.beat(), "the watch never polled /metrics");
         let depths = queue(&hub);
         w.finish();
         assert_eq!(
@@ -1012,12 +1204,16 @@ mod tests {
                 })
                 .collect()
         };
-        assert!(
-            crate::testing::wait_until(crate::testing::PATIENCE, || guesses(&hub).len() >= 2),
-            "the guess never reached the hub: {:?}",
-            guesses(&hub)
-        );
+        // The grace has passed and the door answers nothing, so the watch probes it once and then
+        // draws the guess: the first frame is due at ESTIMATE_AFTER (1500 ms) of fake time.
+        w.advance(60);
+        assert!(w.beat(), "the watch never probed the door");
+        w.advance(1_500);
+        assert!(w.beat(), "the watch never drew its first guess");
+        w.advance(1_000);
+        assert!(w.beat(), "the watch never drew its second guess");
         let seen = guesses(&hub);
+        assert_eq!(seen.len(), 2, "one guess a second: {seen:?}");
         assert!(
             seen.iter().all(|(_, total, _)| *total == 140_000),
             "the bar is the prompt the session is sending: {seen:?}"
@@ -1028,10 +1224,9 @@ mod tests {
         );
         // The first token closes it: the last frame a head read is the prompt whole.
         streamed.store(true, Ordering::SeqCst);
+        assert!(!w.beat(), "the first token ends the watch");
         assert!(
-            crate::testing::wait_until(crate::testing::PATIENCE, || guesses(&hub)
-                .last()
-                .is_some_and(|(p, t, _)| p == t)),
+            guesses(&hub).last().is_some_and(|(p, t, _)| p == t),
             "the bar did not close on the first token: {:?}",
             guesses(&hub)
         );
@@ -1096,9 +1291,11 @@ mod tests {
         }
     }
 
+    /// A watch the test drives: its clock starts at zero and moves only where the test advances
+    /// it, and every poll is one `beat` the test asked for.
     fn watch(at: String, on_the_stream: bool, round: Round) -> (Arc<Hub>, PrefillWatch) {
         let hub = Hub::new("s-prefill");
-        let w = PrefillWatch::start(
+        let w = PrefillWatch::start_driven(
             hub.clone(),
             Some(at),
             on_the_stream,
@@ -1113,18 +1310,17 @@ mod tests {
     fn finishing_a_round_does_not_wait_for_the_next_poll() {
         for (on_the_stream, round) in [(false, round(false, false)), (true, estimated(9_000, 0))] {
             let (at, _asked) = serve_paths(|p| (p == "/slots").then(|| booked_slots(1)));
-            let w = PrefillWatch::start(
-                Hub::new("s-prefill"),
+            let hub = Hub::new("s-prefill");
+            // The poll interval is a minute: a watch that waited it out would never join here. A
+            // driven watch waits on the test's beat, and `finish` closes that wait.
+            let w = PrefillWatch::start_driven(
+                hub,
                 Some(at),
                 on_the_stream,
                 round,
                 Duration::from_secs(60),
             );
-            std::thread::sleep(Duration::from_millis(200));
-            let ended = Instant::now();
             w.finish();
-            let took = ended.elapsed();
-            assert!(took < Duration::from_secs(30), "the round waited {took:?}");
         }
     }
 
@@ -1192,7 +1388,11 @@ mod tests {
                 ..round(false, false)
             },
         );
-        std::thread::sleep(Duration::from_millis(400));
+        // One beat per reply the door gives: the probe takes the first, then each poll the next.
+        for _ in 0..4 {
+            assert!(w.beat(), "the watch stopped while the door was answering");
+        }
+        assert!(!w.beat(), "the last reading ends the watch at the total");
         w.finish();
         assert_eq!(
             queue(&hub),
@@ -1221,7 +1421,11 @@ mod tests {
                 ..round(false, false)
             },
         );
-        std::thread::sleep(Duration::from_millis(120));
+        // Two polls of a door that reports an empty line: nothing to publish on either of them,
+        // and then the spent script's 404 ends the watch.
+        assert!(w.beat(), "the watch never polled the door");
+        assert!(w.beat(), "the watch stopped polling an idle door");
+        assert!(!w.beat(), "the spent script ends the watch");
         w.finish();
         assert!(queue(&hub).is_empty(), "no depth, no row");
         assert!(progress(&hub).is_empty());
@@ -1240,7 +1444,8 @@ mod tests {
             gauges(1, 50, 9000),
         ]);
         let (hub, w) = watch(at.0, false, round(false, false));
-        std::thread::sleep(Duration::from_millis(300));
+        assert!(w.beat(), "the watch never polled the door");
+        assert!(!w.beat(), "the prefill's end closes the bar and the watch");
         w.finish();
         assert_eq!(
             progress(&hub),
@@ -1254,34 +1459,28 @@ mod tests {
     #[test]
     fn a_reading_taken_before_the_turn_id_is_published_once_it_exists() {
         let turn = Arc::new(Mutex::new(None));
-        let (at, asked) = serve((0..500).map(|_| gauges(1, 2048, 4000)).collect());
+        let at = serve((0..4).map(|_| gauges(1, 2048, 4000)).collect());
         let (hub, w) = watch(
-            at,
+            at.0,
             false,
             Round {
                 turn: turn.clone(),
                 ..round(false, false)
             },
         );
-        let until = std::time::Instant::now() + Duration::from_secs(30);
-        while asked.lock().unwrap_or_else(|e| e.into_inner()).len() < 3 {
-            assert!(
-                std::time::Instant::now() < until,
-                "the door was never polled"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        // The probe's own reading beats the turn id: it is dropped, not published under a blank id.
+        assert!(w.beat(), "the watch never polled the door");
         assert!(progress(&hub).is_empty(), "no turn id, nothing published");
         *turn.lock().unwrap() = Some("t1".to_string());
-        while !progress(&hub).contains(&(2048, 4000)) {
-            assert!(
-                std::time::Instant::now() < until,
-                "the reading polled before the turn id was never published: {:?}",
-                progress(&hub)
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        // The same reading is published on the next poll, once the id is there.
+        assert!(w.beat(), "the watch stopped polling the door");
+        let seen = progress(&hub);
         w.finish();
+        assert!(
+            seen.contains(&(2048, 4000)),
+            "the reading polled before the turn id was never published: {:?}",
+            seen
+        );
     }
 
     #[test]
@@ -1297,9 +1496,14 @@ mod tests {
                 ..round(false, false)
             },
         );
-        std::thread::sleep(Duration::from_millis(60));
+        // One poll before the stream: the reading it took is the bar's first frame.
+        assert!(w.beat(), "the watch never polled the door");
+        assert!(
+            !progress(&hub).is_empty(),
+            "the watch published no reading before the stream"
+        );
         streamed.store(true, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(60));
+        assert!(!w.beat(), "the first token ends the watch");
         let seen = progress(&hub);
         w.finish();
         assert_eq!(seen.last(), Some(&(4000, 4000)), "{seen:?}");
@@ -1317,7 +1521,6 @@ mod tests {
         let (at, asked) = serve(Vec::new());
         for _ in 0..3 {
             let (_hub, w) = watch(at.clone(), false, round(false, false));
-            std::thread::sleep(Duration::from_millis(40));
             w.finish();
         }
         let paths = asked.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -1346,7 +1549,6 @@ mod tests {
         assert!(progress(&hub).is_empty(), "nothing to poll yet");
         // Round two: the door is probed, and the poll reads the slot.
         let (hub, w) = watch(at.clone(), true, round(false, false));
-        std::thread::sleep(Duration::from_millis(80));
         w.finish();
         let seen = progress(&hub);
         assert!(
@@ -1365,7 +1567,6 @@ mod tests {
     fn a_door_that_answers_on_the_stream_is_never_polled() {
         let (at, asked) = serve(Vec::new());
         let (hub, w) = watch(at.clone(), true, round(true, true));
-        std::thread::sleep(Duration::from_millis(40));
         w.finish();
         assert!(progress(&hub).is_empty());
         assert!(
