@@ -304,7 +304,10 @@ fn a_message_fills_its_slots() {
     );
     // A slot the caller does not supply stays as written: a visible placeholder beats a wrong value.
     assert!(tf("card.behind", &[("n", "2")]).contains("{clock}"));
-    assert_eq!(count("card.diff.more", 1), "… +1 diff row · {key} shows the whole diff");
+    assert_eq!(
+        count("card.diff.more", 1),
+        "… +1 diff row · {key} shows the whole diff"
+    );
 }
 
 /// The ids a guest pane looks up are the head's own: the built-in session list names every word it
