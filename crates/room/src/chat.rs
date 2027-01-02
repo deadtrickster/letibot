@@ -63,8 +63,8 @@ pub fn project_of_room(room: &str) -> Option<&str> {
 }
 
 /// What a `#<seq>` names: one line of one box's log. The box counts every room with one counter,
-/// so the number alone names one line there and the room is part of the answer, not an input to it
-/// - which is why a writer of a ref never had to name the room. The host half is said only to name
+/// so the number alone names one line there and the room is part of the answer, not an input to it.
+/// That is why a writer of a ref never had to name the room. The host half is said only to name
 /// *another* box: `lab1x1#12171` on a page that shows rows from both boxes, where a bare `#12171`
 /// would stand for this one's line and be read as a different message.
 #[derive(Debug, Clone, PartialEq, Eq)]
