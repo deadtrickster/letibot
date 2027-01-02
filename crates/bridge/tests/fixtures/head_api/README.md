@@ -127,6 +127,15 @@ Rules the set pins:
   sentence; a room no derivation would have written is `404` `unknown_chat_room`, a word `kind` does
   not name is `400` `invalid_kind`, and no coordinator at the socket is `503` `room_unreachable`.
   Reading moves no cursor: the room's `unread` does not fall because a chat looked.
+- `GET /v1/rooms/ref?ref=%2312171` answers a `#<seq>` — the line's own row lifted to the top level
+  with `ref`, `host`, `root`, `excerpt` (the first line, at most 160 characters, `…` when cut) and
+  `url` written in, and `thread` as the thread's rows oldest first. Where a room read's row carries
+  `thread` as the root's seq, here `root` is that seq and `thread` is the rows: the answer is an
+  anchor with its thread, not a row in one. A number this box never issued is `404` `unknown_ref`, a
+  ref naming another box is `404` `ref_other_box` naming the box and the door to ask it at, a `ref`
+  that is not a ref is `400` `invalid_ref` before a frame is sent, and a line whose room this reader
+  is not one of the ends of is `403` `not_visible_to_you` with nothing said about it. Also a read:
+  the `unread` above does not fall because a page resolved a number.
 - The seats are the owner's alone too, and answer for the coordinator's whole roster: `GET /v1/seats`
   lists `{"seats":[…]}` with each row `{"id","name","kind","box","live","who","open_rows",
   "last_activity_ms","stale"}` - the stable seat id, the printed `name@box` handle, `cc-seat` or

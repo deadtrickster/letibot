@@ -15,7 +15,7 @@ negotiation and its own skew rules. None of them is the other.
 | # | layer | transport | version | who speaks it |
 |---|---|---|---|---|
 | L1 | head protocol (daemon) | NDJSON over a Unix socket | `PROTOCOL_VERSION = 93` (`crates/sessionlog/src/protocol.rs:15`) | the TUI, `letibot-mcp`, head-api, any head |
-| L2 | room coordinator | NDJSON over a Unix socket | `ROOM_PROTOCOL_VERSION = 17`, serves from `OLDEST_CLIENT = 11` (`docs/room.md:972-978`) | every seat on the host, the operator's head, `cc@` externals |
+| L2 | room coordinator | NDJSON over a Unix socket | `ROOM_PROTOCOL_VERSION = 20`, serves from `OLDEST_CLIENT = 11` (`docs/room.md:1074-1082`) | every seat on the host, the operator's head, `cc@` externals |
 | L3 | head-api | HTTP/1.1, JSON, SSE | `HEAD_API_PROTOCOL = 1`, answers down to `HEAD_API_OLDEST_CLIENT = 1` (`head_api.rs:254-255`); on `X-Letibot-Protocol` and in `GET /v1/info` - see `versioning.md` | LibreChat, a phone app, any OpenAI-shaped client |
 | L4 | MCP bridge | JSON-RPC 2.0 over stdio | MCP's own; `letibot-mcp` implements `initialize`, `tools/list`, `tools/call` (`docs/claude-code-bridge.md:85-90`) | Claude Code |
 
@@ -71,8 +71,9 @@ Today:
 * **L1, additive features.** The head's `Caps.features` names the features it wants; the daemon
   answers `ServerFrame::Features {accepted}` once per attach, after `Hello` (`protocol.rs:1524-1527`).
   A head must not use a feature that is not in that list.
-* **L2.** `hello {protocol, …}` / `welcome`; outside `11..=17` the coordinator answers `Bye` with
-  `protocol_refusal` (`docs/room.md:972-978`).
+* **L2.** `hello {protocol, …}` / `welcome`; outside `11..=20` the coordinator answers `Bye` with
+  `protocol_refusal` (`docs/room.md:1074-1082`). A frame newer than the peer's number - `resolve_ref`
+  for a 19 coordinator - is refused by name rather than written (`crates/room/src/wire.rs`).
 * **L3.** Nothing to negotiate, and nothing to guess either: every response carries
   `X-Letibot-Protocol: 1` and `X-Letibot-Build`, and `GET /v1/info` - unauthenticated - answers the
   version, the floor, the build, the fence versions and the route names (`versioning.md`). A route
