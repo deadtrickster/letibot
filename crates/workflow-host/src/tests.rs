@@ -1386,7 +1386,7 @@ fn a_run_is_drawn_with_the_edges_the_guest_asked_for() {
         json!({"exec": ["sh", "seq", "sleep"], "session": null}),
         "`null` is the grant saying no session at all"
     );
-    assert_eq!(counts(run), (4, 4, 0, 0, 0), "every node ended");
+    assert_eq!(counts(&run), (4, 4, 0, 0, 0), "every node ended");
 }
 
 #[test]
@@ -1513,7 +1513,7 @@ fn a_step_the_driver_died_on_is_not_running() {
     assert_eq!(md["tone"], json!("idle"));
     assert_eq!(md["evidence"]["seen"], json!("unclaimed"));
     assert_eq!(
-        counts(run),
+        counts(&run),
         (2, 0, 0, 1, 1),
         "the counts are the nodes: a lost step is not counted as running"
     );
@@ -1586,7 +1586,7 @@ fn a_command_that_exited_nonzero_is_bad_to_a_reader_though_the_run_finished() {
         json!("3 tests failed\n")
     );
     assert_eq!(
-        counts(run),
+        counts(&run),
         (1, 1, 0, 0, 0),
         "a red exit is a result, not a failure"
     );
