@@ -35,6 +35,9 @@ pub(crate) const DMS: &str = "dms:";
 /// Request id prefix of a `/pin` or `/react`, so its answer is said where it was typed.
 pub(crate) const MARK: &str = "mark:";
 
+/// Request id prefix of a `#<seq>` link's read, whose answer belongs to its popup, not a channel.
+pub(crate) const REF: &str = "ref:";
+
 /// The channel key of the every-dm view: one key, because it is one view.
 pub(crate) const ALL_DMS: &str = "alldms";
 
@@ -46,6 +49,26 @@ const PAGE: u32 = 200;
 
 /// The name the head speaks under.
 pub(crate) const OPERATOR: &str = "operator";
+
+/// The ref starting at `at`, and the end of its linked text without sentence punctuation. Requiring
+/// a token boundary keeps a valid-looking numeric suffix inside a malformed token from becoming a ref.
+pub(crate) fn message_ref_at(text: &str, at: usize) -> Option<(letibot_room::MessageRef, usize)> {
+    let boundary = at == 0
+        || text
+            .get(..at)?
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+    if !boundary {
+        return None;
+    }
+    let tail = text.get(at..)?;
+    let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+    let token = &tail[..end];
+    let linked = token.trim_end_matches(['.', ',', ':', ';']);
+    let reference = letibot_room::MessageRef::parse(token)?;
+    Some((reference, at + linked.len()))
+}
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub(crate) struct RoomRow {
@@ -1157,6 +1180,75 @@ impl App {
         self.say(&said);
     }
 
+    /// A ref popup is filled only while that ref is still open: an answer arriving after Esc, or
+    /// after another popup took its place, must not pull the reader away from what they chose next.
+    fn room_ref_filled(&mut self, seq: &str, reply: Value) {
+        let Ok(seq) = seq.parse::<u64>() else { return };
+        let waiting_title = self.diff_popup.as_ref().and_then(|p| {
+            let crate::app::diff_popup::PopupBody::Notice {
+                title: Some((title, _)),
+                ..
+            } = &p.body
+            else {
+                return None;
+            };
+            title
+                .strip_prefix("room ref · ")
+                .and_then(letibot_room::MessageRef::parse)
+                .filter(|r| r.seq == seq)
+                .map(|_| title.clone())
+        });
+        let Some(waiting_title) = waiting_title else {
+            return;
+        };
+        match serde_json::from_value::<letibot_room::Response>(reply.clone()) {
+            Ok(letibot_room::Response::ResolvedRef {
+                host,
+                message,
+                root,
+                thread,
+            }) => {
+                let row = |m: &letibot_room::Message| {
+                    let at = crate::app::chat_adapter::stamp_ms(m.ts)
+                        .unwrap_or_else(|| "--:--".to_string());
+                    format!("#{} · {at} · {}: {}", m.seq, m.author, m.text)
+                };
+                // The clicked line leads even when it is a late reply; the whole thread below it
+                // then restores the chronological context, with that line in its place again.
+                let mut rows = vec![
+                    row(&message),
+                    String::new(),
+                    format!("thread #{root}, oldest first"),
+                ];
+                rows.extend(thread.iter().map(row));
+                self.open_text_popup(
+                    rows.join("\n"),
+                    (
+                        format!("room {} · {host} · thread #{root}", message.room),
+                        rano::style::Role::Info,
+                    ),
+                );
+            }
+            Ok(letibot_room::Response::Refused { why, .. }) => {
+                self.open_text_popup(why.to_string(), (waiting_title, rano::style::Role::Warning));
+            }
+            Ok(_) => {
+                self.open_text_popup(
+                    format!("the room answered {seq} with something else: {reply}"),
+                    (waiting_title, rano::style::Role::Warning),
+                );
+            }
+            Err(e) => {
+                let why = reply
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("the room's answer could not be read: {e}"));
+                self.open_text_popup(why, (waiting_title, rano::style::Role::Warning));
+            }
+        }
+    }
+
     pub(crate) fn on_room_chat(&mut self, id: &str, reply: Value) {
         // The pictures' answers - a blob's parts, and the id an upload became - are told by their
         // own reply type and belong to the cache, not to the channel a poll was about.
@@ -1167,6 +1259,10 @@ impl App {
         // message the conversation holds only as its first line and a pointer.
         if let Some(key) = id.strip_prefix(RECORD) {
             self.record_filled(key, &reply);
+            return;
+        }
+        if let Some(seq) = id.strip_prefix(REF) {
+            self.room_ref_filled(seq, reply);
             return;
         }
         if let Some(what) = id.strip_prefix(MARK) {

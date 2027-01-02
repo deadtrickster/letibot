@@ -38,7 +38,7 @@ pub(super) fn lines(d: &Draw<'_>) -> Vec<Line> {
                 if i > 0 {
                     spans.push(Span::raw(" "));
                 }
-                spans.push(Span::role(text.clone(), *paint));
+                spans.push(fact(d, text, *paint));
             }
         }));
     }
@@ -88,9 +88,23 @@ fn header(d: &Draw<'_>, facts: &[Fact]) -> Line {
         if i > 0 {
             spans.push(Span::raw(" "));
         }
-        spans.push(Span::role(text.clone(), *paint));
+        spans.push(fact(d, text, *paint));
     }
     truncate(&Line::new(spans), d.cols)
+}
+
+/// A room row's own seq opens that row's thread. Other facts keep their ordinary paint: a reaction
+/// or a plugin's number is not promoted to a ref merely because it sits beside this one.
+fn fact(d: &Draw<'_>, text: &str, paint: Paint) -> Span {
+    let style = Style::of(paint);
+    let own = (d.ctx.room_refs && d.ctx.cfg.links.is_some())
+        .then(|| letibot_room::MessageRef::parse(text))
+        .flatten()
+        .filter(|r| r.host.is_none() && r.seq.to_string() == d.e.id());
+    match own {
+        Some(r) => Span::styled(text.to_string(), style.link(format!("room:{r}"))),
+        None => Span::styled(text.to_string(), style),
+    }
 }
 
 /// The head's cells as spans, one space apart. A cell that named no role takes the plain one.

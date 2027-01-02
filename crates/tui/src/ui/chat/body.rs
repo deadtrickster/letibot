@@ -53,6 +53,7 @@ fn fitted(l: &Line, d: &Draw<'_>) -> Line {
         mentions: d.mentions,
         highlight: d.ctx.highlight,
         links: d.ctx.cfg.links.is_some(),
+        room_refs: d.ctx.room_refs,
     };
     for sp in &l.spans {
         spans.extend(mention::spans(sp, &marks));

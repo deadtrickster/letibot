@@ -169,6 +169,10 @@ pub(super) fn cases() -> Vec<Case> {
             name: "rooms",
             build: rooms,
         },
+        Case {
+            name: "rooms-refs",
+            build: rooms_refs,
+        },
     ]
 }
 
@@ -866,6 +870,29 @@ fn rooms() -> (App, Expect) {
             .vis_from("#1 s-a:", 0, 24)
             .cut(PINNED_LINE),
     )
+}
+
+/// Local and remote refs ride on a wrapping room body at every size, without changing the pin case.
+fn rooms_refs() -> (App, Expect) {
+    let mut a = super::rooms::opened(1_000);
+    a.wiring.workspace = "/w".into();
+    a.set_features(rano::term::Features::ALL);
+    super::rooms::reply(&mut a, super::rooms::rooms_reply(&[("host", 2, 41, 0)]));
+    super::rooms::reply(
+        &mut a,
+        super::rooms::history(
+            "host",
+            vec![super::rooms::msg(
+                41,
+                "host",
+                "s-b",
+                "session",
+                "the newest ref asks #40 and lab1x1#404, then keeps wrapping so both link shapes \
+                 meet the narrow pane",
+            )],
+        ),
+    );
+    (a, Expect::default().vis("newest ref"))
 }
 
 // ─────────────────────────────── the checks ───────────────────────────────

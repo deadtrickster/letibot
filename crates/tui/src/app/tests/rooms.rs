@@ -1640,6 +1640,35 @@ fn a_click_on_a_channel_name_enters_it() {
     );
 }
 
+/// Only a whole token the room parses is a ref; a numeric suffix of a bad token is not one.
+#[test]
+fn a_room_ref_token_is_exactly_what_the_room_parser_accepts() {
+    let text = "read #12171, then lab1x1#12; and 42";
+    let (local, end) = crate::app::rooms::message_ref_at(text, 5).expect("a local ref");
+    assert_eq!(local.to_string(), "#12171");
+    assert_eq!(&text[..end], "read #12171");
+    let remote_at = text.find("lab1x1").unwrap();
+    let (remote, _) = crate::app::rooms::message_ref_at(text, remote_at).expect("a remote ref");
+    assert_eq!(remote.host.as_deref(), Some("lab1x1"));
+    assert_eq!(remote.seq, 12);
+    let bare_at = text.find("42").unwrap();
+    assert_eq!(
+        crate::app::rooms::message_ref_at(text, bare_at).map(|(r, _)| r.seq),
+        Some(42),
+        "the room's parser accepts a bare seq"
+    );
+    for bad in ["#", "#abc", "#0", "#12x"] {
+        assert!(crate::app::rooms::message_ref_at(bad, 0).is_none(), "{bad}");
+    }
+    let malformed = "bad #abc123";
+    assert!(
+        malformed
+            .char_indices()
+            .all(|(at, _)| crate::app::rooms::message_ref_at(malformed, at).is_none()),
+        "the 123 suffix did not become a ref"
+    );
+}
+
 fn with_sessions(a: &mut App) {
     let mut asking = brief("s-y", "beta", false);
     asking.waits_on_operator = 1;

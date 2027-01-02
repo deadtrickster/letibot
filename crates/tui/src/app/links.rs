@@ -186,13 +186,30 @@ fn percent_decode(p: &str) -> String {
 }
 
 impl App {
-    /// A link, opened: a file link in the editor pane this head already opens files with, at the
-    /// line the URL names, and anything else handed to the platform's opener as
+    /// A link, opened: a file link in the editor pane this head already opens files with, a room
+    /// ref in the conversation's popup, and anything else handed to the platform's opener as
     /// [`Action::OpenUrl`]. The file arm answers both spellings - the `file://` URL as drawn and
     /// the `rano://` URL the frame carries after `RanoLinks` has rewritten it - because a click
     /// inside this head has the file here and never needs the URL's handler. The file arm is also
     /// the door an edit row already comes through.
     pub(crate) fn open_link(&mut self, url: &str) -> Option<Action> {
+        if let Some(written) = url.strip_prefix("room:") {
+            let reference = letibot_room::MessageRef::parse(written)?;
+            let shown = reference.to_string();
+            self.open_text_popup(
+                format!("asking the room for {shown}…"),
+                (format!("room ref · {shown}"), rano::style::Role::Info),
+            );
+            let mut op = serde_json::json!({"type": "resolve_ref", "seq": reference.seq});
+            if let Some(host) = reference.host {
+                op["host"] = serde_json::Value::String(host);
+            }
+            self.queued.push(Action::RoomChat {
+                op,
+                id: Some(format!("{}{}", crate::app::rooms::REF, reference.seq)),
+            });
+            return None;
+        }
         if let Some((path, line)) = file_target(url).or_else(|| self.rano_links.local_file(url)) {
             self.open_in_editor(&FileRef {
                 path,

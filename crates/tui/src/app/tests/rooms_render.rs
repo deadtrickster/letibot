@@ -2,7 +2,7 @@
 //! layer decided before the renderer saw it. Proved here: `ui::chat` draws a `Stream` and nothing
 //! else, and `app::chat_adapter` is the one place a room's `Msg` is read.
 
-use super::rooms::{history, msg as wire_msg, reply, rooms_reply};
+use super::rooms::{history, msg as wire_msg, reply, reply_as, rooms_reply};
 use super::*;
 use crate::app::rooms::{Attach, ChatRef, Msg};
 use crate::ui::chat::colour::paint;
@@ -110,6 +110,7 @@ fn drawn(
         blobs,
         selected: None,
         highlight: None,
+        room_refs: true,
     };
     chat_blocks(s, &ctx)
 }
@@ -624,6 +625,187 @@ fn a_link_is_an_osc8_link_when_links_are_on() {
     assert!(plain.contains("example.com/x"), "{plain:?}");
 }
 
+/// A room ref is a native link, ahead of the GitHub word pass. Clicking it asks the operator seat
+/// for the line and opens the answer here rather than handing a made-up URL to the platform.
+#[test]
+fn a_room_ref_in_a_row_is_an_osc8_link_that_opens_the_thread_pane() {
+    let mut a = app();
+    a.set_features(rano::term::Features::ALL);
+    a.wiring.workspace = "/w".into();
+    a.gh_refs = Some(std::sync::Arc::new(crate::app::ghlinks::GitRefs {
+        slug: "stroppy-io/stroppy".into(),
+        branches: Default::default(),
+        commits: Vec::new(),
+    }));
+    a.clock(TS);
+    a.command("rooms");
+    a.take_actions();
+    reply(&mut a, rooms_reply(&[("host", 2, 12, 0)]));
+    reply(
+        &mut a,
+        history(
+            "host",
+            vec![wire_msg(
+                12,
+                "host",
+                "s-a",
+                "session",
+                "read #7, then lab1x1#8; not #abc; [old #5](https://example.com/ref)",
+            )],
+        ),
+    );
+    let frame = a.screen(110, 26).join("\n");
+    let linked = urls(&frame);
+    for want in [
+        "room:#7",
+        "room:lab1x1#8",
+        "room:#12",
+        "https://example.com/ref",
+    ] {
+        assert!(linked.iter().any(|u| u == want), "{want}: {linked:?}");
+    }
+    assert!(
+        linked.iter().all(|u| !u.contains("github.com")),
+        "a room's own seq and body refs never become issues: {linked:?}"
+    );
+    assert!(
+        !linked.iter().any(|u| u == "room:#5"),
+        "a ref inside an existing markdown link keeps that link's target: {linked:?}"
+    );
+    assert!(
+        !linked.iter().any(|u| u == "room:#abc"),
+        "a malformed ref stays text: {linked:?}"
+    );
+
+    let hit = a
+        .hits
+        .iter()
+        .find(|h| {
+            h.target == Target::Link
+                && h.stops
+                    .iter()
+                    .any(|(_, k)| a.link_targets.get(*k).is_some_and(|u| u == "room:#7"))
+        })
+        .cloned()
+        .expect("the body ref has a hit");
+    assert_eq!(
+        a.key(Key::Click {
+            x: (hit.rect.x + 1) as u16,
+            y: hit.rect.y as u16,
+        }),
+        None,
+        "nothing external opens"
+    );
+    assert!(a.diff_popup.is_some());
+    let waiting = a.screen(110, 26).join("\n");
+    assert!(waiting.contains("asking the room for #7"), "{waiting}");
+    assert!(
+        a.take_actions().contains(&Action::RoomChat {
+            op: serde_json::json!({"type": "resolve_ref", "seq": 7}),
+            id: Some("ref:7".into()),
+        }),
+        "the click queued the room's own read"
+    );
+
+    let mut target = wire_msg(7, "host", "s-reply", "session", "the referenced answer");
+    target["thread"] = serde_json::json!(3);
+    reply_as(
+        &mut a,
+        "ref:7",
+        serde_json::json!({
+            "type": "resolved_ref",
+            "host": "lab2x1",
+            "message": target.clone(),
+            "root": 3,
+            "thread": [wire_msg(3, "host", "s-root", "session", "the question"), target],
+        }),
+    );
+    let pane = a.screen(110, 30).join("\n");
+    assert!(
+        pane.contains("room host") && pane.contains("lab2x1"),
+        "{pane}"
+    );
+    let first_answer = pane
+        .find("the referenced answer")
+        .expect("the clicked line");
+    let question = pane.find("the question").expect("the thread root");
+    assert!(first_answer < question, "the clicked line leads: {pane}");
+    let root_row = pane.lines().find(|l| l.contains("the question")).unwrap();
+    assert!(
+        root_row.contains("#3") && root_row.contains("s-root:"),
+        "{root_row}"
+    );
+    assert!(
+        root_row
+            .split('·')
+            .nth(1)
+            .is_some_and(|t| t.trim().contains(':')),
+        "the row carries its timestamp: {root_row}"
+    );
+    assert!(pane.contains("thread #3, oldest first"), "{pane}");
+}
+
+/// Esc gives the conversation back, and the read already in flight cannot reopen its popup later.
+#[test]
+fn esc_closes_a_room_ref_pane_onto_the_conversation() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(
+        1,
+        testing::appended("r.1", "assistant"),
+    )));
+    a.record_item(
+        "r.1",
+        TranscriptItem::Assistant {
+            text: "the conversation behind the popup".into(),
+            tool_calls: Vec::new(),
+            truncated: false,
+        },
+    );
+    let before = a.screen(100, 30);
+    assert_eq!(a.open_link("room:#4"), None);
+    a.take_actions();
+    assert!(a.diff_popup.is_some());
+    assert_eq!(a.key(Key::Esc), None);
+    assert!(a.diff_popup.is_none());
+    assert_eq!(a.screen(100, 30), before);
+
+    reply_as(
+        &mut a,
+        "ref:4",
+        serde_json::json!({
+            "type": "resolved_ref", "host": "lab2x1", "root": 4,
+            "message": wire_msg(4, "host", "s-a", "session", "late"),
+            "thread": [wire_msg(4, "host", "s-a", "session", "late")],
+        }),
+    );
+    assert!(a.diff_popup.is_none(), "a late answer did not reopen it");
+    assert_eq!(a.screen(100, 30), before);
+}
+
+/// A refusal is not an empty thread: the room's typed reason is the sentence the reader gets.
+#[test]
+fn a_room_ref_refusal_is_the_rooms_own_sentence() {
+    let mut a = app();
+    assert_eq!(a.open_link("room:lab1x1#9"), None);
+    assert!(a.take_actions().contains(&Action::RoomChat {
+        op: serde_json::json!({"type": "resolve_ref", "seq": 9, "host": "lab1x1"}),
+        id: Some("ref:9".into()),
+    }));
+    reply_as(
+        &mut a,
+        "ref:9",
+        serde_json::json!({
+            "type": "refused", "id": null,
+            "why": {"refused": "ref_other_box", "seq": 9, "host": "lab1x1"},
+        }),
+    );
+    let pane = a.screen(100, 24).join("\n");
+    assert!(
+        pane.contains("#9 names lab1x1, which is not this box") && pane.contains("/v1/rooms/ref"),
+        "the room's own explanation is shown: {pane}"
+    );
+}
+
 /// A row is a row at eighty columns and at forty: everything a body can hold - an unbreakable word,
 /// a table, a list, a fence, a URL and a picture that is only named - is cut to the column, because
 /// a row wider than the frame scrolls the frame it was drawn in.
@@ -846,6 +1028,7 @@ fn the_entry_under_the_cursor_and_the_searches_hits_are_picked_out() {
         blobs: &none,
         selected: Some("2"),
         highlight: Some("disk"),
+        room_refs: true,
     };
     let drew = chat_blocks(&s, &ctx);
     let picked = |id: &str| {

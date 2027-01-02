@@ -797,6 +797,7 @@ impl App {
             blobs: &blobs,
             selected: cursor.as_deref(),
             highlight: self.rooms_search_needle(),
+            room_refs: true,
         };
         let mut blocks: Vec<Block> = Vec::new();
         let mut place = Place::default();

@@ -52,6 +52,8 @@ pub(crate) struct ChatCtx<'a> {
     pub selected: Option<&'a str>,
     /// The search needle, for its hits to be picked out.
     pub highlight: Option<&'a str>,
+    /// True only for the room adapter's stream: `#<seq>` has this meaning nowhere else.
+    pub room_refs: bool,
 }
 
 /// One entry's drawn rows, keyed by the entry's id - which for a room's stream is its `seq`, and is

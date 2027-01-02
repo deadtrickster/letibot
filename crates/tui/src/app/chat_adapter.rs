@@ -381,7 +381,12 @@ pub(crate) fn pair_heads(
 /// The time a message was sent at, as this head's clock prints it. `None` is a message the wire
 /// carried no timestamp for, which is not midnight.
 fn stamp(m: &Msg) -> Option<String> {
-    local(m.ts).map(|tm| hhmm(&tm))
+    stamp_ms(m.ts)
+}
+
+/// One wire timestamp in the reader's own time zone, shared by a room row and a ref popup's row.
+pub(crate) fn stamp_ms(ms: u64) -> Option<String> {
+    local(ms).map(|tm| hhmm(&tm))
 }
 
 /// A local calendar date, as the clock of the machine the operator is sitting at has it.

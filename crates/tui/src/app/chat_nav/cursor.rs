@@ -126,16 +126,49 @@ pub(super) fn enter(a: &mut App) -> std::ops::ControlFlow<Option<Action>> {
     std::ops::ControlFlow::Break(None)
 }
 
-/// The first `http` URL in a body. A room's text is markdown, so a link is written either bare or
-/// as `[label](url)`; both spell the URL the same way, and one reader serves both.
+/// The first URL or room ref in a body. A room's text is markdown, so an HTTP link is written
+/// either bare or as `[label](url)`; a ref is read with the room's own parser at a token boundary.
 fn first_link(text: &str) -> Option<String> {
-    let at = ["https://", "http://"]
+    let http = ["https://", "http://"]
         .iter()
         .filter_map(|p| text.find(p))
-        .min()?;
+        .min();
+    let reference = text.char_indices().find_map(|(at, _)| {
+        crate::app::rooms::message_ref_at(text, at).map(|(r, _)| (at, format!("room:{r}")))
+    });
+    if let Some((at, url)) = reference
+        && http.is_none_or(|http_at| at < http_at)
+    {
+        return Some(url);
+    }
+    let at = http?;
     let rest = &text[at..];
     let end = rest
         .find(|c: char| c.is_whitespace() || matches!(c, ')' | '>' | '"'))
         .unwrap_or(rest.len());
     Some(rest[..end].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_link;
+
+    #[test]
+    fn the_keyboard_finds_room_refs_as_well_as_http_links() {
+        assert_eq!(
+            first_link("read #12, then https://example.com").as_deref(),
+            Some("room:#12")
+        );
+        assert_eq!(
+            first_link("ask lab1x1#13.").as_deref(),
+            Some("room:lab1x1#13")
+        );
+        assert_eq!(first_link("bare 42").as_deref(), Some("room:#42"));
+        assert_eq!(
+            first_link("read https://example.com, then #12").as_deref(),
+            Some("https://example.com,"),
+            "the earliest target keeps the existing HTTP spelling and punctuation rule"
+        );
+        assert_eq!(first_link("not #abc or #0"), None);
+    }
 }

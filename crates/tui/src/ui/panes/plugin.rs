@@ -1011,6 +1011,7 @@ pub(crate) fn content_with(
                         blobs: draw.blobs.unwrap_or(&none),
                         selected: draw.selected,
                         highlight: draw.highlight,
+                        room_refs: false,
                     };
                     let blocks = chat_blocks(s, &ctx);
                     if blocks.is_empty() {

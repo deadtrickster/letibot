@@ -18,6 +18,8 @@ pub(super) struct Marks<'a> {
     pub highlight: Option<&'a str>,
     /// The terminal was told it speaks OSC 8, so a link in the markdown stays a link.
     pub links: bool,
+    /// This is a room stream, where a message ref token names a line rather than an issue.
+    pub room_refs: bool,
 }
 
 /// The characters a handle is made of, as the room parses a mention: a `@` and a `:` join a
@@ -39,6 +41,21 @@ pub(super) fn spans(sp: &Span, m: &Marks<'_>) -> Vec<Span> {
     let mut at = 0usize;
     let mut plain = String::new();
     while at < content.len() {
+        if m.room_refs
+            && m.links
+            && base.link.is_none()
+            && let Some((reference, end)) = crate::app::rooms::message_ref_at(content, at)
+        {
+            out.extend(picked(&plain, &base, m.highlight));
+            plain.clear();
+            // A markdown span already carrying a link never enters this arm: its own target wins.
+            out.push(Span::styled(
+                content[at..end].to_string(),
+                base.clone().link(format!("room:{reference}")),
+            ));
+            at = end;
+            continue;
+        }
         let Some((token, mention, end)) = token_at(content, at, m.mentions) else {
             let ch = content[at..].chars().next().unwrap_or(' ');
             plain.push(ch);
