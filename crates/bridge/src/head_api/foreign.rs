@@ -29,11 +29,9 @@ const TAIL_POLL: Duration = Duration::from_millis(500);
 const LIVE_POLL: Duration = Duration::from_secs(5);
 const KEEPALIVE: Duration = Duration::from_secs(15);
 
-/// One foreign conversation format: what its rows are called, what its `model_id` carries, how a
-/// line becomes rows, and which ids a process holds right now.
+/// One foreign conversation format: what its `model_id` carries, how a line becomes rows, and
+/// which ids a process holds right now.
 pub(crate) trait Foreign: 'static {
-    /// The session kind a row names, beside letibot's own.
-    const KIND: &'static str;
     /// The mark a `model_id` carries before the id - `--session`'s own spelling.
     const PREFIX: &'static str;
     fn reader() -> Box<dyn Reader>;

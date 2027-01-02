@@ -31,7 +31,6 @@ pub use super::foreign::scrub;
 pub(crate) struct Codex;
 
 impl Foreign for Codex {
-    const KIND: &'static str = KIND;
     const PREFIX: &'static str = letibot_codex::IMPORT_PREFIX;
     fn reader() -> Box<dyn Reader> {
         Box::new(CodexReader(LineReader::new()))

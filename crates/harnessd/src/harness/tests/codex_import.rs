@@ -164,7 +164,7 @@ fn answer_message(text: &str) -> String {
 
 #[test]
 fn continuing_a_codex_rollout_resumes_its_thread_and_reopens_the_session_after() {
-    let (mut own, bin) = a_box_with_codex("codex-continue");
+    let (own, bin) = a_box_with_codex("codex-continue");
     let home = own.workspace().join("codex-home");
     let cwd = own.workspace().display().to_string();
     rollout(

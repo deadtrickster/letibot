@@ -34,7 +34,6 @@ pub use super::foreign::scrub;
 pub(crate) struct Claude;
 
 impl Foreign for Claude {
-    const KIND: &'static str = KIND;
     const PREFIX: &'static str = "cc-";
     fn reader() -> Box<dyn Reader> {
         Box::new(ClaudeReader(LineReader::new()))
