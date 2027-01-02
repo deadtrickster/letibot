@@ -1,8 +1,10 @@
 # The seats list: what the letichat staging mock must learn
 
 The head-api goldens in `crates/bridge/tests/fixtures/head_api/README.md` are the contract that
-mock replays, and `seats-list.json` was regenerated for `ik/seat-presence-truth` (2026-12-30).
-This note is that diff in words, for the letichat side, which lives in another repository.
+mock replays. `seats-list.json` was regenerated for `ik/seat-presence-truth` (2026-12-30) and again
+here, for `closed`: the fork's `test_seats_shape.py` asserts each row's key set equals the golden's,
+so the mock gains the key on the same day it re-syncs the golden. This note is that diff in words,
+for the letichat side, which lives in another repository.
 
 Nothing was renamed or removed, so a mock that learns nothing still parses. What it misses is the
 row set: it keeps showing the room's own machinery and seats nobody has heard from in a week.
