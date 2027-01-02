@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Runs</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="workflow.css">
+</head><body data-page="runs">
+<div class="wrap">
+  <div class="top">
+    <h1>Runs</h1>
+    <span class="crumb"><span class="ident" id="box">—</span> · workflows</span>
+    <span class="spacer"></span>
+    <button class="btn" id="theme" type="button">theme</button>
+  </div>
+
+  <!-- Newest first, one line per run: state, workflow, trigger, took, the node it stopped on.
+       The row's id is its link's address and its title; a narrow screen stacks the same fields. -->
+  <div class="order">newest first · one line per run</div>
+  <table class="tbl runs fixed" id="list">
+    <colgroup><col style="width:96px"><col style="width:140px"><col>
+              <col style="width:58px"><col style="width:260px"></colgroup>
+    <thead><tr>
+      <th>state</th><th>workflow</th><th>trigger</th><th class="num">took</th><th>stopped on</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="more" id="more"></div>
+  <p class="foot" id="foot"></p>
+</div>
+<script src="workflow.js"></script>
+</body></html>

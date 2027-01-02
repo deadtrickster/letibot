@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="workflow.css">
+</head><body data-page="run">
+<div class="wrap">
+  <div class="top">
+    <a class="crumb" href="runs.html">← Runs</a>
+    <span class="crumb">/</span>
+    <h1 id="wf">…</h1>
+    <span id="state"></span>
+    <span class="spacer"></span>
+    <button class="btn" id="theme" type="button">theme</button>
+  </div>
+
+  <!-- subject, started, progress; the plumbing is one fold. -->
+  <div class="card" id="head"></div>
+
+  <!-- The DAG the run's own document answers: nodes layered left to right, edges from each
+       step's `after`. It scrolls inside its frame; the page never scrolls sideways. -->
+  <div class="dagwrap" id="dagwrap"><div class="dag" id="dag"></div></div>
+
+  <!-- ONE evidence panel: click a node and it draws that node's request, answer, timings,
+       session numbers, logs and files. -->
+  <div class="card ev" id="ev" hidden></div>
+  <p class="foot" id="foot"></p>
+</div>
+<script src="workflow.js"></script>
+</body></html>
