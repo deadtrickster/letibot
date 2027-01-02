@@ -287,6 +287,20 @@ fn git_head(folder: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// The commit `{base}` names: where a package's branch is cut from - the repository's queue
+/// target, asked of the resolver a package start asks, so the brief and the worktree it briefs
+/// cannot come from different commits. A folder that is no repository keeps its own HEAD.
+fn cut_base(folder: &str) -> String {
+    let path = std::path::Path::new(folder);
+    letibot_tools::git::repo_of_worktree(path)
+        .and_then(|repo| {
+            letibot_harnessd::mergequeue::base::resolve(&repo, path, None)
+                .ok()
+                .map(|b| b.sha)
+        })
+        .unwrap_or_else(|| git_head(folder).unwrap_or_default())
+}
+
 /// `{worktree}`, `{base}`, `{run}`, `{date}` in an argv or a prompt.
 fn fill(text: &str, spec: &RunSpec, worktree: &str, base: &str) -> String {
     let date = stamp(spec.started_ms);
@@ -717,8 +731,11 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
     if let Err(e) = std::env::set_current_dir(&folder) {
         return fail("setup", format!("{folder}: {e}"));
     }
-    let base_before = git_head(&folder).unwrap_or_default();
-    let brief = fill(text, spec, &folder, &base_before);
+    // `{base}` is where a package of this run's branch is cut from, never the HEAD of the
+    // checkout the schedule stands in: a verify reading the worktree against `{base}` has to see
+    // the same cut the worktree was made from.
+    let cut = cut_base(&folder);
+    let brief = fill(text, spec, &folder, &cut);
     let bridge = letibot_bridge::tools::Bridge::new();
     let mut socket = String::new();
     let (id, worktree, base, held) = match session {
@@ -745,11 +762,9 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
                 .and_then(|v| v.as_str())
                 .unwrap_or(&folder)
                 .to_string();
-            let base = if wt == folder {
-                base_before
-            } else {
-                git_head(&wt).unwrap_or_default()
-            };
+            // The same answer for the folder the session lives in, which may be another
+            // project's: the cut of that repository, or its HEAD when it has no queue target.
+            let base = cut_base(&wt);
             // Only a session this run started is its to stop at the deadline.
             (id, wt, base, v["held"].as_bool().unwrap_or(true))
         }
@@ -758,9 +773,7 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
             let mode = mode
                 .as_deref()
                 .unwrap_or(letibot_bridge::tools::DEFAULT_MODE);
-            let package = package
-                .as_ref()
-                .map(|p| fill(p, spec, &folder, &base_before));
+            let package = package.as_ref().map(|p| fill(p, spec, &folder, &cut));
             let v = match bridge.start(
                 &folder,
                 &brief,
@@ -779,10 +792,7 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
             // is not here, and the witness reads the box's own records instead: the writer row's
             // pid, and that pid's launcher record.
             socket = v["socket"].as_str().unwrap_or_default().to_string();
-            let base = v["base_sha"]
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or(base_before);
+            let base = v["base_sha"].as_str().map(str::to_string).unwrap_or(cut);
             (id, wt, base, true)
         }
     };
@@ -913,6 +923,52 @@ mod tests {
         assert_eq!(r.stage, "verify");
         let r = run_spec(&spec(&["false"], Some(&["true"]), &d, 120));
         assert_eq!(r.stage, "action");
+    }
+
+    /// `{base}` is the commit a package's branch is cut from - the repository's queue target -
+    /// and not the HEAD of the checkout the schedule stands in. A verify that compares the
+    /// worktree against `{base}` can only pass against the cut it was made from.
+    #[test]
+    fn the_base_a_brief_gets_is_the_cut_and_not_the_folder_head() {
+        let d = scratch("base-cut");
+        let git = |args: &[&str]| {
+            let out = letibot_testenv::git_in(&d)
+                .args(args)
+                .output()
+                .expect("git runs");
+            assert!(
+                out.status.success(),
+                "`git {}`: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        letibot_testenv::repo_config(&d);
+        std::fs::write(d.join("f.txt"), "one\n").unwrap();
+        git(&["add", "f.txt"]);
+        git(&["commit", "-q", "-m", "the target's own tip"]);
+        let target = git(&["rev-parse", "main"]);
+        // The folder moves off its target and stays there.
+        git(&["checkout", "-q", "-b", "agent/stale"]);
+        std::fs::write(d.join("f.txt"), "two\n").unwrap();
+        git(&["commit", "-q", "-am", "a branch nobody lands"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        assert_ne!(target, head, "the fixture must be the state the bug needed");
+
+        let folder = d.display().to_string();
+        assert_eq!(
+            cut_base(&folder),
+            target,
+            "the brief was filled with the folder's HEAD again"
+        );
+        // The answer this replaced, asserted so the two cannot be confused for each other.
+        assert_eq!(git_head(&folder).as_deref(), Some(head.as_str()));
+
+        // A folder that is no repository keeps the answer it always gave: no commit at all.
+        let plain = scratch("base-plain");
+        assert_eq!(cut_base(&plain.display().to_string()), "");
     }
 
     #[test]
