@@ -1729,36 +1729,33 @@ fn a_stop_during_the_copy_abandons_it_and_leaves_no_partial_copy() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A stop that lands while `firecode up` is in flight kills the client: the call returns in
-/// seconds, the VM it may have started is brought down, and the answer names this ending.
+/// A stop that lands while `firecode up` is in flight kills the client rather than waiting the
+/// boot out, brings down the VM it may have started, and names the step it reached.
 #[test]
 fn a_stop_during_the_boot_kills_it_and_brings_the_vm_down() {
     let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
     let root = tmp("stop-mid-boot");
     let src = root.join("src");
     file(&src.join("a.txt"), 10);
-    // The boot takes half a minute: only a killed client returns before that.
-    let arms = "up) sleep 30 ;;\n\
+    // The boot is long and marks its own start: the stop rides that mark, so it lands in the
+    // boot and never races the copy. `updone` is written only if the client is waited out.
+    let arms = "up) touch \"$ROOT/upping\"; sleep 30; touch \"$ROOT/updone\" ;;\n\
                 info) echo '{\"run\":\"r1\"}' ;;\n\
                 layer) exit 0 ;;\n\
                 down) touch \"$ROOT/downed\" ;;";
     let bin = stub_firecode(&root.join("fc"), arms);
     let mut spec = spec_with(&src, &root.join("cache"), &bin);
-    let began = std::time::Instant::now();
-    spec.stop = crate::builtins::task::Stop::asked(move || {
-        began.elapsed() >= std::time::Duration::from_millis(300)
-    });
-    let started = std::time::Instant::now();
+    let upping = root.join("fc").join("upping");
+    spec.stop = crate::builtins::task::Stop::asked(move || upping.exists());
     let e = FirecodeBackend::up(&spec)
         .expect_err("a boot nobody wants any more places nothing")
         .to_string();
-    let took = started.elapsed();
-    assert!(
-        took < std::time::Duration::from_secs(15),
-        "the boot was waited out ({took:?}), not killed"
-    );
     assert!(e.contains("stopped while opening"), "{e}");
     assert!(e.contains("booting the VM"), "it names the step: {e}");
+    assert!(
+        !root.join("fc").join("updone").exists(),
+        "the boot was waited out, not killed"
+    );
     // The unwind ran: a VM may have started, so one is told to go down.
     assert!(
         root.join("fc").join("downed").exists(),

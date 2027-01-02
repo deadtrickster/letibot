@@ -5,7 +5,7 @@
 use letibot_tools::exec::{Fired, JobId, ProcessHost, ScopeKind};
 use letibot_tools::runtime::{Invocation, InvokeCtx, Tool};
 use letibot_tools::schema::{Access, ToolSchema};
-use letibot_tools::testing::{runner_harness, wait_for, wait_until, wait_within};
+use letibot_tools::testing::{runner_harness, wait_for, wait_until};
 use letibot_transcript::{Backgrounding, ToolCall, ToolOutcome};
 use serde_json::Value;
 
@@ -1262,31 +1262,53 @@ fn alive(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
-/// Set the harness's stop after `after`, as a head's interrupt would while `bash` blocks.
-fn interrupt_after(
+/// Raise the harness's stop when the command writes its pid to `fifo`: the barrier is the run's
+/// own first write, so the interrupt lands while it is in flight, never on a clock. The caller
+/// joins the handle after the call, which also proves the stop was set.
+fn interrupt_after_pid(
     h: &letibot_tools::testing::Harness,
-    after: std::time::Duration,
-) -> std::sync::mpsc::Receiver<std::time::Instant> {
+    fifo: &std::path::Path,
+) -> std::thread::JoinHandle<()> {
+    use std::io::Read;
+    use std::os::unix::ffi::OsStrExt;
     let stop = h.interrupt.clone().expect("an interrupt probe");
-    let (tx, rx) = std::sync::mpsc::channel();
+    let path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).expect("a path without NUL");
+    // SAFETY: `path` is a NUL-terminated path inside the tree this harness owns.
+    assert_eq!(
+        unsafe { libc::mkfifo(path.as_ptr(), 0o600) },
+        0,
+        "mkfifo {}: {}",
+        fifo.display(),
+        std::io::Error::last_os_error()
+    );
+    let fifo = fifo.to_path_buf();
     std::thread::spawn(move || {
-        std::thread::sleep(after);
+        let mut pid = String::new();
+        std::fs::File::open(&fifo)
+            .expect("the fifo's read end")
+            .read_to_string(&mut pid)
+            .expect("the pid the command wrote");
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = tx.send(std::time::Instant::now());
-    });
-    rx
+    })
 }
 
-/// An interrupt ends the foreground run within 2 s and the result keeps what it wrote.
+/// An interrupt ends the foreground run and kills its process, and the result keeps what it wrote.
 #[test]
 fn an_interrupt_ends_a_foreground_command_and_keeps_its_output() {
     let mut h = runner!("interrupt_foreground");
-    let sent = interrupt_after(&h, std::time::Duration::from_millis(800));
+    let fifo = h.root().join("interrupt.fifo");
+    // `sleep` ignores SIGTERM, so the run ends only when the product escalates to the SIGKILL:
+    // the verdict is the dead pid, never how many seconds the stop took.
+    let waiting = interrupt_after_pid(&h, &fifo);
     let r = h.call(
         "bash",
-        &serde_json::json!({"command": "echo pid=$$; exec sleep 300"}).to_string(),
+        &serde_json::json!({"command": format!(
+            "trap '' TERM; echo pid=$$; echo $$ > '{}'; exec sleep 300",
+            fifo.display()
+        )})
+        .to_string(),
     );
-    let at = sent.recv().expect("the interrupt was sent");
+    waiting.join().expect("the interrupt thread");
     let rendered = r.render();
     assert!(
         matches!(&r.outcome, ToolOutcome::Failed { reason } if reason.contains("interrupted")),
@@ -1300,16 +1322,7 @@ fn an_interrupt_ends_a_foreground_command_and_keeps_its_output() {
         .and_then(|t| t.split_whitespace().next())
         .and_then(|t| t.parse().ok())
         .unwrap_or_else(|| panic!("the partial output is in the result: {rendered}"));
-    let killed_in = wait_within(std::time::Duration::from_secs(2), || !alive(pid));
-    assert!(
-        killed_in && !alive(pid),
-        "sleep {pid} outlived the interrupt by 2 s"
-    );
-    assert!(
-        at.elapsed() < std::time::Duration::from_secs(2),
-        "{:?}",
-        at.elapsed()
-    );
+    assert!(!alive(pid), "sleep {pid} outlived the interrupt");
 }
 
 /// A background job and a foreground run given a longer scope are not the turn's to kill.
@@ -1323,11 +1336,17 @@ fn an_interrupt_leaves_background_and_kept_jobs_running() {
     );
     let bg = JobId(job_id_anywhere(&bg.payload).expect("a background job id"));
 
-    let _sent = interrupt_after(&h, std::time::Duration::from_millis(600));
+    let fifo = h.root().join("kept.fifo");
+    let waiting = interrupt_after_pid(&h, &fifo);
     let kept = h.call(
         "bash",
-        &serde_json::json!({"command": "sleep 300", "scope": "session"}).to_string(),
+        &serde_json::json!({
+            "command": format!("echo $$ > '{}'; exec sleep 300", fifo.display()),
+            "scope": "session"
+        })
+        .to_string(),
     );
+    waiting.join().expect("the interrupt thread");
     let rendered = kept.render();
     assert!(rendered.contains("NOT killed"), "{rendered}");
     let kept = JobId(job_id_anywhere(&kept.payload).expect("the kept job's id"));
