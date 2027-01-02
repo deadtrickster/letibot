@@ -52,10 +52,7 @@ impl RanoLoader {
         COMPILES.fetch_add(1, Ordering::SeqCst);
         #[cfg(test)]
         COMPILES_HERE.with(|n| n.set(n.get() + 1));
-        let module: Arc<dyn Module> = Arc::new(RanoModule {
-            plugin,
-            calling: Mutex::new(()),
-        });
+        let module: Arc<dyn Module> = Arc::new(RanoModule::new(plugin));
         Ok(remember(sha, module))
     }
 }
@@ -78,10 +75,7 @@ pub fn load_workflow(name: &str, bytes: &[u8]) -> Result<Box<dyn Module>, String
     // rano stands a hook down after three slow calls and then answers "unchanged" for it, which on
     // a loaded box would stop a run without a word. Fuel is the bound here.
     plugin.set_slow_call(std::time::Duration::MAX);
-    Ok(Box::new(RanoModule {
-        plugin,
-        calling: Mutex::new(()),
-    }))
+    Ok(Box::new(RanoModule::new(plugin)))
 }
 
 /// The one export of a workflow module.
@@ -263,6 +257,13 @@ impl Module for RanoModule {
 }
 
 impl RanoModule {
+    fn new(plugin: rano::plugin::Plugin) -> RanoModule {
+        RanoModule {
+            plugin,
+            calling: Mutex::new(()),
+        }
+    }
+
     /// What the call just made burned, as rano reports it: fuel CONSUMED, and this call's own.
     ///
     /// `Plugin::last_fuel` is *HOOK_FUEL minus what the store had left, so an out-of-fuel hook reads
@@ -346,6 +347,39 @@ mod tests {
             module.fuel(),
             mine,
             "another thread's call is not this caller's fuel"
+        );
+    }
+
+    /// A hook a slow call stood down in one module must keep answering in every later one: rano
+    /// keys its stand-down by the module's path in a process-wide table, and the cache hands every
+    /// host the same module. The threshold is set to zero before wrapping - rano's own seam for
+    /// making every call slow without a sleep - and the wrapper must refuse the stand-down anyway.
+    #[test]
+    fn a_slow_call_in_one_session_does_not_stand_a_hook_down_for_the_next() {
+        let wasm = builtin("compact");
+        let hook = "compact_summary";
+        let mut plugin = rano::plugin::Plugin::from_bytes_hooks(
+            wasm,
+            From::BuiltIn("compact").display(),
+            rano::plugin::Capabilities::default(),
+            HOOK_PREFIXES,
+        )
+        .expect("the built-in compiles");
+        plugin.set_slow_call(std::time::Duration::ZERO);
+        let first = RanoModule::new(plugin);
+        for _ in 0..rano::plugin::SLOW_CALLS_BEFORE_DISABLE {
+            let answered = first.call(hook, "{}").expect("the hook runs");
+            assert!(
+                answered.is_some(),
+                "a call that only looks slow on a loaded box must still answer"
+            );
+        }
+        // A later session or test loading the same bytes, through the loader's process cache.
+        let later = RanoLoader.load_bytes("compact", wasm, &[]).expect("loads");
+        let answered = later.call(hook, "{}").expect("the hook runs");
+        assert!(
+            answered.is_some(),
+            "a stand-down in one module must not silence the next"
         );
     }
 
