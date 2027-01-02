@@ -93,7 +93,12 @@ impl App {
         // A head with no `link_` layer and no repository references it can name draws no word links at all,
         // which is every head until one of the two arrives.
         self.note_link_layers();
-        let by_words = refs.is_some() || self.link_layers_on();
+        // A popup's words are the popup's own. A `#7` in a message ref's thread pane is this box's
+        // line number, and the lines quoted under it speak the same numbers, so the word pass -
+        // which reads a bare word out of the context the reader opened it in - is the one thing that
+        // gets them wrong: it would send every one of them to an issue tracker. A URL inside the pane
+        // is still a URL, and the passes above this one keep running.
+        let by_words = self.diff_popup.is_none() && (refs.is_some() || self.link_layers_on());
         // The words no reference of this head's knew, gathered across the frame so the layers are asked
         // once for all of them rather than once per word.
         let mut wanted: Vec<String> = Vec::new();
