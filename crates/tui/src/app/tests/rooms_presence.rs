@@ -227,32 +227,67 @@ fn the_at_offer_folds_the_queue_seat_and_the_finished_package_and_keeps_the_away
     );
 }
 
-/// The roster the fold is vetted on, as the coordinator's `roster` reply sends it: two people, a
-/// package whose session closed, the review queue's seat and the room's own coordinator. Seeded as
-/// JSON rather than as `Member` values so the same test draws the branch and the base alike - on
-/// the base the two verdicts are not fields yet, and the rows come back.
+/// The roster as each revision's COORDINATOR fills it, because the head folds what it is told and
+/// the two revisions do not tell it the same thing: base names only `s-room-<box>` as
+/// infrastructure, so a gatekeeper reaches the head as a live agent (#10939); base has no CLOSED
+/// word at all, so a finished package whose socket the room has not reaped is listed as a seat
+/// (#10949); and base reads a stale clock as a day-silent seat even mid-turn, hiding a turn that
+/// is running right now (#10947). `LETIBOT_SHOT_COORD=base|branch` picks whose rows are sent; the
+/// head is whichever revision runs the test, so each side renders what its own system showed.
 fn fold_scene() -> App {
+    let branch = std::env::var("LETIBOT_SHOT_COORD")
+        .map(|v| v != "base")
+        .unwrap_or(true);
     let mut a = opened(1_000);
     reply(&mut a, rooms_reply(&[("host", 5, 0, 0)]));
+    let seat = |state: &str, says: &str, doing: &str| {
+        json!({"state": state, "since_ms": 1, "connected": true,
+               "says": says, "doing": doing})
+    };
+    let mut rows = vec![
+        // A seat in turn and one idle: the fold leaves both alone, on both sides.
+        json!({"name": "alice", "id": "s-alice", "kind": "session", "connected": true,
+               "project": "letibot", "label": "alice",
+               "seat": seat("in_turn", "in turn 12m", "crates/room/src/seat.rs")}),
+        json!({"name": "carol", "id": "s-carol", "kind": "session", "connected": true,
+               "project": "letibot", "label": "carol",
+               "seat": seat("idle", "idle 3m", "")}),
+        // The room's own session: infrastructure on both revisions, folded on both - the control.
+        json!({"name": "s-room-lab2x1", "id": "s-room-lab2x1", "kind": "session",
+               "connected": true, "infra": true, "project": "", "label": "the room"}),
+        // And a seat nobody has been heard from for a day, gone on both revisions.
+        json!({"name": "s-old-run", "id": "s-old-run", "kind": "session", "connected": false,
+               "gone": true, "project": "letibot", "label": "old run"}),
+    ];
+    // The gatekeeper the room dials in for a tag. The branch's coordinator names it
+    // infrastructure; base folds it only in the text of its own `who`, so the head lists it.
+    rows.push(
+        json!({"name": "s-gatekeeper-ab12cd34ef56", "id": "s-gatekeeper-ab12cd34ef56",
+                     "kind": "session", "connected": true, "infra": branch,
+                     "project": "letibot", "label": "gatekeeper",
+                     "seat": seat("idle", "idle 4m", "")}),
+    );
+    // The package that finished while its socket was still up. Base has no word for closed, so it
+    // is one more live agent; the name is the one the operator asked about.
+    let mut pkg = json!({"name": "hermetic-test-git", "id": "s-hermetic-test-git",
+                         "kind": "session", "connected": true,
+                         "project": "letibot", "label": "hermetic-test-git",
+                         "seat": seat("idle", "idle 6m", "tests/hermetic/git.rs")});
+    if branch {
+        pkg["closed"] = json!(true);
+    }
+    rows.push(pkg);
+    // A turn running for a day: base's gone rule reads the clock alone and hides it, the branch
+    // counts the turn as activity.
+    rows.push(
+        json!({"name": "s-long-turn", "id": "s-long-turn", "kind": "session",
+                     "connected": true, "gone": !branch,
+                     "project": "letibot", "label": "long turn",
+                     "seat": seat("in_turn", "in turn 27h", "crates/tools/src/gate.rs")}),
+    );
     reply(
         &mut a,
-        json!({"type": "roster", "room": "host", "rows": [
-            {"name": "alice", "id": "s-alice", "kind": "session", "connected": true,
-             "project": "letibot", "label": "alice",
-             "seat": {"state": "in_turn", "since_ms": 1, "connected": true,
-                      "says": "in turn 12m", "doing": "crates/room/src/seat.rs"}},
-            {"name": "carol", "id": "s-carol", "kind": "session", "connected": false,
-             "project": "letibot", "label": "carol"},
-            {"name": "decode-tolerant-rows", "id": "s-pkg", "kind": "session",
-             "connected": false, "closed": true, "project": "letibot",
-             "label": "decode-tolerant-rows"},
-            {"name": "s-gatekeeper-letibot", "id": "s-gatekeeper-ab12cd34ef56",
-             "kind": "session", "connected": true, "infra": true, "project": "letibot",
-             "label": "gatekeeper", "seat": {"state": "idle", "since_ms": 1, "connected": true,
-                      "says": "idle 4m", "doing": ""}},
-            {"name": "s-room-lab2x1", "id": "s-room-lab2x1", "kind": "session",
-             "connected": true, "infra": true, "project": "", "label": "the room"},
-        ]}),
+        json!({"type": "roster", "room": "host", "rows": rows}),
     );
     a
 }
@@ -261,17 +296,18 @@ fn fold_scene() -> App {
 /// members column, and the composer with a fragment a CLOSED package's name answers to and Tab
 /// pressed on it.
 ///
-/// The second scene is the fold's only visible half in the head, and that is worth saying plainly:
-/// the Rooms surface draws no candidate list (`chat_compose::completion_row` is the strip a layer
-/// reads, with no caller in the frame), and a seat the tree says is CLOSED has no socket, so the
-/// member column was already leaving it out. What changes is what Tab puts in the line: on the base
-/// it completes a finished package's name and the next Enter is addressed to a seat that cannot
-/// answer, which is #10949; on the branch there is nothing to complete.
+/// Both pairs move, with the rows [`fold_scene`] sends: the column loses the gatekeeper and the
+/// finished package and gains the seat whose turn is running, and Tab stops filling the line with
+/// a finished package's name - on the base the next Enter is addressed to a seat that cannot
+/// answer, which is #10949. The Rooms surface draws no candidate list (`chat_compose::completion_row`
+/// is the strip a layer reads, with no caller in the frame), so the composer line is where the
+/// offer is visible.
 ///
-/// `LETIBOT_SHOTS_DIR=<dir> cargo test -p letibot-tui --lib rooms_fold_shots -- --ignored` writes
-/// one `.html` per scene per size and a contact sheet per scene; `scripts/tui-reflow-png.sh <dir>`
-/// turns those into PNGs with headless Chrome, and `make-diff.py` the before/after pair. Ignored:
-/// it asserts nothing, and a gate that ran it would pass a test that proved nothing.
+/// `LETIBOT_SHOTS_DIR=<dir> LETIBOT_SHOT_COORD=base|branch cargo test -p letibot-tui --lib
+/// rooms_fold_shots -- --ignored` writes one `.html` per scene per size and a contact sheet per
+/// scene; `scripts/tui-reflow-png.sh <dir>` turns those into PNGs with headless Chrome, and
+/// `make-diff.py` the before/after pair. Ignored: it asserts nothing, and a gate that ran it would
+/// pass a test that proved nothing.
 #[test]
 #[ignore]
 fn rooms_fold_shots() {
@@ -280,7 +316,7 @@ fn rooms_fold_shots() {
         return;
     };
     const SIZES: [(usize, usize); 3] = [(80, 24), (120, 36), (94, 48)];
-    for (scene, fragment) in [("members", ""), ("at-tab", "@decode")] {
+    for (scene, fragment) in [("members", ""), ("at-tab", "@hermet")] {
         let mut sheet = String::new();
         for (w, h) in SIZES {
             let mut a = fold_scene();
