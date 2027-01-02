@@ -580,6 +580,22 @@ impl OpenAiProvider {
         crate::dialect::markup(&self.model, served.as_deref())
     }
 
+    /// The special-token spellings this model's chat template takes for structure, which its text
+    /// must not carry raw. The name it is asked with decides it, and a door we host that answered
+    /// `/props` decides it for a name that said nothing: the same two signals as [`Self::markup`],
+    /// and no probe when the name is enough.
+    pub fn special_tokens(&self) -> crate::special_tokens::Special {
+        let by_name = crate::special_tokens::Special::of_model(&self.model);
+        if by_name != crate::special_tokens::Special::None {
+            return by_name;
+        }
+        let served = self
+            .self_hosted
+            .then(|| self.props_chat_template())
+            .flatten();
+        crate::special_tokens::of(&self.model, served.as_deref())
+    }
+
     /// Pictures as the catalogue says, and a PDF as a document only when it lists `pdf` input for
     /// this model and no provider has refused one. Absent is a NO: a `file` part a door cannot take
     /// refuses the turn, where the document's text is always readable.
@@ -655,6 +671,10 @@ impl OpenAiProvider {
             withheld,
             budget,
         ));
+        // Text that only SPELLS one of the model's special tokens goes out escaped: a template the
+        // server renders takes the token for structure, and DeepSeek's raises on a content string
+        // holding its image token - a 500 that replays on every later request of the session.
+        crate::special_tokens::escape_body(self.special_tokens(), &mut body);
         body["stream"] = json!(true);
         body["stream_options"] = json!({"include_usage": true});
         // A server we run reports the prompt being processed on the stream itself - llama.cpp's
