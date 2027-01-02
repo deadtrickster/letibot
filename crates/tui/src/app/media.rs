@@ -28,10 +28,36 @@ pub(crate) fn item_from_local_store(item: &mut TranscriptItem) {
     }
 }
 
-/// A row as this head holds it: its pictures read from this box, and a payload past what a stored
-/// row may hold cut to that. A handful of megabyte rows would otherwise be the whole window.
+/// A picture a command printed, from a row stored as text: the whole output is read from this box
+/// when the row was cut to its two ends.
+fn printed_picture(item: &mut TranscriptItem) {
+    const MOST: u64 = 16 << 20;
+    if let TranscriptItem::ToolResult { payload, media, .. } = item
+        && let Some(mut read) = letibot_transcript::printed::pictures(payload)
+    {
+        if read.media.is_none()
+            && let Some(seam) = payload
+                .lines()
+                .find_map(letibot_transcript::seam::Seam::parse)
+            && let Some(whole) = letibot_transcript::blob::read(&seam.hash, MOST)
+            && let Ok(whole) = String::from_utf8(whole)
+            && let Some(again) = letibot_transcript::printed::pictures(&whole)
+            && again.media.is_some()
+        {
+            read = again;
+        }
+        *payload = read.payload;
+        if media.is_none() {
+            *media = read.media;
+        }
+    }
+}
+
+/// A row as this head holds it: its pictures read, and a payload past what a stored row may hold
+/// cut to that. A handful of megabyte rows would otherwise be the whole window.
 pub(crate) fn hold_item(item: &mut TranscriptItem) {
     item_from_local_store(item);
+    printed_picture(item);
     if let TranscriptItem::ToolResult { name, payload, .. } = item {
         let cap = letibot_transcript::stored::cap_for(name);
         if payload.len() > cap {

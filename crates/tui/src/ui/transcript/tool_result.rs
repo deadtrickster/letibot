@@ -300,9 +300,14 @@ pub(crate) fn tool_result_row_lines(
             )
         }
         Some(m) if m.mime == "image/png" => {
-            vec![rano::render::Line::new(vec![rano::render::Span::raw(
-                picture_summary_line(m),
-            )])]
+            // A printed picture is already called by its label in the payload.
+            let label = letibot_transcript::printed::label(&m.mime, (m.width, m.height), m.bytes);
+            let line = if payload.lines().any(|l| l == label) {
+                "ctrl-v opens it".to_string()
+            } else {
+                picture_summary_line(m)
+            };
+            vec![rano::render::Line::new(vec![rano::render::Span::raw(line)])]
         }
         _ => Vec::new(),
     };

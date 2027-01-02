@@ -238,14 +238,22 @@ impl App {
         }
     }
 
-    /// The newest openable row when it is an image tool result drawn as a summary line: ctrl-v
+    /// The newest openable row when it is an image tool result drawn as one line: ctrl-v
     /// opens the picture whole where the transcript could not draw it.
     pub(crate) fn newest_summary_picture(&self) -> Option<PictureRef> {
         if self.cfg.images {
             return None;
         }
-        let id = self.newest_openable()?;
-        let it = self.items.iter().find(|it| it.item_id == id)?;
+        let open = self.newest_openable();
+        let row_of = |id: &str| self.items.iter().position(|it| it.item_id == id);
+        let open = open.as_deref().and_then(row_of);
+        // A row whose whole payload is its picture's label has nothing folded, so the newest
+        // openable row may be an older one.
+        let drawn = self.items.iter().rposition(|it| {
+            matches!(&it.item, Some(i @ TranscriptItem::ToolResult { media: Some(m), .. })
+                if m.mime == "image/png" && self.visibility.keeps(i))
+        });
+        let it = self.items.get(open.max(drawn)?)?;
         let Some(TranscriptItem::ToolResult { media: Some(m), .. }) = it.item.as_ref() else {
             return None;
         };

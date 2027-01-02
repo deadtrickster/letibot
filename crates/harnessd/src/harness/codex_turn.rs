@@ -608,7 +608,9 @@ impl Harness {
                                         target: DeltaTarget::Text,
                                         text,
                                     }),
-                                    Out::Row(item) => {
+                                    Out::Row(mut item) => {
+                                        // A crop it printed to look at is a picture on the row.
+                                        letibot_transcript::printed::read_pictures(&mut item);
                                         // Codex hands over a command's whole output, so the row
                                         // takes the bound every other append path takes.
                                         let item = self
