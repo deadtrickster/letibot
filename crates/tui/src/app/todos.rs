@@ -1015,6 +1015,43 @@ pub(crate) fn wait_of(t: &letibot_sessionlog::event::TodoEntry) -> Option<WaitOn
     }
 }
 
+/// The operator's open verdict on a page that a row waits on: the row leads with it, because the
+/// answer is written on that page and nothing in this head answers it.
+pub(crate) fn decision_wait(
+    t: &letibot_sessionlog::event::TodoEntry,
+) -> Option<&letibot_sessionlog::event::TodoNeed> {
+    use letibot_sessionlog::event::{TodoNeed, TodoStatus};
+    if matches!(t.status, TodoStatus::Completed | TodoStatus::Cancelled) {
+        return None;
+    }
+    t.needs
+        .iter()
+        .find(|n| matches!(n, TodoNeed::Decision { .. }))
+}
+
+/// Where a decision is written, short: `artifact/key`, `artifact/group:G` or `artifact/N keys`.
+pub(crate) fn decision_place(n: &letibot_sessionlog::event::TodoNeed) -> String {
+    use letibot_sessionlog::event::TodoNeed;
+    let TodoNeed::Decision {
+        artifact,
+        key,
+        keys,
+        group,
+        ..
+    } = n
+    else {
+        return String::new();
+    };
+    let artifact = artifact.trim();
+    if !group.trim().is_empty() {
+        format!("{artifact}/group:{}", group.trim())
+    } else if !key.trim().is_empty() {
+        format!("{artifact}/{}", key.trim())
+    } else {
+        format!("{artifact}/{} keys", keys.len())
+    }
+}
+
 /// What a row waits on that the pane SAYS and cannot open: another session's answer, and the answer
 /// this session owes somebody. [`wait_of`]'s sibling - a job and a child are links because the head
 /// holds their tables, and a peer is only a name.
@@ -1035,30 +1072,6 @@ pub(crate) fn waits_words(t: &letibot_sessionlog::event::TodoEntry) -> Option<St
         // `waits on cc@<folder>'s "<row>"`.
         TodoNeed::Todo { seat, content } => {
             Some(format!("{}'s \"{}\"", seat.trim(), content.trim()))
-        }
-        // The operator's ANSWER on a page, named by the artifact and the key the sweep reads. Said,
-        // because the writing happens on the page and no head opens it.
-        TodoNeed::Decision {
-            artifact,
-            doc,
-            key,
-            keys,
-            group,
-            ..
-        } => {
-            let what = if !group.trim().is_empty() {
-                format!("group:{}", group.trim())
-            } else if !keys.is_empty() {
-                format!("{} keys", keys.len())
-            } else {
-                key.trim().to_string()
-            };
-            let doc = if doc.trim().is_empty() {
-                String::new()
-            } else {
-                format!(" in {}", doc.trim())
-            };
-            Some(format!("the operator's answer on {artifact}/{what}{doc}"))
         }
         _ => None,
     })

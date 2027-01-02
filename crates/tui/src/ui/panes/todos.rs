@@ -73,7 +73,10 @@ impl App {
                 content: match t.status {
                     // rano's mark for it is the postponed one, so the word is what tells them apart.
                     TodoStatus::Cancelled => format!("{} (cancelled)", t.content),
-                    _ => t.content.clone(),
+                    _ => match decision_wait(t) {
+                        Some(n) => format!("{}{}", decision_lead(n), t.content),
+                        None => t.content.clone(),
+                    },
                 },
                 mine,
                 // The board's number, and not the row's place in what is drawn - see `numbers`
@@ -84,6 +87,8 @@ impl App {
                 // slug and a child by its short name, because those words are the link a click opens.
                 waits_on: if asks_operator(t) {
                     Some("you".into())
+                } else if decision_wait(t).is_some() {
+                    None
                 } else {
                     // A peer's answer and an answer owed are said and not opened: the head holds
                     // no table of asks, so there is nothing behind the words to jump to.
@@ -170,13 +175,42 @@ impl App {
                 .unwrap_or(full.lines.len());
             splice_rows(&mut full, at, seats);
         }
-        let content = full.clone().trimmed(w);
         // The pane row each drawn board row landed on - the block under the add control, with the
         // group line taking a row of its own between the two halves. Everything that reads a row's
         // place reads it from here, not from its index on the board.
         let add = full.stop_rows.first().copied().unwrap_or(0);
         let owed = group_after.unwrap_or(drawn.len());
-        let placed = placed_rows(add, owed, drawn.len() - owed, group_row);
+        let mut placed = placed_rows(add, owed, drawn.len() - owed, group_row);
+        // A decision row keeps its destination: the title gives way first, and the row under the
+        // cursor gets the whole address on lines of its own.
+        let mut opened: Option<(usize, usize)> = None;
+        for (k, (i, row)) in drawn.iter().zip(&placed).enumerate() {
+            let t = &self.todos[*i];
+            let Some(n) = decision_wait(t) else {
+                continue;
+            };
+            if let Some(line) = full.lines.get_mut(*row) {
+                fit_decision_row(line, &decision_lead(n), &t.content, w);
+            }
+            let stop = if t.by == TodoBy::Operator {
+                TodoStop::Mine(t.content.clone())
+            } else {
+                TodoStop::Theirs(t.content.clone())
+            };
+            if marked(&stop) {
+                let rows = decision_address(n, w);
+                let at = *row + 1;
+                let count = rows.len();
+                splice_rows(&mut full, at, rows);
+                opened = Some((k, count));
+            }
+        }
+        if let Some((k, count)) = opened {
+            for row in placed.iter_mut().skip(k + 1) {
+                *row += count;
+            }
+        }
+        let content = full.clone().trimmed(w);
         let drawn_mine = drawn
             .iter()
             .filter(|i| self.todos[**i].by == TodoBy::Operator)
@@ -441,7 +475,10 @@ impl App {
         };
         let words = match t.status {
             TodoStatus::Cancelled => format!("{} (cancelled)", t.content),
-            _ => t.content.clone(),
+            _ => match decision_wait(t) {
+                Some(n) => format!("{}{}", decision_lead(n), t.content),
+                None => t.content.clone(),
+            },
         };
         let who = if t.by == TodoBy::Operator {
             "you"
@@ -450,6 +487,8 @@ impl App {
         };
         let waits = if asks_operator(t) {
             Some("you".into())
+        } else if decision_wait(t).is_some() {
+            None
         } else {
             waits_words(t).or_else(|| wait_of(t).map(|w| self.wait_label(&w)))
         };
@@ -467,6 +506,67 @@ impl App {
             Span::role(waiting, Role::Faint),
         ])
     }
+}
+
+/// What a decision row leads with: where the answer is written, before the row's own title.
+fn decision_lead(n: &TodoNeed) -> String {
+    format!(
+        "answer on page {} · ",
+        clean_line(&crate::app::todos::decision_place(n))
+    )
+}
+
+/// A decision row cut to `w` by its title alone, so the destination and the author survive. A row
+/// rano drew another way is left to the pane's own cut.
+fn fit_decision_row(line: &mut Line, lead: &str, title: &str, w: usize) {
+    let over = line.width().saturating_sub(w);
+    if over == 0 {
+        return;
+    }
+    let drawn = format!(" {}{}  ", clean_line(lead), clean_line(title));
+    let Some(span) = line.spans.iter_mut().find(|s| s.content == drawn) else {
+        return;
+    };
+    let title = clean_line(title);
+    let room = rano::width::text::width(&title).saturating_sub(over).max(6);
+    let cut = rano::width::text::truncate(&title, room);
+    span.content = format!(" {}{cut}  ", clean_line(lead));
+}
+
+/// The selected decision row's second line: the whole address the answer is written under, and
+/// that it is written there - Enter on this row answers nothing.
+fn decision_address(n: &TodoNeed, w: usize) -> Vec<Line> {
+    let TodoNeed::Decision {
+        artifact,
+        doc,
+        key,
+        keys,
+        group,
+        progress,
+    } = n
+    else {
+        return Vec::new();
+    };
+    let mut at = vec![format!("artifact {}", artifact.trim())];
+    if !group.trim().is_empty() {
+        at.push(format!("group {}", group.trim()));
+    } else if !key.trim().is_empty() {
+        at.push(format!("key {}", key.trim()));
+    } else if !keys.is_empty() {
+        at.push(format!("keys {}", keys.join(", ")));
+    }
+    if !doc.trim().is_empty() {
+        at.push(format!("document {}", doc.trim()));
+    }
+    let mut text = format!("answered on the page, not here: {}", at.join(" · "));
+    if let Some(p) = progress.as_deref().filter(|p| !p.trim().is_empty()) {
+        text.push_str(&format!(" — {}", p.trim()));
+    }
+    let indent = "              ";
+    wrap(&clean_line(&text), w.saturating_sub(indent.len()).max(20))
+        .into_iter()
+        .map(|r| pane::faint(format!("{indent}{r}")))
+        .collect()
 }
 
 /// The row waits on the OPERATOR - an open row with a question edge. It draws `waits on you` and its
@@ -584,28 +684,13 @@ fn need_words(n: &TodoNeed) -> String {
         // The operator's decision on a PAGE - his to write, on the artifact's vetting document. The
         // line says whose it is and where the read found the vetting; the verdict itself is written
         // on the page, so this row is never something the head can answer with `enter`.
-        TodoNeed::Decision {
-            artifact,
-            key,
-            keys,
-            group,
-            progress,
-            ..
-        } => {
-            let what = if !group.is_empty() {
-                format!("{artifact}/group:{group}")
-            } else if !key.is_empty() {
-                format!("{artifact}/{key}")
-            } else {
-                format!("{artifact}/{} keys", keys.len())
-            };
+        TodoNeed::Decision { progress, .. } => {
+            let what = clean_line(&crate::app::todos::decision_place(n));
             match progress {
-                Some(line) if !line.is_empty() => format!(
-                    "the operator's decision on {} — {}",
-                    clean_line(&what),
-                    clean_line(line)
-                ),
-                _ => format!("the operator's decision on {}", clean_line(&what)),
+                Some(line) if !line.is_empty() => {
+                    format!("the operator's decision on {what} — {}", clean_line(line))
+                }
+                _ => format!("the operator's decision on {what}"),
             }
         }
         // Kept rather than dropped - a plan is what would be lost - and said as the one thing this
