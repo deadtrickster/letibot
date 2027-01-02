@@ -18,7 +18,7 @@ use super::*;
 use crate::claude_engine::Engine;
 use crate::codex_engine::{
     self, Choice, Finish, In, Launch, Out, Proc, mid_turn_exit, parse_in, refused_pictures,
-    thread_id_of, turn_input,
+    thread_id_of, thread_model_of, turn_input,
 };
 use crate::harness::turns::CapturingSink;
 
@@ -366,6 +366,9 @@ impl Harness {
         };
         match self.codex_await(&mut proc, &asked) {
             Ok(result) => {
+                if let Some(model) = thread_model_of(&result) {
+                    proc.model = Some(model);
+                }
                 let id = thread_id_of(&result).or_else(|| proc.thread.clone());
                 let Some(id) = id else {
                     proc.close();
@@ -433,10 +436,13 @@ impl Harness {
                         }
                         // A `thread/started` for the thread we just asked for names it early.
                         Some(In::Notification { method, params }) => {
-                            if method == "thread/started"
-                                && let Some(id) = thread_id_of(&params)
-                            {
-                                proc.thread = Some(id);
+                            if method == "thread/started" {
+                                if let Some(id) = thread_id_of(&params) {
+                                    proc.thread = Some(id);
+                                }
+                                if let Some(model) = thread_model_of(&params) {
+                                    proc.model = Some(model);
+                                }
                             }
                             for out in codex_engine::map_notification(&method, &params) {
                                 if let Out::Warn(w) = out {
@@ -570,7 +576,8 @@ impl Harness {
                             // is one more line about a turn already open.
                             if !opened {
                                 opened = true;
-                                self.codex_turn_started(&mut events, &turn_id);
+                                let model = self.codex_model(proc);
+                                self.codex_turn_started(&mut events, &turn_id, &model);
                             }
                         }
                         In::Request { id, method, params } => {
@@ -593,7 +600,8 @@ impl Harness {
                                     && matches!(out, Out::TurnOpened | Out::Row(_) | Out::Delta(_))
                                 {
                                     opened = true;
-                                    self.codex_turn_started(&mut events, &turn_id);
+                                    let model = self.codex_model(proc);
+                                    self.codex_turn_started(&mut events, &turn_id, &model);
                                 }
                                 match out {
                                     Out::TurnOpened => {}
@@ -630,9 +638,12 @@ impl Harness {
                                     Out::Warn(w) => {
                                         self.hub.warn("codex", w);
                                     }
-                                    Out::Thread { id } => {
+                                    Out::Thread { id, model } => {
                                         if proc.thread.is_none() {
                                             proc.thread = Some(id);
+                                        }
+                                        if proc.model.is_none() && model.is_some() {
+                                            proc.model = model;
                                         }
                                     }
                                 }
@@ -701,7 +712,8 @@ impl Harness {
         self.reconcile(&mut events, &drawn.appended);
         self.persist()?;
         let stopped = finish.interrupted() || stop_sent;
-        let metrics = codex_metrics(&turn_id, &finish, stopped, began);
+        let model = self.codex_model(proc);
+        let metrics = codex_metrics(&turn_id, &finish, stopped, began, &model);
         if !finish.completed() && !stopped {
             events.emit(TurnEvent::TurnFinished {
                 turn_id,
@@ -733,13 +745,22 @@ impl Harness {
         })
     }
 
-    fn codex_turn_started(&self, sink: &mut CapturingSink, turn_id: &str) {
+    fn codex_turn_started(&self, sink: &mut CapturingSink, turn_id: &str, model: &str) {
         sink.emit(TurnEvent::TurnStarted {
             turn_id: turn_id.to_string(),
-            model: self.cfg.codex.word(),
+            model: model.to_string(),
             ledger_head: String::new(),
             began_ms: Some(letibot_sessionlog::event::now_ms()),
         });
+    }
+
+    /// The model the thread actually runs: what Codex named at start or resume, else the one
+    /// this session configured, else the bare engine name.
+    fn codex_model(&self, proc: &Proc) -> String {
+        proc.model
+            .clone()
+            .or_else(|| self.cfg.codex.model.clone())
+            .unwrap_or_else(|| "codex".to_string())
     }
 
     /// What a main row says beyond itself: calls proposed and finished. Codex draws no
@@ -810,20 +831,29 @@ impl Harness {
 
 /// Codex's own counts for the turn. No ledger, no cost, no prefix check: the protocol carries
 /// no USD anywhere, and this daemon builds no prompt to check a prefix against.
-fn codex_metrics(turn_id: &str, f: &Finish, stopped: bool, began: Instant) -> TurnMetrics {
+fn codex_metrics(
+    turn_id: &str,
+    f: &Finish,
+    stopped: bool,
+    began: Instant,
+    model: &str,
+) -> TurnMetrics {
     let wall_ms = began.elapsed().as_millis() as u64;
     let u = f.usage.unwrap_or_default();
-    let prompt = u.input + u.cached_input + u.cache_write_input;
+    // On the Responses wire `inputTokens` already includes both `cachedInputTokens` and
+    // `cacheWriteInputTokens`: codex-rs's `non_cached_input` is `input - cached`.
+    let prompt = u.input;
+    let processed = u.input.saturating_sub(u.cached_input);
     TurnMetrics {
         turn_id: turn_id.to_string(),
-        model: "codex".into(),
+        model: model.to_string(),
         dialect_template_sha: String::new(),
         ledger_head_sent: String::new(),
         prompt_tokens: prompt,
         cached_tokens: u.cached_input,
         predicted_tokens: u.output,
         prompt_tokens_server: prompt,
-        prompt_processed: u.input + u.cache_write_input,
+        prompt_processed: processed,
         finish_reason: if stopped {
             FinishReason::Aborted
         } else {

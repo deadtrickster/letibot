@@ -145,6 +145,34 @@ fn a_codex_turn_rounds_once_and_lands_every_row_while_it_streams() {
 }
 
 #[test]
+fn codex_context_counts_cached_tokens_once() {
+    let (own, _bin) = a_box_with_codex("cached-once");
+    let mut cfg = a_cfg(&own);
+    cfg.session_id = "s-codex-cached-once".into();
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    let out = turn(&mut h, "hi").expect("the fake answers");
+    let m = &out.metrics[0];
+    // The fake reports inputTokens 120, cachedInputTokens 40 and cacheWriteInputTokens 5.
+    // Both cache figures are subsets of input, so the prompt is 120 and not 165.
+    assert_eq!(m.prompt_tokens, 120);
+    assert_eq!(m.prompt_tokens_server, 120);
+    assert_eq!(m.cached_tokens, 40);
+    assert_eq!(m.prompt_processed, 80);
+    assert_eq!(m.cost.prompt_tokens, 120);
+    assert_eq!(m.cost.cached_tokens, 40);
+    assert_eq!(
+        m.model, "gpt-6.3-astra",
+        "the thread's real model, not `codex`"
+    );
+    assert!(
+        m.prompt_tokens <= 272_000,
+        "the used count cannot exceed the window Codex reported"
+    );
+    crate::harness::release_codex("s-codex-cached-once");
+}
+
+#[test]
 fn a_failed_codex_turn_fails_the_turn_with_codexs_own_message() {
     let (own, _bin) = a_box_with_codex("fail");
     let cfg = a_cfg(&own);

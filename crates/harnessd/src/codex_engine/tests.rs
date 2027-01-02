@@ -145,6 +145,7 @@ fn a_captured_turn_maps_open_by_open() {
             truncated: false,
         })]
     );
+    // `inputTokens` includes both cache figures: cached and cache-write are its subsets.
     let usage = map_notification(
         "thread/tokenUsage/updated",
         &json!({"tokenUsage": {
@@ -166,6 +167,17 @@ fn a_captured_turn_maps_open_by_open() {
             reasoning_output: 3,
             context_window: 272000,
         })]
+    );
+    let started = map_notification(
+        "thread/started",
+        &json!({"thread": {"id": "t1", "model": "gpt-6.3-astra"}}),
+    );
+    assert_eq!(
+        started,
+        vec![Out::Thread {
+            id: "t1".into(),
+            model: Some("gpt-6.3-astra".into()),
+        }]
     );
     let done = map_notification(
         "turn/completed",
@@ -775,6 +787,7 @@ fn the_fake_answers_the_handshake_a_thread_and_a_turn() {
         .request("thread/start", launch.thread_params(&dir))
         .expect("a request line");
     let mut thread = None;
+    let mut model = None;
     // The real server says `thread/started` before the answer; the fake does too, so read
     // until the answer itself.
     while thread.is_none() {
@@ -782,14 +795,21 @@ fn the_fake_answers_the_handshake_a_thread_and_a_turn() {
             In::Notification { method, params } => {
                 if method == "thread/started" {
                     assert_eq!(thread_id_of(&params).as_deref(), Some(FAKE_THREAD));
+                    model = thread_model_of(&params);
                 }
             }
             In::Response { id, result, .. } if id == started => {
                 thread = thread_id_of(&result);
+                assert_eq!(thread_model_of(&result).as_deref(), Some(FAKE_MODEL));
             }
             other => panic!("nothing else speaks here: {other:?}"),
         }
     }
+    assert_eq!(
+        model.as_deref(),
+        Some(FAKE_MODEL),
+        "the thread's model is named"
+    );
     let turn = proc
         .request(
             "turn/start",
@@ -839,6 +859,8 @@ fn the_fake_answers_the_handshake_a_thread_and_a_turn() {
 
 /// The thread id the fixture's fake names for every thread it starts.
 const FAKE_THREAD: &str = "019c1f5e-0000-7000-8000-000000000f4c";
+/// The model the fixture's fake names for every thread it starts.
+const FAKE_MODEL: &str = "gpt-6.3-astra";
 
 #[test]
 fn a_server_request_is_answered_under_the_id_it_came_with_and_the_turn_goes_on() {

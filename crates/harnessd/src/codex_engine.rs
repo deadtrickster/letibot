@@ -394,8 +394,8 @@ pub fn approval_response_line(id: &Value, method: &str, answer: &Result<(), Stri
 #[allow(clippy::large_enum_variant)]
 pub enum Out {
     /// `thread/start` / `thread/resume` answered, or `thread/started` arrived: Codex named
-    /// the thread this session's conversation runs in.
-    Thread { id: String },
+    /// the thread this session's conversation runs in, and the model that thread runs.
+    Thread { id: String, model: Option<String> },
     /// `turn/started`: a turn is under way.
     TurnOpened,
     /// A piece of the answer still being written (`item/agentMessage/delta`).
@@ -497,6 +497,7 @@ pub fn map_notification(method: &str, params: &Value) -> Vec<Out> {
         }
         "thread/started" => vec![Out::Thread {
             id: params["thread"]["id"].as_str().unwrap_or("").to_string(),
+            model: thread_model_of(params),
         }],
         "warning" | "configWarning" => params["message"]
             .as_str()
@@ -517,6 +518,16 @@ pub fn map_notification(method: &str, params: &Value) -> Vec<Out> {
 pub fn thread_id_of(result: &Value) -> Option<String> {
     result["thread"]["id"]
         .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// The model a thread runs: `thread/start` / `thread/resume` carry it at the top level, and
+/// `thread/started` on the thread object itself. `None` leaves the configured model to decide.
+pub fn thread_model_of(v: &Value) -> Option<String> {
+    v["model"]
+        .as_str()
+        .or_else(|| v["thread"]["model"].as_str())
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }
@@ -876,6 +887,8 @@ pub struct Proc {
     stderr: Arc<crate::claude_engine::StderrTail>,
     /// The thread Codex named, once `thread/start` answered.
     pub thread: Option<String>,
+    /// The model that thread runs, as Codex named it at start or resume.
+    pub model: Option<String>,
     /// The turn in flight, from `turn/started` or the `turn/start` reply.
     pub turn: Option<String>,
     /// Whether the `initialize` handshake has been answered.
@@ -964,6 +977,7 @@ impl Proc {
             live,
             stderr,
             thread: None,
+            model: None,
             turn: None,
             initialized: false,
             asks: 0,
