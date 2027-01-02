@@ -960,6 +960,9 @@ pub struct Config {
     pub claude_max_turns: Option<u32>,
     /// Codex's model and the thread this session's conversation runs in, as `thread/start` named it.
     pub codex: crate::codex_engine::Choice,
+    /// Raw `model_context_window` Codex is told per thread (`[codex] model_context_window`),
+    /// with `model_auto_compact_token_limit` at 90% of it. `0` sends neither override.
+    pub codex_context_window: u64,
     /// `CODEX_HOME` for the app-server children: `None` is `~/.codex`, the one shared home, so
     /// the ChatGPT login's refresh token is never forked by a copied `auth.json`.
     pub codex_home: Option<std::path::PathBuf>,
@@ -2605,6 +2608,7 @@ impl Config {
             claude_room_name: None,
             claude_max_turns: None,
             codex: Default::default(),
+            codex_context_window: crate::codex_engine::DEFAULT_CONTEXT_WINDOW,
             codex_home: None,
             // The provider's own ten minutes: a box that has an opinion sets it, and a fixture that
             // must measure a timeout sets a short one.

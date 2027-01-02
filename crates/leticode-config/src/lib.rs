@@ -506,6 +506,8 @@ pub struct LeticodeConfig {
     pub notes: NotesKeys,
     /// The `[claude]` table: the Claude Code engine's turn cap. See [`ClaudeKeys`].
     pub claude: ClaudeKeys,
+    /// The `[codex]` table: the Codex engine's context window. See [`CodexKeys`].
+    pub codex: CodexKeys,
     /// The `[browser]` table: the port and extension `letibot browser` serves.
     pub browser: BrowserKeys,
     /// The `[web_fetch]` table: whether curl failures fall back to DeepSeek's Fetch API, and
@@ -2548,6 +2550,38 @@ fn claude_keys(value: &toml::Value) -> Result<ClaudeKeys, String> {
         ),
         n => Ok(ClaudeKeys { max_turns: n }),
     }
+}
+
+/// `[codex]` in a `leticode.toml`: the Codex engine's context window, applied as a per-thread
+/// override on `thread/start` and `thread/resume`. `0` sends neither override and keeps Codex's
+/// own defaults.
+///
+/// ```toml
+/// [codex]
+/// model_context_window = 560000
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CodexKeys {
+    pub model_context_window: Option<u64>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodexTable {
+    #[serde(default)]
+    model_context_window: Option<u64>,
+}
+
+fn codex_keys(value: &toml::Value) -> Result<CodexKeys, String> {
+    let t: CodexTable = value.clone().try_into().map_err(|e| {
+        format!(
+            "[codex]: {e}; the key is `model_context_window` (a whole number of tokens, \
+             0 keeps Codex's own)"
+        )
+    })?;
+    Ok(CodexKeys {
+        model_context_window: t.model_context_window,
+    })
 }
 
 /// `[browser]` in a `leticode.toml`: where `letibot browser` listens and which extension it
@@ -4714,6 +4748,10 @@ impl LeticodeConfig {
                 Some(v) => claude_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => ClaudeKeys::default(),
             },
+            codex: match &file.codex {
+                Some(v) => codex_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
+                None => CodexKeys::default(),
+            },
             browser: match &file.browser {
                 Some(v) => browser_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => BrowserKeys::default(),
@@ -5006,6 +5044,12 @@ impl LeticodeConfig {
             },
             claude: ClaudeKeys {
                 max_turns: other.claude.max_turns.or(self.claude.max_turns),
+            },
+            codex: CodexKeys {
+                model_context_window: other
+                    .codex
+                    .model_context_window
+                    .or(self.codex.model_context_window),
             },
             // The user's only: see [`BrowserKeys`].
             browser: if other.level == Level::User {
@@ -5734,6 +5778,9 @@ struct LeticodeConfigFile {
     /// The `[claude]` table, see [`ClaudeKeys`].
     #[serde(default)]
     claude: Option<toml::Value>,
+    /// The `[codex]` table, see [`CodexKeys`].
+    #[serde(default)]
+    codex: Option<toml::Value>,
     /// The `[browser]` table, see [`BrowserKeys`].
     #[serde(default)]
     browser: Option<toml::Value>,
@@ -5800,6 +5847,7 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "dotenv",
     "notes",
     "claude",
+    "codex",
     "browser",
     "web_fetch",
     "web_search",

@@ -301,6 +301,9 @@ impl Harness {
         }
         let (sandbox, sandbox_config) = self.codex_sandbox();
         config.extend(sandbox_config);
+        config.extend(crate::codex_engine::context_window_config(
+            self.cfg.codex_context_window,
+        ));
         Ok(Launch {
             codex_home,
             model: self.cfg.codex.model.clone(),

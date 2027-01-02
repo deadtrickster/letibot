@@ -579,6 +579,11 @@ fn session_fallback(cfg: &mut Config) {
     if let Some(n) = cfg.leticode.claude.max_turns {
         cfg.claude_max_turns = Some(n);
     }
+    // And Codex's per-thread context window: the file's number, else the daemon's default; 0
+    // keeps Codex's own and sends neither override.
+    if let Some(n) = cfg.leticode.codex.model_context_window {
+        cfg.codex_context_window = n;
+    }
     // And what a usage limit does. The file's own word, else switch when a list exists and wait
     // without one: a limit with a known reset never fails a session.
     cfg.on_limit = cfg.leticode.limit_policy();

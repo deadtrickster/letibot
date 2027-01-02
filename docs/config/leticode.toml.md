@@ -226,6 +226,14 @@ The Claude Code engine (`/models claude`). A cap ends the turn where Claude Code
 |---|---|---|---|---|
 | `max_turns` | int >= 1 | none | both, project wins | most agentic turns one prompt may take on Claude Code (`claude --max-turns`); absent is no cap |
 
+## `[codex]`
+
+The Codex engine (`/models codex`). The window is a per-thread override on `thread/start` and `thread/resume`, never written to `~/.codex/config.toml`; the auto-compact limit is 90% of it. `0` sends neither and keeps Codex's own defaults.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `model_context_window` | int >= 0 | 560000 | both, project wins | raw context window Codex is told for each thread (`model_context_window`); the head shows 95% of it; 0 keeps Codex's own default |
+
 ## `[web_fetch]`
 
 The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once. The solver is a service of the operator's own, asked only when a site answers a bot check. Signing (Web Bot Auth) identifies the agent to sites that allow signed agents, such as Cloudflare's; it gets past no check that does not, and the solver stays the fallback.

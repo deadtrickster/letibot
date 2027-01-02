@@ -386,6 +386,43 @@ fn the_launch_names_the_stdio_transport_and_the_thread_runs_at_its_sandbox() {
 }
 
 #[test]
+fn the_thread_carries_the_context_window_and_its_auto_compact_limit() {
+    let launch = |window: u64| Launch {
+        codex_home: PathBuf::from("/fixture/codex-home"),
+        model: None,
+        sandbox: DEFAULT_SANDBOX.into(),
+        approval_policy: DEFAULT_APPROVAL.into(),
+        config: context_window_config(window),
+        resume_thread: None,
+        session: "s-one".into(),
+        extra: vec![],
+    };
+    let on = launch(DEFAULT_CONTEXT_WINDOW);
+    let params = on.thread_params(Path::new("/fixture/work"));
+    assert_eq!(params["config"]["model_context_window"], 560_000);
+    assert_eq!(params["config"]["model_auto_compact_token_limit"], 504_000);
+    let resumed = on.resume_params("thread-1", Path::new("/fixture/work"));
+    assert_eq!(resumed["config"]["model_context_window"], 560_000);
+    assert_eq!(resumed["config"]["model_auto_compact_token_limit"], 504_000);
+    // A configured 0 keeps Codex's own: neither key is sent on start or resume.
+    let off = launch(0);
+    let params = off.thread_params(Path::new("/fixture/work"));
+    assert!(params["config"].get("model_context_window").is_none());
+    assert!(
+        params["config"]
+            .get("model_auto_compact_token_limit")
+            .is_none()
+    );
+    let resumed = off.resume_params("thread-1", Path::new("/fixture/work"));
+    assert!(resumed["config"].get("model_context_window").is_none());
+    assert!(
+        resumed["config"]
+            .get("model_auto_compact_token_limit")
+            .is_none()
+    );
+}
+
+#[test]
 fn a_worktrees_git_common_dir_is_writable_too() {
     // A linked worktree's `.git` is a file; objects and refs live in the repository's common
     // dir, so `git commit` inside workspace-write needs that dir writable as well.

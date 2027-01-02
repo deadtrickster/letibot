@@ -156,6 +156,55 @@ fn claude_max_turns_is_read_at_both_levels_and_the_project_wins() {
     assert!(e.contains("max_turns"), "{e}");
 }
 
+/// `[codex] model_context_window` is read at both levels, the project's wins, `0` is a real
+/// answer (keep Codex's own), and an unknown key is refused by name.
+#[test]
+fn codex_model_context_window_is_read_at_both_levels_and_zero_keeps_codexs_own() {
+    let u = project_dir("codex_user");
+    let p = project_dir("codex_project");
+    let user = LeticodeConfig::load_as(
+        &write_file(&u, "[codex]\nmodel_context_window = 560000\n"),
+        Level::User,
+    )
+    .expect("the user file parses");
+    assert_eq!(user.codex.model_context_window, Some(560_000));
+    assert!(
+        user.skipped_sections.is_empty(),
+        "{:?}",
+        user.skipped_sections
+    );
+    let project = LeticodeConfig::load_as(
+        &write_file(&p, "[codex]\nmodel_context_window = 700000\n"),
+        Level::Project,
+    )
+    .expect("the project file parses");
+    assert_eq!(
+        user.overridden_by(&project).codex.model_context_window,
+        Some(700_000)
+    );
+    let quiet = LeticodeConfig::load_as(&write_file(&p, "[codex]\n"), Level::Project)
+        .expect("an empty table keeps the user's");
+    assert_eq!(
+        user.overridden_by(&quiet).codex.model_context_window,
+        Some(560_000)
+    );
+    let zero = LeticodeConfig::load_as(
+        &write_file(&p, "[codex]\nmodel_context_window = 0\n"),
+        Level::Project,
+    )
+    .expect("zero keeps Codex's own");
+    assert_eq!(zero.codex.model_context_window, Some(0));
+    let other = write_file(&p, "[codex]\nmodel_context_window_tokens = 560000\n");
+    let e = LeticodeConfig::load_as(&other, Level::Project).expect_err("no such key");
+    assert!(
+        e.contains("[codex]") && e.contains("model_context_window_tokens"),
+        "{e}"
+    );
+    let text = write_file(&p, "[codex]\nmodel_context_window = \"560000\"\n");
+    let e = LeticodeConfig::load_as(&text, Level::User).expect_err("a string is not a count");
+    assert!(e.contains("model_context_window"), "{e}");
+}
+
 /// The user level is the same file at a fixed path, read by the same call, so the two
 /// levels cannot disagree about what a key means and the user level is not a second
 /// grammar to learn.

@@ -722,6 +722,25 @@ pub fn refused_pictures<'a>(parts: impl Iterator<Item = &'a UserPart>) -> Vec<St
 // Launch and process
 // ---------------------------------------------------------------------------
 
+/// Raw context window Codex is told per thread unless `[codex] model_context_window` names
+/// another: Codex shows 95% of it, so 560000 leaves 532000 usable. `0` sends no override.
+pub const DEFAULT_CONTEXT_WINDOW: u64 = 560_000;
+
+/// The per-thread overrides that give Codex a context window: `model_context_window` and its
+/// auto-compact limit at 90% of it. `0` sends neither, keeping Codex's own defaults.
+pub fn context_window_config(window: u64) -> Vec<(String, Value)> {
+    if window == 0 {
+        return Vec::new();
+    }
+    vec![
+        ("model_context_window".to_string(), json!(window)),
+        (
+            "model_auto_compact_token_limit".to_string(),
+            json!(window.saturating_mul(9) / 10),
+        ),
+    ]
+}
+
 /// How a session's app-server is started and what its thread runs at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Launch {
