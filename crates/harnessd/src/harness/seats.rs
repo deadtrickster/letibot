@@ -41,71 +41,111 @@ pub(crate) enum SeatWait {
     Stopped,
 }
 
+/// The seat limit `pc`'s door states and the address to ask for it. `None` when the door states no
+/// limit — today's behaviour — or has no http address the server could be asked at.
+pub(crate) fn seat_limit_of(
+    pc: &crate::config::ProviderConfig,
+    file: Option<&std::path::Path>,
+) -> Option<(String, usize)> {
+    let limit = letibot_provider::registry::max_concurrent(&pc.name, file)?;
+    // The door's own address, from the same file the limit came from: two doors behind one server
+    // share one reading, and a door's `url =` is what its sessions actually post to.
+    let url = letibot_provider::registry::lookup(&pc.name, file).ok()?.url;
+    Some((url.to_string(), limit))
+}
+
+/// What the server at `url` says about its seats, saying once per address the sentence a mute server
+/// deserves: a stated limit nobody will answer questions about is not enforced.
+fn seat_reading(hub: &Hub, url: &str, door: &str, limit: usize) -> Reading {
+    let reading = letibot_provider::seats::seats(url);
+    if matches!(reading, Reading::Unknown) && letibot_provider::seats::first_saying_unknown(url) {
+        hub.warn(
+            "model_seat_unknown",
+            format!(
+                "`{door}` states `max_concurrent = {limit}` but answers neither its `/metrics` \
+                 gauges nor its `/slots`, so its seats are not counted and rounds go to it as they \
+                 always did"
+            ),
+        );
+    }
+    reading
+}
+
+/// The seat count with THIS BOX folded in: a cached reading cannot make this box's own open
+/// requests disappear, and the larger of the two is what every refusal and wait is read with.
+fn seat_taken(url: &str, reading: Reading, limit: usize) -> (usize, usize) {
+    let capacity = reading.capacity_at(limit).unwrap_or(limit);
+    let taken = reading
+        .taken()
+        .unwrap_or(0)
+        .max(letibot_provider::seats::held(url));
+    (taken, capacity)
+}
+
+/// Why a MOVE onto `choice` would land on a full door, if it would: `(taken, capacity)`. The door
+/// the session is already on is exempt (a rebuild is not a move), and `None` is `local`. Free of
+/// `Harness` so `switch_ask::line_to_promise` checks the door where the line is answered.
+pub(crate) fn move_refused(
+    choice: Option<&crate::config::ProviderConfig>,
+    now: &str,
+    file: Option<&std::path::Path>,
+    hub: &Hub,
+) -> Option<(usize, usize)> {
+    let pc = choice?;
+    if crate::harness::models::model_name_of(&Some(pc.clone())) == now {
+        return None;
+    }
+    let (url, limit) = seat_limit_of(pc, file)?;
+    let reading = seat_reading(hub, &url, &pc.name, limit);
+    let (taken, capacity) = seat_taken(&url, reading, limit);
+    (taken >= capacity).then_some((taken, capacity))
+}
+
+/// The `model_seat_full` line: the numbers, and what the door's key is.
+pub(crate) fn seat_full_warn(target: &str, busy: usize, capacity: usize) -> String {
+    format!(
+        "{target} is not switched to: all {capacity} of its seats are working \
+         ({busy}/{capacity} busy on the server)"
+    )
+}
+
+/// The refusal a caller reads: the numbers and what to do instead.
+pub(crate) fn seat_full_said(target: &str, busy: usize, capacity: usize) -> String {
+    format!(
+        "{}, and the move would queue inside it where nothing about it reaches this session. \
+         Nothing changed. `/models` names a door with a seat free, a `[fallback]` list moves this \
+         session there by itself, or asking again in a moment takes it when one frees.",
+        seat_full_warn(target, busy, capacity)
+    )
+}
+
 impl Harness {
-    /// The seat limit `pc`'s door states and the address to ask for it. `None` when the door states
-    /// no limit — today's behaviour — or has no http address the server could be asked at.
+    /// The seat limit `pc`'s door states and the address to ask for it.
     pub(crate) fn seat_limit_of(
         &self,
         pc: &crate::config::ProviderConfig,
     ) -> Option<(String, usize)> {
-        let file = self.cfg.providers_file.as_deref();
-        let limit = letibot_provider::registry::max_concurrent(&pc.name, file)?;
-        // The door's own address, from the same file the limit came from: two doors behind one
-        // server share one reading, and a door's `url =` is what its sessions actually post to.
-        let url = letibot_provider::registry::lookup(&pc.name, file).ok()?.url;
-        Some((url.to_string(), limit))
+        seat_limit_of(pc, self.cfg.providers_file.as_deref())
     }
 
-    /// What the server at `url` says about its seats, saying once per address the sentence a mute
-    /// server deserves: a stated limit nobody will answer questions about is not enforced.
+    /// What the server at `url` says about its seats.
     fn seat_reading(&self, url: &str, door: &str, limit: usize) -> Reading {
-        let reading = letibot_provider::seats::seats(url);
-        if matches!(reading, Reading::Unknown) && letibot_provider::seats::first_saying_unknown(url)
-        {
-            self.hub.warn(
-                "model_seat_unknown",
-                format!(
-                    "`{door}` states `max_concurrent = {limit}` but answers neither its `/metrics` \
-                     gauges nor its `/slots`, so its seats are not counted and rounds go to it as \
-                     they always did"
-                ),
-            );
-        }
-        reading
+        seat_reading(&self.hub, url, door, limit)
     }
 
-    /// Why a round would find every seat on `pc` working, if it would: `(taken, capacity)`, where
-    /// capacity is the key capped by `/props` `parallel_max` when the server publishes one, and the
-    /// smaller of the key and the slot list on the `/slots` fallback.
-    fn full_reading(&self, pc: &crate::config::ProviderConfig) -> Option<(usize, usize)> {
-        let (url, limit) = self.seat_limit_of(pc)?;
-        let reading = self.seat_reading(&url, &pc.name, limit);
-        let (taken, capacity) = self.seat_taken(&url, reading, limit);
-        (taken >= capacity).then_some((taken, capacity))
-    }
-
-    /// The seat count with THIS BOX folded in: the server's reading is the fleet's and up to two
-    /// seconds stale, and `max_concurrent` is a promise about this box — the requests the box
-    /// itself is holding are the one part of the count a cached reading cannot make disappear.
-    /// The larger of the two is what a refusal, a wait line and the overrun rule are read with;
-    /// the request gate inside the door (`letibot_provider::seats::take`) is the hard bound.
+    /// The seat count with THIS BOX folded in.
     fn seat_taken(&self, url: &str, reading: Reading, limit: usize) -> (usize, usize) {
-        let capacity = reading.capacity_at(limit).unwrap_or(limit);
-        let taken = reading
-            .taken()
-            .unwrap_or(0)
-            .max(letibot_provider::seats::held(url));
-        (taken, capacity)
+        seat_taken(url, reading, limit)
     }
 
-    /// Why a MOVE onto `pc` would land on a full door, if it would. The door this session is already
-    /// on is exempt — the rule for the same shape: that is a rebuild and not a move, and
-    /// refusing it would strand the session on the door it is already sitting in.
+    /// Why a MOVE onto `pc` would land on a full door, if it would.
     pub(crate) fn no_seat_for(&self, pc: &crate::config::ProviderConfig) -> Option<(usize, usize)> {
-        if crate::harness::models::model_name_of(&Some(pc.clone())) == self.model_name() {
-            return None;
-        }
-        self.full_reading(pc)
+        move_refused(
+            Some(pc),
+            &self.model_name(),
+            self.cfg.providers_file.as_deref(),
+            &self.hub,
+        )
     }
 
     /// The same question in the form a `[fallback]` list spells it: a `/models` name, no door yet.

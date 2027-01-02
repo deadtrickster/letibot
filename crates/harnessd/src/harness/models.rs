@@ -1122,18 +1122,10 @@ impl Harness {
                     let target = model_name_of(&Some(pc.clone()));
                     self.hub.warn(
                         "model_seat_full",
-                        format!(
-                            "{target} is not switched to: all {capacity} of its seats are working \
-                             ({busy}/{capacity} busy on the server)"
-                        ),
+                        super::seats::seat_full_warn(&target, busy, capacity),
                     );
-                    return Err(HarnessError::Setup(format!(
-                        "{target} is not switched to: all {capacity} of its seats are working \
-                         ({busy}/{capacity} busy on the server), and the move would queue inside \
-                         it where nothing about it reaches this session. Nothing changed. \
-                         `/models` names a door with a seat free, a `[fallback]` list moves this \
-                         session there by itself, or asking again in a moment takes it when one \
-                         frees."
+                    return Err(HarnessError::Setup(super::seats::seat_full_said(
+                        &target, busy, capacity,
                     )));
                 }
                 // A door whose window cannot hold the conversation is moved onto by folding to fit

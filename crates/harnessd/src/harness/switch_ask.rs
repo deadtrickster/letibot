@@ -496,6 +496,30 @@ pub(crate) fn resolve_line(
     }
 }
 
+/// A mid-turn `models NAME when` line resolved and checked BEFORE its pending sentence is said, so
+/// the answer is the one that will happen: a move onto a full door is refused here (R711) and only
+/// a switch this session can make is stashed. `Err` is the refusal; `--subagents` and a fold skip.
+pub(crate) fn line_to_promise(
+    line: &str,
+    file: Option<&std::path::Path>,
+    now: &str,
+    hub: &Hub,
+    when: SwitchWhen,
+) -> Result<(Option<ProviderConfig>, String, bool), String> {
+    let (choice, target, subagents) = resolve_line(line, file)?;
+    if subagents || when == SwitchWhen::OnCompaction {
+        return Ok((choice, target, subagents));
+    }
+    if let Some((busy, capacity)) = super::seats::move_refused(choice.as_ref(), now, file, hub) {
+        hub.warn(
+            "model_seat_full",
+            super::seats::seat_full_warn(&target, busy, capacity),
+        );
+        return Err(super::seats::seat_full_said(&target, busy, capacity));
+    }
+    Ok((choice, target, subagents))
+}
+
 /// The whole of `/models NAME when` on the asking thread: resolve, pose with each choice's cost,
 /// and leave the answer for the turn to apply where its moment comes. `between_turns` says which
 /// card this is; the answer it leaves is read by the same two doors either way.
