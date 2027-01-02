@@ -226,8 +226,8 @@ fn a_detected_diff_is_drawn_as_the_edit_card_draws_one() {
     );
     // The edit card's own seam, counting what it hid.
     let hidden = drawn.len() - 8;
-    let rows = if hidden == 1 { "row" } else { "rows" };
-    let seam = format!("… +{hidden} diff {rows} · /t unfolds it");
+    let noun = if hidden == 1 { "row" } else { "rows" };
+    let seam = format!("… +{hidden} diff {noun} · /t unfolds it");
     assert_eq!(
         folded.last().map(|l| l.trim()),
         Some(seam.as_str()),
