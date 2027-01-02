@@ -83,6 +83,7 @@ pub fn row(listed: &Listed, host: &str, at: u64) -> Value {
     };
     let (steps, done, running, queued, failed) = count(&dir, state);
     let (state_word, why) = standing(state);
+    let is_alive = alive(state);
     json!({
         "run": state.started.run,
         "workflow": state.started.workflow,
@@ -94,10 +95,10 @@ pub fn row(listed: &Listed, host: &str, at: u64) -> Value {
         "trigger": trigger_json(&state.started.trigger),
         "started_ms": state.started_ms,
         "updated_ms": state.last_ms,
-        "took_ms": took_ms(state, at),
+        "took_ms": took_ms(state, at, is_alive),
         "steps": steps, "done": done, "running": running, "queued": queued, "failed": failed,
         "stopped_on": stopped_on(&dir, state),
-        "driver": proc_json(state.driver, alive(state)),
+        "driver": proc_json(state.driver, is_alive),
         "files": files(&dir, manifest(&dir).ok().and_then(|m| m.grant.progress)),
     })
 }
@@ -527,10 +528,13 @@ fn error_word(e: ErrorKind) -> &'static str {
     }
 }
 
-fn took_ms(state: &State, at: u64) -> u64 {
-    let to = match &state.ended {
-        Some(_) => state.last_ms,
-        None => at,
+/// How long the run took. An ended run took what its journal says. A run whose driver is gone took
+/// the time up to its last record and no more: a run that died six hours ago is not six hours long.
+fn took_ms(state: &State, at: u64, alive: bool) -> u64 {
+    let to = if state.ended.is_some() || !alive {
+        state.last_ms
+    } else {
+        at
     };
     to.saturating_sub(state.started_ms)
 }

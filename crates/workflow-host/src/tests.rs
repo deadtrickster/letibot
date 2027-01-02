@@ -959,6 +959,18 @@ fn a_schema_that_points_at_its_own_definitions_is_checked_through_the_point() {
 /// a duration is an exact number rather than a race with the clock. The driver is gone: a reader is
 /// looking at a run nobody is driving, which is the only case a listing has for an old run.
 fn written(root: &Path, id: &str, started_at: u64, rest: &[(u64, Entry)]) -> PathBuf {
+    written_driver(root, id, GONE, started_at, rest)
+}
+
+/// [`written`] with the driver named: a run whose driver is this test's own process is a run a
+/// reader has to call `running`, which is the only way to test the clock of a run still going.
+fn written_driver(
+    root: &Path,
+    id: &str,
+    driver: Proc,
+    started_at: u64,
+    rest: &[(u64, Entry)],
+) -> PathBuf {
     written_from(
         root,
         id,
@@ -969,7 +981,7 @@ fn written(root: &Path, id: &str, started_at: u64, rest: &[(u64, Entry)]) -> Pat
             manifest_sha256: "f".into(),
             args: vec!["--limit".into(), "2".into()],
             folder: "/work/letibot".into(),
-            driver: GONE,
+            driver,
             trigger: crate::journal::Trigger {
                 command: "letibot workflow run t --limit 2".into(),
                 session: String::new(),
@@ -1523,6 +1535,58 @@ fn a_step_the_driver_died_on_is_not_running() {
         run["result"],
         Value::Null,
         "it never ended, so it has no result"
+    );
+}
+
+#[test]
+fn a_run_whose_process_is_gone_is_not_as_long_as_the_wait_since() {
+    let data = TempDir::new("wf-view-took");
+    let root = crate::root_in(data.path());
+    // One step asked and answered by 1_300 and no `ended`: what the run took is the journal's,
+    // but whether it is still going is the driver's, and the two cases read two different clocks.
+    let rest = vec![
+        (
+            1_100u64,
+            Entry::Scheduled(asked_after("list", &[], command("echo list"))),
+        ),
+        (
+            1_200,
+            Entry::Dispatched {
+                key: "list".into(),
+                attempt: 1,
+            },
+        ),
+        (
+            1_300,
+            Entry::Outcome {
+                key: "list".into(),
+                outcome: ran(0),
+            },
+        ),
+    ];
+    written(&root, "wf-gone", 1_000, &rest);
+    written_driver(&root, "wf-live", Proc::me(), 1_000, &rest);
+
+    // Read six seconds after it started.
+    let gone = crate::view::detail_at(&root, "wf-gone", "box", 7_000).unwrap();
+    assert_eq!(gone["state"], json!("interrupted"), "{gone}");
+    assert_eq!(gone["updated_ms"], json!(1_300));
+    assert_eq!(
+        gone["took_ms"],
+        json!(300),
+        "it took the time to its last record and no more: a run that died hours ago is not hours long"
+    );
+
+    let live = crate::view::detail_at(&root, "wf-live", "box", 7_000).unwrap();
+    assert_eq!(
+        live["state"],
+        json!("running"),
+        "its driver is this test's own process: {live}"
+    );
+    assert_eq!(
+        live["took_ms"],
+        json!(6_000),
+        "a run going now has been going since it started"
     );
 }
 
