@@ -1056,6 +1056,19 @@ fn answered(answer: Value) -> Outcome {
     })
 }
 
+/// The five counts of a row or of a run document, as numbers: an assertion about counts compares
+/// numbers, and a missing one fails rather than reading as zero.
+fn counts(run: &Value) -> (u64, u64, u64, u64, u64) {
+    let n = |k: &str| run[k].as_u64().unwrap_or(u64::MAX);
+    (
+        n("steps"),
+        n("done"),
+        n("running"),
+        n("queued"),
+        n("failed"),
+    )
+}
+
 #[test]
 fn a_run_row_says_who_started_it_and_how_long_it_took() {
     let data = TempDir::new("wf-view-row");
@@ -1117,16 +1130,7 @@ fn a_run_row_says_who_started_it_and_how_long_it_took() {
         row["driver"],
         json!({"pid": GONE.pid, "start": GONE.start, "alive": false})
     );
-    assert_eq!(
-        (
-            row["steps"],
-            row["done"],
-            row["running"],
-            row["queued"],
-            row["failed"]
-        ),
-        (json!(1), json!(1), json!(0), json!(0), json!(0))
-    );
+    assert_eq!(counts(row), (1, 1, 0, 0, 0), "one step, ended");
     assert_eq!(
         row["stopped_on"],
         Value::Null,
@@ -1190,9 +1194,9 @@ fn a_run_started_before_the_trigger_was_kept_says_it_does_not_know() {
             session: "s-1798738104991017744".into(),
         },
     };
-    written_from(&root, "wf-t-new", &started, 900, &[]);
+    written_from(&root, "wf-t-new", &started, 3_000, &[]);
     let rows = crate::view::rows_at(&root, "box", 9_000);
-    assert_eq!(rows[0]["run"], json!("wf-t-new"), "newest first");
+    assert_eq!(rows[0]["run"], json!("wf-t-new"), "newest started first");
     assert_eq!(rows[0]["trigger"]["kind"], json!("session"));
     assert_eq!(
         rows[0]["trigger"]["session"],
@@ -1299,6 +1303,8 @@ fn a_run_is_drawn_with_the_edges_the_guest_asked_for() {
     );
     let run = crate::view::detail_at(&root, "wf-t-fan", "box", 9_000).unwrap();
     let keys: Vec<&str> = run["nodes"]
+        .as_array()
+        .unwrap()
         .iter()
         .map(|n| n["key"].as_str().unwrap())
         .collect();
@@ -1319,6 +1325,8 @@ fn a_run_is_drawn_with_the_edges_the_guest_asked_for() {
         "the edges are the `after` sets and nothing else"
     );
     let asked_for: usize = run["nodes"]
+        .as_array()
+        .unwrap()
         .iter()
         .map(|n| n["after"].as_array().unwrap().len())
         .sum();
@@ -1378,16 +1386,7 @@ fn a_run_is_drawn_with_the_edges_the_guest_asked_for() {
         json!({"exec": ["sh", "seq", "sleep"], "session": null}),
         "`null` is the grant saying no session at all"
     );
-    assert_eq!(
-        (
-            run["steps"],
-            run["done"],
-            run["running"],
-            run["queued"],
-            run["failed"]
-        ),
-        (json!(4), json!(4), json!(0), json!(0), json!(0))
-    );
+    assert_eq!(counts(run), (4, 4, 0, 0, 0), "every node ended");
 }
 
 #[test]
@@ -1514,14 +1513,8 @@ fn a_step_the_driver_died_on_is_not_running() {
     assert_eq!(md["tone"], json!("idle"));
     assert_eq!(md["evidence"]["seen"], json!("unclaimed"));
     assert_eq!(
-        (
-            run["steps"],
-            run["done"],
-            run["running"],
-            run["queued"],
-            run["failed"]
-        ),
-        (json!(2), json!(0), json!(0), json!(1), json!(1)),
+        counts(run),
+        (2, 0, 0, 1, 1),
         "the counts are the nodes: a lost step is not counted as running"
     );
     assert_eq!(run["stopped_on"]["key"], json!("list"));
@@ -1593,14 +1586,9 @@ fn a_command_that_exited_nonzero_is_bad_to_a_reader_though_the_run_finished() {
         json!("3 tests failed\n")
     );
     assert_eq!(
-        (
-            run["steps"],
-            run["done"],
-            run["running"],
-            run["queued"],
-            run["failed"]
-        ),
-        (json!(1), json!(1), json!(0), json!(0), json!(0))
+        counts(run),
+        (1, 1, 0, 0, 0),
+        "a red exit is a result, not a failure"
     );
     assert_eq!(run["stopped_on"], Value::Null);
 }
