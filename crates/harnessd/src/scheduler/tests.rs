@@ -11,7 +11,7 @@ use super::*;
 // The door's own verb, so a test can ask it the way the room does.
 use letibot_room::Schedules as _;
 
-// 2026-12-25 00:00:00 UTC.
+// A Friday at midnight UTC.
 const XMAS_MS: u64 = 1_798_156_800_000;
 const HOUR: u64 = 3_600_000;
 const DAY: u64 = 24 * HOUR;
@@ -32,7 +32,7 @@ struct Fake {
     /// Exit codes the next polls of a fake run answer; `None` keeps it running.
     ended: Option<i32>,
     /// The watcher is GONE: the poll answers an exit with no code, which is what an adopted handle
-    /// says about a pid that is no longer the process recorded there.
+    /// says about a pid that is not the process recorded there.
     gone: bool,
     signals: Vec<bool>,
 }
@@ -604,10 +604,9 @@ fn started(rig: &Rig, e: &mut Engine) {
     e.tick();
 }
 
-/// The report this is for (2027-01-01, `letibot.deslop-1798765203176`): `letibot rooms restart`
-/// took the coordinator with it - it runs in the room daemon's cgroup - while the session it had
-/// prompted kept working. The new coordinator adopted the dead pid, found no `result.json`, and
-/// wrote `failed: ended with no exit code and no result` over a run that was not over.
+/// `letibot rooms restart` took the coordinator with it - it runs in the room daemon's cgroup -
+/// while the session it had prompted kept working. A new coordinator adopted the dead pid, found no
+/// `result.json`, and wrote `failed: ended with no exit code and no result` over a live run.
 #[test]
 fn an_orphaned_run_whose_session_is_still_working_stays_open() {
     let rig = Rig::new("orphan-live", HOURLY, XMAS_MS);
@@ -644,7 +643,7 @@ fn an_orphaned_run_whose_session_is_still_working_stays_open() {
         "the witness is asked the session and the socket the runner recorded"
     );
 
-    // Asked on its own clock: every ask is a head on that daemon, and 5s is not a need.
+    // Asked on its own clock: every ask is a head on that daemon, and the tick is far shorter.
     rig.at(XMAS_MS + HOUR + 10_000);
     e.tick();
     assert_eq!(watch.asked().len(), 1, "10s on: the last answer stands");

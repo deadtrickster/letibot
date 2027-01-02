@@ -100,9 +100,9 @@ impl App {
         self.turn.as_ref().and_then(|t| t.live_from)
     }
 
-    /// The live marker's run, read again after the rows under it were renumbered: a page landing above
-    /// or rows dropped above move every index, and a run left at its old number reads next frame as a
-    /// marker that moved, which rebuilt the whole window a second time.
+    /// The live marker's run, read again after the rows under it were renumbered: a page landing
+    /// above or rows dropped above move every index, and a run left at its old number would read
+    /// next frame as a marker that moved, rebuilding the whole window.
     pub(crate) fn restate_marker_run(&mut self) {
         let live = self.marker_facts.live;
         self.marker_facts.run = self.newest_run_row(&live);
@@ -645,10 +645,9 @@ impl App {
         Some(self.spans[i].row)
     }
 
-    /// The body line drawn at terminal row `y`, as the last frame numbered it. The click handlers ask
-    /// this to tell a row's header from its own lines; the frame's `view_top` answers where the window
-    /// starts, which is the only honest source between two frames. The rows the frame padded ABOVE the
-    /// conversation hold no line, so a row inside them is nobody's ([`App::view_pad`]).
+    /// The body line drawn at terminal row `y`, as the last frame numbered it. Click handlers ask
+    /// this to tell a row's header from its own lines; the frame's `view_top` is the only honest
+    /// source between frames. Rows the frame padded ABOVE hold no line ([`App::view_pad`]).
     pub(crate) fn line_at(&self, y: u16) -> Option<usize> {
         let top = self
             .hits
@@ -709,12 +708,8 @@ impl App {
     }
 
     /// Which rows open a call's whole text: the clause the walk draws at the foot of a `task`,
-    /// `task_start` or `task_message` row whose arguments the header cut short. The predicate is the
-    /// drawing's own (`tool_result::call_brief`), asked of the same row, so a clause cannot be drawn
-    /// with no door behind it and a door cannot stand on a row that carries no clause.
-    ///
-    /// ONE row per call - the clause's own - and not the row above it: that header is already a door
-    /// (it opens the call's payload window), and a row cannot answer two clicks.
+    /// `task_start` or `task_message` row whose arguments the header cut short, asked of the same
+    /// predicate the drawing uses (`tool_result::call_brief`). ONE row per call, not the row above.
     pub(crate) fn brief_rows_in(&self, start: usize, end: usize) -> Vec<(usize, usize)> {
         let end = end.min(self.hist_lines.len());
         self.spans
@@ -1257,9 +1252,8 @@ impl App {
             return;
         }
         // The base starts at its transcript's first row, so what is above it is an EARLIER
-        // transcript's: the rows a fold left on the screen as history. Their ids say which transcript
-        // and where, and the store still holds them, so the page is asked for in that transcript's
-        // own ordinal space - the one place a head can name them.
+        // transcript's: rows a fold left as history. Their ids say which transcript and where, so
+        // the page is asked in its own ordinal space - the one place a head can name them.
         let Some((transcript, oldest)) = self.oldest_held_row() else {
             return;
         };
@@ -1310,10 +1304,8 @@ impl App {
     }
 
     /// A page of rows the daemon answered, placed on the end of the window it asked about. Every
-    /// row this head holds is one contiguous run of the session, so a page lands where it joins
-    /// that run or not at all, and a page that does not join is read in the direction it names.
-    /// `transcript` is set when the page is a page of an EARLIER transcript - the history above a
-    /// fork's base - and `None` for the one the session speaks.
+    /// row this head holds is one contiguous run, so a page lands where it joins that run or not at
+    /// all. `transcript` is set for a page of an EARLIER transcript: the history above a fork.
     pub(crate) fn apply_rows(
         &mut self,
         from: usize,
@@ -1786,11 +1778,9 @@ impl App {
         (!self.following()).then_some("holding")
     }
 
-    /// Whether the row is drawn is the set's question, and the name on the status row is the set's name: the
-    /// profile when the set is one, and `custom …` when a switch has moved. Labelled, because the
-    /// bare profile (`read-edits`) sat on the composer's edge in the slot a reader takes for the
-    /// permission mode, and the 12-24 sweep read `read-edits` as a permission bug on an `automode`
-    /// session. The label is the `/status` row's own key, so the chip and the row share one word.
+    /// Whether the row is drawn is the set's question, and the name on the status row is the set's:
+    /// the profile when the set is one, and `custom …` when a switch has moved. Labelled, because a
+    /// bare profile (`read-edits`) reads as a permission mode; the label is `/status`'s key.
     pub fn rung_state(&self) -> Option<String> {
         let v = self.visibility;
         (v.hides_the_working() || v.profile().is_none())
@@ -1886,9 +1876,9 @@ pub(crate) fn round_results(
     out
 }
 
-/// How much transcript a head will walk from the beginning before it renders the tail instead. The
-/// walk is ~40 ms for 6000 rows, so 2 MB is well under a frame's budget and the incremental marks
-/// it buys are worth having; above it the only affordable thing is the end.
+/// How much transcript a head will walk from the beginning before it renders the tail instead.
+/// Under it the incremental marks the walk buys are worth having; above it the end is the only
+/// affordable thing.
 pub(crate) const SELF_WALK_LIMIT: usize = 2 * 1024 * 1024;
 
 /// How many bytes of row text a head holds before it lets the oldest rows above the window go. The

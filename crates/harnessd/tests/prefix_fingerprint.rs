@@ -1,10 +1,6 @@
 //! A session's message 0 is frozen, and a daemon that would now compose a different one has
-//! something to say about it.
-//!
-//! The byte vocabulary throughout: a `Harness` renders its prefix at open, and a fixture that asked
-//! for a GGUF was `None` in every build without `--features local` - so every landing check and every
-//! session run reported `ok` for a suite that had returned at its first line. Nothing here
-//! needs a model, a server or a GGUF.
+//! something to say about it. The byte vocabulary throughout, so nothing here needs a model, a
+//! server or a GGUF.
 
 use std::sync::Arc;
 
@@ -239,10 +235,8 @@ fn an_unchanged_prompt_is_silent_and_a_changed_one_names_reseat() {
     );
 
     // (3) A re-seat takes the sentence away, because it stops being true: `/reseat` forks the
-    // conversation onto the prompt this daemon composes now, so a head attaching afterwards
-    // must not be told the session is speaking an older one. Through the door a bare `/reseat`
-    // runs: a fork handed an empty summary and no tail is refused, since it would drop every row
-    // with nothing standing in for them, and a re-seat carries all of them.
+    // conversation onto the prompt this daemon composes now, so a head attaching afterwards is
+    // not told the session speaks an older one. A bare `/reseat` carries every row, so it lands.
     let seated = h.transcript_id().to_string();
     let rows = h.items().len();
     let reseated = h.reingest().expect("the re-seat must land");

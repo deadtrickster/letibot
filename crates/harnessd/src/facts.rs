@@ -14,10 +14,8 @@ use letibot_tools::builtins::harness_view::HarnessFacts;
 pub type DisclosureSlot = Arc<std::sync::Mutex<Vec<(String, String, String)>>>;
 
 /// The model this session's turns ACTUALLY go to now - the live door after every `/models`
-/// switch, in the spelling `Harness::provider_line` gives - seeded at open and rewritten by
-/// every door that moves the model. The slot above holds what the CONFIGURATION said at open,
-/// which no switch moves, so the `[session model]` disclosure headlines this and follows it
-/// with the configured line.
+/// switch - seeded at open and rewritten by every door that moves the model. The slot above holds
+/// what the CONFIGURATION said at open, so `[session model]` headlines this, then that line.
 pub type ModelDoorSlot = Arc<std::sync::Mutex<Option<String>>>;
 
 /// The state words that mean a child is still there. The empty word is the belt for a row whose

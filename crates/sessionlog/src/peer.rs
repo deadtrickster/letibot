@@ -425,7 +425,7 @@ mod tests {
     fn the_chat_head_is_the_operators_connection() {
         assert_eq!(Role::of(CHAT_HEAD_KIND), Role::Operator);
         assert_eq!(Role::of(" chat "), Role::Operator);
-        // The kinds that were the operator's before this kind existed still are.
+        // The other operator kinds still are.
         for kind in ["tui", "remote", "acp", "editor"] {
             assert_eq!(Role::of(kind), Role::Operator, "{kind}");
         }

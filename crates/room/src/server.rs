@@ -69,8 +69,7 @@ pub const ASK_GRACE_MS: u64 = 300_000;
 
 /// How long an ask may stand whose TARGET answers to nobody at all - no connection, no guest, no
 /// seat a linked box announced, no member of a project's tree. A session that stopped keeps its
-/// tree row, so this is never a liveness settle; a handle nothing resolves to can never answer, and
-/// an open ask is kept for ever.
+/// tree row, so this is never a liveness settle; an ask nothing can answer is kept for ever.
 pub const ASK_UNROUTABLE_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// How many frames one connection may have waiting for its writer thread: roughly a megabyte at a
@@ -79,19 +78,18 @@ pub const ASK_UNROUTABLE_MS: u64 = 24 * 60 * 60 * 1000;
 pub const OUTBOX: usize = 256;
 
 /// How long one frame may take to reach a reader before its connection is ended. A local socket
-/// that cannot take 4 KiB in this long has a peer that is not reading, and waiting longer means
+/// that cannot take a frame in this long has a peer that is not reading, and waiting longer means
 /// the room's own writer threads pile up behind it.
 pub const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long a connection may take to say its `Hello`. The connection itself has no read bound - a
 /// head that has greeted the room and then says nothing for an hour is a head - but a client that
-/// connected and never greeted holds a thread and two descriptors until it does, and that is the
-/// budget a coordinator runs out of.
+/// connected and never greeted holds a thread and two descriptors until it does.
 pub const HELLO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How long one frame may be, in bytes: one line of JSON. A project's tree is a few hundred bytes a
-/// session, so 1 MiB holds several thousand of them; past it the line is a peer holding the room's
-/// memory, not a request, and the connection is closed.
+/// How long one frame may be, in bytes: one line of JSON. A project's tree fits well inside it;
+/// past it the line is a peer holding the room's memory, not a request, and the connection is
+/// closed.
 pub const MAX_FRAME_BYTES: usize = 1 << 20;
 
 /// How many principals one coordinator keeps an inbox cursor for. A connection may name itself
@@ -134,8 +132,7 @@ struct Conn {
     marks: bool,
     /// The log's head when this connection joined: everything up to it is the join digest's
     /// business and a line after it is pushed live - one door, never both. Rewritten once, when a
-    /// `hello` answered before the chat store was attached is brought up to the store's head
-    /// ([`Server::with_chat_store`]).
+    /// `hello` answered before the chat store was attached is brought up to the store's head.
     joined_through: AtomicU64,
 }
 
@@ -226,8 +223,7 @@ impl Tracked {
 
 /// The door a prompt that stands on a SCHEDULE is checked through. The room does not read the
 /// operator's schedule config - that is another process's file - so whatever runs the schedules
-/// answers for them, and it answers on the pid the kernel named for the connection: a row's
-/// consent belongs to the run that row started and to no other process.
+/// answers for them on the pid the kernel named: a row's consent belongs to the run it started.
 pub trait Schedules: Send + Sync {
     /// Ok(()) when `pid` is a live run of the schedule `schedule` names (`<project>/<name>`) and
     /// that row may prompt `session`. The `Err` is the sentence the asker reads.
@@ -301,10 +297,9 @@ struct Inner {
     /// The token a connection must present to be the operator, minted at [`Server::with_options`]
     /// and written beside the socket in mode 0600. The seat is a file, not a word in a frame.
     operator_token: String,
-    /// When each session's last room connection closed, by session: the room's one answer to *is
-    /// this session running now*. Set on the last close and cleared by the next `Hello`, because a
-    /// connection is the daemon's liveness and a session that closed its own is not a session that
-    /// crashed.
+    /// When each session's last room connection closed, by session: the room's one answer to
+    /// whether this session is running now. Set on the last close and cleared by the next `Hello`,
+    /// because a connection is the daemon's liveness and a closed one is not a crash.
     gone_since: Mutex<BTreeMap<String, u64>>,
     /// When each peer box's link last went down, by host: the liveness an ask across boxes
     /// escalates on, since no connection here speaks for a seat there.
@@ -343,8 +338,7 @@ struct Inner {
     inherited: bool,
     /// Every thread this server started - the accept loop, the clock, the peer's event reader, and
     /// one reader and one writer per connection. `stop` drains and joins them, so nothing of this
-    /// room writes after it returns: a coordinator's threads outliving it is how a test's scratch
-    /// directory is written after the test removed it.
+    /// room writes after it returns, not even a test's scratch directory after the test removed it.
     threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
     /// The socket of each connection that has no [`Conn`] yet: a peer that connects and never says
     /// `Hello` is a thread parked on a read, and only shutting the socket ends it before
@@ -358,8 +352,7 @@ struct Inner {
     seat_host: Mutex<String>,
     /// Who owns which box's hardware and services, by host: the operator's `owner` lines in
     /// `hosts.toml`, handed in by the coordinator at its start ([`Server::with_box_owners`]). This
-    /// crate reads no configuration file, so the fact arrives rather than being looked up, and a
-    /// box with no entry is a box whose owner nobody declared - said as "ask the operator".
+    /// crate reads no configuration file, so a box with no entry is answered "ask the operator".
     box_owners: Mutex<BTreeMap<String, BoxOwner>>,
     /// The seat id behind each name that has connected, by that name: what [`Server::principal_of`]
     /// answers for a bridge, whose id nothing in the room could derive. Bounded like the cursors.
@@ -374,9 +367,8 @@ struct Inner {
     /// a link coming up (or a beacon sending again) is what clears it.
     beacon_cut: AtomicBool,
     /// The door a MEANING watch is scored through - the box's one embedder, handed in by the
-    /// daemon. `None` is a room that cannot score meaning, and a meaning watch then matches
-    /// nothing - said once when the watch is added rather than silently. Memory only, and never
-    /// held across a chat lock: a model call under it would stop every room on the box.
+    /// daemon. `None` is a room that cannot score meaning; a meaning watch matches nothing.
+    /// Never held across a chat lock: a model call under it would stop every room on the box.
     meaning: Mutex<Option<std::sync::Arc<dyn crate::watch::Meaning>>>,
     /// The door a `because: schedule:…` prompt is checked through, handed in by the process that
     /// runs the schedules. `None` is a box where no scheduler runs - and a box that cannot tell a
@@ -493,7 +485,7 @@ impl Drop for Server {
 }
 
 /// One connection's socket while it has no [`Conn`] yet - see [`Server::raw_conn`]. Its drop is the
-/// connection's thread ending: the socket leaves [`Inner::raw`] and `stop` no longer reaches it.
+/// connection's thread ending: the socket leaves [`Inner::raw`] and `stop` cannot reach it.
 struct RawConn {
     id: u64,
     inner: Arc<Inner>,
@@ -657,14 +649,9 @@ impl Server {
         f(room)
     }
 
-    /// End a room whose last member's link has closed - a seat's SUBTREE room, whose name is
-    /// derived and whose members are the sessions that seat started. The room is dropped, not
-    /// archived: chat and queue stay in their stores, and the next member to connect recreates it
-    /// by name.
-    ///
-    /// All three facts are needed: the daemon calls it a subtree (`Request::Members`' `subtree`; a
-    /// fixture's folder-less project room is not one), nobody is CONNECTED to it, and the daemon
-    /// whose link closed says its tree is empty. A wide seat (the operator) is not a member.
+    /// End a seat's SUBTREE room once its last member's link has closed: dropped, not archived,
+    /// so chat and queue stay in their stores and the next member recreates it by name. Needs all
+    /// three facts: the daemon calls it a subtree, nobody is CONNECTED, and its tree is empty.
     fn end_if_empty(&self, project: &str) {
         if project.is_empty() {
             return;
@@ -812,8 +799,7 @@ impl Server {
 
     /// Is `id` an addressee this box may take a line for? A seat the mesh has, or a well-formed id
     /// on a box that is not answering: the per-host queue holds the line until the link returns,
-    /// and refusing would lose it. A seat on a box that IS answering and did not announce it is
-    /// nobody.
+    /// and refusing would lose it. A seat on an answering box that did not announce it is nobody.
     fn peer_holds(&self, id: &crate::SeatId) -> bool {
         let seat = id.to_string();
         // A box with no cookie has no mesh, and nothing of it is elsewhere: an id this one cannot
@@ -881,9 +867,8 @@ impl Server {
                 let refused = self.accept_remote(&host, *message);
                 self.unpark_marks(&author, seq);
                 // Filed, refused or not deliverable here, the answer is final: a resend changes
-                // nothing, so the sender may stop holding it. A refusal is answered with its reason
-                // too: a bare `Ack` let the seat that spoke a line believe it had arrived on the box
-                // that had just thrown it away.
+                // nothing, so the sender may stop holding it. A refusal carries its reason:
+                // a bare `Ack` lets a seat believe it arrived on the box that threw it away.
                 if let Some(peer) = self.peer()
                     && peer.acks(&host)
                 {
@@ -987,9 +972,8 @@ impl Server {
     }
 
     /// A box this box shipped a line to said it would not file it. The seat that spoke the line is
-    /// the only reader who can do anything with that, so it is told - an fyi to the seat the id
-    /// names here, in the host room, once: a resend of the same refusal repeats the same sentence
-    /// and would be read as a second failure.
+    /// the only reader who can do anything with that, so it is told once as an fyi in the host
+    /// room: a resend of the same refusal repeats the same sentence, read as a second failure.
     fn tell_not_delivered(&self, host: &str, author: &str, seq: u64, why: &str) {
         let Some(name) = self.name_of_id(author) else {
             eprintln!(
@@ -1087,8 +1071,7 @@ impl Server {
 
     /// A peer seat whose repository is one of this box's lands in that project's room, once: the
     /// line says who it now shares the room with and what it is on, and neither side is asked. An
-    /// `fyi`, because the line asks nothing of anybody: a note for each reader's next turn, never a
-    /// turn of its own.
+    /// `fyi`: a note for each reader's next turn, never a turn of its own.
     fn introduce(&self, seats: &[SeatProfile]) {
         let Some(peer) = self.peer() else {
             return;
@@ -1119,9 +1102,8 @@ impl Server {
             let line = seat.line();
             let request = format!("peer-intro:{}:{}", seat.id, seat.identity());
             // Which seats were introduced is this process's memory, and a coordinator that
-            // restarted has none: every box re-links and announces the same seats in its first
-            // second, and each was introduced again - one seat's line 38 times in a month of one
-            // room's log. The log is the memory.
+            // restarted has none: every box re-links and announces the same seats again, so the
+            // log is the memory - a seat's intro is filed once and never said again.
             if self.introduced_already(&room, &seat.id, &request) {
                 continue;
             }
@@ -1149,17 +1131,8 @@ impl Server {
     }
 
     /// Why a line that came over the link from `from` is not filed here, or `None` when it may be.
-    /// `announcement` is a [`PeerFrame::Broadcast`]: addressed to the room, so it says something.
-    ///
-    /// The handshake proves a box knows the cookie, and nothing after it is signed: every field
-    /// of a line is the link's own word. So a line is taken as what a SEAT OF THAT BOX said, and
-    /// only there: the author is a seat id whose host half is the link's own name - never the
-    /// operator, whose every line is a full turn for the whole box, never a seat of this box, and
-    /// never a handle - and the kind is a seat's. A dm is to a seat here; the host room takes what
-    /// it takes from a seat of this box, an announcement or a line naming one; a project room is
-    /// one this box holds and that box has a seat in, or one the author was invited into by a
-    /// line here that named it. The link is meant to run inside an ssh tunnel; this is what a
-    /// tunnel's far end may still say.
+    /// Nothing after the handshake is signed, so a line is taken only as a seat of that box - its
+    /// author a seat id on the link's own host, never the operator or a handle, its kind a seat's.
     fn remote_line_refusal(
         &self,
         from: &str,
@@ -1286,12 +1259,9 @@ impl Server {
             .any(|s| s.identity() == identity)
     }
 
-    /// A line that came over a link, said here: the far side numbered it and said it in its own
-    /// room, so this box files it under the sender and its seq - a redelivery is the same message,
-    /// never a second one - and addresses it to the seat here that holds the id.
-    ///
-    /// `Some(why)` when it was NOT filed, in the words the sender's seat is told: a line a box
-    /// refuses and says nothing about is indistinguishable, at the far end, from one that arrived.
+    /// A line that came over a link, said here: filed under the sender and its seq - a redelivery
+    /// is the same message, never a second one - and addressed to the seat here that holds the id.
+    /// `Some(why)` when it was NOT filed, in the words the sender's seat is told.
     fn accept_remote(&self, from: &str, message: chat::Message) -> Option<String> {
         if let Some(why) = self.remote_line_refusal(from, &message, false) {
             eprintln!("room: {why}");
@@ -1423,12 +1393,9 @@ impl Server {
         (out, names)
     }
 
-    /// An announcement that came over a link: the far box said it in its own copy of the room and
-    /// addressed it to the room and not to a seat here, so this box files it under the sender and
-    /// its seq - a redelivery is the same message, never a second one - and pushes it to whoever may
-    /// see that room. It is not held under an absent seat: there is no seat to hold it for.
-    ///
-    /// `Some(why)` when it was not filed, for the box that shipped it: see [`Self::accept_remote`].
+    /// An announcement that came over a link: addressed to the room and not to a seat here, so this
+    /// box files it under the sender and its seq - a redelivery is the same message, never a second
+    /// one - and pushes it to whoever may see that room. `Some(why)` when it was not filed.
     fn accept_broadcast(&self, from: &str, message: chat::Message) -> Option<String> {
         if let Some(why) = self.remote_line_refusal(from, &message, true) {
             eprintln!("room: {why}");
@@ -1473,8 +1440,7 @@ impl Server {
     fn ship_remote(&self, message: &chat::Message) -> Vec<String> {
         // An announcement addresses the room and not a seat, so there is no far id to route it by:
         // it goes over every link that is up, as itself, and each box files it in its own copy of
-        // the room. Held lines are not for it: what a link is held for is a line owed to a seat of
-        // that box, and an announcement is owed to nobody in particular.
+        // the room. Held lines are not for it: those are owed to a seat of that box.
         if message.to.is_none() && message.say_kind() == crate::SayKind::Announce {
             self.broadcast(message);
             return Vec::new();
@@ -1558,8 +1524,7 @@ impl Server {
 
     /// Carry the blobs one line names over `host`'s link before the line itself, answering the
     /// message as that box can file it. An attachment whose bytes are not in this box's store is
-    /// left off and named in the words; a link that refuses a frame answers `None`, and the line
-    /// is held for a later try.
+    /// left off and named; a link that refuses a frame answers `None`, and the line is held.
     fn ship_blobs(
         &self,
         ship: &dyn Fn(PeerFrame) -> bool,
@@ -1588,7 +1553,7 @@ impl Server {
                         .read(&stored.id, offset)
                 };
                 let Ok(part) = part else { break };
-                // A store read is 512 KiB and a link frame is smaller: each piece is one frame.
+                // A store read is larger than a link frame: each piece goes as one frame.
                 let pieces: Vec<&[u8]> = if part.data.is_empty() {
                     vec![&[]]
                 } else {
@@ -2032,11 +1997,8 @@ impl Server {
     }
 
     /// This box's seats as the mesh needs them: the id of every live seat, the project it is in,
-    /// and what its daemon last said it was on. `project` is the key a caller turns into a
-    /// repository identity; nothing here reads git.
-    ///
-    /// One row per SEAT, however many connections hold it: a bridge and its folder's waiter are two
-    /// connections of one id, and a mesh that carried both would offer a peer one seat twice.
+    /// and what its daemon last said it was on. One row per SEAT, however many connections hold it,
+    /// so a mesh carrying both would not offer a peer one seat twice.
     pub fn seat_rows(&self) -> Vec<SeatRow> {
         let host = self.seat_host();
         let mut rows: BTreeMap<String, SeatRow> = BTreeMap::new();
@@ -2121,9 +2083,8 @@ impl Server {
     }
 
     /// Keep chat in `path`: load what it holds and append from now on. Call before the first
-    /// connection, so no message is made against the empty chat it replaces. A `hello` answered
-    /// before this is attached was answered from that empty chat, and is brought up to the store
-    /// here ([`Server::catch_up_the_early_ones`]).
+    /// connection, so no message is made against the empty chat it replaces; a `hello` answered
+    /// before this is attached is brought up to the store's head here.
     pub fn with_chat_store(&self, path: &Path) -> &Self {
         let chat = Chat::open(path);
         *self.inner.guests.lock().expect("the guests lock") = chat.guests();
@@ -2141,13 +2102,9 @@ impl Server {
         self
     }
 
-    /// The socket listens before the log is attached, and under socket activation the connections
-    /// are queued before the process starts: a `hello` answered in that gap was answered from an
-    /// empty chat, with the log's head at 0. Such a connection kept `joined_through = 0`, so the
-    /// guard that keeps a line the join digest covers from being pushed live protected nothing on
-    /// it, and a re-pushed old line reached it at every restart. Each is brought to where a `hello`
-    /// answered after the attach would stand: armed, adopted, at the store's head, and told what it
-    /// missed by the mark the store keeps.
+    /// A `hello` answered before the log was attached stood on an empty chat with `joined_through`
+    /// at 0, which disarmed the join-digest guard. Each such connection is brought to where a
+    /// `hello` answered after the attach stands: armed, adopted, at the store's head.
     fn catch_up_the_early_ones(&self, early: &[Arc<Conn>]) {
         for conn in early {
             if conn.gone.load(Ordering::SeqCst) {
@@ -2488,10 +2445,9 @@ impl Server {
         )
     }
 
-    /// [`Server::answer_frame_from`] for a frame with no peer process: a test's frame, or one of this
-    /// server's own threads. A connection's frames go through the one with the pid, or a `schedule:`
-    /// basis it presents has no process to be consented for. Hence `cfg(test)`: production has no
-    /// frame of this kind.
+    /// [`Server::answer_frame_from`] for a frame with no peer process: a test's frame, or a
+    /// thread of this server's own. A connection's frame goes through the one with the pid, or a
+    /// `schedule:` basis has no process to consent for. Hence `cfg(test)`.
     #[cfg(test)]
     fn answer_frame(
         &self,
@@ -2505,10 +2461,8 @@ impl Server {
     }
 
     /// One frame from one connection, answered: the room's dispatch with this server's own facts
-    /// filled in, plus the two refusals that need a fact the state machine has not got - the version,
-    /// and which room this is. `project` is the connection's room, resolved once at the `Hello`.
-    /// `pid` is the peer pid the kernel gave the socket, and it is what a `schedule:` basis is
-    /// checked against: without it the prompt has no process to consent for it, and it is refused.
+    /// filled in, plus the version and room refusals. `project` is the connection's room, resolved
+    /// once at the `Hello`; `pid` is what a `schedule:` basis is checked against, and is required.
     fn answer_frame_from(
         &self,
         project: &str,
@@ -2559,9 +2513,8 @@ impl Server {
                 };
             }
             // The same seat reconnecting without asking to share: the room's list is what a name is
-            // held by, and a socket whose coordinator is gone cannot be noticed from the client's
-            // side. Ended only once this Hello has passed every other refusal, so a misaddressed
-            // frame cannot knock out the connection that is working.
+            // held by, and a socket whose coordinator is gone cannot be noticed by the client.
+            // Ended only after every other refusal passes, so a bad frame cannot drop a live one.
             let mut replaces = false;
             match self.hello_name_door(seat, who, *share, id) {
                 NameDoor::Admit => {}
@@ -2703,10 +2656,9 @@ impl Server {
                 events: Vec::new(),
             };
         }
-        // A tree that does not hold the SENDER is a member leaving, and it is the picture its link had
-        // a moment ago: two members closing together each still name the other, so a list left as it
-        // came would be a room nobody is in that never empties. Pruned to the connections the room
-        // has now - which is the one thing only the room knows.
+        // A tree that does not hold the SENDER is a member leaving, and it is the picture its link
+        // had a moment ago: two members closing together each still name the other, so a list left
+        // as it came would never empty. Pruned to the connections the room has now.
         let pruned;
         let frame = if let Request::Members {
             rows,
@@ -2864,8 +2816,7 @@ impl Server {
 
     /// The held-queue half of the clock: a box gone for [`chat::HELD_MAX_MS`] is unreachable, not
     /// restarting. Its queue is emptied and each sender told in a dm, rather than leaving the line
-    /// with neither delivery nor refusal. The room says it as a `System` line: the sender may be
-    /// gone too, and there is no ask to settle.
+    /// with neither delivery nor refusal. A `System` line: the sender may be gone too.
     fn sweep_held(&self, now: u64) {
         let max_ms = self.inner.held_ms.load(Ordering::SeqCst);
         let expired = {
@@ -3034,13 +2985,9 @@ impl Server {
         self.with_room(project, |r| r.members().to_vec())
     }
 
-    /// Stop serving - the socket is unbound and the lease given back. Called on an orderly
-    /// stop, and by the drop of the handle [`Server::serve`] answered with; a killed coordinator
-    /// leaves both behind on purpose, and its lease is what tells the next one that it was killed
-    /// rather than that it never existed.
-    ///
-    /// Every thread this room started is joined before this returns, so a caller that removes the
-    /// files beside the socket afterwards removes nothing a room thread is still writing.
+    /// Stop serving - the socket is unbound and the lease given back. Called on an orderly stop
+    /// and by the drop of the handle [`Server::serve`] answered with; every thread this room
+    /// started is joined before this returns, so a caller may remove the files beside the socket.
     pub fn stop(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
         // A connection whose peer is gone is already closed; this wakes the ones still reading so
@@ -3097,8 +3044,7 @@ impl Server {
 
     /// Join every thread this room started. Twice over: a thread spawned between the flag and the
     /// first pass registers itself after it, and every thread's body leaves at once when the flag
-    /// is up, so the second pass ends with none left. Never holding the lock across a join - the
-    /// threads in it take that lock to register their own.
+    /// is up, so the second pass ends with none left. The lock is never held across a join.
     fn join_threads(&self) {
         for _ in 0..2 {
             let handles: Vec<std::thread::JoinHandle<()>> = {
@@ -3162,10 +3108,9 @@ impl Server {
         })
     }
 
-    /// What this `Hello` may do with the name it asks for. `id` is the seat it claims to be: an id
-    /// is one seat, so a second connection under one name is admitted only when it IS that seat -
-    /// sharing it (a bridge and its waiter) or replacing it (a reconnect). A different seat under a
-    /// name already speaking is what a suffixed twin is for.
+    /// What this `Hello` may do with the name it asks for. `id` is the seat it claims to be: a
+    /// second connection under one name is admitted only when it IS that seat - sharing it (a
+    /// bridge and its waiter) or replacing it (a reconnect). A different seat takes a twin.
     fn hello_name_door(&self, seat: Seat, who: &Speaker, share: bool, id: &str) -> NameDoor {
         let name = who.session.as_str();
         let ok = match seat {
@@ -3209,9 +3154,8 @@ impl Server {
             return NameDoor::Admit;
         }
         // A SEAT is an id, and a connection that names none is a reader of the name rather than a
-        // seat: a folder's waiter reads what its bridge reads and holds nothing, and the fact the two
-        // processes share is the folder, not the id each of them minted from its own environment.
-        // Two seats still differ by their ids, so a second Claude Code session takes a twin.
+        // seat: a folder's waiter reads what its bridge reads and holds nothing. Two seats still
+        // differ by their ids, so a second Claude Code session takes a twin.
         if share && id.is_empty() {
             return NameDoor::Admit;
         }
@@ -3423,9 +3367,8 @@ impl Server {
     }
 
     /// The seats a written word is the LABEL of, each with the project whose room holds it. Empty
-    /// for an address; more than one is `Ambiguous`. A handle beats a title. This box's seats only:
-    /// [`Server::resolve_name`] adds [`Server::remote_behind_label`]'s, so a name both boxes answer
-    /// to becomes one refusal naming both ids.
+    /// for an address; more than one is `Ambiguous`. A handle beats a title. This box's seats only;
+    /// [`Server::resolve_name`] adds the linked boxes' seats, so a name both answer to is refused.
     fn seats_behind_label(&self, written: &str) -> Vec<(String, String, String)> {
         let word = written.trim().trim_start_matches('@').trim();
         let own = self.seat_host();
@@ -3483,10 +3426,8 @@ impl Server {
     }
 
     /// What a name a sender wrote means among the seats that answer to it: the seat itself when
-    /// exactly one does, `None` when none does - the caller goes on to the handles and bridges a
-    /// word may be - and a refusal when several do. The one seat another project holds is refused
-    /// with the id it would have meant, because a door that keeps to its own project may not reach
-    /// it on a name.
+    /// exactly one does, `None` when none does - the caller goes on to handles and bridges - and a
+    /// refusal when several do, naming the id a door kept to its own project would have meant.
     fn by_name(&self, written: &str) -> Result<Option<String>, Miss> {
         let behind = self.seats_behind_label(written);
         match behind.as_slice() {
@@ -3544,11 +3485,7 @@ impl Server {
 
     /// What a name a sender wrote means: itself when somebody answers to it, else the one connected
     /// bridge a short name (`cc`, `claude-code`) stands for, else the session whose handle it is.
-    /// `Err` says why the name named nobody, and what it could have been.
-    ///
-    /// A seat ID resolves first. Under [`Labels::Refuse`] a seat's NAME is that seat only when
-    /// exactly one answers to it. Local seats are searched before the linked boxes' announcements
-    /// ([`Server::remote_behind_label`]), and an ambiguous name is refused with every candidate.
+    /// A seat ID resolves first; local seats before the linked boxes', and ambiguity is refused.
     fn resolve_name(&self, project: &str, name: &str, labels: Labels) -> Result<String, Miss> {
         let here = self.resolve_name_here(project, name, labels);
         // A mention and an invite are names the room DRAWS, not addresses it invents: `Rewrite`
@@ -3591,12 +3528,9 @@ impl Server {
         }
     }
 
-    /// The seats a written word names among what the linked boxes announced, as `(id, project here)`.
-    ///
-    /// `<box>/<name>` names that box's seat and no local one - this box's own half is
-    /// [`Server::seats_behind_label`]'s. A bare name is looked for on every box, and the project is
-    /// the one this box holds for the far seat's repository, so a door that keeps to its own project
-    /// reads a far seat by the rule it reads a local one by.
+    /// The seats a written word names among what the linked boxes announced, as `(id, project)`.
+    /// `<box>/<name>` names that box's seat and no local one. A bare name is looked for on every
+    /// box, and the project is the one this box holds for the far seat's repository.
     fn remote_behind_label(&self, written: &str) -> Vec<(String, String)> {
         let word = written.trim().trim_start_matches('@').trim();
         let (only, word) = match word.split_once('/') {
@@ -3655,10 +3589,8 @@ impl Server {
     }
 
     /// Every seat another box announced it holds, by id: what a name on a link resolves against.
-    ///
-    /// The mesh is memory and a restart empties it, so the list is also read from the chat store -
-    /// only for a box this one has no LIVE link to, whose last announcement is then all there is,
-    /// and only while the store's own bound says the seat is still an addressee.
+    /// The mesh is memory and a restart empties it, so the list is also read from the chat store,
+    /// for a box with no LIVE link and only while the store's bound says the seat is an addressee.
     fn announced_seats(&self) -> Vec<SeatProfile> {
         let Some(peer) = self.peer() else {
             return Vec::new();
@@ -4083,10 +4015,9 @@ impl Server {
     /// the connection are one instant - see [`Server::deliver_pending`].
     fn join_digest(chat: &Chat, id: &str, session: &str, seat: Seat, now: u64) -> JoinDigest {
         let seen = chat.seen(id);
-        // An external's reader is the channel it writes to, so where that channel stopped is
-        // its CURSOR - and a window of wall-clock is not a read position: it is what wrote a
-        // dozen old dms to one bridge on every restart. A session's reader is its model, which
-        // has taken nothing until it acks, so a mark it never made falls back to the window.
+        // An external's reader is the channel it writes to, so where that channel stopped is its
+        // CURSOR - a window of wall-clock is not a read position. A session's reader is its model,
+        // which has taken nothing until it acks, so a mark it never made falls back to the window.
         let floor = match (seen, seat) {
             (Some(seq), _) => Some(seq),
             (None, Seat::External) => Some(chat.cursor(id)),
@@ -4192,10 +4123,8 @@ impl Server {
             });
         }
         // A session acks the digest when its model takes it; until then a reconnect says it again.
-        // An external is marked by nothing here: a seat's mark is a WATERMARK - every row of its own
-        // up to it was written to its channel - and a digest stands for rows that were never written
-        // (the addressed ones the cap left out, and the rest folded into one text), so marking at the
-        // head would take them out of the bridge's replay and the model would never see them.
+        // An external is marked by nothing: a seat's mark is a WATERMARK, and a digest stands for
+        // rows that were never written, so marking at the head would take them out of its replay.
         if conn.seat == Seat::Session {
             let mut chat = self.inner.chat.lock().expect("the chat lock");
             chat.mark_seen(&id, head);
@@ -4565,12 +4494,9 @@ impl Server {
         self
     }
 
-    /// Say who owns which box's hardware and services. The coordinator's start calls this with the
-    /// `owner` lines of the operator's `hosts.toml`: this crate reads no configuration file, so the
-    /// fact is handed in rather than looked up. Rows whose host or owner is empty are dropped - a
-    /// fact about no box is a fact about none of them - and a later call replaces the whole set.
-    /// The first row for a box wins: the coordinator hands in this box's `[local]` line before the
-    /// `[host.X]` tables, and the box's own declaration is the one to keep.
+    /// Say who owns which box's hardware and services, from the `owner` lines of `hosts.toml`: this
+    /// crate reads no configuration file, so the fact is handed in. Empty host or owner rows are
+    /// dropped, a later call replaces the set, and the first row for a box wins.
     pub fn with_box_owners(&self, rows: impl IntoIterator<Item = BoxOwner>) -> &Self {
         let mut set: BTreeMap<String, BoxOwner> = BTreeMap::new();
         for row in rows {
@@ -4754,10 +4680,8 @@ impl Server {
     }
 
     /// Take `nick` for the caller's seat, or say who holds it. The seat keeps its id either way: a
-    /// nick is a label, and the one thing a rename must not do is make the seat somebody else. A word
-    /// written as the room draws a Claude seat (`cc@<folder>`, `cc-<folder>`) names that folder rather
-    /// than a label: it takes the label that folder's seat can have, and says which word it read.
-    /// Every refusal that is not about the seat names ONE free label the caller can take instead.
+    /// nick is a label, and a rename must not make the seat somebody else. A word written as the
+    /// room draws a Claude seat (`cc@<folder>`, `cc-<folder>`) takes that folder's seat label.
     fn take_nick(
         &self,
         project: &str,
@@ -4872,9 +4796,8 @@ impl Server {
     }
 
     /// Does anybody answer to `name` - a seat of this box, or an id a box this one knows of
-    /// announced, whose line is then shipped or kept? A session the room has merely seen before is
-    /// NOT here - that would accept a message to nobody - and [`Server::remember_for_absent`] is what
-    /// keeps such a session's chat for it.
+    /// announced, whose line is then shipped or kept? A session merely seen before is NOT here -
+    /// that would accept a message to nobody - and [`Server::remember_for_absent`] keeps its chat.
     fn is_known(&self, name: &str) -> bool {
         if name == chat::OPERATOR
             || self
@@ -5144,10 +5067,9 @@ impl Server {
             }
             by_seat
         };
-        // Which of these sessions the tree says a seat started rather than a person: a top-level row
-        // that hangs from something - a parent, or the `starter` the daemon writes for a package. A
-        // package is still one you talk to, so this folds nothing here; a room that lists only the
-        // seats a person started cannot tell one from an id, which is why the answer rides the row.
+        // Which of these sessions the tree says a seat started rather than a person: a top-level
+        // row hanging from something - a parent, or the `starter` the daemon writes for a package.
+        // A package is still one you talk to, so the answer rides the row.
         let packages: BTreeSet<String> = {
             let rooms = self.inner.rooms.lock().expect("the rooms lock");
             rooms
@@ -5167,9 +5089,8 @@ impl Server {
                 let view = self.seat_view(&row.id, row.connected, now);
                 row.doing = match (view.doing.is_empty(), row.kind) {
                     // Another box's seat says what its box forwarded and nothing else: when it
-                    // forwards none, `who_rows` falls back to the announced task and branch, so a
-                    // peer never reads as an unknown sentence. This box's own bridge keeps its
-                    // state line, which is the only thing its reader has.
+                    // forwards none, `who_rows` falls back to the announced task and branch. This
+                    // box's own bridge keeps its state line, the only thing its reader has.
                     (true, Seat::External)
                         if crate::SeatId::parse(&row.id).is_some_and(|s| s.host() != host) =>
                     {
@@ -5181,9 +5102,8 @@ impl Server {
                 row.seat = Some(view);
             }
             // The verdicts a listing is drawn by, derived once here so that every reader - the
-            // room's `who`, a head's roster column, the web's seat list, a room that lists only the
-            // seats a person started - reads one answer instead of each re-deriving an age or a
-            // parent from its own view.
+            // room's `who`, a head's roster, the web's seat list - reads one answer instead
+            // of each re-deriving an age or a parent from its own view.
             let local = crate::SeatId::parse(&row.seat_id)
                 .or_else(|| crate::SeatId::parse(&row.id))
                 .map(|s| s.local().to_string())
@@ -5200,10 +5120,8 @@ impl Server {
     }
 
     /// The one discovery read: the seats a person chats with by default, one row each printed as
-    /// `name@box` with what it is doing, a Claude Code bridge included; `all` adds the stopped
-    /// sessions, the gatekeepers, the room's own coordinator seats and the seats nobody has been
-    /// heard from for a day. The caller's own seat is always there, so a reader can mark its own
-    /// row `you`.
+    /// `name@box` with what it is doing; `all` adds the stopped sessions, gatekeepers, coordinator
+    /// seats and the seats nobody has heard from for a day. The caller's own seat is always there.
     fn who_rows(&self, all: bool, caller: &str) -> Vec<chat::Presence> {
         let mine = self.seat_of(caller).unwrap_or_default();
         let mut rows = self.roster_of(chat::HOST_ROOM);
@@ -5235,7 +5153,6 @@ impl Server {
                 }
                 // The room's own machinery (`s-room-<box>` and the agents it dials in for a tag)
                 // and a seat nobody has been heard from for a day are not seats anybody chats with:
-                // eight coordinator rows and one idle for five days were read as a fleet at work.
                 // `all` answers both, and a DM still reaches either.
                 if !all && (row.infra || row.gone) {
                     continue;
@@ -5310,9 +5227,8 @@ impl Server {
             .filter(|a| a.open())
         {
             // A settled ask is already out by the `open` filter. An OPEN one whose other end is
-            // gone past the grace is a wait nobody here can settle: the room has escalated it to
-            // the operator, and a seat held "waiting on" it reads blocked on a dead line forever
-            // (one seat on lab2x1 carried a days-old ask this way). It is not that seat's wait.
+            // gone past the grace is a wait nobody here can settle: the room escalated it to the
+            // operator, so it is not that seat's wait.
             if self.ask_beyond_answer(&a, now) {
                 continue;
             }
@@ -5358,8 +5274,7 @@ impl Server {
 
     /// Whether the other end of an open ask is past answering it: gone, or on a box whose link is
     /// gone, for at least [`ASK_GRACE_MS`]. The same fact the escalation is drawn from, and the
-    /// reason presence stops calling it a wait: a question nobody can reach owes a person a
-    /// restart, not a seat that cannot act.
+    /// reason presence stops calling it a wait: it owes a person a restart, not a stuck seat.
     fn ask_beyond_answer(&self, ask: &chat::AskView, now: u64) -> bool {
         // The asker's presence is what is derived here, so the end that must be reachable is the
         // target.
@@ -5789,8 +5704,7 @@ impl Server {
                 let principal = self.principal_of(name);
                 // `roster_rows` takes the room, connection and chat locks of its own: everything
                 // that needs them is read before the chat lock is held here, so no lock is held
-                // across a call that takes another - the chat mutex taken twice on one thread is
-                // a room that stops answering.
+                // across a call that takes another - the chat mutex taken twice would deadlock.
                 let prepared: Vec<(String, String, String, u64, String)> = ids
                     .into_iter()
                     .map(|id| {
@@ -6294,8 +6208,7 @@ impl Server {
                 let id = self.principal_of(name);
                 // A page is scored on the CHEAP matchers only. A `{like: …}` watch is scored where
                 // the message is said, and a page that scored one would embed a page of texts
-                // under the chat lock - a model call nobody budgeted, blocking every room. The
-                // meaning match still reaches a reader through the push it arrived on.
+                // under the chat lock, blocking every room; the meaning match reaches the push.
                 let chat = self.inner.chat.lock().expect("the chat lock");
                 let (rows, skipped) = chat.inbox(
                     &id,
@@ -6382,8 +6295,7 @@ impl Server {
             }
             // A reader that is not the model - a bridge's channel - has the row without the cursor
             // moving: the cursor is what the MODEL was told, and a restarted bridge resumes at this
-            // mark rather than handing the row over a second time. `Acked` answers it because the
-            // caller reads nothing of the reply, and the cursor it names is where it still stands.
+            // mark rather than handing the row over twice. `Acked` answers it, cursor unchanged.
             Request::Seen { seq } => {
                 let id = self.principal_of(name);
                 let mut chat = self.inner.chat.lock().expect("the chat lock");
@@ -6683,9 +6595,8 @@ impl Server {
     }
 
     /// Has `to` allowed `from` direct messages? A grant for the SESSION stays; a one-message grant
-    /// is NOT spent by this read - [`Self::spend_consent`] takes it when a message actually arrives.
-    /// Read from the room's own state, so a restart is not a room that forgets, and a row a linked
-    /// box gave is read the same way as this one's own.
+    /// is NOT spent by this read - [`Self::spend_consent`] takes it when a message arrives. Read
+    /// from the room's own state, so a restart is not a room that forgets.
     fn consent_held(&self, from: &str, to: &str) -> bool {
         self.inner
             .chat
@@ -6748,9 +6659,8 @@ impl Server {
     }
 
     /// Every line this box kept for a box that was away, in the order it was said, on `link`. A
-    /// ship that fails leaves the rest queued: the far side's own `peer:<author>:<seq>` request id
-    /// is what stops a line that did cross before the link died from being filed twice. Whether
-    /// every line went.
+    /// ship that fails leaves the rest queued: the far side's `peer:<author>:<seq>` request id
+    /// stops a line that did cross before the link died from being filed twice. Whether all went.
     fn ship_held(&self, host: &str, link: &crate::peer::LinkWriter) -> bool {
         let rows = self
             .inner
@@ -7465,11 +7375,9 @@ impl Server {
             {
                 *note = nudge;
             }
-            // A line that woke nobody is not a plain success: the poster asked the room because it
-            // wanted an answer, and `woke: nobody` on its own does not say whether anybody will ever
-            // read the line or whom to reach instead. A line that NAMED somebody is not that case:
-            // the addressee being absent is already said by the missed mention, and one line said
-            // twice with different advice is the line a reader trusts less.
+            // A line that woke nobody is not a plain success: the poster asked the room for an
+            // answer, and `woke: nobody` alone does not say who will read the line or whom to reach
+            // instead. A line that NAMED somebody is not that case - the missed mention says it.
             if let Response::Said { woke, note, .. } = &mut said
                 && chat::mentions(&text).is_empty()
                 && let Some(reach) = self.reach_note(name, &room, woke)
@@ -7552,12 +7460,9 @@ impl Server {
         None
     }
 
-    /// What a line that woke nobody is told back, so a `Said` is never a plain success when it
-    /// reached nobody. Two truths, because there are two cases: a room with no live seat at all
-    /// holds the line for whoever next opens it, and a room of live seats that an `fyi` or an
-    /// `announce` was said in holds it as a note each reader takes at their next turn. Either way
-    /// the poster is told whom to reach instead, since a seat speaks to a room because it wants an
-    /// answer. `None` when the line woke somebody.
+    /// What a line that woke nobody is told back: a room with no live seat holds the line for
+    /// whoever next opens it, and a room of live seats holds it as a note for each next turn. The
+    /// poster is told whom to reach instead. `None` when the line woke somebody.
     fn reach_note(&self, name: &str, room: &str, woke: &[String]) -> Option<String> {
         if !woke.is_empty() {
             return None;
@@ -7589,9 +7494,8 @@ impl Server {
     }
 
     /// How many seats this box holds a connection for that would see a line said in `room`, the
-    /// author excluded: the difference between a room nobody is in and a room that reads the line
-    /// without being woken for it. Only this box's seats count: a line in `host` is this box's, and
-    /// a seat on another box never reads it.
+    /// author excluded: a room nobody is in against one that reads the line without being woken.
+    /// Only this box's seats count: a line in `host` is this box's, and no far seat reads it.
     fn live_readers(&self, author: &str, room: &str) -> usize {
         let host = self.seat_host();
         self.roster_of(room)
@@ -7655,8 +7559,7 @@ impl Server {
 
     /// The refusal a repeat of one of the room's or thread's last messages earns, naming it. The
     /// operator is exempt - saying a thing twice is how a person underlines it - and so is a
-    /// repeat of a request the room has already answered. `to` is part of the key: the same words
-    /// to two readers are two messages (see [`chat::echo_of`]).
+    /// repeat of an answered request. `to` is part of the key: see [`chat::echo_of`].
     #[allow(clippy::too_many_arguments)]
     fn echo(
         &self,
@@ -7759,13 +7662,12 @@ impl Server {
             }
         }
         // The operator's long line is carried whole: a person is not filing a record for the room.
-        // And neither is a line that CROSSES a link, either way: a record's text stays on the box
-        // that filed it, so what crossed would be a reference the other box cannot read. The text
-        // cap is far under a peer frame's, so the whole line fits the link.
+        // And neither is a line that CROSSES a link: its text stays on the box that filed it,
+        // so what crossed would be a reference the other box cannot read. It fits the link.
         let crossed = self.across_boxes(to.as_deref()) || self.across_boxes(Some(author));
         let file = kind != Seat::Operator && !crossed;
-        // What the author is drawn by rides the refs, so a reader who knew the seat under another
-        // label is told which, and a line written before this has no ref and reads unchanged.
+        // What the author is drawn by rides the refs, so a reader that knew the seat under another
+        // label is told which; a line with no ref reads unchanged.
         let refs = match self.label_of(author) {
             Some(label) => chat::with_nick_ref(&label, &refs),
             None => refs,
@@ -7809,9 +7711,8 @@ impl Server {
                 .spend(author, room, now);
         }
         // Pushed after the log lock is released. A repeat of `id` is answered and NOT pushed again:
-        // the line reached every connection that could hear it when it was said, and a seat that
-        // was away takes it from the join digest. Pushed again, one line read to a session once
-        // per coordinator restart, and each reading was a turn.
+        // the line reached every connection that could hear it, and a seat that was away takes it
+        // from the join digest - pushed again, a session would read one line once per restart.
         if !fresh {
             return Response::Said {
                 id: id.to_string(),
@@ -7895,9 +7796,8 @@ impl Server {
     }
 
     /// Enter a message in the signal ledger, and credit the thread it answers. The row's `kind` is
-    /// what the line asked of its readers when it asked anything - an `ask`, a `blocker`, a
-    /// `decision`, an `fyi` - and the seat it came from otherwise, so `signals` counts wakes per
-    /// message by the kind that rang them.
+    /// what the line asked of its readers - an `ask`, a `blocker`, a `decision`, an `fyi` - and the
+    /// seat it came from otherwise, so `signals` counts wakes per message by the kind that rang.
     fn note_message(&self, message: &chat::Message, now: u64) {
         if message.kind == Seat::System {
             return;
@@ -8064,9 +7964,8 @@ impl Server {
                 || answered.as_deref() == Some(name)
                 || (blocked && c.seat == Seat::Operator);
             // The clause a header prints (`watch: serenedb`), and whether this seat is woken. A
-            // caught message is NOT a wake by itself: one wake per watch per
-            // [`crate::watch::FOLD_MS`], and the ones inside the window carry the count of what was
-            // folded into it.
+            // caught message is NOT a wake by itself: one wake per watch per FOLD_MS, and the ones
+            // inside the window carry the count of what was folded into it.
             let seat = self.principal_of(name);
             let (via, rings) = planned.get(&seat).cloned().unwrap_or_default();
             let mut pushed = message.clone();
@@ -8091,10 +7990,8 @@ impl Server {
                 woke.push(name.to_string());
             }
             // A session's daemon marks what its model took, with `Ack`: a push it dropped, or held
-            // across its own restart, was not seen, and the join digest must still tell it. An
-            // external's reader is the channel the row went to, so the push IS the delivery - and
-            // the mark is the SEAT's, the key `Ack`, `Seen` and `deliver_pending` read it under. A
-            // connection that took no frame was no reader: its mark waits for the reconnect.
+            // across a restart, was not seen, so the join digest must still tell it. An external's
+            // reader is its channel, so the push IS the delivery and the mark is the SEAT's.
             if took && c.seat != Seat::Session {
                 let id = self.principal_of(name);
                 self.inner
@@ -8135,14 +8032,9 @@ impl Server {
             .filter(|s| !s.is_empty())
     }
 
-    /// Whether `to` is the seat that started `from`. The seat that started a package owns the work
-    /// it started, and a package has no room but its project's: this is the one addressee it
-    /// reaches with no consent ask and no room either side reads - the dm, which both do.
-    ///
-    /// Three spellings have to meet. The row carries the seat as the bridge had it when it opened
-    /// the package - its full id, the bare `cc-<conversation>` a bridge writes as a parent, or a
-    /// `cc@` handle - and `to` is whatever the form the sender typed resolved to. So the row's half
-    /// is asked as itself, as this box's id, and through the resolver a `to` goes through.
+    /// Whether `to` is the seat that started `from`. That seat owns the package it started, and a
+    /// package has no room but its project's: this is the one addressee it reaches with no consent
+    /// ask. The row's seat spelling, `to`'s form and this box's id all have to meet.
     fn started_by(&self, project: &str, from: &str, to: &str) -> bool {
         let Some(starter) = self.starter_of(from) else {
             return false;
@@ -8163,12 +8055,8 @@ impl Server {
     }
 
     /// The seats that DRIVE `message`'s author - its parent, or a seat that gave it work by dm -
-    /// when nobody was told. The default watch: a session's unaddressed post is the one its driver
-    /// has to hear, and it is why the serenedb seat's three retriage lines woke nobody.
-    ///
-    /// A `blocker` is the driver's whoever the line names: the seat that started a package is the
-    /// one who can move a block on it, and it is the only seat besides the person that a blocker
-    /// rings - a room of idle packages is nobody's to unblock (#9239, #9265).
+    /// when nobody was told: a session's unaddressed post is the one its driver has to hear. A
+    /// `blocker` rings the driver whoever the line names, and the seat that started the package.
     fn driven_seats(&self, chat: &Chat, message: &chat::Message) -> BTreeSet<String> {
         if message.say_kind() == crate::SayKind::Blocker {
             return chat
@@ -8195,8 +8083,7 @@ impl Server {
 
     /// Take `(seat, watch)`'s wake for `seq` at `now`, and the clause a delivered header prints.
     /// `true` when this message RINGS: one wake per watch per [`crate::watch::FOLD_MS`], and a
-    /// match inside the window is folded into it - `false`, with the count so far - so ten matches
-    /// inside one window are one wake and nine cheap lines that say how many they are part of.
+    /// match inside the window is folded into it - `false`, with the count so far.
     fn fold_wake(&self, seat: &str, watch: &str, seq: u64, now: u64) -> (bool, String) {
         let mut bursts = self.inner.bursts.lock().expect("the bursts lock");
         let key = (seat.to_string(), watch.to_string());
@@ -8435,9 +8322,8 @@ impl Server {
             Err(miss @ Miss::Ambiguous(_)) => return refuse(miss.refused(asked, self)),
         };
         // A name that resolved to a family rather than a seat is carried by the seats behind it,
-        // and an ask is answered by one seat: record that seat, not the label the asker typed, or
-        // the seat the ask reached is refused as not the target. With several members connected the
-        // label stays, and `ask_settled` lets any of them settle it.
+        // and an ask is answered by one seat: record that seat, not the label the asker typed. With
+        // several members connected the label stays, and `ask_settled` lets any of them settle it.
         let target = match self.family_seats(&target).as_slice() {
             [only] if !self.same_seat(only, &target) => only.clone(),
             _ => target,
@@ -8481,10 +8367,9 @@ impl Server {
             r => r.to_string(),
         };
         let remote = self.remote_host(&target);
-        // A target that cannot see the room is not a dead end. The dm is the one room no project
-        // decides, so the question is asked there instead and the answer says it was: a refusal
-        // here derailed whole turns (the package ask loop, 30 asks in three days) when the room
-        // had a way to reach the seat all along. Anywhere else both must see the room.
+        // A target that cannot see the room is not a dead end: the dm is the one room no project
+        // decides, so the question is asked there instead and the answer says it was. Elsewhere
+        // both must see the room.
         let mut by_dm = None;
         let room = if room != chat::DM_ROOM {
             if !self.may_see(name, seat, project, &room) {
@@ -9001,8 +8886,7 @@ impl Server {
 
     /// The accept loop, polled rather than parked in `accept`: a stop is seen within a tick (and
     /// at once on the connect [`Server::stop`] makes), so this thread is one `stop` can join, and a
-    /// connection that arrives after it stays queued in the kernel - for the next coordinator on a
-    /// manager's listener, and for nobody on a socket this server unbinds.
+    /// connection arriving after it stays queued in the kernel for the next coordinator.
     fn spawn_accept(&self, listener: UnixListener) -> std::io::Result<()> {
         use std::os::fd::AsRawFd;
         listener.set_nonblocking(true)?;
@@ -9159,24 +9043,18 @@ impl Server {
                     true => me.id_held_for(&speaker.session),
                     false => seat_id,
                 };
-                // A session that sent no id is minted the one this box draws for it in the roster,
-                // `<host>/s-<session>`, HERE, before anything is filed under its name. That map is
-                // what `principal_of` reads, and `principal_of` is three things at once: the key its
-                // cursor and its asks are filed under, and the author every line of its carries over
-                // a link. A Claude Code engine session's name is `claude-<uuid>`, which the `s-`
-                // prefix rule could not derive, so its lines crossed signed with the bare session id
-                // - and a box that cannot read a seat in an author drops the line without a word.
+                // A session that sent no id is minted `<host>/s-<session>` HERE, before anything is
+                // filed under its name: `principal_of` reads that map, and its answer is the key a
+                // cursor and asks are filed under and the author every line carries over a link.
                 let seat_id = match (seat_id.is_empty(), seat) {
                     (true, Seat::Session) => {
                         crate::SeatId::of_session(&me.seat_host(), &speaker.session).to_string()
                     }
                     _ => seat_id,
                 };
-                // The id is filed BEFORE anything is keyed by a name. `principal_of` reads this map,
-                // and what it answers is three things at once: the key the seat's cursor and its
-                // asks are filed under, and the author every line of its carries over a link - so a
-                // reconnect under another label comes back to the cursor it left, and the bound on
-                // principals is counted over the same spelling the mesh signs lines with.
+                // The id is filed BEFORE anything is keyed by a name. `principal_of` reads it,
+                // and what it answers is the key the cursor and asks are filed under and the author
+                // every line carries over a link, so a reconnect returns to the cursor it left.
                 if !seat_id.is_empty() {
                     me.inner
                         .ids_of
@@ -9185,7 +9063,7 @@ impl Server {
                         .insert(speaker.session.clone(), seat_id.clone());
                 }
                 // A nick that is not a label is no label: the name it speaks as is drawn instead.
-                // And a label **another** live seat already answers to is dropped rather than taken:
+                // And a label another live seat already answers to is dropped rather than taken:
                 // the hello is not the place to argue about a name, and its own `nick` frame is.
                 let mine = crate::SeatId::parse(&seat_id)
                     .map(|i| i.to_string())
@@ -9257,8 +9135,8 @@ impl Server {
                     // A store written before cursors were keyed by the seat holds this bridge's
                     // handle: the handle is the seat that is connecting now, so its cursor moves.
                     chat.adopt(&speaker.session, &principal);
-                    // The seat is HERE, so a watch with no `until` starts its life again - that is
-                    // what *the session's life* is measured from.
+                    // The seat is HERE, so a watch with no `until` starts its life again: that is
+                    // what the session's life is measured from.
                     chat.renew_watches(&principal, now_ms());
                     // And a session that arrived declaring its parent tells the room who drives it:
                     // its unaddressed posts are the ones that must reach the seat that started it.
@@ -9447,8 +9325,7 @@ impl Server {
                 me.route(&project, &events);
                 // A subtree room ends with its last member's LINK, and a socket closing is that
                 // fact however two members' closes are ordered - see `Server::end_if_empty`. LAST,
-                // because everything above this line speaks to the room, and speaking to a room
-                // makes one.
+                // because speaking to a room above this line makes one.
                 me.end_if_empty(&project);
             });
         match h {
@@ -9593,9 +9470,7 @@ impl Server {
             });
             // The bell rang where nobody was - counted for every audience member with no
             // connection, before anything is written, so a session that comes back is told the
-            // size of the gap instead of a `Welcome` a session that was never away also gets. A
-            // connection that arrived since `here` was taken is handed the event instead: its
-            // `Welcome` was answered after that arrival and read this map empty.
+            // size of the gap. A connection that arrived since `here` is handed the event instead.
             for conn in self.bell_where_nobody_was(project, &audience, &here, now) {
                 conn.send(Response::Event {
                     event: event.clone(),
@@ -9616,11 +9491,8 @@ impl Server {
     }
 
     /// Count this event for the audience members with no connection, and answer the connections
-    /// that turned out to have arrived since [`Server::route`] took `here`. Decided under the
-    /// `missed` lock because a `Welcome` takes its count under it: a connection added before its
-    /// `Hello` was answered (that order is the serve loop's) is one whose count is already spent,
-    /// so it is handed the event rather than a gap nobody would ever read. Either way the row is
-    /// pushed to a live connection or counted for the next `Welcome`, never neither.
+    /// that arrived since [`Server::route`] took `here`. Decided under the `missed` lock because a
+    /// `Welcome` takes its count under it, so a connection is pushed or counted, never neither.
     fn bell_where_nobody_was(
         &self,
         project: &str,
@@ -9737,14 +9609,9 @@ impl SeatNames {
     }
 }
 
-/// The one builder of a seat's printed handle and its addressable spellings. `address` is the
+/// The one builder of a seat's printed handle and its addressable spellings: `address` is the
 /// value `to` stores, `handle`/`label` come from the tree, `nick` is the effective label, `display`
-/// is a bridge or gatekeeper spelling, and `remote` takes the box from the seat id a peer named.
-///
-/// The printed handle is one form for every seat: `name@box`, where the name is the nick, else the
-/// session title (its slug), else the short local id. Every form typed - the nick, the title, the
-/// ids, `box/id`, `box/nick`, `nick@box`, `box/name`, `cc@folder` - is an exact alias of the same
-/// seat, so one resolver serves every door.
+/// is a bridge spelling, `remote` the box of a peer seat. Every form typed is an alias of one seat.
 fn seat_names(
     host: &str,
     address: &str,
@@ -9971,11 +9838,9 @@ enum Lookup {
     Many(Vec<String>),
 }
 
-/// What a word that turns out to be a seat's NAME means. A `to`, a dm and an ask are addresses, and
-/// a name that fits one seat IS that seat: what a person types is what the room draws. A name two
-/// seats answer to is refused with both ids, so no send ever picks one of two. A mention inside a
-/// sentence is REWRITTEN instead - that line is the sender's, and throwing it back over a name would
-/// lose what they said.
+/// What a word that turns out to be a seat's NAME means. A `to`, a dm and an ask are addresses: a
+/// name that fits one seat IS that seat, and a name two seats answer to is refused with both ids.
+/// A mention inside a sentence is REWRITTEN instead, so the sender's line keeps what they said.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Labels {
     Refuse,
@@ -10173,9 +10038,8 @@ fn write_frame(w: &mut impl Write, response: &Response) -> std::io::Result<()> {
 }
 
 /// `read_frame`'s answer, as four different facts: a frame, the peer's end, a line past the bound
-/// (which is answered with a sentence before the close), and a line that is not a frame. The frame
-/// is boxed because a `Request` is the one large variant, and every connection carries this enum
-/// through a match per line it reads.
+/// (answered with a sentence before the close), and a line that is not a frame. The frame is boxed
+/// because a `Request` is the one large variant carried through a match per line read.
 enum ReadFrame {
     Frame(Box<Request>),
     End,
@@ -10292,8 +10156,7 @@ fn same_secret(given: &str, mine: &str) -> bool {
 
 /// The user and the process on the other end of `stream`, when the kernel will say them. A mode is
 /// a fact about a file and a descriptor can be inherited, so the socket is not trusted on its mode
-/// alone. The pid is what a `schedule:` prompt's consent is checked against: the row's word belongs
-/// to the run the scheduler started, and only the kernel can say who is connected.
+/// alone. The pid is what a `schedule:` prompt's consent is checked against.
 #[cfg(target_os = "macos")]
 fn peer_creds(stream: &UnixStream) -> (Option<u32>, Option<u32>) {
     use std::os::unix::io::AsRawFd;

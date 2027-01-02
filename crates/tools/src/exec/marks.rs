@@ -1,18 +1,6 @@
-//! OSC 133 semantic prompt marks (FinalTerm): `A` where a prompt starts, `B` where what the
-//! person typed starts, `C` where that command's output starts, and `D` where it ended, with
-//! its exit code. A screen that reads them jumps prompt to prompt and folds one command's
-//! output; tmux 3.7 puts them in copy mode and Ghostty 1.3 moves the cursor with a click.
-//!
-//! Both of letibot's byte streams — `GET /v1/term`'s pty output and a job's output — already
-//! carry whatever the shell inside them prints, so what this module adds is the READING: the
-//! web terminal reports a mark's position in the stream so a client can jump to it, and an
-//! exec row records the exit code and the runtime the `D` marks describe.
-//!
-//! Nothing here writes into a shell nobody owns. [`bash_snippet`] is the text for an rc file
-//! that wants to emit them, and [`end_mark`] the bytes a shell trailer prints so a line's
-//! answer is in the stream even with a bare rc. A stream may therefore carry two `D` marks for
-//! one command when a shell integration and the harness both mark it: the row records what the
-//! stream says, and a `D` is a fact about the moment it was written.
+//! OSC 133 semantic prompt marks (FinalTerm): `A` prompt, `B` input, `C` output, `D` end with its
+//! exit code. This module READS them — a mark's position for the web terminal, exit code and
+//! runtime for an exec row; [`bash_snippet`] and [`end_mark`] emit them from an rc or trailer.
 
 use std::time::{Duration, SystemTime};
 
@@ -218,14 +206,9 @@ pub fn end_mark(status: i32) -> String {
     format!("\x1b]133;D;{status}\x07")
 }
 
-/// The lines for a bash rc file that wants to emit the marks. Source them at the END of the
-/// rc: `PS1` is wrapped, not replaced, and the prompt written for a shell that had none is
-/// bash's own default rather than an empty one.
-///
-/// The order per line is `A` `B` `C` output `D`. `A` and `B` bracket the prompt inside
-/// `\[ … \]` so readline still counts its width; `C` is `PS0`, printed after the line is read
-/// and before it runs, and is NOT bracketed because PS0 never reaches readline; `D` comes from
-/// `PROMPT_COMMAND`, where `$?` is still the status of the line that just finished.
+/// The lines for a bash rc file that wants to emit the marks: source them at the END of the rc,
+/// since `PS1` is wrapped, not replaced. Order per line is `A` `B` `C` output `D`: `A` and `B`
+/// bracket the prompt inside `\[ … \]`; `C` is `PS0`, unbracketed; `D` comes from `PROMPT_COMMAND`.
 pub fn bash_snippet() -> &'static str {
     r#"# OSC 133 semantic marks (FinalTerm): A prompt, B input, C output, D end with $?.
 __lt_133_precmd() { printf '\033]133;D;%s\007' "$?"; }
@@ -455,9 +438,8 @@ mod tests {
     }
 
     /// Two lines of a real interactive bash with [`bash_snippet`] sourced, recorded from a pty
-    /// (`echo one`, then `false`) and kept byte for byte, readline's bracketed-paste modes and
-    /// the prompt text included: the offsets a client jumps on are measured over exactly these
-    /// bytes, so nothing here is tidied.
+    /// (`echo one`, then `false`) and kept byte for byte, readline's bracketed-paste modes and the
+    /// prompt text included: the offsets a client jumps on are measured over exactly these bytes.
     const RECORDED: &str = concat!(
         "echo one\r\n\u{1b}[?2004l\r\u{1b}]133;C\u{7}one\r\n\u{1b}]133;D;0\u{7}",
         "\u{1b}[?2004h\u{1b}]133;A\u{7}lt$ \u{1b}]133;B\u{7}",

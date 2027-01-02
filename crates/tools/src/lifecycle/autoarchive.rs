@@ -41,7 +41,7 @@ pub enum Settled {
     Superseded(String),
     /// A reviewer whose row moved on with no verdict from it and nobody after it.
     ReviewAbandoned,
-    /// A package whose worktree is no longer on this disk: there is nothing left to reopen.
+    /// A package whose worktree is gone from this disk: there is nothing left to reopen.
     WorktreeGone,
     /// A row from before the owner table, whose parent is over or whose own folder is old.
     LegacyNoOwner,
@@ -214,11 +214,8 @@ fn rule_for(s: &SessionStub, f: &Facts, now_ms: i64) -> Option<(Settled, i64)> {
         }
     }
     // A worktree that is gone: nothing on this box can open it again, and no owner row is needed -
-    // an old package predates the origin column and its row, so the tree it was opened in is the
-    // only fact left. Every worktree shape counts (`is_worktree_path`), a Claude Code one included.
-    // A gone folder that is NOT a worktree is never one of these: it may be a conversation somebody
-    // moved off this disk, and hiding that is not a rule's to do. The disappearance has no
-    // timestamp, so the session's own start stands for it.
+    // the tree it was opened in is the only fact left. Every worktree shape counts. A gone folder
+    // that is NOT a worktree may be a conversation somebody moved off this disk, so it is not ours.
     if !Path::new(&s.workspace_root).exists()
         && super::worktree::is_worktree_path(&s.workspace_root)
     {
@@ -292,8 +289,7 @@ fn live_daemon_folders(here: &Here) -> HashSet<PathBuf> {
 
 /// A child of the review queue's session. A `claude -p` reviewer (the daemon's
 /// `mergequeue::review::claude`) is a PROCESS and has no session row at all, so there is nothing
-/// here to archive: the rules are about the session list, and a run that never enters it cannot be
-/// in it.
+/// here to archive: the rules are about the session list.
 fn is_reviewer(s: &SessionStub) -> bool {
     s.parent_id
         .as_deref()
@@ -376,8 +372,7 @@ fn reviewer_rule(s: &SessionStub, f: &Facts, now_ms: i64) -> Option<(Settled, i6
 
 /// The operator's own conversations are never archived by a rule: a top-level session nothing
 /// automatic opened. A row that RECORDED `operator` is theirs whatever its folder is; a row that
-/// recorded nothing is theirs unless it sits in a package's worktree - a package's session from
-/// before the origin column has no other mark, and is not a conversation anybody continues.
+/// recorded nothing is theirs unless it sits in a package's worktree.
 fn operators_own(s: &SessionStub, owner: Option<&OwnerRow>) -> bool {
     let automatic_owner = owner.is_some_and(|o| o.kind != OwnerKind::Session);
     let theirs = match s.origin.as_deref().filter(|o| !o.is_empty()) {
@@ -733,7 +728,7 @@ fn decide(
 }
 
 /// Expire every operator ask on `id`'s board: the question stays as the edge's `question`, and
-/// the reply says it expired, so nothing is deleted and `operator_asks` no longer counts it. The
+/// the reply says it expired, so nothing is deleted and `operator_asks` stops counting it. The
 /// project file a sweep opened read-only is reopened for this one write.
 fn expire_asks(store: &Store, others: &[Store], id: &str) -> Result<Vec<String>, String> {
     let mut questions = Vec::new();

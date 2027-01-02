@@ -33,9 +33,9 @@ pub(crate) const CONVERSATION: &[Chord] = &[
     Chord::Surface(Surface::Todos, "todos"),
     Chord::Surface(Surface::Subagents, "subagents"),
     Chord::Show(Show::Thinking),
-    // `ctrl-v` and `/t` are adjacent on purpose: they are the two things a reader
-    // confuses, so the bar states both - one result against all of them. The clipboard's
-    // picture is `cmd-v`'s and is no longer this key's first step, so the bar does not say so.
+    // `ctrl-v` and `/t` are adjacent on purpose: they are the two things a reader confuses, so
+    // the bar states both - one result against all of them. The clipboard's picture is `cmd-v`'s,
+    // so the bar does not name it under this key.
     Chord::Own(Key::CtrlV),
     Chord::Verb("/t", "all tool rows"),
     // A notice line's details from the keyboard: the click's other half.
@@ -131,8 +131,7 @@ impl App {
 
     /// Which of the composer's double-taps reach it in the conversation's own state, as
     /// `(esc, ctrl_c)`: a surface, find bar, popup or room switcher claims the key first, and an
-    /// Esc that closes something else (a selection, a child page, the scrollback, a run) is not
-    /// the pair's first press.
+    /// Esc that closes something else is not the pair's first press.
     fn double_taps_land(&self) -> (bool, bool) {
         if self.focused_surface().is_some()
             || self.find.is_some()
@@ -234,10 +233,9 @@ impl App {
             // while it is up: the bar names the card's own `1/2` and `esc stays`.
             Some(HintMode::QuitCard)
         } else if !self.open.is_empty() {
-            // The decision's own bar - which field has the keys, and, with the composer's, the way
-            // to step away. The decision claims Esc - back to the prompt from the card, the card
-            // away from the composer - never Ctrl+C: the second Ctrl+C opens the head's own card
-            // over it.
+            // The decision's own bar: which field has the keys, and, with the composer's, the way
+            // to step away. The decision claims Esc and never Ctrl+C, since the second Ctrl+C opens
+            // the head's own card over it.
             let editor = self.editor_hint(false, true);
             return crate::ui::render::row(&centred(Some(&editor), &self.deciding_tail(), w), p);
         } else if self.detached() {
@@ -258,10 +256,9 @@ impl App {
                 p,
             );
         } else if self.pick.is_some() {
-            // The card's bar is this head's, not rano's `HintMode::Pick`, whose line promises a
-            // key that only moves a mark - see `SETTING_BAR`. The model card's line filters, so
-            // its digits narrow the list rather than marking a row, and it says so. The card
-            // claims Esc and Ctrl+C, so the composer's double-tap half is not drawn over it.
+            // The card's bar is this head's, not rano's `HintMode::Pick`, whose line promises a key
+            // that only moves a mark. The model card's line filters, so its digits narrow the list,
+            // and the card claims Esc and Ctrl+C, so no composer double-tap is drawn over it.
             let bar = match self.pick {
                 Some(Pick::Model) => MODEL_BAR,
                 _ => SETTING_BAR,

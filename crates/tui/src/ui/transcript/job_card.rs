@@ -386,7 +386,7 @@ pub(crate) fn job_lines(j: &EndedJob, mine: bool, tail: Option<&JobTail>) -> [St
                 (Some(n), false) => format!("wrote {n} bytes"),
                 (Some(n), true) => format!("wrote {n} bytes so far · output is partial"),
                 (None, true) => "ended early · output is partial".to_string(),
-                // The notice no longer counts; the tail, when fetched, replaces this.
+                // The notice carries no count; the tail, when fetched, replaces this.
                 (None, false) => "ended".to_string(),
             };
             if let Some(m) = &j.memory {

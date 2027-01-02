@@ -100,9 +100,8 @@ fn launcher_and_daemon_resolve_same_providers_file() {
 }
 
 /// A data dir too deep for `sun_path` (104 bytes on macOS, 108 on Linux) puts the room's socket in
-/// a short directory of its own under `/tmp`; the launcher derives that in bash before it starts
-/// anything and the coordinator binds what `letibot_room::socket_path` gives it. The two must be
-/// one path, byte for byte - a disagreement is a room that looks dead to every session.
+/// a short directory under `/tmp`; the launcher derives that in bash and the coordinator binds
+/// what `letibot_room::socket_path` gives it. The two must be one path, byte for byte.
 #[test]
 fn launcher_and_daemon_derive_one_short_room_socket() {
     let dir = scratch();

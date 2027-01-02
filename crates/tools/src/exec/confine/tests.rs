@@ -523,12 +523,9 @@ fn the_masked_store_mounts_its_data_read_only_and_covers_its_secrets() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The masked config directory keeps the ssh pair readable — the host keys and the directory of
-/// identity files the operator put there for this — and a file granted inside it, and nothing
-/// else: the providers file stays under the empty tmpfs. This is what a session running `ssh`
-/// needs. `ssh` opens the host keys before it authenticates and loads the identity file after,
-/// with `Load key …` if that second read fails, so a view missing either half never reaches the
-/// far machine.
+/// The masked config directory keeps the ssh pair readable — host keys, the identity files'
+/// directory, and a file granted inside it — while the providers file stays under the empty tmpfs;
+/// `ssh` reads the host keys before it authenticates and the identity file after.
 #[test]
 fn the_masked_config_dir_mounts_the_ssh_pair_and_a_granted_key_and_denies_the_rest() {
     let dir = std::env::temp_dir().join(format!("letibot-config-dir-{}", std::process::id()));
@@ -1600,7 +1597,7 @@ fn a_missing_program_is_named_as_the_path_the_view_does_not_contain() {
     let (name, program) = a_program_outside(&b.view);
     for said in [
         format!("{name}: command not found"),
-        // What this box's `/bin/sh` really prints, measured rather than assumed.
+        // The form this box's `/bin/sh` prints for a missing program.
         format!("/bin/sh: 1: {name}: not found"),
     ] {
         let notes = b.absence_notes(&said);
@@ -1645,8 +1642,8 @@ fn a_missing_program_is_a_path_the_grant_card_is_raised_for() {
     let (name, program) = a_program_outside(&b.view);
     for said in [
         format!("{name}: command not found"),
-        // What this box's `/bin/sh` really prints, measured rather than assumed. It names the
-        // shell too, so the claim is that the program is one of the paths asked about.
+        // The form this box's `/bin/sh` prints for a missing program, which names the shell
+        // too; the claim is that the program is one of the paths asked about.
         format!("/bin/sh: 1: {name}: not found"),
     ] {
         let asked = b.outside_paths(&said);
@@ -1824,8 +1821,8 @@ fn a_boundary_a_child_can_unshare_out_of_is_not_confined() {
 
 #[test]
 fn a_seal_that_could_not_be_tested_is_partial_and_never_held() {
-    // An absent measurement is not a passing one: it still confines, because the
-    // namespaces were measured, but the disclosure must not read as fully checked.
+    // An absent measurement is not a passing one: the namespaces were measured so the view still
+    // confines, but the disclosure must not read as fully checked.
     let mut b = boundary_with(vec![]);
     b.seals.insert(
         SealKind::NestedNamespaces,
@@ -2096,10 +2093,9 @@ fn a_missing_helper_is_a_refusal_that_names_the_kernel_policy_too() {
     assert!(m.contains("was NOT run"), "{m}");
 }
 
-/// The row's conditional, decided from what the directory actually holds: systemd's own proxy
-/// drop-in (or nothing OpenSSH would read) is dropped in favour of an empty filesystem, and the
-/// operator's own drop-in is copied to a file this user owns instead. The copy is what OpenSSH will
-/// accept inside the view's user namespace, where the host's root is nobody.
+/// The row's conditional, decided from what the directory holds: systemd's own proxy drop-in (or
+/// nothing OpenSSH would read) is dropped for an empty filesystem, and the operator's own drop-in
+/// is copied to a file this user owns, which OpenSSH accepts where the host's root is nobody.
 #[test]
 fn a_drop_in_directory_is_emptied_only_when_it_holds_only_systemds() {
     let dir = std::env::temp_dir().join(format!("letibot-dropins-{}", std::process::id()));
@@ -2172,10 +2168,9 @@ fn a_drop_in_directory_is_emptied_only_when_it_holds_only_systemds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The decision as the argv carries it: a `--tmpfs` for a directory that holds nothing worth
-/// reading, the user-owned copy bound over the directory when it holds the operator's own drop-in,
-/// and no mount at all when there is no directory. This is the half a Mac can prove; the other half,
-/// that `ssh -G` then parses inside the view, is the Linux test below.
+/// The decision as the argv carries it: `--tmpfs` for a directory holding nothing worth reading,
+/// the user-owned copy bound over a directory holding the operator's own drop-in, and no mount
+/// when there is no directory. The Linux test below proves `ssh -G` parses inside the view.
 #[test]
 fn the_argv_carries_the_drop_in_mount_the_decision_chose() {
     let dir = std::env::temp_dir().join(format!("letibot-dropin-argv-{}", std::process::id()));
@@ -2255,15 +2250,9 @@ fn cover_empty_mounts_only_a_directory_that_is_there() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The row's acceptance test: `ssh -G` PARSES inside the wide view. The defect is the Linux user
-/// namespace's - every root-owned file shows as uid 65534 there, and OpenSSH refuses an included
-/// file owned by neither root nor the user: `Bad owner or permissions on
-/// /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`, so every `ssh` from a wide seat failed before
-/// it reached a host. This runs the argv [`pieces_of`] builds for a wide view with `ssh -G` in it,
-/// the way the operator reproduced it, and reads ssh's own answer.
-///
-/// It is `#[cfg(target_os = "linux")]` because the behaviour is: on a box without `bwrap` or
-/// without user namespaces the skip says so and is not a pass.
+/// `ssh -G` parses inside the wide view's argv: in a user namespace every root-owned file is
+/// uid 65534, and OpenSSH refuses an included file owned by neither root nor the user. Linux-only;
+/// a skip names absent apparatus rather than passing.
 #[cfg(target_os = "linux")]
 #[test]
 fn ssh_g_parses_in_the_wide_views_argv() {
@@ -2325,10 +2314,9 @@ fn ssh_g_parses_in_the_wide_views_argv() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Can this kernel's `bwrap` make a user namespace? The defect the acceptance test measures IS the
-/// user namespace's, so the helper being on `PATH` is not enough: `--unshare-user` is the flag whose
-/// effect the test is about, and a host that refuses it (or an AppArmor profile that denies it) is
-/// absent apparatus rather than a red.
+/// Can this kernel's `bwrap` make a user namespace? The helper being on `PATH` is not enough:
+/// `--unshare-user` is the flag whose effect the test is about, and a host that refuses it (or an
+/// AppArmor profile that denies it) is absent apparatus rather than a red.
 #[cfg(target_os = "linux")]
 fn bwrap_can_unshare_user(helper: &Path) -> bool {
     std::process::Command::new(helper)
@@ -2346,10 +2334,9 @@ fn has_ssh() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// The two refusals a model met inside the wide seat, and what each sentence must carry: the cause
-/// (a user namespace maps a foreign identity to `nobody`), the remedy, and - for `ssh` - the
-/// workaround that must NOT be taken, because the last session took it and turned host-key
-/// checking off for the rest of its work.
+/// The two refusals a model meets inside the wide seat, and what each sentence must carry: the
+/// cause (a user namespace maps a foreign identity to `nobody`), the remedy, and for `ssh` the
+/// workaround not to take — turning host-key checking off for the rest of the work.
 #[test]
 fn a_seats_ownership_refusals_name_their_cause_and_their_remedy() {
     let ssh = "/usr/bin/ssh: Bad owner or permissions on /home/dead/.ssh/config\n";
@@ -2422,10 +2409,9 @@ impl Drop for Ground {
     }
 }
 
-/// THE REPORT'S DEFECT, at the level of the argv: a read grant for the workspace, and one for a path
-/// inside it, must not put a `--ro-bind` over a writable path. At the base the grant was in the list
-/// and the argv carried `--ro-bind-try <workspace> <workspace>` after its `--bind`, which is `EROFS`
-/// for every later write - the session could not build or test, and nothing asked.
+/// A read grant for the workspace, or for a path inside it, must not put a `--ro-bind` over a
+/// writable path: emitted after the `--bind` it makes every later write `EROFS`, so the session
+/// could not build or test.
 #[test]
 fn a_read_grant_over_a_writable_path_is_not_in_the_argv_at_all() {
     let g = Ground::new("inside");
@@ -2595,10 +2581,9 @@ fn a_read_grant_under_var_run_does_not_narrow_a_writable_run_grant() {
     );
 }
 
-/// The two grant doors ask `read_grant_adds_reach`, and the ARGV asks a different question - so the
-/// predicate has to answer the one thing a wide view can still widen: a path STRICTLY inside the
-/// masked config directory, which is the only mask whose hole is built from the grant list
-/// (`config_dir::readable`). Everything else in a wide view is already there.
+/// The two grant doors ask `read_grant_adds_reach`, and the ARGV asks a different question, so the
+/// predicate answers the one thing a wide view can still widen: a path strictly inside the masked
+/// config directory, whose hole is built from the grant list (`config_dir::readable`).
 #[test]
 fn a_wide_view_adds_reach_only_through_the_config_masks_hole() {
     let home = Path::new("/wide/operator");
@@ -2634,10 +2619,9 @@ fn a_wide_view_adds_reach_only_through_the_config_masks_hole() {
     assert!(tight.read_grant_adds_reach(Path::new("/elsewhere/logs")));
 }
 
-/// The re-bound writable root keeps the FLAG of the bind it repeats. A read-write grant and a stable
-/// mount are `--bind-try` above, because bwrap refuses the WHOLE argv over a source that is gone; a
-/// plain `--bind` here would turn that into every later command failing, which is worse than the
-/// read-only root the release exists to heal.
+/// The re-bound writable root keeps the FLAG of the bind it repeats. A read-write grant and a
+/// stable mount are `--bind-try` above because bwrap refuses the whole argv over a gone source;
+/// a plain `--bind` here would make every later command fail.
 #[test]
 fn a_rebound_writable_root_keeps_the_try_flag_of_its_own_bind() {
     let g = Ground::new("try-flag");
@@ -2673,9 +2657,8 @@ fn a_rebound_writable_root_keeps_the_try_flag_of_its_own_bind() {
 }
 
 /// The view's own filesystems at `/tmp`, `/var/tmp`, `/run`, `/proc` and `/dev` are not the host's,
-/// so a read grant naming one of them adds nothing and would only make the view's own filesystem
-/// read-only. They are not bound at all - and not *released* either, because a second `--tmpfs`
-/// after the grants would wipe the agent socket and everything else mounted under `/run` by then.
+/// so a read grant naming one adds nothing and would only make the view's filesystem read-only.
+/// Nor is one released: a second `--tmpfs` would wipe what is mounted under `/run` by then.
 #[test]
 fn a_read_grant_of_the_hosts_tmp_is_not_bound_at_all() {
     let g = Ground::new("tmp-destination");
@@ -2754,15 +2737,9 @@ fn mounts_under(argv: &[String], root: &Path) -> Vec<(String, Option<PathBuf>, P
     out
 }
 
-/// A tidied release would take every session's socket. The decision `pieces_of` makes is to SKIP a read
-/// grant that lands on or under one of the view's own filesystems rather than bind it and release it -
-/// because a second `--tmpfs /run` after the grants would wipe the agent socket and everything else the
-/// grants loop has already mounted under `/run`. That decision was a comment until now; this pins it
-/// against the assembled argv: for each root, the view's own mount and nothing else at or under it.
-///
-/// The rows are the ones a grant could plausibly name, including the writable corners `/dev` grew:
-/// `/dev/shm`, `/dev/mqueue` and `/dev/pts` are the session's, and a `--ro-bind-try` over one of them
-/// narrows it exactly as the workspace was narrowed.
+/// A read grant on or under one of the view's own filesystems is SKIPPED, not bound and released:
+/// a second `--tmpfs` after the grants would wipe the agent socket and what the grants loop
+/// mounted under `/run`. The rows include `/dev/shm`, `/dev/mqueue` and `/dev/pts`.
 #[test]
 fn a_read_grant_at_or_under_the_views_own_filesystems_adds_no_mount() {
     // The project is outside every root below, so nothing the view makes for it - the project's own
@@ -2874,14 +2851,9 @@ fn a_read_grant_at_or_under_the_views_own_filesystems_adds_no_mount() {
     );
 }
 
-/// A read grant AT `/tmp` is not bound — the view's own tmpfs replaces that name — so nothing under
-/// it is in the view. That includes the host's room files, which `room_files` finds by walking
-/// `/tmp/letibot-<uid>/*/room-*`: the grant made `classify` answer `Inside` for their whole subtree,
-/// and the mask loop bound `/dev/null` at every one of their names INSIDE the session's own scratch.
-/// One mount per room the box has ever run — measured 28 at 18:30 and 52 at 19:38 on a check box,
-/// growing with it — and the host's room names, which the mask exists to keep out, appeared
-/// in the session as empty files. The count comes from the room's own door
-/// (`LETIBOT_ROOM_SHORT_DIR`), so it is the fixture's and never the host's.
+/// A read grant AT `/tmp` is not bound — the view's own tmpfs replaces that name — so nothing
+/// under it is in the view, including the host's room files that `room_files` finds by walking
+/// `/tmp/letibot-<uid>/*/room-*`. That count is the fixture's, from `LETIBOT_ROOM_SHORT_DIR`.
 #[test]
 fn a_read_grant_at_tmp_leaves_the_hosts_room_directories_outside_the_view() {
     // The view's own tmpfs is at `/tmp` by definition, so the fixture lives there too: a grant of
@@ -2942,16 +2914,9 @@ fn a_read_grant_at_tmp_leaves_the_hosts_room_directories_outside_the_view() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// THE REPORT'S OWN TEST, run for real: a boundary over a view that holds the workspace read-write
-/// AND a read grant for the workspace, and a write in the workspace still lands.
-///
-/// The grant is put in the LIST by hand, because that is the view the report had - a card had
-/// already recorded it - and what must survive is the assembly's reading of it. At the base the
-/// grants loop emitted `--ro-bind-try <ws> <ws>` after the project's `--bind`, and the command
-/// answered `touch: … Read-only file system`.
-///
-/// `#[cfg(target_os = "linux")]` because bubblewrap is, and the guard names the apparatus it needs
-/// rather than passing silently: `LETIBOT_REQUIRE_APPARATUS=1` turns the skip into a failure.
+/// A boundary over a view holding the workspace read-write AND a read grant for the workspace: a
+/// write in the workspace still lands. The grant is put in the LIST by hand, because what must
+/// survive is the assembly's reading of it; Linux-only, where a skip names absent apparatus.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_read_grant_over_the_workspace_still_writes_inside_a_real_boundary() {
@@ -3009,10 +2974,9 @@ fn a_read_grant_over_the_workspace_still_writes_inside_a_real_boundary() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A read-write grant whose source has GONE, under a read grant that covers it: the release must be a
-/// `-try`, or bwrap refuses the whole argv and every later command fails - the failure mode the
-/// grants loop's own comment exists to prevent. Measured with the helper, because it is the helper's
-/// rule and not this file's.
+/// A read-write grant whose source has GONE, under a read grant that covers it: the release must
+/// be a `-try`, or bwrap refuses the whole argv and every later command fails. The helper runs it,
+/// because the rule is the helper's and not this file's.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_gone_writable_root_does_not_refuse_the_argv_it_is_released_in() {
@@ -3071,10 +3035,9 @@ fn a_gone_writable_root_does_not_refuse_the_argv_it_is_released_in() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R750: a room socket is masked by its own DIRECTORY, one empty filesystem, and no bwrap argument
-/// names a socket its owner can remove between the listing and the mount. A room file in a
-/// directory the view holds something of - the project here - keeps its per-file mask, because
-/// emptying that directory would take the command's work with it.
+/// A room socket is masked by its own DIRECTORY, one empty filesystem; no bwrap argument names a
+/// socket its owner can remove between the listing and the mount. A room file in a directory the
+/// view holds keeps its per-file mask, because emptying the directory takes the work with it.
 #[test]
 fn a_room_sockets_directory_is_one_mount_and_no_room_socket_is_named() {
     let dir = std::env::temp_dir().join(format!("letibot-room-dir-{}", std::process::id()));
@@ -3136,9 +3099,9 @@ fn a_room_sockets_directory_is_one_mount_and_no_room_socket_is_named() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R750's acceptance, measured with the helper: the coordinator stops - removing its socket -
-/// between the listing that built the argv and the mount that would have masked it. The session
-/// must still open, and bwrap must leave nothing at the socket's path in the operator's tree.
+/// The coordinator stops — removing its socket — between the listing that built the argv and the
+/// mount that would have masked it. The session must still open, and bwrap must leave nothing at
+/// the socket's path in the operator's tree.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_room_socket_removed_after_the_listing_costs_the_start_nothing() {

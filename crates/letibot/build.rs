@@ -1,22 +1,6 @@
-//! Bakes the same `$ORIGIN`-first rpath `crates/harnessd`'s build script bakes.
-//!
-//! `letibot` links `letibot-harnessd` (for `Role::M1`), which links `letibot-tokencore`, which
-//! links `libllama`. Without a runpath the binary an install puts on `PATH` runs only where
-//! `LD_LIBRARY_PATH` points at a llama build.
-//!
-//! # Why it must be `$ORIGIN` first
-//!
-//! `$ORIGIN` is the directory this binary is in, expanded by ld.so at load time, so
-//! a package holding `letibot` beside `libllama.so.0` and the `libggml*.so.0` set
-//! starts on a machine with no llama.cpp at all. The absolute build directory is the
-//! SECOND entry, so a source-tree run works with nothing copied next to the binary.
-//! `scripts/make-dist.sh` refuses to ship a library whose own runpath is not `$ORIGIN`.
-//!
-//! # The rpath does not travel with a library
-//!
-//! `rustc-link-arg` applies to the targets of the package whose build script emitted
-//! it and to nothing downstream. So every package whose binaries end up linking
-//! llama needs its own copy of this file: `harnessd`, `letibot` and `crates/tui`.
+//! Bakes the same `$ORIGIN`-first rpath `crates/harnessd`'s build script bakes: `letibot` links
+//! `libllama` through `letibot-harnessd` and `letibot-tokencore`, so `$ORIGIN` first lets a package
+//! run beside its libraries. `rustc-link-arg` reaches only the package that emits it.
 
 include!("../llama/build-support.rs");
 

@@ -1,5 +1,4 @@
 //! `letibot gc` prints the plan, and the store and the disk are byte-identical afterwards.
-//!
 //! The verb is driven as a person runs it - the real binary, its own `$HOME`, store, gc root and
 //! cache in a fixture - because the claim is about what the process does to the box.
 

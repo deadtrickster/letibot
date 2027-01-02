@@ -1,4 +1,4 @@
-//! The helper binaries as a tool call runs them: inside a 64 MiB cgroup, and with a card to answer.
+//! The helper binaries as a tool call runs them: under its memory cap, and with a card to answer.
 
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};

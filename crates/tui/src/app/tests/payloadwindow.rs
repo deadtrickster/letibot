@@ -241,8 +241,8 @@ fn a_resize_keeps_the_window_where_it_is_and_re_measures_it() {
         );
     }
 
-    // And the body was measured again for each height - a 24-row frame draws fewer lines of
-    // the same payload than a 47-row one, and a stale body is what made a window overflow.
+    // And the body is measured again for each height - a shorter frame draws fewer lines of the
+    // same payload, and a stale body is what made a window overflow.
     let tall = drawn(&a.screen(100, 47).join("\n")).len();
     let short = drawn(&a.screen(100, 24).join("\n")).len();
     assert!(

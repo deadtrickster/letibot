@@ -112,9 +112,8 @@ fn an_opened_pull_request_gets_its_watches() {
     // runs it with no arguments, and a probe that slept would be the test's own clock.
     letibot_tools::testing::write_stub(&gh, "#!/bin/sh\n[ $# -eq 0 ] && exit 0\nsleep 5\n");
     // The stub is this session's `gh` for the whole test: the one env lock is held from here to
-    // the end, so no parallel test moves `LETIBOT_GH` (or `HOME`) between the GitHub condition's
-    // constructor and the session's own reads, and the value is put back even if an assertion
-    // below panics.
+    // the end, so no parallel test moves `LETIBOT_GH` (or `HOME`) between the condition's
+    // constructor and the session's reads, and the value is put back even if an assertion panics.
     let mut env = letibot_testenv::EnvGuard::lock();
     env.set("LETIBOT_GH", &gh);
     let mut cfg = Config::for_this_box(&dir.0);

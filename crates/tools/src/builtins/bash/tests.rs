@@ -547,8 +547,8 @@ fn a_background_run_has_no_deadline() {
 
 #[test]
 fn the_operators_own_run_has_no_deadline_whatever_the_call_says() {
-    // The measured case: the daemon mints the operator's call with `command` and nothing
-    // else, so `asked_ms` is `None`, and the run died at its silent default anyway.
+    // The operator's call: the daemon mints it with `command` and nothing else, so `asked_ms`
+    // is `None`, and the run still has no deadline.
     assert_eq!(deadline_for(None, false, true, false), None);
     // A `timeout_ms` no head can even pass today is still not a deadline: the person's run is
     // the person's.

@@ -480,7 +480,7 @@ mod tests {
     fn an_unrelated_cosine_cannot_carry_a_floor() {
         let unrelated = blended(0.063, Some(0.398));
         assert!(unrelated < 0.18, "{unrelated}");
-        // And the related pairs the bench measured still clear it.
+        // And the related pairs still clear it.
         for (lexical, cosine) in [(0.138, 0.552), (0.218, 0.375), (0.282, 0.417)] {
             let related = blended(lexical, Some(cosine));
             assert!(related >= 0.18, "{lexical} {cosine} -> {related}");

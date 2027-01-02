@@ -1,11 +1,6 @@
-//! A `/reseat` reaches the model, in a turn of its own. The operator's report after
-//! re-seating a session: the nag reached the model and it started nagging them, so the
-//! re-seat's own result has to reach the model too, and start the turn.
-//!
-//! And the other half of it: a child nothing is running gets NO such turn. Its
-//! conversation ends on the `[parent]` brief it was spawned with, so "carry on" is that
-//! brief again - the reseat of an abandoned child re-ran the child's task, on this
-//! daemon's model, from a card a person only meant to look at.
+//! A `/reseat` reaches the model, in a turn of its own: the re-seat's own result has to reach
+//! the model and start the turn. A child nothing is running gets NO such turn - its conversation
+//! ends on the `[parent]` brief it was spawned with, so "carry on" would re-run the child's task.
 
 use letibot_harnessd::config::Config;
 use letibot_harnessd::harness::{ForkTail, Harness};
@@ -299,8 +294,8 @@ fn a_reseat_of_a_child_nothing_runs_carries_and_starts_no_turn() {
     *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
 
     seat_under_an_older_prompt(&parts, &seated, id);
-    // The child this daemon no longer runs: recorded at its spawn, abandoned since, and its
-    // daemon's life row long stopped (none is written here, which is the same fact).
+    // The child this daemon does not run: recorded at its spawn, abandoned since, and its
+    // daemon's life row stopped (none is written here, which is the same fact).
     record_a_child(&store, id, "abandoned", "d-1-1-0", false);
 
     let serv = canned::Canned::serve_replies(vec![a_plain_answer(&parts.vocab, "back again")], 1);

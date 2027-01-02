@@ -4,8 +4,8 @@
 
 use super::*;
 
-/// The words a pane used to say its keys in, each a second copy of the bar's. A frame that carries
-/// one of them says the same keys twice.
+/// Words a pane might say its keys in, each a second copy of the bar's. A frame that carries one of
+/// them says the same keys twice.
 const OLD_WORDS: &[&str] = &[
     "esc closes this",
     "arrows move",

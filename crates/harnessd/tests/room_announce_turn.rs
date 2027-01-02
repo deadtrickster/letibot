@@ -1,7 +1,6 @@
 //! An `announce` and an `fyi` to all ask nothing of their reader, so they start no turn in an idle
 //! session: the line waits in the pen and is said under `[meanwhile]` at that session's next real
-//! turn. Proved on a live session the way `room_bell_turn.rs` proves the bell: a real `Harness`
-//! opened as a daemon opens one, with a canned model behind it, and the registry the worker reads.
+//! turn. Proved on a live session: a real `Harness` with a canned model and the worker's registry.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -26,8 +26,8 @@ pub struct Pin {
     /// The SHA-256 of `plugin.toml`.
     pub manifest: String,
     /// The capabilities `plugin.toml` declared when the pin was taken: what the person approved. A
-    /// rebuild that declares the same ones keeps the pin ([`Trust::rebuilt`]); `None` is a pin
-    /// written before this row existed, and nothing recorded what was approved then.
+    /// rebuild that declares the same ones keeps the pin ([`Trust::rebuilt`]); `None` is a pin with
+    /// no recorded capabilities, which nothing can be judged against.
     pub capabilities: Option<Vec<String>>,
     pub at_ms: u64,
 }
@@ -40,8 +40,8 @@ pub enum Rebuilt {
     /// The pin was taken again over the new bytes, with the capabilities that were pinned.
     Kept(Pin),
     /// The pin is gone. `new` is what its manifest declares now that was not declared when the
-    /// person pinned it, and `was` is what the pin recorded - `None` for a pin taken before this
-    /// book recorded capabilities at all, which nothing can be judged against.
+    /// person pinned it, and `was` is what the pin recorded - `None` when the pin recorded no
+    /// capabilities, which nothing can be judged against.
     Dropped {
         new: Vec<String>,
         was: Option<Vec<String>>,
@@ -449,9 +449,8 @@ impl Trust {
             let _ = std::fs::create_dir_all(dir);
         }
         // Written beside and renamed on: a reader in the other process must never see half a
-        // book, and a half book is an unpinned layer.
-        // The book says which layers the box runs: created at the mode the book has, 0600 for a
-        // new one, never at the umask and chmodded a moment later.
+        // book, and a half book is an unpinned layer. The book says which layers the box runs:
+        // created at its own mode, 0600 for a new one, never at the umask and chmodded later.
         let mode = letibot_paths::mode_of(file).unwrap_or(letibot_paths::PRIVATE_FILE);
         let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
         if letibot_paths::write_with_mode(&tmp, text.as_bytes(), mode).is_ok()
@@ -687,11 +686,8 @@ fn capabilities_of(dir: &Path) -> Option<Vec<String>> {
 /// by the daemon are the same key.
 fn key_of(path: &Path) -> String {
     // Absolute first, because the book's keys are compared by prefix. Then the shared rule, which
-    // canonicalises the deepest ancestor that EXISTS and joins the rest on: the book used to
-    // canonicalise the path itself, so a write that CREATES a file - a layer's `src/lib.rs`, which
-    // is not there until the write lands - was keyed by the literal spelling while the layer's own
-    // directory was keyed by the resolved one. On a Mac those are two spellings of one place
-    // (`/var/folders/...` and `/private/var/folders/...`), and `writes_for` missed the record.
+    // canonicalises the deepest ancestor that exists and joins the rest on, so a write that CREATES
+    // a file is keyed where it will live, as its directory is; on a Mac both spellings agree.
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {

@@ -23,8 +23,7 @@ pub struct Question {
     /// empty where no option carries one. The model OFFERS it; running it is the harness's act,
     /// under the identity of the person who chose it - see [`Questioner::take_verb_run`].
     pub verbs: Vec<Option<String>>,
-    /// Why the model is stuck, in one line. Shown to the person; never used to
-    /// derive an answer.
+    /// Why the model is stuck, in one line. Shown to the person; never used to derive an answer.
     pub because: String,
     /// The option the model would take if nobody answers in time, as an index into
     /// `options`: the model's choice and never the person's, said to be one and logged

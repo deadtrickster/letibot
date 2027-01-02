@@ -142,9 +142,8 @@ fn picture(id: &str, alt: &str, d: &Draw<'_>) -> Vec<Line> {
             })
             .collect();
     }
-    // The size is the wire's measurement of the image's own header, and the cache's when the bytes
-    // are here - the same two numbers. A picture nobody measured draws without one: absent is not
-    // 0x0, and a row that said so would be a measurement nobody made.
+    // The size is the wire's measurement of the image's own header, or the cache's when the bytes
+    // are here. A picture nobody measured draws without one: absent is not 0x0.
     let size = drawn
         .map(|(_, w, h)| (w, h))
         .or_else(|| blob.and_then(|b| b.size))

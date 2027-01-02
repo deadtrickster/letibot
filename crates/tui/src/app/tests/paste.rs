@@ -183,8 +183,8 @@ fn ctrl_v_with_text_on_the_clipboard_opens_the_window_and_a_second_press_closes_
     assert!(a.chips.is_empty(), "{:?}", a.input());
 }
 
-/// A picture that becomes readable 600 ms after the press - three reads with nothing on the
-/// clipboard, then the bytes - is attached by ONE press, which keeps asking until it is there.
+/// A picture that becomes readable a few reads after the press - empty reads first, then the
+/// bytes - is attached by ONE press, which keeps asking until it is there.
 #[test]
 fn one_press_attaches_a_picture_that_becomes_readable_600ms_later() {
     let mut a = app();

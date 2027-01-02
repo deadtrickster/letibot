@@ -1,8 +1,6 @@
-//! The shown-lines gate's refusal is per LINE, and a batch refusal is ONE message.
-//! A range that mixes lines the session read with lines it never saw must say which lines
-//! were not shown (and only name them), never "changed since shown" for a line it read and
-//! that has not moved; and a batch refused at several steps must list every step's range in
-//! one refusal, so one round of reads fixes the whole batch.
+//! The shown-lines gate's refusal is per LINE, and a batch refusal is ONE message: a range mixing
+//! lines the session read with lines it never saw names only the unseen ones, never "changed" for
+//! a line that has not moved, and a batch refused at several steps lists every step's range.
 
 use crate::testing::writable_harness;
 

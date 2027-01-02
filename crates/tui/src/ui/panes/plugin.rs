@@ -474,7 +474,7 @@ pub(crate) fn stops(view: &pv::View, screen: Screen) -> Vec<Stop> {
     out
 }
 
-/// The stop at `index`, found again by position. `None` for an index the view no longer has - the
+/// The stop at `index`, found again by position. `None` for an index the view does not have - the
 /// view is replaced wholesale on every look, and the cursor can outlive a row.
 pub(crate) fn target_of(view: &pv::View, screen: Screen, index: usize) -> Option<Target<'_>> {
     let stop = *stops(view, screen).get(index)?;

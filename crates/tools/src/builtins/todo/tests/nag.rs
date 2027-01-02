@@ -461,12 +461,8 @@ fn a_seat_is_asked_again_for_its_plan_moving_and_not_for_the_jobs_running_beside
 }
 
 /// The other half of the seat's once-per-plan rule, at the clock: a pass landing inside the
-/// ladder's step - which is what the re-ask instant of an `external` wait is - finds the SAME plan
-/// the seat has read. Measured live on 12-31: nine whole prompts in nine minutes over fourteen rows
-/// that had not moved, because every doubling window of every outside wait on the board armed one.
-/// Holding such a notice is only half of it: a pass that delivers nothing must not be RECORDED, or
-/// the ladder doubles from the pass instead of from the last delivery, and a board that re-asks every
-/// few minutes keeps the seat's standing reminder just out of reach.
+/// ladder's step finds the same plan the seat has read. Holding such a notice is only half of it:
+/// a pass that delivers nothing must not be recorded, or the ladder doubles from the pass.
 #[test]
 fn a_seat_pass_inside_the_ladder_finds_a_read_plan_and_does_not_spend_the_step() {
     use std::time::Instant;
@@ -608,11 +604,9 @@ fn a_chain_that_bottoms_out_in_a_working_child_says_nothing_can_start_nothing() 
     assert!(said.contains("s-pkg"), "{said}");
 }
 
-/// The reported failure. A board whose every open row waits on something that cannot be moved
-/// here read as "NOTHING can start … a plan where nothing can start is a plan to fix" the moment one
-/// of those waits passed its two-hour silence: a lapsed `external` wait stopped counting as a wait, so
-/// a mixed board (one row on a person, one outside) fell past the parked path into the sentence that
-/// tells the model to fix a plan that has nothing wrong with it.
+/// A board whose every open row waits on something that cannot be moved here must not read as
+/// "a plan to fix": a lapsed `external` wait still counts as a wait, so a mixed board stays on the
+/// parked path instead of falling into the sentence that tells the model to fix nothing.
 #[test]
 fn an_all_waiting_board_is_never_called_a_plan_to_fix() {
     const WAITED: u64 = 1_700_000_000_000;
@@ -667,10 +661,9 @@ fn an_all_waiting_board_is_never_called_a_plan_to_fix() {
     );
 }
 
-/// The cadence: an `external` wait is asked about ONCE at two hours and then once per doubling
-/// window (2 h, 6 h, 14 h), not every pass. The clock is armed for the re-ask instant; the ladder is
-/// not in it, because a notice whose text carries an age reads as news every minute and re-arms the
-/// ladder at its shortest step forever.
+/// The cadence: an `external` wait is asked about once at its quiet window and then once per
+/// doubling window, not every pass. The clock is armed for the re-ask instant; the ladder is not in
+/// it, because a notice whose text carries an age reads as news every minute.
 #[test]
 fn an_external_wait_past_its_window_wakes_once_and_then_at_the_doubled_instant() {
     const WAITED: u64 = 1_700_000_000_000;
@@ -769,10 +762,9 @@ fn a_wait_naming_no_row_is_a_wait_and_not_a_plan_to_fix() {
     );
 }
 
-/// Which checks say something the model can ACT on. The two that name no act - PARKED on the
-/// operator's answer, and the WAITING re-ask of a wait that reports its own ending - are said for
-/// the record and open no turn; a free head and "nothing can start" both name a move on the board,
-/// and their turn runs. The one predicate both doors read is pinned here, where the sentences are.
+/// Which checks say something the model can act on. The parked line and the waiting re-ask name no
+/// act: they are said for the record and open no turn, while a free head and "nothing can start"
+/// name a move on the board and run. The one predicate both doors read is pinned here.
 #[test]
 fn only_the_parked_line_and_the_re_ask_name_no_act() {
     let none = ChildSessions::none();

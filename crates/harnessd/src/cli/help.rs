@@ -1,10 +1,6 @@
-//! Every flag this daemon parses, in one table, and the help is generated from it.
-//!
-//! `parse` consults this table before dispatching, so a word that is not here is an unknown
-//! argument and the help lists every flag it parses by construction.
-//!
-//! A [`Flag`] with a `key` is a setting that belongs in a file: the flag still works for this
-//! release and says the key on stderr.
+//! Every flag this daemon parses, in one table, and the help is generated from it: `parse`
+//! consults the table before dispatching, so a word that is not here is an unknown argument.
+//! A [`Flag`] with a `key` is a setting that belongs in a file: the flag works, and says the key.
 
 /// One flag: its spellings, the placeholder for the word it consumes, and its help line.
 pub(super) struct Flag {

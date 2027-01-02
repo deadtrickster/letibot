@@ -52,10 +52,9 @@ pub struct Web {
 }
 
 impl Web {
-    /// The backends attached the way a session's built-in tools attach them: the search sources in
-    /// the default order (Brave and DeepSeek, blended) and a fetch chain whose fallback is
-    /// DeepSeek. The provider keys are read from the box's own `~/.config/letibot`, and neither a
-    /// key nor the bearer token is ever printed.
+    /// The backends attached the way a session's built-in tools attach them: the search sources
+    /// in the default order (Brave and DeepSeek, blended) and a fetch chain whose fallback is
+    /// DeepSeek. Provider keys come from the box's own `~/.config/letibot` and are never printed.
     pub fn attach() -> Web {
         Web {
             search: letibot_websearch::attach(&letibot_websearch::SearchConfig::default()),
@@ -244,8 +243,7 @@ pub fn serve_stdio(web: &Web) -> i32 {
 
 /// Serve MCP streamable HTTP on `listener` until the process is stopped: one thread per
 /// connection, `POST /mcp` behind the bearer token. A notification is answered `202 Accepted`
-/// with no body, as the transport requires; a `GET` is `405`, because this server has nothing to
-/// stream to the client and an open socket nobody writes to is a wait for nothing.
+/// with no body; a `GET` is `405`, because this server has nothing to stream to the client.
 pub fn serve(listener: TcpListener, web: Arc<Web>, token: Arc<String>) {
     for stream in listener.incoming().flatten() {
         let (web, token) = (web.clone(), token.clone());

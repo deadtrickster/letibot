@@ -243,8 +243,8 @@ fn a_gone_board_is_said_to_be_gone_and_another_projects_is_not_read() {
     let seat = dir.seat();
     seat_board(&dir, &seat, &[(TARGET, TodoStatus::InProgress)]);
     let mut h = a_harness(&dir, "s-r65-unread");
-    // A seat of THIS project whose board is no longer there: the row is named, and the board has
-    // gone - which is an ending the model is owed.
+    // A seat of THIS project whose board is gone: the row is named, which is an ending the model is
+    // owed.
     wait_on(&mut h, ROW, &format!("{seat}:twin"), TARGET);
     assert_eq!(h.resolve_ended_waits().waits, 1);
     assert!(

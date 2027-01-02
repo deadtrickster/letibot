@@ -1,9 +1,6 @@
 //! Which of the box's server queues a turn's requests join: only a person's own typing is somebody
-//! waiting, and a seat's line is not, however the socket spells it.
-//!
-//! The assertions read `Harness::waiting`, the closure the door installs on its provider and takes
-//! at every request (`harness/models.rs`), so what they check is the class the next round goes out
-//! with - not a flag that could drift from it.
+//! waiting, and a seat's line is not, however the socket spells it. The assertions read
+//! `Harness::waiting`, the closure the door installs on its provider and takes at every request.
 
 use super::*;
 use letibot_provider::priority::Priority;
@@ -91,10 +88,8 @@ fn open(dir: &Scratch, id: &str) -> Harness {
 }
 
 /// The voice of a prompt a head of `kind` sent, as the daemon reads it off the queue: the socket
-/// names no sender, which is the operator's own line until the head's kind says otherwise.
-///
-/// The head is handed back, so a test can take it away before the turn opens - a queue-lane
-/// prompt outliving the connection that sent it.
+/// names no sender, which is the operator's own line until the head's kind says otherwise. The
+/// head is handed back, so a test can take it away before the turn opens.
 fn a_prompts_voice(h: &Harness, kind: &str) -> (String, Voice) {
     let head = h.hub.attach(kind, "whoever", Caps::default(), 0).head_id;
     h.hub.submit(
@@ -138,8 +133,7 @@ fn a_seat_that_opens_a_turn_leaves_it_batch() {
 
 /// The person typed it at their terminal, or in an editor's agent, and closed that head before the
 /// answer came: the turn is still theirs, so the rounds after it are interactive with no head
-/// attached. A fresh session per kind and ONE comparison, so neither kind can pass on the other's
-/// flag and a failure names both.
+/// attached. A fresh session per kind and ONE comparison, so a failure names both.
 #[test]
 fn a_line_typed_in_a_persons_head_is_interactive_without_it() {
     let mut readings = Vec::new();
@@ -163,10 +157,8 @@ fn a_line_typed_in_a_persons_head_is_interactive_without_it() {
 }
 
 /// A `!` line's act is the DOOR's, not the socket's. Every head is handed the operator's signature,
-/// so who typed the line has to come from the head's kind: a `job_kill` run from a person's own head
-/// records a person (and a person's stop is FINAL), and every other kind says nobody rather than
-/// recording a person who never typed. The browser bridge is the one that looks a person's and is
-/// not - it carries a person's question and decides nothing.
+/// so who typed the line comes from the head's kind: a `job_kill` from a person's own head records
+/// a person (a person's stop is FINAL), and every other kind says nobody.
 #[test]
 fn the_operator_doors_actor_follows_the_head_that_typed_it() {
     use letibot_tools::Actor;

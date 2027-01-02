@@ -762,8 +762,8 @@ fn a_row_with_no_enter_act_still_opens_its_detail() {
 
 use crate::ui::panes::plugin::PANEL_ROWS;
 
-/// A view whose two panels hold `first` and `second` summary lines - the fixture the budget's three
-/// tests are measured on, because a panel's height must come from the budget and not from this.
+/// A view whose two panels hold `first` and `second` summary lines: a panel's height comes from
+/// the budget and not from this fixture.
 fn stacked(first: usize, second: usize) -> serde_json::Value {
     let lines = |n: usize, tag: &str| {
         serde_json::Value::Array(

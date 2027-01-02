@@ -1,8 +1,6 @@
-//! A directory's own `AGENTS.md`, handed to a subagent the first time a tool touches it.
-//!
-//! A root session reads the workspace's `AGENTS.md` at open, but a child works in one directory,
-//! so each `AGENTS.md` between the root and a touched path is injected once as a `[guidance]`
-//! notice at the round boundary, through the mid-turn queue. `on` is false for a root.
+//! A directory's own `AGENTS.md`, handed to a subagent the first time a tool touches it. A root
+//! reads the workspace's at open and has `on` off; a child works in one directory, so each
+//! `AGENTS.md` between the root and a touched path is injected once, as a `[guidance]` notice.
 
 use std::collections::BTreeSet;
 use std::path::Path;

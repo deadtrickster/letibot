@@ -1,11 +1,6 @@
-//! The shape a session's answer is checked against, and the subset of JSON Schema this host
-//! checks: `type`, `required`, `properties`, `items`, `enum`, `additionalProperties`, and `$ref`
-//! to a definition in the same document. `description` is carried as documentation.
-//!
-//! An unknown keyword is a refusal, not a skip. A schema written for a fuller validator — one that
-//! relies on `anyOf` or `pattern` to say what it really means — must not read as checked here while
-//! the part that mattered went unenforced. The same rule the manifest follows for an unknown grant
-//! key: what the host does not know, it does not allow.
+//! The subset of JSON Schema this host checks: `type`, `required`, `properties`, `items`, `enum`,
+//! `additionalProperties`, and `$ref` to a definition in the same document. An unknown keyword is
+//! a refusal, not a skip: what the host does not know, it does not allow.
 
 use serde_json::{Map, Value};
 

@@ -12,14 +12,9 @@ fn step_said(run: &GateRun) -> String {
         .to_string()
 }
 
-/// The tail of a running step GROWS between two reads - the measurement behind *is it
-/// stuck?*: a step that is writing is not stuck, and a pane can only say so if the daemon
-/// reads the file the step is writing while it writes it.
-///
-/// Both reads are bounded and both must be reads OF THE RUNNING STEP: the first holds bytes and
-/// only the beginning of the step, the second strictly more bytes. Accepting whatever the last
-/// poll happened to see makes this a file compared with itself: `the tail grew: 138 then 138
-/// bytes` (lab1x1, 2026-12-29), which named neither read as the late one.
+/// The tail of a running step GROWS between two reads - the measurement behind "is it stuck?":
+/// a step that is writing is not stuck. Both reads are bounded and both must be reads OF THE
+/// RUNNING STEP: the first holds bytes, the second strictly more, not one poll seen twice.
 #[test]
 fn a_running_steps_tail_grows_between_two_reads() {
     let dir = std::env::temp_dir().join(format!("letibot-gate-tail-{}", std::process::id()));
@@ -67,9 +62,7 @@ fn a_running_steps_tail_grows_between_two_reads() {
         };
         let first = read_running("one");
         // The step is paused on `go` between its first line and its last, so a first read that
-        // already holds `three` is not a first read and nothing below it can grow. That is the
-        // measurement failing, and it belongs here with both tails rather than as two equal
-        // byte counts three lines down.
+        // already holds `three` is not a first read and nothing below it can grow.
         assert!(
             !first.tail.contains("three"),
             "the first read already holds the end of the step, so there is nothing left to grow: \
@@ -639,8 +632,7 @@ fn the_row_names_every_apparatus_the_step_demanded() {
 }
 
 /// End to end on a real step: a leader killed by `SIGKILL` before it printed a failure is
-/// `killed`, the verdict is the gate's own (`Infra`, unjudged), and the row records the signal -
-/// the fact the 79c32c1 row did not keep.
+/// `killed`, the verdict is the gate's own (`Infra`, unjudged), and the row records the signal.
 #[test]
 fn a_step_killed_by_a_signal_is_unjudged_and_its_row_says_the_signal() {
     let wt = std::env::temp_dir().join(format!("letibot-gate-sig-{}", std::process::id()));
@@ -955,9 +947,8 @@ fn allow_cores() -> bool {
 }
 
 /// A step killed for the size of what it writes leaves no core dump, and neither does anything the
-/// step forks, because a dump wakes whatever crash reporter the box runs. The limit is read in a
-/// grandchild of the gate, with the box's own limit non-zero beside it, so a zero cannot be
-/// inherited from the box.
+/// step forks, because a dump wakes whatever crash reporter the box runs. Read in a grandchild of
+/// the gate, with the box's own limit non-zero beside it, so a zero is not inherited.
 #[test]
 fn a_step_and_everything_it_forks_keep_no_core() {
     let Some(_) = letibot_tokencore::apparatus::present(
@@ -1007,13 +998,9 @@ fn a_step_and_everything_it_forks_keep_no_core() {
     let _ = std::fs::remove_dir_all(&wt);
 }
 
-/// A step gives itself a deliberate `oom_score_adj` rather than inheriting the daemon's. A step in a
-/// capped scope at `-1000` cannot be killed at that cap: the memcg OOM killer finds nothing it is
-/// allowed to kill, reclaims to the wall and retries, and the kernel log of each pass is what filled
-/// a box's root disk. Read as each step's own first line, with this process's score beside it
-/// — this process is the step's parent, so its score is the one the step would have inherited.
-/// Whether the step got its own cgroup or was left in the daemon's, the number is the same: the
-/// raise is in the spawn, not in the scope.
+/// A step gives itself a deliberate `oom_score_adj` rather than inheriting the daemon's: a step
+/// in a capped scope at `-1000` cannot be killed at that cap, so the OOM killer retries and fills
+/// the kernel log. Read as each step's own first line, beside this process's inherited score.
 #[test]
 fn a_step_gives_itself_a_deliberate_oom_score() {
     let Some(_) = letibot_tokencore::apparatus::applies(
@@ -1315,7 +1302,7 @@ fn a_nextest_failure_is_a_verdict() {
 }
 
 /// A `fork` that ran out of descriptors is named wherever it was printed - one line of a step's
-/// output, 9 KiB above the end here, behind a daemon holding 253 of 256 descriptors.
+/// output, well above the end, behind a daemon holding most of its descriptors.
 #[test]
 fn a_machine_that_ran_out_of_descriptors_is_named_wherever_it_was_printed() {
     // Cargo could not even start the test binary: no `failures:` block, no failing test.
@@ -1881,12 +1868,9 @@ fn the_gate_env_passes_exactly_the_apparatus_and_nothing_else() {
     for leak in ["/operator", "room-box.sock", "DBUS_SESSION_BUS_ADDRESS"] {
         assert!(!said.contains(leak), "{leak} reached the step: {said}");
     }
-    // Of the real HOME, only the apparatus and the toolchain cargo runs from.
-    //
-    // `PATH` is a LIST, so it is judged entry by entry: the script puts the toolchain's own `bin`
-    // in front of the caller's PATH (the gate's cargo must be cargo), and one whole value read as
-    // one path calls that head a HOME leak - which is what this check was red with on a box whose
-    // `CARGO_HOME` is under the HOME the fixture hands the script. Everything else is one path.
+    // Of the real HOME, only the apparatus and the toolchain cargo runs from. `PATH` is a LIST,
+    // judged entry by entry: the script puts the toolchain's own `bin` in front of the caller's
+    // PATH, and one whole value read as one path calls that head a HOME leak.
     let toolchain = [home.join(".cargo"), home.join(".rustup")];
     let allowed = |p: &Path| {
         want.values().any(|w| Path::new(w) == p)
@@ -2011,10 +1995,9 @@ fn pids_in(path: &Path, log: &Path) -> Vec<u32> {
     pids
 }
 
-/// A step whose daemon is `SIGKILL`ed ends itself: nothing is left for the next daemon, and there is
-/// no record to leave it, because the step's own launcher watches the pokes - a daemon that stops
-/// poking is a daemon that is gone, however it went. The owner here is a second run of this test
-/// binary, killed the way a kernel kills a daemon.
+/// A step whose daemon is `SIGKILL`ed ends itself: nothing is left for the next daemon, and no
+/// record to leave it, because the step's own launcher watches the pokes - a daemon that stops
+/// poking is a daemon that is gone. The owner here is a second run of this test binary, killed.
 #[test]
 fn a_step_whose_owner_is_sigkilled_leaves_no_orphan() {
     const CHILD: &str = "LETIBOT_TEST_GATE_ORPHAN_CHILD";
@@ -2340,10 +2323,9 @@ fn a_run_name_another_process_holds_is_skipped_not_cleared() {
     );
 }
 
-/// R748: the run's budget starts when its first step's command does, not when the control is
-/// made - so the gate's setup (scratch, cgroup, spawn) can take as long as its own bound allows
-/// without eating a second of the steps' time. Driven on a clock the test names, so nothing here
-/// waits on wall time.
+/// The run's budget starts when its first step's command does, not when the control is made - so
+/// the gate's setup (scratch, cgroup, spawn) can take as long as its own bound allows without
+/// eating the steps' time. Driven on a clock the test names, so nothing here waits on wall time.
 #[test]
 fn the_deadline_is_armed_at_the_first_steps_command_not_when_the_control_is_made() {
     let stop = AtomicBool::new(false);

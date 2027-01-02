@@ -1,8 +1,6 @@
 //! Pins and reactions across peered boxes: a mark on a line that crossed a link reaches the copy
 //! on the other box, both ways, and one made while that box is away goes when it is back, after
-//! the lines it is about.
-//!
-//! The in-memory LAN of `peer_recovers.rs`: two coordinators in one process on loopback.
+//! the lines it is about. Two coordinators in one process on loopback, sharing an in-memory LAN.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -202,8 +200,8 @@ fn sockets(lan: Arc<Lan>, host: &str, wire: Wire) -> Sockets {
     })
 }
 
-/// A cadence a test watches an outage in: 20 ms a beacon, a rebuild after three failures, and a
-/// probe every five beacons.
+/// The beacon cadence an outage is watched at: quick enough that a rebuild and a probe both
+/// happen inside a test's patience.
 fn cadence() -> Cadence {
     Cadence {
         every_ms: 20,

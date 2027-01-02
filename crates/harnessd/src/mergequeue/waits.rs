@@ -1,8 +1,6 @@
 //! Who is waiting on a gate's verdict, and the one row each is woken with when it answers.
-//!
-//! The wait is a `queue_told` row, and the verdict TAKES it: so a verdict is one row per waiting
-//! session however often a pass re-reads the health, and a session that asks again (`restart`)
-//! is woken again by the next one.
+//! The wait is a `queue_told` row and the verdict TAKES it: one row per waiting session however
+//! often a pass re-reads the health, and a session that asks again is woken by the next verdict.
 
 use letibot_tokencore::store::{MergeState, ReviewRow, ReviewState, Store, StoreError};
 

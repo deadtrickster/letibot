@@ -272,8 +272,7 @@ fn an_ask_says_who_it_is_for_and_is_held_for_them() {
 
 /// An `fyi`, a `decision` and a `blocker` ask nothing of the room they sit in: they are notes
 /// there, and everything of the room they NAME. A mention is an address, so it wakes that reader
-/// and nobody else. A `blocker` is the operator's and the poster's lead's besides that (see
-/// [`a_blocker_rings_the_operator_and_the_lead_and_starts_no_turn_in_the_rest_of_the_room`]).
+/// and nobody else; a `blocker` rings the operator and the poster's lead besides.
 #[test]
 fn an_fyi_a_decision_and_a_blocker_wake_only_the_reader_they_name() {
     let dir = Scratch::new();
@@ -362,10 +361,9 @@ fn an_fyi_a_decision_and_a_blocker_wake_only_the_reader_they_name() {
     assert_eq!(fyi_dm.reach(false), chat::Reach::Passing);
 }
 
-/// An `announce` names the ROOM and not a reader, so every seat the room may show it to is owed it,
-/// a session whose own room is elsewhere included. It asks nothing, so it is a NOTE: a seat it does
-/// not name holds it for its next turn and is not woken, which would cost a cold prefill per idle
-/// session.
+/// An `announce` names the ROOM and not a reader, so every seat the room may show it to is owed
+/// it, a session whose own room is elsewhere included. It asks nothing, so a seat it does not name
+/// holds it for its next turn rather than being woken: each wake is a cold prefill.
 #[test]
 fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
     let dir = Scratch::new();
@@ -431,10 +429,9 @@ fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
     );
 }
 
-/// A dm is answered in the dm. A seat that answers one with a plain room line that names the
-/// sender - no `to`, no `thread`, no room named - has the answer delivered privately, hanging from
-/// the dm it answers, and its tool result says so. In a room an `fyi` only passes everyone it
-/// does not name, so the sender would never be woken.
+/// A dm is answered in the dm: a seat that answers with a plain room line naming the sender - no
+/// `to`, no `thread`, no room - gets the answer delivered privately, hanging from the dm it
+/// answers, and its tool result says so. An `fyi` posted to the room would never wake the sender.
 #[test]
 fn a_dm_is_answered_in_the_dm() {
     let dir = Scratch::new();
@@ -796,8 +793,7 @@ fn an_fyi_to_all_wakes_no_seat_of_a_full_project_room() {
 
 /// A `blocker` is the operator's to unblock and the poster's lead's to carry on with: it rings
 /// those two connections and starts no turn in the room's other idle packages, which read it as a
-/// note. A blocker that rang every idle seat of the room instead costs each of them a turn to say
-/// the block is not theirs.
+/// note - ringing every idle seat instead buys a turn each to say the block is not theirs.
 #[test]
 fn a_blocker_rings_the_operator_and_the_lead_and_starts_no_turn_in_the_rest_of_the_room() {
     let dir = Scratch::new();

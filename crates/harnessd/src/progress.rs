@@ -1,31 +1,6 @@
-//! A progress detector, because a round counter measures effort and not progress.
-//!
-//! A count of rounds is an open-loop guard (`docs/closed-loop.md`): it never looks at the effect,
-//! so a model working hard and a model that is stuck are indistinguishable to it.
-//!
-//! The signals are facts the harness already computes: a repeated `(tool, arguments)` pair
-//! ([`letibot_turn::events::args_digest`]), a result byte-identical to one already seen this turn
-//! ([`letibot_tools::payload_digest`]), and a run of attempts that were not effects
-//! ([`letibot_tools::builtins::intent::ledger::is_effect`], the ledger's own predicate, so two
-//! instruments cannot disagree about one turn).
-//!
-//! A round made progress when at least one of its calls returned `Ok` with a result this turn had
-//! not already seen. Payload novelty, not argument novelty: editing a file and reading it back is a
-//! byte-identical call with a different answer, and that is progress. The repeated call is kept as
-//! evidence for the stop.
-//!
-//! The stop is two-stage: at `stall_rounds - 1` stalled rounds the model is told what the harness
-//! sees, once, and only a further stalled round stops the turn. Cutting a working turn costs more
-//! than one extra round of a stuck one. The stop names what it saw with the denominator ("the last
-//! 5 rounds ran 7 calls and 0 of 7 returned a result this turn had not already seen"), never a
-//! round count, so an operator can contradict it.
-//!
-//! The breaker: a repeated call's NEW bytes are progress only when something else productive
-//! happened since that call's last time, or when the call itself went from failing to landing.
-//! Asked again with nothing in between, a call that landed the last time is not progress however
-//! its bytes moved - a status table carries a clock, and a note re-read beside one read as
-//! progress for 196 rounds. At [`REPEATS_BEFORE_THE_STEER`] such calls in a row the model is told
-//! once, naming the call and the count; one more round of it ends the turn.
+//! A progress detector, because a round counter measures effort and not progress. A round made
+//! progress when a call returned `Ok` with a result this turn had not already seen; a repeated
+//! call's new bytes count only when something else productive happened since its last time.
 
 use std::collections::{HashMap, HashSet};
 
@@ -320,9 +295,8 @@ impl ProgressDetector {
         )
     }
 
-    /// `` `read path=src/main.rs` ×3, `grep pattern=foo` ×2 ``, or `None` when no call in the
-    /// window had been made before - a real and different state, and the one where the model
-    /// was asking new questions that nothing could answer.
+    /// `` `read path=src/main.rs` ×3, `grep pattern=foo` ×2 ``, or `None` when no call in this
+    /// window had been made before - a real, different state, the model asking new questions.
     pub fn repeats_clause(&self) -> Option<String> {
         let mut counts: Vec<(String, usize)> = Vec::new();
         for o in self.window.iter().filter(|o| o.repeat_call) {
@@ -436,8 +410,7 @@ mod tests {
         ToolOutcome::Ok
     }
 
-    /// Starting a background job is progress, and the operator's own session is where it
-    /// was measured
+    /// Starting a background job is progress.
     #[test]
     fn starting_a_background_job_is_not_a_stalled_round() {
         let mut d = ProgressDetector::new(5);
@@ -817,9 +790,8 @@ mod tests {
     }
 
     /// A poll that alternates between two reads, each bringing bytes the turn had not seen, is not
-    /// a stall: every read has the OTHER read's news between it and its last time. That is how it
-    /// is told from the loop above - not by how many times a call was made, but by whether anything
-    /// else productive happened since the time before.
+    /// a stall: each read has the OTHER read's news since its last time. It is told from a loop by
+    /// whether anything else productive happened since the time before, not by call count.
     #[test]
     fn two_reads_alternating_with_fresh_bytes_are_a_poll_and_not_a_stall() {
         let mut d = ProgressDetector::new(5);

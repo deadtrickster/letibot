@@ -1,8 +1,6 @@
-//! A resumed session opens the project file its own index row records. A session a seat started
-//! records the key of the daemon that created it - a folder inside a repository hashes to itself
-//! while its repository hashes to another - so a daemon started in that folder by its hash opened
-//! an empty file and the resume died `store: not found: transcript …`. The folder's hash is what a
-//! session with no recorded project opens, which is every new one, and is pinned here too.
+//! A resumed session opens the project file its own index row records: a session a seat started
+//! records the key of the daemon that created it, which a folder inside a repository hashes
+//! differently from the repository. A session with no recorded project opens the folder's hash.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

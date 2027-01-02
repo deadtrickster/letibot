@@ -1,7 +1,6 @@
 //! What an external seat was already handed is not handed again. A bridge's reader is the channel
 //! it writes to, so a push is a delivery and an ack is a durable seen mark: a coordinator restart
-//! (`letibot rooms restart`) re-wrote a dozen old dms and ask answers to one seat because neither
-//! was true for it.
+//! re-pushes nothing the seat has already been given or acknowledged.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -310,9 +309,8 @@ fn an_ack_writes_the_mark_under_the_seats_id() {
     server.stop();
 }
 
-/// A store with no mark for the seat - what every box running before this fix has - is read from the
-/// seat's CURSOR, not from a window of wall-clock: the read position is the cursor, and it was there
-/// all along.
+/// A store with no mark for the seat is read from the seat's CURSOR, not from a window of
+/// wall-clock: the read position is the cursor the seat last acknowledged.
 #[test]
 fn a_store_with_no_mark_for_the_seat_resumes_at_its_cursor() {
     let dir = Scratch::new();
@@ -431,13 +429,9 @@ fn a_seen_frame_writes_the_mark_and_a_restart_resumes_there() {
     second.stop();
 }
 
-/// A `welcome` names where the seat's model stands: the cursor, the room's own record of the newest
-/// `seq` the seat's last `ack` carried. A daemon that restarted has no memory of what it said and
-/// starts from this, so a line the room pushes again below it is dropped at the pen. And a `say`
-/// whose `id` the replay window already holds is ANSWERED with the old line - pushed to nobody,
-/// since every connection that could hear it had it when it was said. MEASURED 2026-12-25: a
-/// coordinator restart re-pushed a held id's line, and the session that read it ran a 425k-token
-/// turn to answer "Nothing pending."
+/// A `welcome` names where the seat's model stands: the cursor, the room's record of the newest
+/// `seq` the seat's last `ack` carried. A daemon that restarted has no memory and starts here.
+/// A `say` whose `id` the replay window holds is ANSWERED with the old line, never pushed.
 #[test]
 fn a_welcome_carries_the_cursor_and_a_repeated_say_id_pushes_nothing() {
     let dir = Scratch::new();
@@ -504,12 +498,9 @@ fn a_welcome_carries_the_cursor_and_a_repeated_say_id_pushes_nothing() {
     second.stop();
 }
 
-/// The socket listens before the log is attached, and under socket activation the connections are
-/// queued before the process starts. A `hello` answered in that gap was answered from an empty
-/// chat: its join digest was taken from nothing, so the seat was never told what it missed, and it
-/// kept the empty chat's head - 0 - as its join mark, so every later push of an OLD line (a repeat
-/// id, an introduction re-fired) reached it and what it had already read was read again. The
-/// attach brings such a connection to where a `hello` answered after it would stand.
+/// The socket listens before the log is attached, and socket activation queues connections before
+/// the process starts. A `hello` answered in that gap is answered from an empty chat: its join
+/// digest is taken from nothing and its join mark is the empty head, so old lines reach it again.
 #[test]
 fn a_hello_answered_before_the_log_was_attached_is_brought_to_the_stores_head() {
     let dir = Scratch::new();

@@ -1,7 +1,6 @@
 //! A watch and the row that waited on it: the wait ends when the watch ends, whatever ended it.
-//! The sweep that takes the edge off runs at open and at the idle pass, and a session that is kept
-//! busy by prompts reaches neither arm - which is the row found hanging on a monitor that had
-//! expired an hour before. The wake is the door every ending rings, so it is the door that frees.
+//! The sweep at open and at the idle pass is missed by a session kept busy by prompts, so the
+//! wake - the door every ending rings - is what frees the row.
 
 use super::*;
 use letibot_tools::exec::monitor::{Fired, Monitors, Watch};
@@ -103,9 +102,9 @@ fn a_watch_that_expires_frees_the_row_that_waited_on_it() {
     h.monitors = Some(ms.clone());
     waiting_on(&mut h, "ship it", "ci-watch");
 
-    // Nothing matched, so the ttl takes the watch: it is no longer watching, and its ending is
-    // the expiry rather than a firing. The record is read back rather than off `tick`'s return,
-    // because `declare` starts a poller that may settle it first - whose ending is the same one.
+    // Nothing matched, so the ttl takes the watch: its ending is the expiry, not a firing. The
+    // record is read back rather than off `tick`'s return, because `declare` starts a poller that
+    // may settle it first - whose ending is the same one.
     ms.tick();
     assert!(
         ms.firings()
@@ -132,8 +131,8 @@ fn a_watch_that_expires_frees_the_row_that_waited_on_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The same door for a watch that fired and settled: a one-shot watch that fired is no longer
-/// watching either, and the row that waited on it is due. The defect is the ending, not the expiry.
+/// The same door for a watch that fired and settled: a one-shot watch that fired has stopped
+/// watching, and the row that waited on it is due. The ending, not the expiry, frees the row.
 #[test]
 fn a_watch_that_fires_once_frees_the_row_that_waited_on_it() {
     let id = "s-fired-watch";

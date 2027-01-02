@@ -1,7 +1,6 @@
 //! Tests kept off the box they run on: a session's `LETIBOT_*` doors reach every command it spawns,
 //! so a `cargo test` inherits the operator's live daemon. [`command`] spawns without them,
-//! [`isolate`] clears this process, and [`EnvGuard`] is the one reader-writer lock over it: tests
-//! that change the env hold it alone, tests that read env-dependent state hold it shared.
+//! [`isolate`] clears this process, and [`EnvGuard`] is the one reader-writer lock over the env.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -25,9 +24,8 @@ pub const KEPT: &[&str] = &[
     // Kept for the same child: a daemon it starts must not list the box's own Claude Code.
     letibot_paths::NO_CLAUDE_CODE,
     // Kept for the same child, and for its child: the room coordinator a session daemon starts
-    // inherits this, and stripping it sends the coordinator's socket, lease and token back to the
-    // shared `/tmp/letibot-<uid>` - outside the scratch that would have reaped them. A fixture
-    // points it at its own directory with `letibot_sessionlog::testing::room_short_root`.
+    // inherits this, and stripping it sends its socket, lease and token back to the shared
+    // `/tmp/letibot-<uid>`, outside the scratch. A fixture points it at `room_short_root`.
     "LETIBOT_ROOM_SHORT_DIR",
 ];
 
@@ -58,8 +56,8 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 }
 
 /// The daemon a fixture drives, at the point a fixture stands at: a project nobody configured is
-/// `automode` since 2026-11-18, and it refuses to open without an authorisation oracle. Every test
-/// here opens in a scratch folder with no mode row and no oracle, so it names the older default.
+/// `automode` and refuses to open without an authorisation oracle. Every test here opens in a
+/// scratch folder with no mode row and no oracle, so it names the older default.
 pub fn daemon(program: impl AsRef<OsStr>) -> Command {
     let mut cmd = command(program);
     cmd.arg("--mode").arg("always-ask");
@@ -72,8 +70,7 @@ pub const FIXTURE_IDENTITY: (&str, &str) = ("letibot fixture", "fixture@letibot.
 
 /// The four variables that hold a box's git configuration out of a spawn, as pairs, for the places
 /// that assemble an environment instead of a [`Command`]: a fixture daemon's env, or a confined
-/// child's. The identity is NOT here - a caller that asserts whose name a commit carries says its
-/// own. [`git_off_box`] is the shape that adds it.
+/// child's. The identity is NOT here; [`git_off_box`] is the shape that adds it.
 pub const GIT_OFF_BOX_ENV: [(&str, &str); 4] = [
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     // `/dev/null` is this tree's only spelling for "no config": every box it builds on is a unix.
@@ -86,16 +83,8 @@ pub const GIT_OFF_BOX_ENV: [(&str, &str); 4] = [
 ];
 
 /// Hold a box's git configuration out of a `git` this crate did not build, and give it an identity.
-/// [`git`] and [`git_in`] are the shape a fixture wants; this is for a [`Command`] assembled
-/// elsewhere.
-///
-/// The reason is a measured one: a developer's global `commit.gpgsign = true` (on `xmg`) makes
-/// every fixture commit die with "gpg failed to sign the data" on a box whose gpg holds no key, so
-/// the test fails on the machine and not on the code. A global `user.name` is the same class of
-/// fact. `GIT_TERMINAL_PROMPT=0` turns a credential question into a failure instead of a hang.
-///
-/// Deliberately absent: `-c commit.gpgsign=false`. A fixture that means to test signing says so in
-/// the repository's own config, and a command-line override outranks that and judges nothing.
+/// A global signing or `user.name` config would fail the test on the machine; a credential question
+/// is made a failure. No `-c commit.gpgsign=false`: the repository's own config is the truth.
 pub fn git_off_box(cmd: &mut Command) -> &mut Command {
     let (name, email) = FIXTURE_IDENTITY;
     cmd.envs(GIT_OFF_BOX_ENV)
@@ -120,12 +109,9 @@ pub fn git_in(dir: impl AsRef<Path>) -> Command {
     cmd
 }
 
-/// The identity and signing policy a fixture repository states in its OWN config.
-///
-/// [`git`] cannot reach a commit made by code under test: that code inherits the daemon's
-/// environment, not the test's, so on a box that signs every commit a landing rebase inside a
-/// fixture repository fails however the test spawned its own git. What the repository says about
-/// itself is the only thing both paths read.
+/// The identity and signing policy a fixture repository states in its OWN config. [`git`] cannot
+/// reach a commit made by code under test: that code inherits the daemon's environment, not the
+/// test's, so what the repository says about itself is the only thing both paths read.
 pub fn repo_config(repo: &Path) {
     for (key, value) in [
         ("user.name", FIXTURE_IDENTITY.0),
@@ -150,13 +136,7 @@ static ENV: RwLock<()> = RwLock::new(());
 
 /// The environment, held for writing: every test in a binary that sets or removes a variable takes
 /// this one lock, and the variables it changed are put back when it drops. Not reentrant:
-/// [`isolate`] takes it too.
-///
-/// The lock is a reader-writer one. A test that only READS env-dependent state — opens a confined
-/// session (bwrap binds `$HOME/.gitconfig`, the gc dir under `$XDG_CACHE_HOME`), or resolves a
-/// config through `$HOME` — takes [`EnvGuard::read`] instead: readers overlap with each other and
-/// still exclude every writer, which is what a reader needs while an `OwnBox` test of the same
-/// binary moves the directories out from under it.
+/// [`isolate`] takes it too. Readers of env-dependent state take [`EnvGuard::read`] instead.
 pub struct EnvGuard {
     saved: Vec<(OsString, Option<OsString>)>,
     _lock: RwLockWriteGuard<'static, ()>,
@@ -170,18 +150,9 @@ impl EnvGuard {
         }
     }
 
-    /// The shared side of the one env lock, for a test that reads `HOME`/`XDG_*`-dependent state
-    /// and changes nothing. Readers are never exclusive; a writer waits for all of them to drop.
-    /// Not reentrant and not upgradable: a holder must not take [`EnvGuard::lock`] or call
-    /// [`isolate`] or [`isolate_data`], which do.
-    ///
-    /// On Linux the standard lock is write-preferring: a reader that arrives while a writer WAITS
-    /// blocks behind it (the standard library promises no policy, so assume this one everywhere).
-    /// A test that holds the read side across a wait of its own must therefore be the lock's only
-    /// user meanwhile - a sibling test's writer would pin that reader, and through it the test
-    /// waiting on the reader (this is how `env.rs` hung on lab1x1). Hold a serial mutex for the
-    /// file while it does, and take the side through [`Self::read_within`] so a regression fails
-    /// instead of hanging.
+    /// The shared side of the one env lock, for a test that reads env-dependent state and changes
+    /// nothing. Not reentrant or upgradable; on Linux the lock is write-preferring, so a reader
+    /// held across a wait can be pinned by a sibling writer: hold a mutex and use `read_within`.
     pub fn read() -> EnvRead {
         EnvRead {
             _lock: ENV.read().unwrap_or_else(|e| e.into_inner()),
@@ -272,10 +243,7 @@ fn try_until<T>(within: std::time::Duration, mut attempt: impl FnMut() -> Option
 
 /// Take the doors off this process and point its XDG dirs at a scratch of its own, once per test
 /// binary; answers the scratch. `HOME` stays, so read-only apparatus under it is found. For spawns
-/// this crate cannot reach (a tool, a shell, a library) and for config read through XDG.
-///
-/// [`isolate_data`] is the half that matters for the store, alone, for a test that means to read
-/// the operator's config.
+/// this crate cannot reach and for config read through XDG; [`isolate_data`] is the store half.
 pub fn isolate() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -305,9 +273,7 @@ pub fn isolate() -> &'static Path {
 
 /// `$XDG_DATA_HOME` at a scratch of this binary's own, once per process, and the store doors saying
 /// they are under test; answers the scratch. The store, a room's marks and a daemon's socket key
-/// are all resolved from it, so a test that forgot it opens the operator's directory.
-///
-/// `XDG_CONFIG_HOME` is left alone on purpose: a test that reads the user's config means it.
+/// are all resolved from it. `XDG_CONFIG_HOME` is left alone on purpose: a test means the user's.
 pub fn isolate_data() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {

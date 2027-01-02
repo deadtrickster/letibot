@@ -13,7 +13,8 @@ pub const FACTS_HEADER: &str = "## Facts the harness recorded";
 const FACTS_LEAD: &str = "Copied from tool results and job notices by the harness, not written by a model: these \
      spellings are exact. Where the record above disagrees, these are right.";
 
-/// About 1.5k tokens at the ledger's four characters a token.
+/// The cap on the rendered facts block, in characters: it rides a prompt, so it is bounded, and
+/// what a tight cap drops is the oldest row rather than the newest.
 pub const FACTS_CAP_CHARS: usize = 6_000;
 
 /// One row's longest text: a reason or a subject past this is a log, not a fact.

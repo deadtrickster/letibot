@@ -62,7 +62,7 @@ impl Harness {
     }
 
     /// The rows the shadow owes this session: it stopped answering and somebody has to arm it
-    /// again. An ordinary allow is not one of these - it is machinery, and no longer a card.
+    /// again. An ordinary allow is not one of these - it is machinery, not a card.
     fn shadow_breaker_rows(&mut self) {
         let mut rows: Vec<TranscriptItem> = self
             .shadow_answering
@@ -453,10 +453,9 @@ impl Harness {
         self.persist()
     }
 
-    /// The one row for the findings nobody has been told yet, and no row at all when every one of
-    /// them is about an action this session already met. The monitor re-reads every row since the
-    /// last operator prompt at each turn end, so a turn that did nothing finds the same action
-    /// again: told once, it is not told again at a later turn end or at a turn a restart wakes.
+    /// The one row for the findings nobody has been told yet, and none when every one is about an
+    /// action this session already met. The monitor re-reads every row since the last operator
+    /// prompt at each turn end, so told once, it is not told again at a later turn end or restart.
     fn file_monitor_findings(
         &mut self,
         found: &[crate::shadow::overreach::Finding],

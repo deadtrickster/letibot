@@ -34,7 +34,7 @@ enum Cut {
     ShuttingDown,
     /// The same, inside a stream that had opened.
     ShuttingDownInBand,
-    /// The router in front stays up and answers `502` until its backend is back (lu1, 07:37).
+    /// The router in front stays up and answers `502` until its backend is back.
     BadGateway,
 }
 
@@ -200,14 +200,9 @@ fn sweep_start() -> u32 {
     std::process::id() % PORT_SPAN as u32
 }
 
-/// A port for one fake door, bound here and owned by that door for its whole life.
-///
-/// Not `bind(0)`: a door that goes away hands its number back to the ephemeral pool, and on a box
-/// running other checks at once something kept it there - the recorded red is `the port rebinds:
-/// AddrInUse` on the door thread, after which the cut never reaches the door (`0 sends, not 1`).
-/// Below the pool the number is never handed to anybody, so the door comes back where the session
-/// was pointed. The bind here is what says the number is free, and the socket is handed over rather
-/// than dropped so nothing takes it in the gap between asking and serving.
+/// A port for one fake door, bound here and owned by that door for its whole life. Not `bind(0)`:
+/// a door that goes away hands its number back to the ephemeral pool, so something else may take
+/// it; below the pool the number is never handed to anybody, and the bound socket is handed over.
 fn reserved_door() -> (u16, TcpListener) {
     static NEXT: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
     let low = port_base();
@@ -680,10 +675,8 @@ fn a_round_cut_twice_is_asked_a_third_time() {
     assert_eq!(count(&h, "self_door_waiting"), 1, "one outage, one row");
 }
 
-/// Six restarts of a pool of boxes under ONE round (s-1798471882691964717, 2026-12-28: seven
-/// cuts in 80 minutes, each one a server restart, a router drain or a box stop). Every cut is the
-/// door's and none of them is a count to run out of: the round goes out again after each, and the
-/// turn answers.
+/// Six restarts of a pool of boxes under ONE round: every cut is the door's and none of them is a
+/// count to run out of - the round goes out again after each, and the turn answers.
 #[test]
 fn a_round_cut_seven_times_is_sent_an_eighth_time_and_answers() {
     let srv = server(Cut::MidStream, 7, Duration::from_millis(300));
@@ -888,10 +881,8 @@ fn a_summary_whose_server_restarted_is_asked_again_and_the_fold_lands() {
 }
 
 /// The pool drain of [`a_round_cut_seven_times_is_sent_an_eighth_time_and_answers`], on the call
-/// the turn makes for itself: seven restarts under one summary. It used to stop at four resends
-/// and fail the fold, which is a session losing its whole transcript's record to the door. The
-/// rule is the round's now: a cut is sent again however often it comes, and the restart window is
-/// the only bound.
+/// the turn makes for itself: seven restarts under one summary. A cut is sent again however often
+/// it comes, and the restart window is the only bound.
 #[test]
 fn a_summary_cut_seven_times_is_asked_an_eighth_and_the_fold_lands() {
     const CUTS: usize = 7;
@@ -919,8 +910,7 @@ fn a_summary_cut_seven_times_is_asked_an_eighth_and_the_fold_lands() {
 
 /// The door is UP: its health route answers the whole time while the request is lost mid-answer,
 /// which is a router in front of a pool dropping one connection. A round is resent for that; a
-/// summary was not — its wait only began once the door stopped answering its probe, so the cut
-/// that costs a round nothing ended a fold.
+/// summary is resent too, so a cut that costs a round nothing does not end a fold.
 #[test]
 fn a_summary_cut_by_a_door_that_stays_up_is_resent_and_the_fold_lands() {
     const CUTS: usize = 6;

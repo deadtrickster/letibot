@@ -261,8 +261,8 @@ fn a_miss_walks_each_scope_once_and_not_once_per_rung() {
     );
 }
 
-/// The channel that fails the page: the retry is bounded, so 1 500 candidates cost a handful of
-/// round trips and a result that says the substrate stopped answering - not 1 500 reads at 120 s.
+/// The channel that fails the page: the retry is bounded, so a whole tree of candidates costs a
+/// handful of round trips and a result saying the substrate stopped answering, not a read per file.
 #[test]
 fn a_page_that_fails_does_not_become_a_read_per_file() {
     let (result, meter, spent) = over_a_repository(
@@ -297,11 +297,8 @@ fn a_page_that_fails_does_not_become_a_read_per_file() {
 }
 
 /// The bound itself: the first page of the whole tree hangs past the bound, the cooperative stop
-/// notices at the next page, and what comes back is a partial search that says so in full. The old
-/// shape raced 40 ms round trips against a 120 ms bound, and a loaded check box loses a race: the
-/// sibling test below fell at load 273 on lab1x1 (2026-02) for exactly that reason. The count is
-/// what proves it stopped early; the clock only has to cover the one call in flight, which is a
-/// known number here rather than whatever the scheduler felt like.
+/// notices at the next page, and what comes back is a partial search that says so in full. The
+/// count proves it stopped early; the clock only covers the one call in flight.
 #[test]
 fn a_slow_channel_returns_a_partial_result_inside_the_bound() {
     let bound = Duration::from_millis(120);
@@ -348,9 +345,7 @@ fn a_slow_channel_returns_a_partial_result_inside_the_bound() {
 
 /// And the turn goes on: a call that hit its bound leaves the runtime able to run the next one.
 /// The timeout is made, not raced: the channel hangs on a page of the whole tree, so the first
-/// call cannot finish however idle the box is, while the narrowed one asks no such page and has a
-/// bound no check box can miss. It used to be 250 ms against a 40 ms round trip, which timed out
-/// the SECOND call at load (lab1x1, load 273, 2026-02) and tested nothing but the machine.
+/// call cannot finish, while the narrowed one asks no such page and cannot miss its bound.
 #[test]
 fn the_next_call_runs_after_one_has_timed_out() {
     let dir = TempDir::new();

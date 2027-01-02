@@ -1,10 +1,6 @@
-//! Peering that recovers by itself: a beacon whose sends fail or whose LAN changed under it, a box
-//! that restarted on another port, held lines that go as soon as the link is back, and the status
-//! read an operator looks at.
-//!
-//! Two coordinators in one process, on loopback, sharing an in-memory LAN: each beacon socket
-//! delivers into the other's queue, and the test can make a socket answer `EHOSTUNREACH`, send into
-//! nothing, or refuse to open - the failures a real Wi-Fi blip, a sleep and a restart leave behind.
+//! Peering that recovers by itself: a beacon whose sends fail, a box that restarted on another
+//! port, held lines that go as soon as the link is back, and the status read an operator looks
+//! at. Two coordinators on loopback share an in-memory LAN a test can fail or leave silent.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -226,8 +222,8 @@ fn sockets(lan: Arc<Lan>, host: &str, wire: Wire) -> Sockets {
     })
 }
 
-/// A cadence a test watches an outage in: 20 ms a beacon, a rebuild after three failures, and a
-/// probe every five beacons.
+/// The beacon cadence an outage is watched at: quick enough that a rebuild and a probe both
+/// happen inside a test's patience.
 fn cadence() -> Cadence {
     Cadence {
         every_ms: 20,
@@ -275,12 +271,12 @@ impl Drop for Machine {
     }
 }
 
-/// The tick a test watches a link in: 60 ms, called away after four misses.
+/// The tick a test watches a link in.
 const TICK_MS: u64 = 60;
 const MISSES: u32 = 4;
 
-/// How long a loaded box may stall before its link is called away: the window `TICK_MS` x `MISSES`
-/// is 240 ms, which a busy test box can miss without the link being down.
+/// How long a loaded test box may stall without its link being down: waits use this rather than
+/// the `TICK_MS` x `MISSES` window, which a busy box misses while the link is fine.
 const LOAD_MARGIN_MS: u64 = 2_000;
 
 /// The test's tick with [`LOAD_MARGIN_MS`] added to its window, in whole ticks.

@@ -239,10 +239,9 @@ impl Door {
     fn from_env() -> Door {
         let get = |k: &str| std::env::var(k).unwrap_or_default();
         let forwarded = get("LETIBOT_ASKPASS_SOCKET");
-        // Two different names for two different facts, and only one of them is a session this
-        // daemon holds: a session's commands carry `LETIBOT_SESSION` (its id), while a placement's
-        // commands on another machine carry LETIBOT_SESSION as that placement's process mark and
-        // the daemon's session in `LETIBOT_SECRET_SESSION`.
+        // Two names for two facts, and only one is a session this daemon holds: a session's own
+        // commands carry `LETIBOT_SESSION` (its id); a placement's commands on another machine
+        // carry the daemon's session in `LETIBOT_SECRET_SESSION`.
         let session = if forwarded.is_empty() {
             get("LETIBOT_SESSION")
         } else {

@@ -276,13 +276,9 @@ fn progress_follows_the_turn_and_notifications_go_to_an_absent_reader() {
 
 // ──────────────────── the desktop notice, and what its answer may do ────────────────────
 
-/// The notice a card sends names THAT card, by the id that goes on the wire, and its one button
-/// brings it forward and answers nothing.
-///
-/// A toast cannot carry an answer, and the button says so: its body is a truncated summary, a
-/// newer call may have replaced the one it was sent for while the toast still shows, and kitty
-/// reports a button number plus our own id and nothing else. A button labelled `Allow` that
-/// allowed the wrong call would be worse than no button at all.
+/// The notice a card sends names that card, by the id that goes on the wire, and its one button
+/// brings it forward and answers nothing: a toast cannot carry an answer, since a newer call may
+/// have replaced the one it was sent for and kitty reports only a button number plus our own id.
 #[test]
 fn a_notice_names_its_card_and_its_button_only_brings_that_card_forward() {
     let mut a = app();
@@ -474,8 +470,7 @@ fn an_ask_never_waits_on_the_bucket() {
 
 /// Under tmux the pane is the only thing that can say it is not the one being shown: the
 /// multiplexer keeps `?1004` and mode 2033 for itself, so a head behind another window has no
-/// focus report at all. The pane's answer is what a notice's gate reads there - and it is asked
-/// only while something waits on the person, since the answer costs a process.
+/// focus report at all. The pane's answer is what a notice's gate reads there.
 #[test]
 fn a_pane_behind_another_notifies_where_no_focus_report_reaches_it() {
     let in_tmux = rano::term::Features {

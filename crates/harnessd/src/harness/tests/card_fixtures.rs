@@ -9,7 +9,7 @@ use crate::restart::{
 use crate::subagent_record::{parent_reminded_line, parent_resumed_line};
 use letibot_tokencore::store::{JobRecord, StoredMonitor};
 
-/// 2026-10-12 08:10:56 UTC.
+/// A fixed timestamp for the card fixtures.
 const BACK: u64 = 1_791_792_656_000;
 
 /// The operator's job: the command as their paste shows it, its elisions filled in.
@@ -26,7 +26,7 @@ fn running(handle: &str, command: &str) -> JobRecord {
         state: "running".into(),
         produced: 0,
         elapsed_ms: 0,
-        // A running row's redirect, as every build before this one left it.
+        // A running row has no redirect.
         redirect: None,
     }
 }

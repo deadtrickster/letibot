@@ -287,11 +287,9 @@ pub fn guest_sync_bundle(project: &Path) -> String {
     format!("/tmp/letibot-sync-{tag}.bundle")
 }
 
-/// The guest command that stages its branch as a bundle the host reads out — the same carriage
-/// as [`guest_stage_into`], with the branch taken as it is rather than the dirty tree swept in
-/// on top of it. The refusals are said as words because the door repeats them: `NO TREE` (the
-/// copy is not there), `NO COMMIT` (nothing to carry yet), `DETACHED` (HEAD is not on a branch,
-/// so there is no branch to fast-forward) and `NO BUNDLE` (git refused to write it).
+/// The guest command that stages its branch as a bundle the host reads out - the same carriage
+/// as [`guest_stage_into`], with the branch taken as it is rather than the dirty tree swept in on
+/// top. Refusals are words the door repeats: `NO TREE`, `NO COMMIT`, `DETACHED`, `NO BUNDLE`.
 pub(crate) fn guest_branch_bundle(project: &str, base: Option<&str>, bundle: &str) -> String {
     let base = base.unwrap_or("");
     format!(
@@ -446,11 +444,9 @@ mod tests {
         assert_eq!(at_base.bundle, None, "{said}");
         assert!(!bundle.exists(), "a branch at its base staged a bundle");
 
-        // The host's side of the carriage, taken where the host actually stands: a repository
-        // that holds the base and nothing past it. The bundle is THIN - it carries the commits
-        // after the base and names the base as its prerequisite - so a repository without the
-        // base cannot take it, which is the same reason the door can only ever fast-forward a
-        // tree that still holds the commit the copy was made at.
+        // The host's side of the carriage: a repository that holds the base and nothing past it.
+        // The bundle is THIN - it carries the commits after the base and names the base as its
+        // prerequisite - so a repository without the base cannot take it.
         let back = root.join("back");
         std::fs::create_dir_all(&back).unwrap();
         run(&back, "git", &["init", "-q", "-b", "other"]);

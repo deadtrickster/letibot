@@ -318,8 +318,7 @@ fn wait_compaction(
 
 /// Wait for the daemon to confirm the level move - the `/log-level` warning whose detail echoes the
 /// line - so the readings below are taken at the level the switch set, not before it took effect.
-/// The confirmation is the warning every head attached to the session sees, the same frame a head
-/// draws; everything else on the stream is passed over.
+/// Everything else on the stream is passed over.
 fn wait_log_level(frames: &Receiver<ServerFrame>, scratch: &Scratch) {
     let end = Instant::now() + Duration::from_secs(30);
     let echo = "/log-level debug";
@@ -615,7 +614,9 @@ fn forty_turns_with_a_failed_compaction_each_keep_the_daemon_bounded() {
     // What one refused attempt adds besides the prompt: the instruction, and a boundary or two.
     let instruction = 1_500usize;
     let run = drive("r66-daemon-bounded", turns, prompt_bytes, None, "6G");
-    // The watch ticks once a second, so early turns may read no line. The baseline is the first reading with a census, and the slope is measured from it, since first-turn costs (hub bounds filling, store's first write) are constants a slope would misread.
+    // The watch ticks once a second, so early turns may read no line. The baseline is the first
+    // reading with a census and the slope is measured from it: first-turn costs are constants a
+    // slope would misread.
     let readings: Vec<&Row> = run.rows.iter().filter(|r| r.held.harness > 0).collect();
     assert!(
         readings.len() >= turns - 4,

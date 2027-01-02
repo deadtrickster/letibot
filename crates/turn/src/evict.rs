@@ -83,7 +83,7 @@ pub struct Unit {
     /// child session. This is the half of a unit a reader can still see, so the map carries it.
     pub named: String,
     pub why: Why,
-    /// Bytes of body the span no longer carries.
+    /// Bytes of body the span gave up.
     pub gone: usize,
     /// What the body itself cost, which is what a reader weighing a `recall` wants to know.
     pub bytes: usize,
@@ -97,7 +97,7 @@ pub struct Eviction {
 }
 
 impl Eviction {
-    /// The bytes of body the summary turn is no longer shown.
+    /// The bytes of body the summary turn is not shown.
     pub fn gone(&self) -> usize {
         self.units.iter().map(|u| u.gone).sum()
     }
@@ -365,10 +365,9 @@ pub fn reduce(items: &[TranscriptItem], rows: &[String], store: &dyn BodyStore) 
     }
 }
 
-/// Every body bigger than `ceiling` bytes stands as a one-line stub, so a fold's prompt can always be
-/// built whatever an old store holds: the same stub [`shrink`] writes, naming where the whole body is
-/// so `recall` reaches it. A body the store will not keep is left whole - an eviction nobody can undo
-/// is the hole a summary was supposed to prevent.
+/// Every body over `ceiling` bytes stands as a one-line stub naming where the whole body is, so a
+/// fold's prompt can be built whatever an old store holds, and `recall` still reaches the body.
+/// A body the store will not keep is left whole: an eviction nobody can undo is a hole, not a fold.
 pub fn clip_oversized(items: &[TranscriptItem], ceiling: usize, store: &dyn BodyStore) -> Eviction {
     let calls = calls_of(items);
     let mut out = items.to_vec();
@@ -414,15 +413,9 @@ pub fn clip_oversized(items: &[TranscriptItem], ceiling: usize, store: &dyn Body
     Eviction { items: out, units }
 }
 
-/// The kept span with its largest bodies replaced by one-line stubs until `cost` sums to no more
-/// than `target` - the last cut a fold makes before it drops its verbatim part entirely, and the
-/// one that keeps the item the session is inside.
-///
-/// `cost` answers what each item costs in the caller's own count - the ledger's row, for the
-/// harness - and `recount` answers it again for one item once `stub` stands in for its body, so a
-/// base is judged by the vocabulary that will send it rather than by an arithmetic assumption. A
-/// body goes to `store` BEFORE the stub is written: a unit whose body cannot be got back is not cut,
-/// and `keep` refusing one item leaves the next largest to try.
+/// The kept span with its largest bodies stubbed until `cost` sums under `target` - the last cut
+/// before a fold drops its verbatim part, and the one that keeps the item the session is inside.
+/// A body goes to `store` BEFORE its stub is written: one whose body cannot come back is not cut.
 pub fn shrink(
     items: &[TranscriptItem],
     cost: &[u64],
@@ -580,8 +573,9 @@ fn later_twin(
     })
 }
 
-/// What stands where a body was: one line, the subject, the outcome, the size, the reason - and the
-/// id `recall` takes, because a stub that names where the body is but not how to reach it is a hole.
+/// What stands where a body was: one line, the subject, the outcome, the size, the reason -
+/// and the id `recall` takes, because a stub that names where the body is but not how to
+/// reach it is a hole.
 fn stub_of(
     name: &str,
     arguments: &str,

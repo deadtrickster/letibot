@@ -1,5 +1,5 @@
-//! Compaction against the live server: the numbers the claim rests on, measured on the box
-//! with the model it actually serves. 1. The summary turn is carried, not re-prefilled.
+//! Compaction against the live server: the numbers the claim rests on, measured on the box with
+//! the model it serves. The summary turn is carried, not re-prefilled.
 
 use std::sync::OnceLock;
 

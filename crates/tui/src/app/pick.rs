@@ -480,8 +480,7 @@ impl App {
                 self.queued.push(Action::Settings);
                 // A cloud row taken because the local model could not be reached becomes the
                 // default, and the message held for it follows the switch - `app::reach`. Not for a
-                // scope of children: that is not this conversation's default and holds no message.
-                // Not for a keyless row either, by its door as by its name: `claude/opus5.5` is one.
+                // scope of children, which holds no message, nor a keyless row by door or by name.
                 let door = name.split('/').next().unwrap_or(&name).trim().to_string();
                 if self.model_scope == ModelScope::Conversation
                     && !self
@@ -758,10 +757,9 @@ impl Pick {
 /// The repo card's first row: no pin - the header follows the newest edit or command.
 pub(crate) const FOLLOW: &str = "follow the work";
 
-/// What the model card's choice is about. The card has always had one scope in it and never said
-/// which: a model taken while a head stands in a SUBAGENT applied to that child, and a model taken
-/// for a session's children did not exist at all. The word is drawn on the card, so nobody has to
-/// guess where a choice landed.
+/// What the model card's choice is about: a model taken while a head stands in a SUBAGENT applies
+/// to that child, one taken for a session's children to all of them. The word is drawn on the
+/// card, so nobody has to guess where a choice landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ModelScope {
     /// The conversation in front of you - which IS that child's own session when this head is in one.

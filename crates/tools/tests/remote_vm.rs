@@ -486,10 +486,9 @@ fn a_vm_placements_checkout_is_a_clone_and_a_host_placements_is_a_worktree() {
     placed.close().expect("a close says where the work went");
 }
 
-/// The wedge bound, not a bar on how long a correct start may take. Every step of this path is
-/// bounded inside the app — `STEP_BOUND` 20 s, `PLACE_STEP_BOUND` 60 s, `GIT_BOUND` 300 s, the
-/// widest — so a call that has not returned by now is stuck, not a loaded box. The old bar was
-/// 30 s, and a box at load 44 crosses that with the launcher correct.
+/// The wedge bound, not a bar on how long a correct start may take: every step of this path is
+/// bounded inside the app (STEP_BOUND 20 s, PLACE_STEP_BOUND 60 s, GIT_BOUND 300 s, widest), so
+/// a call that has not returned by now is stuck, not a loaded box.
 const WEDGE_BOUND: Duration = Duration::from_secs(300);
 
 /// A background job starts in a guest whose client forwards no stdin. The launcher is staged by

@@ -24,8 +24,8 @@ fn main() {
         eprintln!("usage: queue_status <store.db> <workspace> [name]");
         std::process::exit(2);
     };
-    // Through the constructor: the desk's store connection is a private field of its own now
-    // (`SessionQueue::held`, TODO R440), so the literal no longer names every field.
+    // Through the constructor: the desk's store connection is a private field of its own
+    // (`SessionQueue::held`), so the literal cannot name every field.
     let desk = SessionQueue::new(
         PathBuf::from(store),
         "s-measure".into(),

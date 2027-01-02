@@ -1,12 +1,6 @@
-//! Codex as a session's engine: one long-lived `codex app-server` in JSON-RPC-over-stdio
-//! mode per session, its notifications mapped to this session's rows and events. Codex runs
-//! its own tools against the operator's ChatGPT plan, so nothing here executes a call;
-//! letibot keeps the record, the heads, Stop and the cards. The design and the live wire
-//! captures this mapper is built from: `~/letibot-build/design/codex-engine.md`.
-//!
-//! Unlike Claude Code, Codex invents its own thread id: `thread/start` answers with it and
-//! letibot stores it on the session's choice word (`codex#<uuid>`), because nothing derives
-//! it from the letibot session id.
+//! Codex as a session's engine: one long-lived `codex app-server` (JSON-RPC over stdio) per
+//! session; Codex runs its own tools, so nothing here executes a call. `thread/start` answers
+//! with a thread id nothing derives from the session id: it is kept as `codex#<uuid>`.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -177,9 +171,8 @@ impl Choice {
 // ---------------------------------------------------------------------------
 
 /// One message read off the app-server's stdout. A server→client request carries BOTH an
-/// `id` and a `method`; the first one a probe saw had `"id":0`, so the two id spaces are
-/// kept apart structurally: letibot's own request ids are the strings [`request_line`]
-/// writes, and anything with a `method` is read by its method, never by its id.
+/// `id` and a `method`, so the two id spaces are kept apart structurally: letibot's own
+/// request ids are the strings [`request_line`] writes; a `method` is read by method, not id.
 #[derive(Debug, Clone, PartialEq)]
 pub enum In {
     /// The answer to one of letibot's requests: `result` on success, `error` when the
@@ -522,9 +515,8 @@ pub fn thread_id_of(result: &Value) -> Option<String> {
 }
 
 /// A completed item as rows of the main conversation. Codex has no separate tool-result
-/// item: the output rides on the completed item, so a call is a call row and a result row
-/// at once, paired by the item id. `userMessage` is letibot's own words echoed back and
-/// is left out; `error` items are warnings, which the caller reads off the notification.
+/// item: the output rides on the item, so a call row and its result row come at once, paired
+/// by the item id. `userMessage` is letibot's own words echoed back; `error` items are warnings.
 pub fn item_rows(item: &Value) -> Vec<TranscriptItem> {
     match item["type"].as_str().unwrap_or("") {
         "agentMessage" => {

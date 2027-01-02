@@ -285,9 +285,8 @@ impl Wait {
         }
     }
 
-    /// The door's estimate moved on its own - the answer to our own `GET /sched/eta`. This
-    /// request's place with the new number on it, or `None` when it is no longer standing in line,
-    /// which is the door's answer beating ours to the seat.
+    /// The door's estimate from `GET /sched/eta`: this request's place with the new number on it,
+    /// or `None` once it stands in line no more - the door's answer reached the seat first.
     pub fn eta_said(&mut self, ms: u64) -> Option<Seen> {
         match &mut self.phase {
             Phase::Queued {
@@ -483,7 +482,7 @@ mod tests {
         );
     }
 
-    /// The shape `GET /sched/eta` answers with, as the door said it on 2026-12-31 (`lu1:18091`).
+    /// The shape `GET /sched/eta` answers with, as the door said it.
     #[test]
     fn the_eta_answer_is_read_and_a_door_that_has_no_estimate_is_not_invented_one() {
         let body = |known: bool, eta: Option<u64>| {

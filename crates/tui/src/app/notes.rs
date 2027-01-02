@@ -259,10 +259,9 @@ impl App {
         self.counters().exceeds(self.acked)
     }
 
-    /// The first disclosure counter that moved past what was acknowledged, by name, so the edge's
-    /// triangle is explained. The count is `/status`'s, so the edge does not change every tick. For
-    /// the three fault counters the word is the words of the newest fault of that register the note
-    /// list holds, not the register's name alone.
+    /// The first disclosure counter past what was acknowledged, by name, for the edge's triangle.
+    /// The count is `/status`'s, so the edge does not change every tick; for the three fault
+    /// counters the word is the newest standing fault's words, not the register's name.
     pub(crate) fn alarm_word(&self) -> Option<String> {
         let (now, seen) = (self.counters(), self.acked);
         let (name, _, _) = [
@@ -307,8 +306,8 @@ impl App {
     }
 
     /// The codes behind a fault counter, newest first and deduped, read off the STANDING faults:
-    /// a fault whose condition has ended is no longer a fact about now and is not named. This is the
-    /// list `/notes` draws its rows from, so a named fault is one a reader can still find there.
+    /// a fault whose condition has ended is not a fact about now and is not named. `/notes` draws
+    /// its rows from this list, so a named fault is one a reader can still find there.
     pub(crate) fn fault_codes(&self, want: Class) -> Vec<String> {
         use letibot_sessionlog::warning::class;
         let mut out: Vec<String> = Vec::new();
@@ -400,9 +399,8 @@ impl App {
     }
 
     /// File a fault: a failure, a warning or a refusal the daemon raised, kept while it still
-    /// describes NOW. One standing row per code - a second saying of the same fault is the same
-    /// condition, and the newest sentence is the one that is true now. Counted on the edge as
-    /// `failed`/`warning`/`refused`, each in its own register.
+    /// describes now. One standing row per code, the newest sentence winning, counted on the edge
+    /// as `failed`/`warning`/`refused`, each in its own register.
     pub(crate) fn note_fault(&mut self, code: &str, detail: &str) {
         let class = letibot_sessionlog::warning::class(code);
         if class.is_routine() {
@@ -460,8 +458,8 @@ impl App {
         }
     }
 
-    /// A fresh snapshot is the daemon's own list of what still stands: a durable fault it no longer
-    /// carries has ended - a seat that opens without the missing-token notice is carrying the token.
+    /// A fresh snapshot is the daemon's own list of what still stands: a durable fault absent from
+    /// it has ended - a seat that opens without the missing-token notice is carrying the token.
     pub(crate) fn end_faults_not_in(&mut self, warnings: &[letibot_sessionlog::view::Warned]) {
         let gone: Vec<String> = self
             .faults
@@ -574,9 +572,8 @@ pub(crate) enum Placed {
     /// reader who wants it is one verb away - and not drawn, because it is not news.
     Before,
     /// Beside the conversation, filed while this head watched and on purpose not a row: every
-    /// warning's sentence goes here. Not drawn, like `Before`, and NOT prior - the 12-24 sweep
-    /// found a question answered in the same head a minute earlier listed as `[before this
-    /// window]`, because the two reasons for an absence shared one placement.
+    /// warning's sentence goes here. Not drawn, like `Before`, and not prior - the head was
+    /// watching when it happened.
     Beside,
 }
 
@@ -790,10 +787,9 @@ pub(crate) fn note_key(n: &Note) -> String {
     }
 }
 
-/// Is this announcement already one this head holds? One identity for a disclosure, and it is [`note_key`]'s rather
-/// than a second rule, since the same announcement has to mean the same thing to the walk, the listing and the file.
-/// The rows a kept turn ending is filed at: each one closes a run of hidden rows, so a marker
-/// never counts two turns' work across a stop line.
+/// Is this announcement already one this head holds? One identity for a disclosure, [`note_key`]'s
+/// rather than a second rule. The rows a kept turn ending is filed at: each closes a run of hidden
+/// rows, so a marker never counts two turns' work across a stop line.
 pub(crate) fn ended_seams(notes: &[(Placed, Note)]) -> Vec<usize> {
     notes
         .iter()
@@ -820,8 +816,7 @@ pub(crate) fn fnv1a(s: &str) -> u64 {
     h
 }
 
-/// How long a status notice stays on the screen, in wall-clock milliseconds. 1600 is the number already in effect:
-/// the old countdown was 60 frames, which was 1.6 s on a live head.
+/// How long a status notice stays on the screen, in wall-clock milliseconds.
 pub const NOTICE_MS: u64 = 1_600;
 
 /// How long a fleeting note stays in the conversation: the codes in

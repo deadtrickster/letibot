@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The deadline on `firecode up` at or under [`KNEE_PER_CORE`].
 pub const BASE_UP: Duration = Duration::from_secs(600);
-/// The most `firecode up` is ever given. firecode's own wait gives up near 14 minutes anyway.
+/// The most `firecode up` is ever given: firecode's own wait gives up first anyway.
 pub const MAX_UP: Duration = Duration::from_secs(1800);
 /// The load per core past which a deadline grows in proportion to it.
 pub const KNEE_PER_CORE: f64 = 4.0;

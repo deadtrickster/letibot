@@ -1,11 +1,6 @@
-//! A delivery that arrives while a fold runs is HELD by the daemon and said after the summary.
-//!
-//! A room message, a task result and a job's end are the newest rows a conversation has, and a
-//! fold replaces the conversation they arrived in. Said into the history before the fork they are
-//! folded away with it; left in the pens they wait for a wake that may be another fold away. So the
-//! fold is the door: it takes once, after the summary, and marks what it said. A fold that fails
-//! takes nothing, so the same delivery is still owed and the next door says it in the conversation
-//! as it was.
+//! A delivery that arrives while a fold runs is HELD by the daemon and said after the summary: a
+//! room message, a task result and a job's end are the newest rows, and a fold replaces the
+//! conversation they arrived in. A fold that fails takes nothing, so the delivery is still owed.
 
 use super::*;
 
@@ -58,8 +53,7 @@ type DuringSlot = Arc<Mutex<Option<During>>>;
 
 /// A provider that answers every round with `done`, and on every call hands its `during` the
 /// whether-this-is-the-summary flag, so a fixture can have something arrive during a turn and
-/// something else while the fold's summary is in flight. `fails` makes the summary call fail, which
-/// is a fold that does not land.
+/// something else while the fold's summary is in flight. `fails` makes the summary call fail.
 struct Folding {
     during: DuringSlot,
     fails: bool,

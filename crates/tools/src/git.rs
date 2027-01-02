@@ -1,8 +1,6 @@
 //! Git, as the queues and the reaper use it: every command is one `git -C <dir> …` with git's
-//! own words on failure.
-//!
-//! The primitives that decide whether a tree or a ref may be removed ([`Proof`], the worktree
-//! rail) live here so the merge queue and the lifecycle reaper share one copy of the check.
+//! own words on failure. The primitives that decide whether a tree or a ref may be removed
+//! ([`Proof`], the worktree rail) live here so the merge queue and the lifecycle reaper share one.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

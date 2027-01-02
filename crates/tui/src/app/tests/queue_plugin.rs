@@ -748,9 +748,8 @@ fn a_rebuilt_layer_in_the_sessions_plugin_directory_redraws_the_pane() {
         let layer = host
             .reader(crate::app::queue_pane::HOOK, crate::app::queue_pane::FEED)
             .expect("a queue layer");
-        // The layer is no longer the bytes the built-in carries - which is what a reload
-        // means, and it is asserted without a second hasher: the built-in's hash is read off the
-        // layer the binary installs, and the session layer's must differ from it now.
+        // A reload means the layer's bytes differ from the built-in's, asserted without a second
+        // hasher: the built-in's hash is read off the layer the binary installs.
         assert_ne!(
             layer.sha256, before,
             "the layer's bytes are the REBUILT module's, with no restart"
@@ -1203,11 +1202,9 @@ fn a_head_older_than_the_daemon_says_so_instead_of_blaming_the_layer() {
     std::fs::remove_dir_all(&project).ok();
 }
 
-/// The other half of the one above: a layer at the head's OWN build that answers a shape this head
-/// cannot read is the layer's, and the pane says so - on every frame, not only the first, because
-/// the sentence is the pane's ([`crate::app::sessions_pane::Host::why`]) and not the notice
-/// queue's, which is empty the moment the notice line has said its copy. The layer is named there,
-/// once; the pane's row carries the reason.
+/// A layer at the head's OWN build that answers a shape this head cannot read is the layer's, and
+/// the pane says so on every frame: the sentence is the pane's
+/// ([`crate::app::sessions_pane::Host::why`]), not the notice queue's, which empties once said.
 #[test]
 fn a_layer_at_the_heads_own_build_that_answers_an_undrawable_shape_is_blamed_on_every_frame() {
     let seen = Seen::default();

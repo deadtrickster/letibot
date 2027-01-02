@@ -55,8 +55,8 @@ impl Drop for TempDir {
     }
 }
 
-/// A workspace's own skills: the one the fixtures are about, and one decoy, so a corpus of one is
-/// not what the score is measured against.
+/// A workspace's own skills: the one the fixtures are about, and one decoy, so the score is not
+/// against a corpus of one.
 fn skills_in(workspace: &Path) {
     let slides = workspace.join(".letibot/skills").join(SLIDES);
     std::fs::create_dir_all(&slides).expect("a skill dir");

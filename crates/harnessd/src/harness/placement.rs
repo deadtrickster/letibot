@@ -1,19 +1,14 @@
-//! The two placement-log rows only the harness can write — the request as the round was
-//! decided, and the outcome as the turn closed. The log itself, its salt and its key rule live in
-//! [`crate::placement`]; this file is only the reading of harness state.
-//!
-//! Both rows are named by the provider name of the door, never by an address, and both are gathered
-//! only when the log is on: a box with no salt asks its server no question for a log it will not
-//! write.
+//! The two placement-log rows only the harness can write — the request as the round was decided,
+//! and the outcome as the turn closed; the log itself lives in [`crate::placement`]. Both are named
+//! by the door's provider name, never an address, and gathered only when the log is on.
 
 use crate::harness::{HarnessError, Reply};
 use crate::placement::{self, Candidate};
 
 impl crate::harness::Harness {
     /// One model request, said at the moment it was decided: the door is final, the seat has been
-    /// had or overrun, and nothing of it has been sent yet. So the candidate list carries what the
-    /// decision had, including this round's own seat reading — the same cached reading the seat
-    /// check took a moment before, not a second question to the server.
+    /// had or overrun, and nothing sent yet — so the candidate list carries what the decision had,
+    /// seat reading included, from the cache rather than by asking the server a second time.
     pub(crate) fn placement_request(&self, round: usize) {
         if !placement::on() {
             return;

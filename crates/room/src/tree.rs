@@ -85,12 +85,8 @@ pub fn project_key(root: &str) -> String {
 const SUBTREE_DOMAIN: &str = "letibot/subtree/";
 
 /// The room one Claude/MCP seat's sessions share - the seat's SUBTREE room. `starter` is the seat's
-/// identity as the tree spells it: a full seat id (`lab2x1/cc-<conversation>`) or the local half
-/// alone (`cc-<conversation>`). Both answer the same key, because the digest is taken over the local
-/// half only - which is what lets an `--parent-seat` daemon and a session it creates later in the
-/// same seat meet in one room. Twelve hex, so a room's name keeps the one shape it has.
-///
-/// Empty for an empty starter: a seat nobody named is no room.
+/// identity as the tree spells it, full id or local half; both answer the same key, because the
+/// digest is over the local half only. Empty for an empty starter: a seat nobody named is no room.
 pub fn subtree_key(starter: &str) -> String {
     use sha2::Digest;
     let starter = starter.trim();
@@ -259,8 +255,7 @@ pub struct Member {
     pub parent: Option<String>,
     /// The Claude/MCP seat that STARTED this session, when one did: what `--parent-seat` named.
     /// Not `parent` - a seat is no session, and a row drawn under it would be an edge to nothing.
-    /// It is what says a session is a PACKAGE, and the one addressee a package may write to without
-    /// asking, because the seat that started a package owns the work it started.
+    /// It is what says a session is a PACKAGE, and the one addressee a package may write to freely.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starter: Option<String>,
     /// How far under the project's top level it sits: 0 for a top-level session, 1 for its child,

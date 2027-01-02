@@ -34,8 +34,8 @@ pub const NAG_AFTER: Duration = Duration::from_secs(60);
 /// per change, and this is only how long a change or a deadline may sit unseen.
 const PASS: Duration = Duration::from_millis(250);
 
-/// How often the watcher reads ANOTHER board for the waits that name one. Not the pass: a store read
-/// per 250 ms is a connection per second for a note that can wait one.
+/// How often the watcher reads ANOTHER board for the waits that name one. Not the pass: a read
+/// every pass would cost a connection for a note that can wait a second.
 const SWEEP: Duration = Duration::from_secs(1);
 
 /// A package's turn as this seat has watched it: when it went to work, and the last thing it said.
@@ -244,10 +244,9 @@ impl Seat {
         })
     }
 
-    /// The board as the `todos` read answers it by DEFAULT: the rows that are work — open,
-    /// waiting, postponed — with their waits. Finished rows are the board's history, and reading
-    /// the whole board back per call is what made `todo_write` burn context on a long plan;
-    /// `{"all": true}` reaches the history through [`Seat::board_json`].
+    /// The board as the `todos` read answers it by DEFAULT: the rows that are work - open,
+    /// waiting, postponed - with their waits. Finished rows are the board's history, which
+    /// `{"all": true}` reaches through [`Seat::board_json`].
     pub fn board_json_open(&self) -> Value {
         let rows: Vec<TodoItem> = self
             .board
@@ -466,14 +465,9 @@ impl Seat {
         let _ = self.persisted(json!({}));
     }
 
-    /// A package of this seat's that has taken no turn and made no push for
-    /// [`letibot_tools::lifecycle::PACKAGE_SILENCE_ALERT_MS`]: ONE row on the seat's own board,
-    /// waiting on the operator, and one note saying it is there.
-    ///
-    /// A row and not a room post because a package's seat has no room of its own to post to: the
-    /// operator's card is the only door from here to a person. And one per episode by construction -
-    /// [`Ledger::take_stalls`] has already written down the `due_ms` it handed over, so the same
-    /// silence read again is not said again, while a turn or a push arms the next one as a new row.
+    /// A package of this seat's silent for `letibot_tools::lifecycle::PACKAGE_SILENCE_ALERT_MS`:
+    /// ONE row on the seat's own board, waiting on the operator - a package's seat has no room to
+    /// post to. One per episode: [`Ledger::take_stalls`] records the `due_ms` it handed over.
     pub fn package_stalled(&self, session: &str, stall: &Stall) {
         let words = format!("`{session}` has gone silent: {}", stall.words());
         self.board.upsert_model(&[(
@@ -529,9 +523,8 @@ impl Seat {
     }
 
     /// A package of this seat's at its hard bound: ONE row on the seat's own board, waiting on the
-    /// operator, and one note saying it is there - the same shape as [`Seat::package_stalled`],
-    /// for the same reason: a package's seat has no room of its own, and the operator's card is the
-    /// only door from here to a person.
+    /// operator, as in [`Seat::package_stalled`]: a package's seat has no room of its own, and the
+    /// operator's card is the only door from here to a person.
     pub fn package_closing_soon(&self, session: &str, soon: &ClosingSoon) {
         // Past its instant means the reaper looked and left it open, because a turn, a job or a
         // watch was running. That is worth saying too - the bound is spent, and the next idle pass
@@ -618,10 +611,9 @@ impl Seat {
         })))
     }
 
-    /// An answer the OPERATOR gave in a head, adopted from the store. The question card is the
-    /// daemon's (see `crate::seat_asks`), and the store is where its answer lands - so this board
-    /// reads its own row back and takes the reply the person chose, once. Each line returned is
-    /// the note a waiting `todo-wait` reports, which is what wakes the session.
+    /// An answer the OPERATOR gave in a head, adopted from the store: the question card is the
+    /// daemon's (see `crate::seat_asks`), so this board reads its own row back and takes the reply
+    /// once. Each line returned is the note a waiting `todo-wait` reports, which wakes the session.
     pub fn adopt_answers(&self) -> Vec<String> {
         let Ok(store) = opened(&self.store) else {
             // A store that will not open is not an answer; the next pass asks again.
@@ -674,10 +666,8 @@ impl Seat {
     }
 
     /// Rows the operator filed onto this board from a head (`POST /v1/seats/{id}/todos`), and the
-    /// state they moved one of their own rows to (`PATCH` on the same route). The board lives in
-    /// this process, so a head cannot write the store under it: it drops one file per act in
-    /// [`filed_dir`], and the row joins the operator's half here or has its state moved - only a
-    /// row the operator wrote, since a model's row is the model's to move. One note per act adopted.
+    /// state they moved one of their own rows to (`PATCH` on the same route). A head drops one file
+    /// per act in [`filed_dir`]; only an operator row moves, since a model's row is the model's.
     pub fn adopt_filed(&self) -> Vec<String> {
         let dir = filed_dir(&self.store, &self.id);
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -743,8 +733,7 @@ impl Seat {
 
     /// A state the operator moved on one of their own rows from a head: adopted onto the board
     /// here, once, with the note that says so. A row the model wrote, or one the board lacks, is
-    /// left alone - the model moves its own rows, and a move for a row nobody here holds waits for
-    /// nothing.
+    /// left alone: the model moves its own rows, and a move for a row nobody holds is ignored.
     fn adopt_move(&self, content: &str, status: TodoStatus) -> Option<String> {
         let mut mine = self.board.operator_snapshot();
         let Some(row) = mine.iter_mut().find(|r| r.content.trim() == content) else {
@@ -829,8 +818,7 @@ impl Seat {
 
     /// The answer to a call that changed the board: what it said and whether the store took them -
     /// a board that could not be written is said out loud rather than silently living in one
-    /// process's memory. The rows are NOT here: the write's reply names the rows the call
-    /// changed, and `todos` is where the board is read.
+    /// process's memory. The rows are NOT here: `todos` is where the board is read.
     fn persisted(&self, mut answer: Value) -> Value {
         let stored = opened(&self.store)
             .and_then(|s| {
@@ -979,8 +967,8 @@ impl Seat {
 /// before the push, so a slow delivery does not fire twice.
 fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
     let mut armed_for = String::new();
-    // Another board is read on a slow tick, not on every pass: a pass is 250 ms, and the note a
-    // freed wait earns is news within the second rather than at it.
+    // Another board is read on a slow tick, not on every pass: the note a freed wait earns can
+    // wait a tick, and a store read every pass would cost a connection per pass.
     let mut swept = Instant::now();
     loop {
         let now = Instant::now();
@@ -1010,18 +998,15 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
                 outbox.record(format!("wait:{n}"), nag(seat.handle(), &text));
                 seat.dirty.store(true, Ordering::SeqCst);
             }
-            // A package of this seat's that has neither turned nor pushed for its alert's threshold.
-            // The head's LEASE cannot be the clock for this: an attached head renews it on every
-            // reaper pass (`renew_held`), so a parked package never looks idle there. The turn the
-            // seat has watched, and the branch's own ref, are the two facts that can run out.
-            // One alert per episode, which `take_stalls` is what enforces.
+            // A package of this seat's that neither turned nor pushed for its alert's threshold.
+            // Not the head's LEASE: an attached head renews it on every reaper pass (`renew_held`),
+            // so a parked package never looks idle. The turn watched and the branch's ref run out.
             for (session, stall) in seat.package_age.take_stalls() {
                 seat.package_stalled(&session, &stall);
             }
             // And a package nearing the bound the reaper closes an idle owner at. The reaper acts;
-            // this is the word said an hour first, so a package that was never meant to end is held
-            // or promoted rather than found closed. One alert per due instant, and an owner row is
-            // the only place the bound and the exemption live.
+            // this is the word said first, so a package never meant to end is held or promoted
+            // rather than found closed. An owner row is where the bound and the exemption live.
             seat.warn_closing_soon();
         }
         let rows = seat.board.snapshot();
@@ -1046,9 +1031,8 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
         ) && let Some(text) = notice
         {
             // ONE delivery, decided here: the waiter that holds this seat carries the nag and the
-            // channel is silent, or - with nobody waiting - the frame goes as it always did. A
-            // client started without the channels flag drops a frame silently, which is the loss a
-            // monitor of the same notice replaces.
+            // channel is silent, or - with nobody waiting - the frame goes as before. A client
+            // without the channels flag drops a frame silently, which the monitor replaces.
             if !seat.nag.note(&text) {
                 // A new key per delivery: a plan said again on the ladder is news, and the
                 // outbox's key is what would otherwise silence its own repeat.
@@ -1062,10 +1046,8 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
 }
 
 /// The packages and their open jobs out of the heads' snapshots, split from [`Seat::packages`] so a
-/// test states a reading as a value. A package is a child until it ends - see [`still_a_child`]. One
-/// whose head could not be read says `cannot say`, never that it ended. A daemon from an older build
-/// is read like this one - every frame it sends is read - with the skew as a note beside the reading
-/// (`RunningChild::older_daemon`), never as the reading's gap.
+/// test states a reading as a value. A package is a child until it ends ([`still_a_child`]); one
+/// whose head could not be read says `cannot say`. A daemon of an older build is read as this one.
 fn read_packages(
     states: &[State],
     working: &mut HashMap<String, Working>,
@@ -1087,9 +1069,8 @@ fn read_packages(
         // sit out the one change it exists to notice.
         let held = still_a_child(state);
         // The trust flag is half the signature: a head that starts or stops being readable is a
-        // change in the plan's reading, so the check must re-arm on it. So is the job list's arrival:
-        // the moment the head can answer for its jobs is the moment a row waiting on one may be asked
-        // about again.
+        // change in the plan's reading, so the check must re-arm on it. So is the job list's
+        // arrival: once the head can answer for its jobs, a row waiting on one may be asked again.
         signature.push_str(&format!(
             "|{}:{running}:{}:{:?}:{older_daemon:?}:{}:{held}",
             state.session,
@@ -1104,10 +1085,9 @@ fn read_packages(
                 // package's turn instead (`docs/seat-todo.md`).
                 .of_package(handle.clone(), state.session.clone());
         }
-        // A job list this head has not fetched yet is as good as a skipped frame: a handle the reading
-        // does not hold may well be running, and a row waiting on one read against that empty list is
-        // a row asked to start on a lie. This is the reconnect: the head re-attaches, asks, and until
-        // the answer lands its list is empty because it has not looked.
+        // A job list this head has not fetched yet is as good as a skipped frame: a handle it does
+        // not hold may well be running, so a row waiting on one read against that empty list is a
+        // lie. On a reconnect the head has asked and the answer has not landed.
         let blind_about_jobs = unknown.is_some() || !state.jobs_seen;
         if blind_about_jobs {
             jobs = jobs.uncertain();
@@ -1172,9 +1152,7 @@ fn pid_readings(rows: &[TodoItem]) -> Vec<((u32, u64), bool)> {
 
 /// One pass of the watcher, as a value: `None` when the check is not due, else what it said - the
 /// notice, or `None` for a delivery with nothing left to ask about. Split out of [`run`] so a test
-/// can drive twenty passes over one plan without a daemon to hold the packages. The tests' shape: a
-/// seat's real pass goes through [`a_pass_holding`] with its own board state, so this one is built
-/// only for tests and is said so (`a_pass` is dead code in a lib build, which clippy reads as a bug).
+/// can drive passes over one plan; `a_pass_holding` is the real pass's door.
 #[cfg(test)]
 fn a_pass(
     clock: &mut TodoNagClock,
@@ -1190,9 +1168,7 @@ fn a_pass(
 
 /// [`a_pass`] with the board's mid-write state, which only `Seat::run` can read for itself: while a
 /// `todo_write` call is in flight its rows are on the board and the wait it attaches is not (an
-/// `ask`'s edge lands after the room has taken the question), so a check that fires in that gap names
-/// a row a moment before the wait it is in progress for registers. Held, the deadline is not
-/// spent - the pass is simply not taken, and the next one asks the same question.
+/// `ask`'s edge lands after the room has taken the question). Held, the pass is not taken at all.
 #[allow(clippy::too_many_arguments)] // one argument per thing a pass reads, and `a_pass`'s shape is the tests'
 fn a_pass_holding(
     clock: &mut TodoNagClock,
@@ -1218,11 +1194,9 @@ fn a_pass_holding(
     }
     let askable = the_plan_as_checked(rows, children, jobs);
     let notice = unfinished_plan(&askable, rows, children, jobs);
-    // A seat is nagged once per change of its PLAN, and this is that rule. The clock is armed at the
-    // re-ask instant of every wait on the board while the plan key holds no ages, so one plan that
-    // had not moved came back nine times in nine minutes over a board of outside waits. A pass that
-    // found the plan the seat has read says nothing, and is NOT recorded: the ladder doubles per
-    // delivery, so its next step stays where the last thing the seat was told put it.
+    // A seat is nagged once per change of its PLAN: the clock is armed at the re-ask instant of
+    // every wait on the board while the plan key holds no ages. A pass that found the plan the
+    // seat has read says nothing and is NOT recorded, so the ladder keeps its step.
     if clock.said_this_plan_already(&askable, now) {
         return Some(None);
     }
@@ -1230,10 +1204,9 @@ fn a_pass_holding(
     // still counts as said, or it would come back at every pass. Recorded by the PLAN, so that the
     // packages' jobs coming and going are not twenty reasons to ask one plan again.
     clock.said_plan(&askable, notice.clone(), now);
-    // A check that names no act wakes nobody, and the seat's model spends a whole prompt reading it:
-    // the PARKED line waits on the person's answer, and the WAITING re-ask asks whether a wait that
-    // reports its own ending has ended. The daemon's door reads the same predicate, so the two
-    // doors cannot disagree about who is left alone. Recorded above, so it is not asked again either.
+    // A check that names no act wakes nobody, and the seat's model spends a prompt reading it: the
+    // PARKED line waits on the person's answer, and the WAITING re-ask asks whether a wait that
+    // reports its own ending has ended. The daemon's door reads the same predicate, so they agree.
     if notice.as_deref().is_some_and(check_names_no_act) {
         return Some(None);
     }
@@ -1436,10 +1409,9 @@ fn load(store: &std::path::Path, seat: &str) -> Vec<TodoItem> {
         .unwrap_or_default()
 }
 
-/// The store the board is kept in, or the sentence a caller needs: a bridge started before any
-/// daemon has no file yet, and `leticode_start` is what makes one.
 /// Where a head drops the rows it files onto seat `id`'s board: beside the store, one folder per
-/// seat, one file per row, so a write is a rename and never half a line.
+/// seat, one file per row, so a write is a rename and never half a line. A bridge started before
+/// any daemon has no store file yet, and `leticode_start` is what makes one.
 pub fn filed_dir(store: &std::path::Path, id: &str) -> PathBuf {
     let base = if store.is_dir() {
         store
@@ -1512,11 +1484,7 @@ fn render(rows: &[TodoItem]) -> String {
 
 /// A package is still the seat's child - its `child` wait holds - while its turn runs, it waits on
 /// a job of its own, holds an ask, or the DAEMON says it waits on anything; and, once its turn has
-/// ended, until it has closed out its own plan. A plain turn end is not an ending: a package ends
-/// many turns while its work runs - a turn ends to wait for a room reply, for a check on another
-/// box, for the next wake - and each of those endings used to free the seat's row and re-ask it.
-/// Its own board is the package's word on whether it is finished: a row it left open is work it has
-/// said is not over.
+/// ended, until it has closed out its own plan: a row it left open is work it says is not over.
 fn still_a_child(state: &State) -> bool {
     // Gone in a way nothing follows, whatever its board holds: this bridge stopped the session
     // (`leticode_stop`), its daemon closed the connection, its boot can never run, or its turn ended
@@ -1617,10 +1585,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A `todo_write` call in flight has written its rows and not yet attached the wait it
-    /// carries - an `ask`'s edge goes in only after the room has taken the question. A pass landing in
-    /// that gap names the row a moment before the wait registers, so the seat holds the board for the
-    /// whole call and the pass is not taken at all.
+    /// A `todo_write` call in flight wrote its rows and has not attached its wait - an `ask`'s
+    /// edge lands only after the room has taken the question. A pass in that gap names the row
+    /// before the wait registers, so the seat holds the board for the call.
     #[test]
     fn a_pass_is_not_taken_while_a_write_of_the_board_is_in_flight() {
         // One open row with no wait: the check has something to say about it, which is what makes
@@ -1747,9 +1714,8 @@ mod tests {
     }
 
     /// A package between turns with rows still open on its own board has not finished, so it is
-    /// still the seat's child and the row waiting on it keeps its wait. Its turn ends many times
-    /// while its work runs — a turn ends to wait for a room reply, a check on another box, the next
-    /// wake — and each of those endings re-asked the seat about the same row.
+    /// still the seat's child and the row waiting on it keeps its wait: a turn ends many times
+    /// while its work runs, and none of those endings is its ending.
     #[test]
     fn a_package_between_turns_with_its_own_plan_open_is_still_a_child() {
         let between_turns = |open: bool| {
@@ -1788,9 +1754,8 @@ mod tests {
     }
 
     /// A package ends its turn many times while its work runs, and none of those endings is its
-    /// ending: four of them over one open row say nothing to the seat, and each one still moves
-    /// the reading, so a check blind to the difference would have spoken. The reading that speaks
-    /// is the package closing out its own last row.
+    /// ending: each one still moves the reading, so a check blind to the difference would speak.
+    /// The reading that speaks is the package closing out its own last row.
     #[test]
     fn a_packages_turn_ends_ask_the_seat_only_at_the_ending() {
         let window = Duration::from_millis(50);
@@ -2228,11 +2193,9 @@ mod tests {
         assert_eq!(said, None, "a re-asked wait wakes nobody: {said:?}");
     }
 
-    /// The coordinator seat's loop, measured live on 12-31: nine `NOTHING can start` checks in nine
-    /// minutes over fourteen rows that never moved, one whole prompt each. What moved between them
-    /// was an outside wait's doubling window and a child's quiet minutes - numbers in a sentence the
-    /// seat had already read. A seat is nagged once per change of its PLAN: the same plan is said
-    /// again on the ladder and not at every crossing, however many rows wait on something outside.
+    /// What moved between two checks over rows that never moved was an outside wait's doubling
+    /// window and a child's quiet minutes - numbers in a sentence the seat had already read. A seat
+    /// is nagged once per change of its PLAN: the same plan is said again on the ladder only.
     #[test]
     fn a_plan_the_seat_has_read_is_not_said_again_while_the_reasks_come_round() {
         let window = Duration::from_secs(10);
@@ -2307,8 +2270,8 @@ mod tests {
         .expect("the plan has something to say");
         assert!(first.contains("NOTHING can start"), "{first}");
 
-        // The seat's turn ends 20 s after its last tool call, which is straddling the crossing at
-        // `end`, and the ladder is a whole window off: the plan is the two rows it just read.
+        // The seat's turn ends well after its last tool call, straddling the crossing at `end`,
+        // and the ladder is a whole window off: the plan is the two rows it just read.
         assert!(
             !woke(&mut clock, &quiet_for(41), 19_000, 24_000),
             "an outside wait's doubling window said the seat's own plan back to it"
@@ -2554,8 +2517,7 @@ mod tests {
 
     /// The reconnect: a head that has just re-attached holds an EMPTY job list because it has not
     /// fetched it yet (`seed()` asks; the answer has not landed), and an absence in a list not yet
-    /// fetched is not an ending. A row waiting on one of those handles is read as still waiting - the
-    /// same reading a skipped frame gives, for the same reason.
+    /// fetched is not an ending: a row waiting on one of those handles is read as still waiting.
     #[test]
     fn a_head_that_has_not_fetched_its_job_list_yet_is_not_read_as_one_whose_jobs_ended() {
         let window = Duration::from_millis(50);
@@ -2654,8 +2616,7 @@ mod tests {
 
     /// A daemon on a socket that answers this bridge's attach with a `Hello` on `protocol` and then
     /// says `lines`: the frames a daemon of that build sends, spelled the way THIS build spells
-    /// them, so they carry every field the current protocol adds. The head attaches the way the
-    /// seat attaches to a package, and the fake stays up until the head goes.
+    /// them, so they carry every field the current protocol adds. It stays up until the head goes.
     fn a_daemon_on(tag: &str, session: &str, protocol: u32, lines: Vec<String>) -> Head {
         use letibot_sessionlog::protocol::ServerFrame;
         use std::io::{BufRead, BufReader, Write};
@@ -2730,9 +2691,8 @@ mod tests {
     }
 
     /// After a deploy a child daemon runs the older build until it restarts, and this bridge reads
-    /// every frame an older daemon sends. The skew is a note on a whole reading, never a gap: a
-    /// moving child is not spoken about, and when the board does speak it names both builds and the
-    /// restart.
+    /// every frame an older daemon sends. The skew is a note on a whole reading, never a gap: when
+    /// the board does speak it names both builds and the restart.
     #[test]
     fn a_child_on_an_older_daemon_is_read_and_its_row_names_the_skew() {
         let n = letibot_sessionlog::protocol::PROTOCOL_VERSION;
@@ -2746,10 +2706,9 @@ mod tests {
             ],
         );
         let end = Instant::now() + Duration::from_secs(10);
-        // BOTH frames: the turn, and the answer to `ListJobs`. The reading is not whole until the list
-        // lands, and this test is about a whole reading on an older build - a head still
-        // waiting on its list reads every job as possibly running, which would make the assertions
-        // below true for the wrong reason.
+        // BOTH frames: the turn, and the answer to `ListJobs`. The reading is not whole until the
+        // list lands, and a head still waiting on its list reads every job as possibly running,
+        // which would make the assertions below true for the wrong reason.
         let mut state = h.snapshot();
         while state.turn != Turn::Running || !state.jobs_seen {
             assert!(
@@ -2773,10 +2732,9 @@ mod tests {
         waiting.needs = vec![TodoNeed::Child { id: "s-pkg".into() }];
         let rows = vec![waiting];
 
-        // Moving: its turn in flight and its last word ten seconds ago. The check does not speak
-        // about a moving child, and that silence is the whole of "not a stall" - the sighting's
-        // row was drawn only because a child nobody could read counts its silence from its AGE, and
-        // so runs out of room to breathe whatever it is doing.
+        // Moving: its turn in flight and its last word a while ago. The check does not speak of a
+        // moving child, and that silence is the whole of "not a stall": a child nobody could read
+        // counts its silence from its AGE, and so runs out of room to breathe whatever it is doing.
         let mut working = HashMap::new();
         working.insert(
             "s-pkg".into(),

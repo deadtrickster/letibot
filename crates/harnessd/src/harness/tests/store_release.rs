@@ -1,7 +1,6 @@
-//! A session that is closed holds nothing of the store it opened.
-//!
-//! The hub's immediate head door held the gate, and the gate holds that same hub and the corpus
-//! sink with its store connection: a cycle that outlived the harness and kept the file open.
+//! A session that is closed holds nothing of the store it opened: the hub's immediate head door
+//! held the gate, and the gate holds that same hub and the corpus sink with its store connection -
+//! a cycle that outlived the harness and kept the file open.
 
 use super::*;
 
@@ -48,8 +47,7 @@ fn a_session(dir: &std::path::Path, id: &str) -> Harness {
 
 /// Every descriptor this process holds that points under `dir`. Scoped to this test's own scratch
 /// so a test running in parallel cannot move the number. Canonical paths on both sides:
-/// `scratch_root` may be the `/tmp/lbt-<pid>` alias of a longer temp dir, and `/proc/self/fd`
-/// holds the real one.
+/// `scratch_root` may be the `/tmp/lbt-<pid>` alias of a longer temp dir.
 #[cfg(target_os = "linux")]
 fn fds_under(dir: &std::path::Path) -> Vec<String> {
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());

@@ -25,10 +25,9 @@ pub fn served_model(endpoint: &Endpoint) -> Result<String, String> {
     ))
 }
 
-/// The model a server names for itself: `/props` if it has one, else `/v1/models`, read the way
-/// the launcher reads one (`curl -sf -m 2 …/props`, `scripts/letibot`). `/props` first because it
-/// names the GGUF the weights came from, which is what a vocabulary is compared against; the model
-/// list's `id` is the same path or alias, so a server with no llama.cpp endpoint still names itself.
+/// The model a server names for itself: `/props` first, because it names the GGUF the weights came
+/// from, which is what a vocabulary is compared against; else `/v1/models`, as `scripts/letibot`
+/// reads it, so a server with no llama.cpp endpoint still names itself.
 pub fn served_name(endpoint: &Endpoint) -> Result<String, String> {
     match served_model(endpoint) {
         Ok(model) => Ok(model),
@@ -51,12 +50,9 @@ fn served_from_model_list(endpoint: &Endpoint) -> Option<String> {
     None
 }
 
-/// Is a model server answering at this endpoint? - the one question a test asks before it
-/// spends a turn, so a live test SKIPS with a sentence rather than failing with a stack trace
-/// and aborting every target after it. `SKIPPED ... THIS IS NOT A PASS` is the phrasing.
-///
-/// A SHORT connect comes first: an address that is black-holed must read as absent rather than as
-/// a request that never comes back under the daemon's minutes-long endpoint waits.
+/// Is a model server answering? The one question a test asks before it spends a turn: a live
+/// test SKIPS with a sentence rather than failing with a stack trace, which aborts every target
+/// after it. The connect is SHORT: a black-holed address must read as absent, not as a hang.
 pub fn reachable(endpoint: &Endpoint) -> bool {
     if !letibot_tokencore::apparatus::answers(&endpoint.authority()) {
         return false;
@@ -85,9 +81,8 @@ fn endpoint_of(url: Option<&str>, fallback: &str) -> Endpoint {
 }
 
 /// Should this live test skip? `true` means nothing answered and the caller returns early; the
-/// line is printed here so the wording cannot drift. `LETIBOT_REQUIRE_MODEL` refuses the skip,
-/// and so does `LETIBOT_REQUIRE_APPARATUS`: a skip that cannot be refused is a suite that quietly
-/// stops testing, and a model server is apparatus like any other.
+/// line is printed here so the wording cannot drift. `LETIBOT_REQUIRE_MODEL` and
+/// `LETIBOT_REQUIRE_APPARATUS` refuse it: a skip that cannot be refused stops a suite testing.
 pub fn skip_live_test(endpoint: &Endpoint, what: &str) -> bool {
     if reachable(endpoint) {
         return false;
@@ -157,9 +152,8 @@ fn skip_unreachable(
 }
 
 /// Does the endpoint ANSWER, and name a model other than `want`? `Some(served)` is that fact.
-/// `None` is two states and both are this probe's not to interpret: the server serves `want`, or
-/// nothing could be read - and an unreadable name is not to be invented here, while an absent
-/// server is [`skip_live_test`]'s sentence rather than this one's.
+/// `None` is two states this probe does not interpret: the server serves `want`, or nothing could
+/// be read - a name is not invented here, and absence is [`skip_live_test`]'s sentence.
 pub fn wrong_model(endpoint: &Endpoint, want: &str) -> Option<String> {
     let served = served_name(endpoint).ok()?;
     (!matches(&served, want)).then_some(served)
@@ -174,11 +168,9 @@ fn wrong_model_says(endpoint: &Endpoint, served: &str, want: &str) -> String {
     )
 }
 
-/// Should this live test skip because the server that IS answering serves another model? One port,
-/// any `llama-server`, and the model these tests tokenise for is exactly as absent as if nothing
-/// answered - so the same door, and `LETIBOT_REQUIRE_APPARATUS` refuses it. Call it AFTER
-/// [`skip_live_test`], whose sentence is absence's. A run that named its model with
-/// `LETIBOT_MODEL_ALIAS` is not this case: [`expect`] refuses that one, by name.
+/// Skip because the server answering serves ANOTHER model? One port and any `llama-server`, and
+/// the model these tests tokenise for is as absent as if nothing answered: the same door, refused
+/// by `LETIBOT_REQUIRE_APPARATUS`. After [`skip_live_test`]; `LETIBOT_MODEL_ALIAS` is another case.
 pub fn skip_wrong_model(endpoint: &Endpoint, want: &str, what: &str) -> bool {
     let Some(served) = wrong_model(endpoint, want) else {
         // Either it serves what was asked, or nothing could be read. Either way no skip, and the
@@ -682,8 +674,8 @@ mod wrong_model_tests {
         );
     }
 
-    /// The other half: the box that IS serving the model is not skipped, whatever the gate demands
-    /// - the probe returns before it reads the environment.
+    /// The other half: the box that IS serving the model is not skipped, whatever the gate
+    /// demands - the probe returns before it reads the environment.
     #[test]
     fn the_server_answering_the_model_the_test_tokenises_for_is_not_skipped() {
         let served = "/home/dead/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf";

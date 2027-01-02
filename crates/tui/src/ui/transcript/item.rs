@@ -90,16 +90,13 @@ pub(crate) struct ItemCtx<'a> {
     pub(crate) command: Option<&'a str>,
     /// The take-up's word when this row is an offer the model took (`offer_card::mark_at`).
     pub(crate) offer_mark: Option<&'static str>,
-    /// The rows this row's call asked for, when the call did not succeed and its arguments carried
-    /// a list of them. Read off the round's assistant row by `tool_result::rows_asked`, because a
-    /// result row says how a call ended and never what was written into it. Empty for every
-    /// row that has nothing to show.
+    /// The rows this row's call asked for, when the call failed and its arguments carried a list:
+    /// read off the round's assistant row by `tool_result::rows_asked` (a result row says how a
+    /// call ended, never what was written into it). Empty when there is nothing to show.
     pub(crate) asked: &'a [String],
     /// The whole of this row's call, when the call carried prose its header could not show - a
-    /// child's brief, a message sent to a child. Read off the round's assistant row by
-    /// `tool_result::call_brief`; the row draws the clause that says the words exist, and
-    /// `App::brief_rows_in` claims that clause's row for the click and `alt-t`. `None` for every call
-    /// whose argument the row shows whole.
+    /// child's brief, a message to a child. From `tool_result::call_brief` off the assistant row;
+    /// `App::brief_rows_in` claims that row for the click and `alt-t`; `None` when shown whole.
     pub(crate) call_brief: Option<&'a crate::ui::transcript::tool_result::CallBrief>,
     /// Call ids in this round that already have a settled result row below.
     /// Their card is that row; the assistant row does not draw them again.
@@ -228,8 +225,8 @@ pub(crate) fn item_lines(it: &SnapshotItem, ctx: &ItemCtx<'_>) -> (RowClass, Vec
             );
         }
         // No echo and no body yet: one line when the row's word is known (a tool result past the
-        // announcement bound, as every payload over 8 KiB arrives), else nothing, since a fork
-        // publishes every announcement before any body and a placeholder per row is a wall.
+        // announcement bound), else nothing, since a fork publishes every announcement before any
+        // body and a placeholder per row is a wall.
         return match pending_lines(it, ctx, ind) {
             Some(lines) => (RowClass::Activity, lines),
             None => (RowClass::Other, Vec::new()),

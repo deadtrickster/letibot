@@ -1,8 +1,6 @@
-//! What would be reaped and why - the read-only plan (`docs/lifecycle.md` d.6 step 4, d.9).
-//!
-//! Nothing here acts. A verdict is a sentence and a time, and G1's whole contract is that running
-//! this changes neither the store nor the disk: the pass reads what is there, judges it from the
-//! owner's state, and says so. The hands are G2 (compute), G3 (work) and G4 (caches and records).
+//! What would be reaped and why - the read-only plan. Nothing here acts: running it changes
+//! neither the store nor the disk, only reading what is there and judging it from the owner's
+//! state. The hands that act are compute, work, and caches and records.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -79,7 +77,7 @@ pub struct HoldingView {
     pub size_age_ms: Option<u64>,
     /// The size is a lower bound: the walk that measured it hit its deadline or its entry bound.
     /// Drawn `>= 4 MiB` and never as the size, because the reader of a `holds:` row settles on the
-    /// number it is given (`docs/lifecycle.md` d.9).
+    /// number it is given.
     pub size_partial: bool,
     /// Where its content was preserved, once it was.
     pub archive: Option<String>,
@@ -95,7 +93,7 @@ pub struct HoldingView {
 
 impl HoldingView {
     /// The measured number as text, prefixed `>= ` when the walk that produced it hit its bound: a
-    /// truncated walk is a lower bound and must not read as the tree (gap 12-30).
+    /// truncated walk is a lower bound and must not read as the tree.
     fn size_text(&self) -> Option<String> {
         self.bytes.map(|bytes| {
             if self.size_partial {
@@ -171,8 +169,7 @@ impl OwnerView {
 
     /// What the kernel says this owner holds in memory right now, and the most it ever did: its
     /// session cgroup and its VM's run cgroup, read from `memory.current`/`memory.peak` by the
-    /// discovery walk (G5, `docs/lifecycle.md` d.7). `(0, 0)` is an owner that runs nothing, which
-    /// is a fact; a cgroup nobody could read is simply not counted and says so on its own row.
+    /// discovery walk. `(0, 0)` is an owner that runs nothing; an unreadable cgroup is not counted.
     pub fn memory(&self) -> (u64, u64) {
         let mut now = 0;
         let mut peak = 0;
@@ -367,9 +364,8 @@ pub struct Plan {
     /// Daemon logs, store journals and job captures: the box's files that grow on their own.
     pub bounded: Vec<super::logs::BoundedHolding>,
     /// The `target/` of every gate placement on this box: the merge gate's build caches. No owner
-    /// row names one - a gate leaves no owner - so this is the one holding read off the disk with
-    /// no stamp, and it is read only by a caller that knows where the gates build
-    /// ([`Plan::read_gate_caches`]).
+    /// row names one - a gate leaves no owner - so it is read off the disk with no stamp, and only
+    /// by a caller that knows where the gates build ([`Plan::read_gate_caches`]).
     pub gate_caches: Vec<super::gate_cache::Placement>,
     /// The instant the plan was built.
     pub now_ms: i64,
@@ -999,10 +995,9 @@ pub fn judge(
                     owner.state.word()
                 )),
                 HoldingClass::Cache if h.kind == SCRATCH_KIND => {
-                    // The scratch is the one cache with nothing to rebuild it: the screenshot, the
-                    // metrics file, the triage page a package wrote. It goes `[gc] scratch_keep`
-                    // after the close rather than at it, and the row says where it is while it
-                    // waits, so a person told only `reap at` can still go and look.
+                    // The scratch is the one cache nothing rebuilds: the screenshot, the metrics
+                    // file, the triage page a package wrote. It goes `[gc] scratch_keep` after the
+                    // close, and the row says where it is so a person told `reap at` can look.
                     let keep = places.settings.scratch_keep();
                     match scratch_kept_until(owner, keep, now_ms) {
                         Some(until) if now_ms < until => Verdict::At(
@@ -1151,9 +1146,8 @@ mod tests {
         }
     }
 
-    /// A truncated measurement is a lower bound and is drawn as one. `1 MiB` for a 4 MiB tree is
-    /// what made a seat's `holds:` line lie (gap 12-30): the walk hit its bound and the partial
-    /// number read as a measurement, so a settle step judged on bytes that were not all there.
+    /// A truncated measurement is a lower bound and is drawn as one: the walk hit its bound, so
+    /// the partial number must not read as a measurement a settle step judges bytes on.
     #[test]
     fn a_truncated_size_is_drawn_as_a_lower_bound() {
         let mut partial = holding(HoldingClass::Work, "worktree");

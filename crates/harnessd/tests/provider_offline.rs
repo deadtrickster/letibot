@@ -1,7 +1,6 @@
 //! A turn whose provider name stops resolving, through a real daemon, a real head and a loopback
-//! stub: it waits the no-network budget out and finishes when the name comes back, and ends saying
-//! it was offline when it does not. The resolver is the test's, so no DNS is asked and no packet
-//! leaves the box.
+//! stub: it waits the no-network budget out and finishes when the name comes back. The resolver
+//! is the test's, so no DNS is asked and no packet leaves the box.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -195,8 +194,7 @@ fn answers(hub: &letibot_sessionlog::hub::Hub) -> usize {
 
 /// A config for one session of this file, on the byte vocabulary and a loopback provider - so
 /// nothing here needs a GGUF, a llama.cpp or a model file of any kind. The budget comes from the
-/// workspace's `leticode.toml`; `session_fallback` is the daemon's private door, so the file's span
-/// is put where that door puts it.
+/// workspace's `leticode.toml`, put where `session_fallback`, the daemon's private door, reads it.
 fn config(scratch: &std::path::Path, tag: &str, budget: &str) -> Config {
     let ws = scratch.join(format!("ws-{tag}"));
     std::fs::create_dir_all(&ws).expect("the workspace");

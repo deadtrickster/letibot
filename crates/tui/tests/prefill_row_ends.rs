@@ -1,7 +1,5 @@
-//! The round's prefill row comes down at the round's first streamed byte, not at its end.
-//!
-//! A server's last prompt-progress frame can stop short of its own total, so only the first
-//! streamed byte proves the prefill is over.
+//! The round's prefill row comes down at the round's first streamed byte, not at its end: a
+//! server's last prompt-progress frame can stop short of its own total.
 
 use letibot_sessionlog::event::{Envelope, PromptProgress, SessionEvent};
 use letibot_sessionlog::protocol::{PROTOCOL_VERSION, ServerFrame};
@@ -21,8 +19,7 @@ fn env(seq: u64, ts: u64, event: SessionEvent) -> Envelope {
     }
 }
 
-/// A server's own last frame, at the operator's numbers: 97% of the prompt resident, 982 tok/s,
-/// 5.6 s left - and no 100% frame behind it.
+/// A server's own last frame, short of 100% of the prompt, with no complete frame behind it.
 fn prefill(turn_id: &str) -> SessionEvent {
     SessionEvent::PromptProgress {
         turn_id: turn_id.into(),

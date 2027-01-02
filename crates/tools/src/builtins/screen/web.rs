@@ -1,14 +1,6 @@
 //! `screen web` and `screen dom`: a page rendered by headless Chrome or Chromium inside the seat,
-//! one process and throwaway profile per call. The PNG comes back as base64 on stdout, so no file
-//! crosses the boundary. Look-only: clicking would need a DevTools session.
-//!
-//! A page that keeps a connection open (SSE, websockets, a long poll) must not hold the capture:
-//! Chrome's `--virtual-time-budget` pauses virtual time while a fetch is pending, so the settled
-//! pass is wall-clock capped and a load-time pass follows it. Whatever was painted is returned.
-//!
-//! Google Chrome's `--headless=new` hangs on live http(s) URLs on lab2x1 (it connects and sends
-//! nothing), so discovery prefers Playwright's `chrome-headless-shell` and falls back down the
-//! list; a pass with a blank picture and an empty page retries once with the next browser.
+//! one process and throwaway profile per call; the PNG comes back as base64 on stdout. A page
+//! keeping a connection open is wall-clock capped; a blank capture retries the next browser.
 
 use std::time::Duration;
 
@@ -30,23 +22,13 @@ const DEADLINE: Duration = Duration::from_secs(60);
 const DOM_BYTES: usize = 48 * 1024;
 /// How much of the page's visible text the model is given.
 const MAX_TEXT_CHARS: usize = 4_000;
-/// How long the settle helper gets on top of `wait_ms`: ~0.1 s for the browser to open
-/// its DevTools socket, and ~3 s for one picture of a page that keeps a connection open
-/// (measured; no capture parameter changes it). Past this the CLI passes run, as always.
+/// How long the settle helper gets on top of `wait_ms`: time for the browser to open its
+/// DevTools socket and to paint a page that keeps a connection open. Past this the CLI passes run.
 const SETTLE_GRACE_MS: u64 = 4_000;
 
-/// The settle pass, as a small `python3` program the script writes into its own
-/// scratch directory. It is a separate program because the browser has to be
-/// *asked* when the page is ready, and the command line cannot be asked: Chrome's
-/// headless switches offer a budget and a timeout and no settle signal, and a
-/// headless page reports itself hidden, which clamps its timers to one-second
-/// buckets, so a page whose content arrives from a script is caught mid-render
-/// more often than the budget suggests. Over the DevTools socket the same Chrome
-/// will say when the document is complete, will run its timers at normal speed
-/// once it is told it has focus, and will paint on request.
-///
-/// It needs nothing but a `python3` and a loopback socket, and the script falls
-/// back to the command-line passes whenever it cannot run or does not settle.
+/// The settle pass, as a small `python3` program the script writes into its own scratch dir:
+/// over the DevTools socket Chrome says when the document is complete, runs its timers at normal
+/// speed once told it has focus, and paints on request. It needs only `python3` and loopback.
 const SETTLE_PY: &str = r##"
 """Capture a page once its document has settled, over the DevTools protocol.
 
@@ -360,10 +342,9 @@ fn settle_allowed(disable: Option<&str>) -> bool {
     }
 }
 
-/// The settle pass is on unless the operator turns it off. It opens a DevTools
-/// socket on loopback for the length of one capture, which the command-line
-/// passes never do, so a box that shares loopback with something untrusted can
-/// have it back off: `LETIBOT_SCREEN_NO_SETTLE=1` and the capture is as it was.
+/// The settle pass is on unless the operator turns it off: it opens a DevTools socket on loopback
+/// for the length of one capture, which the command-line passes never do, so a box that shares
+/// loopback with something untrusted can set `LETIBOT_SCREEN_NO_SETTLE=1`.
 fn settle_enabled() -> bool {
     settle_allowed(std::env::var("LETIBOT_SCREEN_NO_SETTLE").ok().as_deref())
 }
@@ -376,13 +357,8 @@ fn script() -> String {
 }
 
 /// The browser search and the run, as one `sh` script reading its inputs from the environment so
-/// no value is ever quoted into it. Three passes, in order of how much they know about the page:
-/// the settle helper, which asks the browser when the document has stopped changing and paints
-/// then; the settled command-line pass (virtual time, capped on the wall clock because a pending
-/// stream pauses virtual time forever); and one that captures at load with Chrome's own load
-/// timeout, so a long-lived connection cannot block the picture. The helper is skipped when there
-/// is no `python3` or it is turned off, and the command-line passes are the fallback whenever it
-/// does not produce a document. Whatever was painted is returned.
+/// no value is ever quoted into it. Three passes: the settle helper, then the settled command-line
+/// pass (virtual time, wall-clock capped), then a load-time capture; the helper falls back to them.
 const SCRIPT: &str = r#"
 unreadable=""
 cands=""
@@ -1079,11 +1055,9 @@ mod tests {
         );
     }
 
-    /// A page that keeps moving must be said so, and the browser must be asked when
-    /// it stopped rather than given a budget and hoped for: the command line has no
-    /// settle signal, and a headless page reports itself hidden so its timers land in
-    /// one-second buckets, which is how a page that renders from a script gets caught
-    /// mid-render. The helper runs first and the command-line passes follow it.
+    /// A page that keeps moving must be asked when it stopped rather than given a budget: the
+    /// command line has no settle signal, and a headless page's hidden timers land in one-second
+    /// buckets. The helper runs first and the command-line passes follow it.
     #[test]
     fn the_script_asks_the_browser_when_the_page_has_settled() {
         let run = script();

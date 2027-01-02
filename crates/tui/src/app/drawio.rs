@@ -1,12 +1,6 @@
 //! draw.io diagrams drawn in-process: the mxGraph model written out as SVG here, rasterised by
-//! resvg with the box's own fonts. No Electron export and no render service, so a draw.io card
-//! needs no `[render]` config and gives the same PNG for the same source on every head.
-//!
-//! The converter draws the shapes diagrams are mostly made of - rectangles (square and rounded),
-//! ellipses, rhombi, triangles, hexagons, parallelograms, cylinders, notes, documents, actors,
-//! text, swimlanes and groups - and edges as straight, orthogonal or curved lines with arrow heads
-//! and labels, clipped to the outline of whichever shape they end on. Anything else is drawn as
-//! its bounding rectangle with its label. A draw.io SVG export is rasterised as it is.
+//! resvg with the box's own fonts - no Electron export and no `[render]` config. Shapes, edges,
+//! arrow heads and labels are converted; anything else is its bounding box with its label.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -755,9 +749,8 @@ fn ray_exit(c: (f64, f64), p: (f64, f64), poly: &[(f64, f64)]) -> Option<(f64, f
 }
 
 /// Where the line from a shape's centre toward `p` leaves its outline. The rounded shapes are
-/// solved directly, a polygonal one is clipped to the points it is drawn from, and the cylinder
-/// and the document to a sampling of the arcs they are drawn with; every other shape is its box.
-/// Clipping to the box alone leaves an edge ending in the corner a shape does not fill.
+/// solved directly, a polygonal one is clipped to the points it is drawn from, the cylinder and
+/// document to sampled arcs, and every other shape is its box.
 fn perimeter(r: &Rect, shape: &str, dir: Option<&str>, p: (f64, f64)) -> (f64, f64) {
     let (cx, cy) = (r.cx(), r.cy());
     let (dx, dy) = (p.0 - cx, p.1 - cy);
@@ -1053,8 +1046,7 @@ struct Elbow {
 
 /// An elbow route between two shapes when the edge has no waypoints: out of the exit side, across,
 /// and into the entry side. The crossing is the midpoint where that clears both boxes; where it
-/// would run one through, the route is taken around them instead, the way draw.io's orthogonal
-/// style routes once the exit and entry sides are known.
+/// would run one through, the route goes around them instead, as draw.io routes them.
 fn orthogonal_route(
     src: Option<&End>,
     dst: Option<&End>,
@@ -1778,9 +1770,8 @@ struct Drawn {
 }
 
 /// An edge's line: `pts` shortened at the ends by the heads that sit there, then drawn as
-/// segments, or as a chain of cubics through the waypoints when `curved` - each span's tangent is
-/// the direction of the neighbour on its side, so the curve runs through every waypoint smoothly -
-/// or with every bend taken on an arc of `radius` when the edge is rounded.
+/// segments, or as a chain of cubics when `curved` - each span's tangent is its neighbour's
+/// direction, so the curve runs through every waypoint - or on arcs of `radius` when rounded.
 fn edge_line(
     pts: &[(f64, f64)],
     curved: bool,

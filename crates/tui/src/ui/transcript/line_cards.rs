@@ -181,9 +181,9 @@ pub(crate) fn warning_card(code: &str, detail: &str) -> Option<Card> {
     Some(card)
 }
 
-/// The popup's top edge for a card's text - a session row's or a warning's detail (whose
-/// code the popup no longer has, so every warning reader is asked; each reads only its own
-/// shape) - and the role it is drawn in.
+/// The popup's top edge for a card's text - a session row's or a warning's detail (whose code
+/// the popup does not carry, so every warning reader is asked; each reads only its own shape) -
+/// and the role it is drawn in.
 pub(crate) fn popup_title(text: &str) -> Option<(String, Role)> {
     session_card(text)
         .or_else(|| WARNING_KINDS.iter().find_map(|k| (k.read)(text)))

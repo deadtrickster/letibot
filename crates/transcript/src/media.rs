@@ -472,10 +472,9 @@ pub struct MediaSlot {
     pub said: String,
 }
 
-/// Every image in a transcript, in the order a prompt places them, each WITH its bytes or with
-/// the sentence that replaces them: a server substitutes `multimodal_data` at the markers in
-/// order, so this list and the renderer's markers have to be one sequence. A row naming a blob is
-/// read from the store here, at request time, and a blob that is not there is a missing picture.
+/// Every image in a transcript, in the order a prompt places them, each with its bytes or with the
+/// sentence that replaces them: a server substitutes `multimodal_data` at the markers in order, so
+/// this list and the renderer's markers must be one sequence. A missing blob is a missing picture.
 pub fn media_slots(items: &[crate::TranscriptItem]) -> Vec<MediaSlot> {
     let mut out = Vec::new();
     for item in items {
@@ -656,9 +655,8 @@ mod tests {
         assert_eq!((m.width, m.height), (Some(800), Some(600)));
     }
 
-    /// The vision cost is the measured one, at the sizes the server was actually asked: one
-    /// token per 1024 pixels, capped at 4096. Pinned here because the accounting defect needs
-    /// a number to be fixed with, not a paragraph.
+    /// The vision cost: one token per 1024 pixels, capped at 4096, pinned so the accounting has
+    /// a number to hold to rather than a paragraph.
     #[test]
     fn the_vision_cost_is_one_token_per_kilopixel_capped_at_4096() {
         let at = |w, h| {
@@ -774,7 +772,6 @@ mod tests {
     /// reads as "the provider said to try again" - so the same refusal is paid for, forever.
     #[test]
     fn a_media_part_with_no_bytes_is_said_and_never_sent_as_a_chunk() {
-        // Two sessions on 2026-12-31: 34 and 21 identical refusals, one per retry of one body.
         // The empty reference is what a row looks like when the bytes were never placed.
         let empty = tool_result("c1", &media("", "image/png"));
         let slots = media_slots(std::slice::from_ref(&empty));

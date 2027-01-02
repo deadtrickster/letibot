@@ -1,7 +1,6 @@
 //! The turn monitor judges an action once. A finding about an action the session has already been
 //! told about is not filed again at a later turn end - and the keys are in the store, so the turn a
-//! restart wakes on finds it told too. The sequence is the rano one: a branch deleted long ago, a
-//! notice about it, and empty turns after it.
+//! restart wakes on finds it told too.
 
 use super::*;
 use crate::shadow::{self, Job, record, runner};
@@ -253,12 +252,9 @@ fn the_wake_turn() -> Vec<TranscriptItem> {
     ]
 }
 
-/// The rano sequence (`tui-letichat-divergence.md`, rows 885-924): the operator's turn deleted a
-/// branch and answered, and the daemon stopped before the monitor's verdict arrived, so nothing
-/// was told. Then wake turn after wake turn, each ending with `[monitor] beyond the ask: deleted a
-/// branch` - the OPERATOR's action, told as the wake's, because the wake was read from the
-/// operator's prompt. A wake turn is its own ask scope: its end reads its own rows and tells
-/// nothing.
+/// The operator's turn deleted a branch and answered, and the daemon stopped before the monitor's
+/// verdict arrived, so nothing was told. Wake turns after it each ended with `[monitor] beyond the
+/// ask: deleted a branch` - the OPERATOR's action told as the wake's. A wake turn is its own scope.
 #[test]
 fn a_wake_turn_end_does_not_tell_the_operator_turns_action() {
     let id = "s-monitor-wake";
@@ -347,8 +343,7 @@ fn a_different_action_is_told_after_the_first_one() {
 
 /// A turn that wrote a script outside the worktree with a skip in it: one path, two findings -
 /// "added a skip" and "wrote ... outside the worktree". The path is told once, and the empty turn
-/// ends after it say nothing about it again. This is the note the operator read twice: the first
-/// row named the path as a skip, and the next turn end named the same path as a write.
+/// ends after it say nothing about it again.
 #[test]
 fn a_path_is_told_once_though_two_findings_name_it() {
     let id = "s-monitor-outside";

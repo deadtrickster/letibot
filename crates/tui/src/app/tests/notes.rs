@@ -307,8 +307,8 @@ fn a_refusal_nobody_made_is_quiet_and_one_line() {
     feed(&mut a, &hub, &att.head_id);
     let note = a.notes.last().expect("a repeat is worth saying");
     let lines = note_lines(&a.cfg, &note.1);
-    // ONE line, and the head's one sentence a click away. The thing being measured
-    // is that it is not a paragraph per unresolved construct.
+    // A repeat note is ONE line: the head's one sentence is a click away, not a paragraph per
+    // unresolved construct.
     assert_eq!(
         lines.len(),
         1,
@@ -1208,8 +1208,8 @@ fn a_dismissal_recorded_after_this_head_loaded_is_honoured_anyway() {
     );
 }
 
-/// First fault: history arrives as news. A restarted head was met by twelve red lines at the top of a
-/// session that had just started, and none of them had been dismissed because none had been shown.
+/// History arrives as news when nothing marks it prior: a fresh attach shows the conversation,
+/// and only notes that arrive live are news.
 #[test]
 fn a_fresh_attach_shows_the_conversation_and_not_what_came_before_it() {
     let hub = Hub::new("s");
@@ -1290,10 +1290,8 @@ fn a_fresh_attach_shows_the_conversation_and_not_what_came_before_it() {
     // Every warning is filed beside the conversation, so all four are "not drawn" in `/status`'s
     // sense - there is no seam for one to sit at any more.
     assert_eq!(a.notes_before(), 4, "all four are beside the conversation");
-    // But only the three the snapshot brought are PRIOR. The sweep's US-118: a warning that
-    // arrived while this head watched - here the `context_wall`, in the sweep a question answered
-    // in the same head a minute earlier - was listed as `[before this window]`, because the two
-    // reasons for an absence shared one placement. It is news this head saw, listed without the tag.
+    // Only the three the snapshot brought are PRIOR. A warning that arrived while this head
+    // watched is news it saw, listed without the `[before this window]` tag.
     let rows = a.notes_lines();
     let at = |needle: &str| {
         rows.iter()
@@ -1400,8 +1398,8 @@ fn a_counter_that_has_moved_reaches_the_border_and_a_zero_one_does_not() {
         .find(|l| l.contains("dropped"))
         .expect("the dropped row is on the /status screen");
     assert!(dropped_row.contains("12"), "{dropped_row}");
-    // The panel's own row and not the notice line: the composer's height ladder deletes the most expendable row
-    // first, and at 24 rows the notice is the one that goes.
+    // The panel's own row and not the notice line: the composer's height ladder deletes the most
+    // expendable row first, so at this height the notice is the one that goes.
     let resync_row = stats
         .lines()
         .find(|l| {
@@ -1495,8 +1493,8 @@ fn an_unreadable_frame_is_said_counted_and_survived() {
     // and a zero field must not look the same, and a head that does not count
     // these at all is what an older head was.
     a.command("status");
-    // Taller than 40 rows on purpose: `/status` is a scrolling pane and it gained a row, so a test asserting a row
-    // is on the screen has to give the pane room for all of them.
+    // Taller than 40 rows on purpose: `/status` is a scrolling pane, so a test asserting a row is
+    // on the screen has to give the pane room for all of them.
     let zero = a.screen(120, 120).join("\n");
     let row = zero
         .lines()
@@ -1572,9 +1570,8 @@ fn an_unreadable_frame_is_said_counted_and_survived() {
     );
 }
 
-/// A head that outlives its daemon notices, says so and re-asks: three heads were alive with ages in days while
-/// the daemon had been replaced hours before, and the registry is in memory, so a daemon that comes back is not the
-/// one whose answers are on the screen.
+/// A head that outlives its daemon notices, says so and re-asks: the registry is in memory, so a
+/// daemon that comes back is not the one whose answers are on the screen.
 #[test]
 fn a_replaced_daemon_is_noticed_said_and_re_asked() {
     let hub = Hub::new("s");
@@ -1810,9 +1807,8 @@ fn a_notice_does_not_outlive_its_welcome_or_hide_the_input() {
         note: "stale expected_seq: queued anyway as a follow-up user item".into(),
     });
     assert!(a.screen(80, 12).join("\n").contains("queued anyway"));
-    // Frames do not age it: two hundred repaints at the same millisecond leave the sentence where it was, which is
-    // the point of moving the clock onto the wall. As a count of loop passes it was 6 s on a busy head and forever
-    // on one that went quiet.
+    // Frames do not age it: repaints at the same millisecond leave the sentence where it was,
+    // which is the point of moving the clock onto the wall.
     for _ in 0..200 {
         a.screen(80, 12);
     }
@@ -2217,10 +2213,8 @@ fn an_edge_bound_warning_raises_the_alarm_and_never_becomes_a_row() {
     );
 }
 
-/// The sweep's US-48: `⚠ failed · /status` named a register and nothing else, and `/status`
-/// answered the question with a bare count, so an operator whose daemon was failing had no way to
-/// find out what failed. The edge now spells the code, and the `/status` row names the codes
-/// behind its number.
+/// The edge spells the fault's code and the `/status` row names the codes behind its number: a
+/// bare count leaves an operator whose daemon is failing no way to find out what failed.
 #[test]
 fn the_fault_on_the_edge_names_the_fault() {
     let mut a = App::new(plain_cfg(120));
@@ -2254,11 +2248,9 @@ fn the_fault_on_the_edge_names_the_fault() {
     );
 }
 
-/// The register between the red and the dim one, where the operator actually sees it. This line
-/// used to read `⚠ failed: memory_creep`, and it read that way twenty times a day on a daemon
-/// whose live heap was flat: a fault register that fires on normal work is a register nobody
-/// reads, so the creep is a `warning` now - still on the edge, still named, still counted, and not
-/// in the red. See `warning::Class::Warned` and `memwatch::Floor`.
+/// The creep sits in the warning register, between the red and the dim one: a fault register
+/// that fires on normal work is a register nobody reads. See `warning::Class::Warned` and
+/// `memwatch::Floor`.
 #[test]
 fn a_rising_memory_floor_is_a_warning_on_the_edge_and_not_a_failure() {
     let mut a = App::new(plain_cfg(120));
@@ -2901,7 +2893,7 @@ fn a_notice_whose_row_is_above_the_window_is_not_drawn() {
         a.notes_lines()
     );
     // The one in the window is not counted as out of it either: every warning is beside the
-    // conversation, so the seam a note is placed at no longer exists.
+    // conversation, so there is no seam to be out of.
     assert_eq!(
         a.notes_before(),
         2,

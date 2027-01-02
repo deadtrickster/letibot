@@ -86,9 +86,8 @@ pub struct RunResult {
 }
 
 /// `<run dir>/session.json`: the session this run started, written by the runner as soon as it has
-/// one. The clock needs it when the watcher is gone and no `result.json` was left: the session's
-/// daemon is the only witness to what became of the work, and only the runner knows which daemon it
-/// asked. Written early and once, so a coordinator killed mid-run has already left the way to ask.
+/// one, and once: the clock needs it when the watcher is gone with no `result.json`, since the
+/// session's daemon is the only witness and only the runner knows which daemon it asked.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunSession {
     pub session: String,
@@ -139,9 +138,8 @@ impl Live {
     }
 
     /// The row whose run the process at `pid` is, when it is still the process recorded there.
-    /// A start time of 0 is a run whose start was never read, so it is matched on its pid alone -
-    /// the same rule the engine's own waits use. A pid nobody recorded is nobody's run, however
-    /// alive it is.
+    /// A start time of 0 is a run whose start was never read, so it is matched on its pid alone,
+    /// as the engine's own waits do. A pid nobody recorded is nobody's run, however alive it is.
     pub fn schedule_of(&self, pid: u32) -> Option<String> {
         let (id, start) = self.0.lock().expect("the live runs").get(&pid).cloned()?;
         letibot_tools::exec::procs::alive_edge(pid, start).then_some(id)

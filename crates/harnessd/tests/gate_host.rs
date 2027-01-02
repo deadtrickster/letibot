@@ -92,10 +92,9 @@ const FAKE_SSH: &str = "#!/bin/bash\n\
      if [ $# -gt 1 ]; then exec \"$@\"; fi\n\
      exec bash -lc \"$1\"\n";
 
-/// The same fake ssh with one more job: it answers the apparatus probe from `$FAKE_APPARATUS`
-/// instead of running it. A real probe would ask about the box the test happens to run on - a Mac
-/// answers *no cgroup, no bwrap* - so the assertion would be about the machine, not the fixture.
-/// The tools probe is answered the same way, from `$FAKE_TOOLS`.
+/// Answers the apparatus probe from `$FAKE_APPARATUS` instead of running it: a real probe asks
+/// about the box the test happens to run on (a Mac has no cgroup and no bwrap), so the assertion
+/// would be about the machine, not the fixture. The tools probe comes from `$FAKE_TOOLS` alike.
 const FAKE_SSH_ANSWERS: &str = "#!/bin/bash\n\
      export HOME=\"$FAKE_HOME\"\n\
      export PATH=\"$FAKE_PATH\"\n\
@@ -268,9 +267,9 @@ impl Drop for Rig {
     }
 }
 
-/// The tree and the repository's metadata both arrive - the two transports, measured by one
-/// step that could not pass without either: a file from the working tree, `main` from the
-/// bundle and `git diff main HEAD` naming the branch's own file.
+/// The tree and the repository's metadata both arrive, by one step that could not pass without
+/// either: a file from the working tree, `main` from the bundle and `git diff main HEAD` naming
+/// the branch's own file.
 #[test]
 fn the_tree_and_the_repository_arrive_and_the_steps_run_there() {
     let _only = only_rig();
@@ -464,9 +463,9 @@ const SLOW_POLL_SSH: &str = "#!/bin/bash\n\
 fn a_slow_poll_is_asked_again_and_does_not_kill_the_step() {
     let _only = only_rig();
     let rig = Rig::new("slowpoll", SLOW_POLL_SSH);
-    // The gate's deadline is far above what these two steps cost, the 12 s and the 35 s the
-    // fake host spends answering included: what this test measures is the RETRY, and a deadline a
-    // loaded box could reach would measure the box instead.
+    // The gate's deadline is far above what the fake host's two answers cost (12 s and 35 s):
+    // what this test measures is the retry, and a deadline a loaded box could reach would measure
+    // the box instead.
     let run = rig.gate(&["echo the first step", "echo the second step"], 300);
     assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
     assert_eq!(run.steps[0].outcome, MergeGateOutcome::Passed);

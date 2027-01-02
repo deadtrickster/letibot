@@ -1,7 +1,6 @@
 //! The last frame a seated head is owed is a `Bye`, and what it carries is the hub's to say: a
 //! hub closed with nothing to add still says the daemon is shutting down, and one closed SAYING
-//! something hands the head that sentence — which is how a daemon started for a session another
-//! process holds tells the head where the session really is instead of only that it went.
+//! something hands the head that sentence - how a daemon tells it where the session really is.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

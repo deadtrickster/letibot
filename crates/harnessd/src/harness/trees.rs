@@ -33,12 +33,9 @@ impl Tree {
     }
 }
 
-/// The tree a session belongs to, and what a secret given in it goes to.
-///
-/// A value the person hands over must be invisible to every command of the tree it was given in,
-/// not just the session whose helper asked, and a session opened after the card answered must
-/// not be able to print it either: the values are kept here and replayed onto each host.
-/// A live session's tree root and the host its commands run on.
+/// A live session's tree root and the host its commands run on. A value the person hands over is
+/// kept by tree and replayed onto every host, so it is invisible to every command of the tree it
+/// was given in and to a session opened after the card answered.
 type TreeHost = (String, Arc<dyn letibot_tools::exec::host::ProcessHost>);
 
 #[derive(Clone, Default)]
@@ -120,12 +117,9 @@ impl Trees {
             .insert(session.to_string(), tree);
     }
 
-    /// A session that closed - or was reopened, which registers over itself. A settlement for a
-    /// session that is gone has nowhere to go, so the entry goes with it.
-    ///
-    /// The tree's cap goes with its last session: the cap is keyed by the address of the slot list
-    /// every session of a tree shares, and nothing else would ever remove it - a daemon that ran
-    /// many trees would keep one entry per tree it ever had.
+    /// A session that closed (or was reopened, which registers over itself): a settlement for a
+    /// gone session has nowhere to go. The tree's cap goes with its last session, keyed by the
+    /// address of the slot list a tree's sessions share - nothing else would ever remove it.
     pub(crate) fn forget(&self, session: &str) {
         let gone = self
             .inner

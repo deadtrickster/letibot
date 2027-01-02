@@ -1,7 +1,6 @@
 //! `letibot --continue claude-<id>`: one Claude Code conversation becomes a letibot session on the
-//! Claude engine. The open imports the transcript so a head shows the history, the turns resume
-//! the same Claude Code id so the model keeps its own context, and the second continue reopens
-//! that session instead of importing again. The fixture's fake `claude` answers; no real Claude.
+//! Claude engine. The open imports the transcript so a head shows the history, and the turns resume
+//! the same Claude Code id; a second continue reopens it. The fixture's fake `claude` answers.
 
 use super::claude_children::a_box_with_claude;
 use super::*;

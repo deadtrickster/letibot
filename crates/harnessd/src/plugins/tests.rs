@@ -462,8 +462,8 @@ fn a_read_path_tree_is_readable_from_a_pane_look_and_nothing_else_is() {
 }
 
 /// A pin is not a licence to run a program: an `exec` look from a layer whose bytes a person pinned
-/// still goes through the gate, which is the only thing that says whether the program ran. A pin
-/// was granted before this argv existed, and a condition can run a program every time it is asked.
+/// still goes through the gate, which is what says whether it ran; a condition can run a program
+/// every time it is asked.
 #[test]
 fn a_pinned_layers_exec_look_still_asks_the_gate() {
     /// A gate that refuses every call, in its own words.
@@ -1185,9 +1185,8 @@ fn the_builtin_transcript_layer_is_on_the_daemons_stack_and_answers_its_hook() {
     );
 }
 
-/// A session that declared no tool from a layer gets no built-in layer at all - the half of the
-/// test above that costs CPU. Compiling the binary's tool layer is ~2 s in a debug host, and a
-/// session that seats no layer tool cannot call it: the `PluginTool` is what a declaration seats.
+/// A session that declared no tool from a layer gets no built-in layer: it has none to call, and
+/// the `PluginTool` is what a declaration seats.
 #[test]
 fn a_session_that_declared_no_tool_installs_no_builtin_layer() {
     let workspace = tempdir("builtin-none");
@@ -2933,8 +2932,7 @@ fn child_host(
 }
 
 /// A child's `on_tool_call` is answered by a project layer - the scope a child gets by existing,
-/// since its workspace is its own. Before this a child had no stack at all, so every hook was a
-/// no-op in it and a reviewer's `review_verdict` could not be guarded.
+/// since its workspace is its own, so a reviewer's `review_verdict` can be guarded.
 #[test]
 fn a_child_answers_the_parents_project_on_tool_call_layer() {
     let root = tempdir("child-project-call");
@@ -4681,8 +4679,8 @@ fn the_builtin_room_layer_answers_its_pane_with_a_real_room_behind_it() {
     let workspace = tempdir("room-builtin-ws");
     let host = PluginHost::production("s-room-builtin", &workspace).with_room(link);
     let hub = Hub::new("s-room-builtin");
-    // Nothing is compiled until a head looks: the room's module is 218 KB and costs seconds of
-    // CPU in a debug host, so a session nobody attaches to must not pay for it.
+    // Nothing is compiled until a head looks: the room's module costs CPU to compile, so a session
+    // nobody attaches to must not pay for it.
     assert!(
         host.panes().is_empty(),
         "a session with no head has no pane: {:?}",
@@ -4787,7 +4785,7 @@ fn a_command_layer_answers_an_unknown_verb() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A layer that traps leaves exactly today's sentence, and says so once: the fallback is never
+/// A layer that traps leaves the unknown-verb sentence and says so once: the fallback is never
 /// broken by a layer, and never silently swallowed either.
 #[test]
 fn a_trapping_command_layer_leaves_the_unknown_sentence() {

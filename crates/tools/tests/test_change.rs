@@ -1,8 +1,6 @@
 //! The changed-test detector over scratch repositories: what a branch does to a test that
-//! already EXISTED — deletes it, renames it, rewrites it — is flagged, and what it only ADDS, or
-//! merely reformats, is not. This is the list the merge reviewer is handed with the diff and the hand
-//! gate refuses a landing over, so it is measured here on real git objects rather than on strings:
-//! `git diff`, `git cat-file` and `git show` are what the detector reads.
+//! already existed (deletes it, renames it, rewrites it) is flagged, and what it only adds, or
+//! merely reformats, is not. It reads real git objects, not strings; the reviewer gets this list.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -516,8 +514,8 @@ fn the_brief_lists_every_flagged_test_and_asks_for_an_answer_on_each() {
     );
 }
 
-/// A change that flags nothing is briefed exactly as it was before this existed: no section, and no
-/// question the reviewer has to notice the absence of.
+/// A change that flags nothing is briefed plainly: no section, and no question the reviewer has to
+/// notice the absence of.
 #[test]
 fn a_change_with_nothing_flagged_is_briefed_as_it_was() {
     let req = ReviewRequest {

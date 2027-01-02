@@ -25,10 +25,9 @@ fn held_line(said: &str) -> Line {
     )])
 }
 
-/// The mark a child waiting for a `[subagents]` place is drawn by: the pane's pending register and not
-/// a colour of this head's own - a parked child is work in progress that has not started, which is
-/// what [`crate::ui::severity`] answers for `Pending`. Rano's row table knows `opening`, `running`,
-/// `done` and `failed`, and every other word draws `[?]`, the mark for a daemon that said nothing.
+/// The mark a child waiting for a `[subagents]` place is drawn by: the pane's pending register, not
+/// a colour of this head's own - a parked child is work in progress that has not started. Rano's
+/// row table knows `opening`, `running`, `done` and `failed`, and any other word draws `[?]`.
 pub(crate) const QUEUED_MARK: &str = "[ ]";
 
 /// What a queued child's detail line says in place of rano's `waiting`.
@@ -58,9 +57,8 @@ impl App {
     }
 
     /// A queued child's row, drawn with this head's own mark. The state word rano is handed for a
-    /// parked child is `running` - the only word its table keeps out of the `finished` group - so the
-    /// mark rano draws is the running one, and the child has not started. Its sentence under the row
-    /// says what it waits for, and the mark says which of the two it is.
+    /// parked child is `running` - the only word its table keeps out of `finished` - so the mark
+    /// rano draws is the running one, and its sentence under the row says what it waits for.
     fn with_queued_marks(&self, mut content: PaneLines, stops: &[SubStop]) -> PaneLines {
         let role = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Pending));
         for (k, stop) in stops.iter().enumerate() {
@@ -127,10 +125,9 @@ impl App {
         content
     }
 
-    /// The pane's rows with one more under every child that has something of its own to say: a child
-    /// held for its jobs, a child waiting for a place, and a child winding down after `job_kill`. The
-    /// state word rano draws is `waiting`, which names the state and not the work, so the daemon's own
-    /// sentence - which names each job, or the cap that parked it - is drawn under it.
+    /// The pane's rows with one more under every child that has something of its own to say: a
+    /// child held for its jobs, a child waiting for a place, and a child winding down after
+    /// `job_kill`. The state word rano draws is `waiting`, so the daemon's own sentence follows.
     fn with_held_rows(&self, content: PaneLines, stops: &[SubStop]) -> PaneLines {
         // Where each child's sentence goes: rano draws a child on one row and one detail line under
         // it, and the clamp is for a pane that drew fewer rows than its stops claim.
@@ -224,18 +221,15 @@ impl App {
                 .map(|s| SubagentRow {
                     // A held child is drawn by rano as `running` with no turn generating, since
                     // rano groups an unknown state word with the finished; what it is held FOR is
-                    // the line under the row. A child parked by the `[subagents]` cap gets
-                    // [`QUEUED_MARK`], and one `job_kill` reached gets the pending mark with
-                    // [`STOPPING_WORDS`] under the row.
+                    // the line under the row. A parked child gets [`QUEUED_MARK`].
                     state: if s.held_for().is_some() || s.is_queued() || s.is_stopping() {
                         "running".to_string()
                     } else {
                         s.state.clone()
                     },
                     asked: subagent_asked(s),
-                    // The child by its name, `fix-login · …14688401`, where the pane drew the
-                    // bare short id - the operator's *"slugs for subagents too"*. A child nobody
-                    // named still draws its short id alone.
+                    // The child by its name, `fix-login · …14688401`, not the bare short id; a
+                    // child nobody named still draws its short id alone.
                     session: s.name(),
                     role: s.role.clone(),
                     model: self.model_and_tokens(s),

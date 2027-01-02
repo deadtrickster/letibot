@@ -74,8 +74,7 @@ impl App {
                     let p = card.providers.iter().find(|p| p.key == key);
                     // The door the cursor would take first, else the first this box holds a key
                     // for: one door's price stands for the row, since the row names the door. A
-                    // provider with NO doors - the daemon's own server, the fleet - is named by its
-                    // label, so `local` still gets the `flat` that is true of it.
+                    // provider with NO doors is named by its label, so `local` still gets `flat`.
                     let price = p.and_then(|p| {
                         let at = self.model_door_at(p);
                         p.doors
@@ -310,9 +309,7 @@ fn column_labels(w: Widths) -> RLine {
 
 /// One provider: its name, whether this box can take it, how many models it has and what they cost.
 /// `keys` is whether the daemon published which providers it holds a key for; without it the state
-/// is unknown, not "not connected". `price` is the door's published window, which the row says once
-/// however many models the door has: `flat` for a door whose price does not move, `PEAK until
-/// 18:30` while the expensive hours run.
+/// is unknown, not "not connected". `price` is the door's published window, said once per row.
 fn provider_row(
     p: Option<&Provider>,
     cursor: bool,

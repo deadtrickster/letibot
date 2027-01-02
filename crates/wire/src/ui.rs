@@ -1,10 +1,6 @@
-//! The component language (`letibot-ui`): a closed vocabulary of components an agent writes as JSON,
-//! and the dashboard spec that binds a dashboard's tiles to sources a supervisor reads. One field
-//! table per component; the TypeScript, the JSON schema and both validators come from these tables.
-//!
-//! Rules every component follows: `type` first, `id` second and unique in the document, snake_case
-//! props that are never renamed, unknown props ignored, no HTML and no colours (`tone` words only).
-//! `ui` moves only when a key changes meaning, never for an addition.
+//! The component language (`letibot-ui`): a closed vocabulary of components an agent writes as
+//! JSON, one field table per component. Rules: `type` first, `id` second and unique, snake_case
+//! props never renamed, unknown props ignored, no HTML or colours; `ui` moves on a key's meaning.
 
 use std::collections::BTreeSet;
 

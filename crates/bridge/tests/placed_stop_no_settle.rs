@@ -13,10 +13,8 @@ use letibot_tools::remote::{Host, Mise, Paths, SshBackend, SshSpec};
 use serde_json::json;
 
 /// The short id this run's checkout and branch are named by: the last eight characters of
-/// [`letibot_tools::testing::session_id`]. The id itself belongs to this process alone - the host
-/// is this machine, and its liveness check reads every `/proc/*/environ` for
-/// `LETIBOT_SESSION=<this id>`, so a fixture id shared with another run going on at the same time
-/// names that run's marked command as this session's and holds the sweep.
+/// [`letibot_tools::testing::session_id`]. The id belongs to this process alone, since the host's
+/// liveness check reads every `/proc/*/environ` for `LETIBOT_SESSION=<this id>`.
 const SHORT: &str = "01abcdef";
 
 struct TempDir(PathBuf);

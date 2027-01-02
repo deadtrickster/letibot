@@ -624,12 +624,9 @@ fn a_resend_full_answer_sends_the_full_body_once_in_the_same_turn_and_says_so() 
     assert_eq!(d.last_conversation(), full_messages(&p, &tools, &t[2]));
 }
 
-/// A delta the door refuses with a reason that says it holds nothing usable for the id named, and
-/// the full body it asks for cut halfway through its answer. The chain named that dead id, and the
-/// next attempt sent it as a delta again: a second 409 and half a minute more. The miss drops the
-/// chain, so the retry is a full send, and the answer after it starts a chain again. The two dead
-/// shapes are a record that is gone (`unknown_id`) and one that is not this hash's
-/// (`hash_mismatch`): the same delta fails the same way twice on either.
+/// A delta the door refuses because it holds nothing for the id named (`unknown_id`,
+/// `hash_mismatch`: both fail the same way twice), and the full resend it asks for cut off
+/// mid-answer: a refused delta drops the chain, so the retry is a full send and starts a new one.
 #[test]
 fn a_full_resend_cut_mid_answer_is_retried_as_a_full_send_not_the_dead_delta() {
     for lose in ["unknown_id", "hash_mismatch"] {

@@ -1,10 +1,6 @@
 //! A markdown file a call read: the card the conversation draws for it, the click that opens it
-//! whole, and the payload that stays exactly what it was.
-//!
-//! The document in the tests is the row's own payload - `read`'s numbered lines - and never a file
-//! on disk: the feature adds no read of the disk, so a test that wrote one would measure something
-//! else. The ignored shot harness is the one exception: it draws a real file, the one named by
-//! `LETIBOT_SHOT_DOC`.
+//! whole, and the payload that stays exactly what it was. The document in the tests is the row's
+//! own payload, never a file on disk, save the ignored shot harness's `LETIBOT_SHOT_DOC`.
 
 use super::*;
 
@@ -21,10 +17,9 @@ fn numbered_from(offset: usize, body: &str) -> String {
         .collect()
 }
 
-/// A document with the shape the report's README had: a heading, prose, a fenced block, prose, a
-/// second fenced block, a list. Its lines, for the offsets the tests read from: 1 the title, 5 the
-/// second heading, 7 to 9 the first block (its closing fence on 9), 11 `Publish:`, 13 to 15 the
-/// second block, 17 and 18 the list.
+/// A document with a heading, prose, two fenced blocks and a list, at offsets the tests read
+/// from: 1 the title, 5 the second heading, 7 to 9 the first block (closing fence on 9),
+/// 11 `Publish:`, 13 to 15 the second block, 17 and 18 the list.
 const DOC: &str = "# artifactd\n\nIntro prose.\n\n## Quick start\n\n```sh\ngo build -o ~/bin/artifactd\n```\n\nPublish:\n\n```sh\nartifactd publish report.html\n```\n\n- one\n- two\n";
 
 /// The document's own lines from `offset` on - what a `read` that started there answers with.
@@ -314,12 +309,9 @@ fn a_read_of_a_text_file_renders_the_rows_it_did_before() {
     );
 }
 
-/// A `read` that starts on the line a fenced block ENDS on: the payload's first line is that
-/// block's closing fence, and a lexer with no memory of what came before reads it as an opener -
-/// so every heading, paragraph and list under it comes out as raw markdown inside one code block.
-/// What the operator saw on 12-30 was `read artifactd/README.md 20 115` drawing its own source.
-/// The card renders the document, not the fence: the prose is prose and the block under it is a
-/// block, at every width the head is used at.
+/// A `read` that starts on the line a fenced block ends on: the payload's first line is that
+/// block's closing fence, and a lexer with no memory of what came before reads it as an opener,
+/// so every heading and paragraph under it would come out as raw markdown in one code block.
 #[test]
 fn a_read_starting_on_a_fences_closing_line_draws_the_document_as_markdown() {
     for width in [80usize, 120, 200] {
@@ -371,10 +363,9 @@ fn a_read_starting_on_a_fences_opening_line_keeps_its_code_block() {
     );
 }
 
-/// A whole document, read from its first line, is drawn the way a reply is: its headings, its
-/// prose and its fenced block as a block. The report asked whether this case still renders; this
-/// is the answer, pinned at the widths the head is used at. The card shows twelve source lines, so
-/// the list at the end of DOC is not on the screen and not asserted.
+/// A whole document, read from its first line, is drawn the way a reply is: headings, prose and
+/// a fenced block. The card shows twelve source lines, so the list at the end of DOC is off the
+/// screen and not asserted.
 #[test]
 fn a_read_of_a_whole_markdown_file_draws_headings_prose_code_and_list() {
     for width in [80usize, 120, 200] {
@@ -453,12 +444,9 @@ fn shot_doc() -> Option<(String, String)> {
     Some((shown, text))
 }
 
-/// The frames the 12-30 report was judged by, written as ANSI for a pane screenshot:
-/// `LETIBOT_SHOT_DOC=/path/to/README.md LETIBOT_SHOTS_DIR=/path cargo test -p letibot-tui --lib
-/// mdpreview_shots -- --ignored` writes one file per scene per size
-/// (`mdpreview-<scene>-<w>x<h>.ansi`) - the file read whole, and read from line 20, the closing
-/// fence of its `Quick start` block. Ignored by default: it asserts nothing, and a gate that ran it
-/// would pass a test that proved nothing.
+/// The frames the shot harness writes as ANSI for a pane screenshot, one file per scene per
+/// size: `LETIBOT_SHOT_DOC=... LETIBOT_SHOTS_DIR=... cargo test -p letibot-tui --lib
+/// mdpreview_shots -- --ignored`. Ignored because it asserts nothing.
 #[test]
 #[ignore]
 fn mdpreview_shots() {

@@ -221,9 +221,8 @@ fn a_key_this_build_does_not_read_is_said_and_the_file_is_still_followed() {
 }
 
 /// The fact the door-follow cannot read off the door itself: a name the file stopped naming still
-/// answers `lookup` when it is a built-in's name, so a deleted `[provider.<name>]` would otherwise
-/// be read as "the door is the vendor's now". `from_file` is what says the FILE is what names it,
-/// and it is what keeps that conversation on the endpoint it resolved.
+/// answers `lookup` when it is a built-in's, so a deleted `[provider.<name>]` would read as "the
+/// door is the vendor's now". `from_file` says the FILE names it and keeps the endpoint it resolved.
 #[test]
 fn the_read_says_whether_the_file_is_what_names_the_door() {
     let dir = letibot_sessionlog::testing::scratch_root()
@@ -389,10 +388,9 @@ fn the_client_the_file_built_follows_the_address_the_file_moves_to() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #8055: the follow moves the client the file built, and NO other. A client a caller installed
-/// posts where no file ever said, so the record of what the file built cannot say where it
-/// belongs. Rebuilding it is how a scripted door in a test became a real kimi posting for a 401:
-/// another test wrote `HOME` for the whole process, and this file moved under a running session.
+/// The follow moves the client the file built, and NO other: a client a caller installed posts where
+/// no file ever said, so rebuilding it would move a door under a running session. A test's scripted
+/// door once became a real kimi posting for a 401 when another test wrote `HOME` for the process.
 #[test]
 fn a_client_the_follow_did_not_build_is_left_exactly_where_it_is() {
     let dir = letibot_sessionlog::testing::scratch_root()

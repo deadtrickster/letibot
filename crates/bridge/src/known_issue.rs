@@ -1,21 +1,11 @@
 //! The seat's half of a known-issue pointer: a tool refusal whose code the operator's file names
-//! says which row, as one more line at the end of the sentence the model reads.
-//!
-//! The file and its reload are [`crate::head_api::known_issues`]'s; nothing is read here. The
-//! head-api half puts `known_issue` in the JSON body of the same error and a seat reads prose, so
-//! the two halves are one row in the two shapes its readers take.
-//!
-//! A refusal names its code where it is FORMED, because the code is a fact only the site has: a
-//! row is written for one refusal, and pointing a seat at a row by resemblance to a sentence would
-//! send it to the wrong one. The codes this bridge answers with are listed in
-//! `docs/protocol/errors.md`; the room's tools use the room's own refusal tag, the same word
-//! head-api passes through.
+//! says which row, as a line at the end of the sentence the model reads. The file and its reload
+//! are [`crate::head_api::known_issues`]'s; a refusal names its code where it is formed.
 
 use crate::head_api::known_issues;
 
-/// `said`, with `known issue R716: title` on a line of its own when this process's file names
-/// `code`. A refusal nobody listed is said exactly as it was: the line is the exception, and the
-/// file is usually empty.
+/// `said`, with `known issue <title>` on a line of its own when this process's file names
+/// `code`. A refusal nobody listed is said exactly as it was: the line is the exception.
 pub fn append(code: &str, said: String) -> String {
     match known_issues::line(code) {
         Some(line) => with_line(said, &line),
@@ -88,8 +78,7 @@ mod tests {
         );
         // A code the file does not carry is no line at all - and neither is a PART of one:
         // `session` is not `no_session`, and `no_session_x` is not `no_session`. `append` answers
-        // such a refusal with its own sentence and nothing added, which
-        // tests/known_issue_pointers.rs drives over the wire.
+        // such a refusal with its own sentence and nothing added.
         assert_eq!(known_issues::line_with(&book, "no_store"), None);
         assert_eq!(known_issues::line_with(&book, "session"), None);
         assert_eq!(known_issues::line_with(&book, "no_session_x"), None);

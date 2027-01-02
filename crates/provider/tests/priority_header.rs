@@ -1,11 +1,6 @@
-//! `X-Llama-Priority`: which of the box's server queues a chat-completions request joins. The
-//! scheduler reads it - `interactive` while a person is waiting on the answer, `batch` for work
-//! nobody is watching, and **no header at all counts as `interactive`** - so on a door the operator
-//! runs (`hosting = "self"`) the header is present on EVERY request, and a remote API is told
-//! nothing.
-//!
-//! Every assertion reads the HEAD the door was sent, not a field of the provider: the class is only
-//! worth anything on the wire.
+//! `X-Llama-Priority`: which of the box's server queues a request joins. `interactive` while a
+//! person waits on the answer, `batch` for work nobody watches, and no header at all counts as
+//! `interactive`: a `hosting = "self"` door is sent it on every request, a remote API never is.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -296,11 +291,9 @@ fn a_door_that_was_told_nothing_sends_no_priority() {
     );
 }
 
-/// The scheduler counts a request with NO header as `interactive`, so on a door the operator runs
-/// the header is present on every unattended request. Each of these was sent with no header at all
-/// and joined the front queue: a bridged or packaged seat's turn (a reading that always says
-/// batch), a turn nobody installed a reading for, a summary round on the session's own door, and a
-/// call made ABOUT the session however busy that session is.
+/// A request with no header counts as `interactive`, so on a door the operator runs it is present
+/// on every unattended one: a bridged or packaged seat's turn, a turn with no reading installed, a
+/// summary round on the session's own door, and a call made ABOUT the session however busy it is.
 #[test]
 fn an_unattended_request_says_batch_rather_than_saying_nothing() {
     let (url, heads) = stub();

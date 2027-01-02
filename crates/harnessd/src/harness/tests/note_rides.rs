@@ -199,7 +199,7 @@ fn an_fyi_to_all_is_not_written_to_a_running_claude_turn() {
         )
         .expect("the words append");
     an_fyi_to_all(id, 8960);
-    // The drive loop polls every 100 ms; the turn stays open for several polls.
+    // The turn stays open across several drive-loop polls.
     let release = bin.join("release");
     let releaser = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(800));

@@ -1,11 +1,6 @@
-//! A `Bye` says WHICH ending it is. On the socket a daemon going away for good, one handing its
-//! sessions to the build on disk, one restarting into a fresh scope and one closing a single
-//! session are the same frame - and a head must do opposite things with them: the first is the end
-//! of the session's wait, the second and third a pause the session survives, the fourth not the
-//! daemon's failure at all. Measured cause of `failed: the daemon closed this connection: daemon
-//! shutting down` on every package a deploy re-exec'd (2026-12-31, three sessions in one night):
-//! all four goodbyes carried the one fallback sentence, so a holder could not tell a handover from
-//! a death.
+//! A `Bye` says WHICH ending it is. On the socket four endings are the same frame, and a head
+//! must tell them apart: going away ends the wait, handing over and restarting are a pause the
+//! session survives, and closing one session is not the daemon's failure at all.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -148,11 +143,9 @@ fn a_goodbye_reads_back_as_the_ending_it_names() {
         Some("v0.7.2+abcd".into()),
         "the build comes back out of the sentence, which is what the holder is told"
     );
-    // The endings that are NOT a handover. A restart is deliberately among them: whoever brings an
-    // aged daemon back is the holder's next call, and a head that raced that by starting a daemon of
-    // its own would be the bridge placing a daemon the launcher was about to place. The rest are the
-    // ones this build cannot tell: an older daemon's goodbye, a socket that died mid-flight, and a
-    // refusal naming somebody else's daemon.
+    // The endings that are NOT a handover. A restart is deliberately among them: a head that raced
+    // the holder's next call by starting its own daemon would duplicate the launcher's. The rest
+    // this build cannot tell: an older goodbye, a dead socket, a refusal naming another daemon.
     for reason in [
         bye::SHUTTING_DOWN.to_string(),
         bye::RESTARTING.to_string(),
@@ -169,9 +162,7 @@ fn a_goodbye_reads_back_as_the_ending_it_names() {
 
 /// A daemon that refuses to start for a session held elsewhere closes THAT hub with the refusal and
 /// then shuts down, and the shutdown sweep closes every hub still held with the shutdown sentence.
-/// The sweep is not what happened to this session. Measured on lab1x2 (`held-fix5`, 2027-01-01):
-/// the sweep overwrote the refusal and the head that attached in that gap read
-/// `daemon shutting down` — the fallback this change exists to retire, arriving by a new route.
+/// The sweep is not what happened to this session; the hub's own refusal must survive it.
 #[test]
 fn a_hub_closed_for_one_reason_keeps_that_word_through_the_shutdown_sweep() {
     let held = "session s-kind is held by the daemon of /home/dead/Projects/elsewhere, pid 42";

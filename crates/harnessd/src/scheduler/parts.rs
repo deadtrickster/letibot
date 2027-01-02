@@ -273,9 +273,8 @@ impl Board for StoreBoard {
 }
 
 /// The real door: a read-only head on the session's daemon, reading what it says about the
-/// session. An attach is not a prompt - it writes nothing to the journal - so asking does not make
-/// a session busy and does not hold that daemon's re-exec off, which reads the journal's last
-/// event and not its heads.
+/// session. An attach is not a prompt - it writes nothing to the journal - so asking neither makes
+/// a session busy nor holds that daemon's re-exec off, which reads the journal's last event.
 pub struct SessionWitness {
     store: Option<PathBuf>,
 }

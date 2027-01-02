@@ -109,9 +109,9 @@ fn inner() {
     );
     assert_eq!(run.steps[1].outcome, MergeGateOutcome::NotRun);
 
-    // Under 2 GiB it fits (gawk's `sprintf` holds more than one copy: it is killed at 512 MiB and
-    // runs at 1 GiB); the row carries the step's own peak, and the allocation was charged to the
-    // step's cgroup - not to the daemon's leaf, whose `memory.high` it would have counted against.
+    // Under 2 GiB it fits: gawk's `sprintf` holds more than one copy, so a smaller cap kills it.
+    // The row carries the step's own peak, and the allocation was charged to the step's cgroup -
+    // not to the daemon's leaf, whose `memory.high` it would have counted against.
     let run = run_with_memory(&wt, &steps[..1], &ctl, Ask::Amount(Amount::Bytes(2 << 30)));
     assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
     let out = &run.steps[0].output;

@@ -291,7 +291,7 @@ fn a_running_call_counts_up_while_the_daemon_says_nothing() {
 
     // A call with no anchor keeps the log's clock: a `--replay` applies every frame
     // before it sets a clock, so there is nothing to measure against and the recorded
-    // span is the only honest number. Here the log says 1.0s.
+    // span is the only honest number.
     let mut b = app();
     b.apply(ServerFrame::Event(env_at(
         1,
@@ -740,10 +740,6 @@ fn a_settled_rows_register_comes_from_the_outcome_not_from_a_not_ok_test() {
     );
 }
 
-/// The three lines read as one paragraph: prose, marker, report, no blank line between. Run with
-/// `--nocapture` to see it. A run of hidden rows neither count describes says `[1 head event]`,
-/// never `[]`, and that clause appears only when the other two counts are empty.
-///
 /// One call, one word, live or settled: one place decides the outcome word, and this table pins
 /// every outcome so the live card and the landed row cannot disagree.
 #[test]
@@ -1052,10 +1048,9 @@ fn settled_edit_row(name: &str, payload: &str, edit: letibot_transcript::ToolEdi
     a
 }
 
-/// The sweep's US-52: `Wrote test_calc.py · ok · 3ms · 1 line` for a 28-line file, and `Edited
-/// calc.py · 9 lines` for a two-line insertion. rano's count is the PAYLOAD's - one line of prose
-/// however long the file - and an edit's payload is not drawn at all, so the header now counts the
-/// change: a created file by its length, an edit by what it added and removed.
+/// `Wrote test_calc.py · ok · 3ms · 1 line` for a 28-line file, and `Edited calc.py · 9 lines`
+/// for a two-line insertion. rano's count is the payload's - one line of prose however long the
+/// file - so the header counts the change: a new file by length, an edit by added and removed.
 #[test]
 fn an_edit_rows_header_counts_its_change_and_not_the_tools_prose() {
     let file: String = (1..=28)
@@ -1894,9 +1889,8 @@ fn a_failed_todo_write_card_says_the_refusal_once_and_lists_the_rows_it_asked_fo
         );
     }
     // One rule for the seam, the key and the pointer: the count the card shows is the count the
-    // pointer is lit from. Red without `folded_rest` applying the head's own filter too - there the
-    // seam says one line and `folded_rest` counts two, and the hand promises a window the seam did
-    // not say is there.
+    // pointer is lit from. `folded_rest` applies the head's own filter, so the seam and the count
+    // agree and the hand promises only a window the seam says is there.
     let seam = rows
         .iter()
         .find(|l| l.contains("ctrl-v opens it"))
@@ -1946,9 +1940,8 @@ fn a_failed_todo_write_card_says_the_refusal_once_and_lists_the_rows_it_asked_fo
 }
 
 /// The other side of that one rule: a card with nothing under a seam offers no key and lights
-/// no hand, because the hand is a promise that the click opens something. Red without the head's
-/// filter in `folded_rest` - the card drops the envelope's line and the count keeps it, so the card
-/// offers nothing while the pointer still says there is a window behind it.
+/// no hand, because the hand is a promise that the click opens something. `folded_rest` filters
+/// with the head's own filter, so the count never keeps a line the card dropped.
 #[test]
 fn a_card_with_nothing_under_its_seam_lights_no_hand() {
     let mut a = app();

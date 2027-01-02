@@ -71,8 +71,7 @@ fn the_prompts_view_comes_from_the_boundary_that_was_measured() {
     std::fs::create_dir_all(&dir).expect("a project to be confined to");
     // The view names its project CANONICALLY (`confine::prepare`), and a `$TMPDIR` longer than
     // `SHORT_ROOT` makes the scratch root a link under `/tmp` - so the directory this test made and
-    // the one the boundary measured are two spellings of one directory, and only the boundary's is
-    // reachable inside: `/tmp` in a view is a tmpfs of its own.
+    // the boundary's measured one are two spellings, and only the boundary's is reachable inside.
     let measured = dir.canonicalize().expect("the project's own spelling");
     // A real boundary, or none on this host: a Mac has no namespace to enter, and the fixture
     // then asserts nothing rather than asserting a sentence it wrote itself.
@@ -120,8 +119,7 @@ fn the_vocab_comparison_is_the_file_name_not_the_path() {
 
 /// A VM's filesystem is the guest's. The classifier is handed a guest seat there, so this box's
 /// secret stores say nothing about a path in it - see `Surroundings::guest` - while the host keeps
-/// them. An ssh placement is NOT this: its rules are that machine's own and its own stores are
-/// still somebody's, so it is left as it was.
+/// them. An ssh placement is NOT this: its rules and its stores are that machine's own.
 #[test]
 fn a_vm_placement_makes_the_gate_a_guest_seat() {
     let mut cfg = Config::for_this_box("/w");
@@ -244,13 +242,9 @@ fn a_placement_that_is_not_this_box_seeds_no_environment() {
     }
 }
 
-/// The seed names the user-bus runtime dir for a top-level session, because its spawn
-/// really does give every command the pair (the standing env, and `carried` across a wide
-/// boundary), and makes no claim for a child, which is given neither — a tight view's
-/// `/run` is fresh and holds no socket to point at. The bus ADDRESS value carries `=`, which
-/// the one-plain-word grammar of `intent::env` cannot hold, so it is the runtime dir that
-/// the reading names; the pair itself reaching the command is pinned by the host test
-/// (`an_unconfined_command_carries_the_user_bus_and_can_open_a_scope`).
+/// The seed names the user-bus runtime dir for a top-level session, whose spawn gives every command
+/// the pair (the standing env, and `carried` across a wide boundary); a child is given neither. The
+/// bus ADDRESS carries `=`, which `intent::env`'s one-plain-word grammar cannot hold.
 #[test]
 fn the_seed_names_the_user_bus_only_for_a_top_level_session() {
     let mut cfg = Config::for_this_box(std::env::temp_dir());

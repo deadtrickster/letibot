@@ -4,7 +4,7 @@
 use super::*;
 
 /// A pipe table with `rows` body rows and four columns, the shape rano draws with a rule between
-/// every row - so 22 rows are 47 screen rows, past the old 40-line tool budget.
+/// every row - past the tool budget at a modest row count.
 fn table(rows: usize) -> String {
     let mut s = String::from("| name | kind | size | note |\n| --- | --- | --- | --- |\n");
     for i in 0..rows {

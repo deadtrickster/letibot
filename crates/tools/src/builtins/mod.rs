@@ -166,17 +166,14 @@ pub const DELIVERED: &str = "Its completion reaches you automatically — when y
      ends, or at once if a todo row needs it or wake is \"now\".";
 
 /// The consequence of [`DELIVERED`], said wherever a job is found still running: waiting for that
-/// delivery with a clock of one's own buys nothing, because it arrives either way. One sentence
-/// for every tool that reports a running job, so the rule is stated once rather than per site.
-/// Names the file a model actually polls, since that is the shape the gate refuses
-/// (`AdjudicatedGate`'s own-job-poll rung) and a rule said in two vocabularies is two rules.
+/// delivery with a clock of one's own buys nothing, because it arrives either way. One sentence for
+/// every tool, so the rule is stated once, and it names the file a model actually polls.
 pub const NO_POLL: &str = "So do not build your own clock: no `sleep`, no polling loop, no `until \
      test -f` on its output file — the completion arrives whether or not you are waiting for it.";
 
 /// What a CHILD may do instead of waiting, said wherever a job is found still running on a
-/// subagent: its ending is the child's answer, and the parent is not handed one until the child
-/// has replied again (harnessd's `children.rs::waiting_on_jobs`, the `held` row the parent reads).
-/// Ending the turn is therefore not abandoning the job - it is the wait.
+/// subagent: its ending is the child's answer, and the parent is not handed one until the child has
+/// replied again. Ending the turn is therefore not abandoning the job - it is the wait.
 pub const HELD_AND_WAIT: &str = "You may end your turn to wait: your parent gets no answer until \
      your job ends and you reply again.";
 

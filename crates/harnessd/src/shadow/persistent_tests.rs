@@ -988,7 +988,7 @@ fn replay_says_the_provider_cache_is_unmeasured_when_no_usage_comes_back() {
     assert!(r.said(false).contains("provider cache: unmeasured"));
 }
 
-/// A mirror sized by the test rather than by the record: what compaction is measured against.
+/// A mirror sized by the test rather than by the record, for compaction tests.
 fn sized(job: Job, judge: Arc<dyn Judge>, rows: Arc<Rows>, budget: usize) -> Running {
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);

@@ -196,8 +196,7 @@ impl SessionEnv {
 
     /// The pairs a shell reported and nothing else, in name order: what the next call's spawn is
     /// given on top of the pairs the harness always gives. The harness's own names are absent on
-    /// purpose - and so is every name [`denied`] refuses, which is what keeps a secret out of a
-    /// command's spawn even where the card may show it masked.
+    /// purpose, and so is every name [`denied`] refuses, keeping a secret out of a spawn.
     pub fn shell_pairs(&self) -> Vec<(String, String)> {
         self.values
             .iter()
@@ -208,9 +207,8 @@ impl SessionEnv {
 }
 
 /// The names a shell's report is never carried for: a value here changes what a later command does
-/// with no text saying so. The boundary's own list is the first half ([`boundary::env_refusal`], so
-/// the two cannot disagree and one sentence covers both); the shell's machinery about itself, which
-/// no boundary sees, is the rest.
+/// with no text saying so. The boundary's own list is the first half ([`boundary::env_refusal`]);
+/// the shell's machinery about itself, which no boundary sees, is the rest.
 pub fn denied(name: &str) -> bool {
     boundary::env_refusal(name).is_some()
         || matches!(
@@ -345,10 +343,9 @@ mod tests {
         assert!(e.get("PATH").is_none(), "a denied name is never held");
     }
 
-    /// R95's carry-over reads the BOUNDARY's own list, so a name a `[boundary] env` line may not
-    /// write is a name a shell's report does not add to every later command either - and it is the
-    /// same sentence, not a second wording. The shell's machinery is the module's own, because no
-    /// boundary has an opinion about `SHLVL`.
+    /// The carry-over reads the BOUNDARY's own list, so a name a `[boundary] env` line may not
+    /// write is a name a shell's report does not add to every later command either, in the same
+    /// sentence. The shell's machinery is its own: no boundary has an opinion about `SHLVL`.
     #[test]
     fn the_carry_over_refuses_through_the_boundarys_own_list() {
         use crate::exec::boundary::env_refusal;
@@ -446,8 +443,8 @@ mod tests {
 
     #[test]
     fn a_value_too_big_to_hold_is_dropped_and_takes_nothing_else_with_it() {
-        // Not a refusal: `cargo test` sets a 2 KiB `LD_LIBRARY_PATH`, and a refused report
-        // would take the session's whole environment, `PATH` included, with it.
+        // Not a refusal: a build sets a large `LD_LIBRARY_PATH`, and a refused report would take
+        // the session's whole environment, `PATH` included, with it.
         let mut e = seeded();
         let big = format!("LD_LIBRARY_PATH={};", "/x".repeat(ENV_VALUE));
         e.observe(&format!("p=/w;{big}q=/q;")).expect("a report");

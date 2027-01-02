@@ -1,9 +1,6 @@
 //! The daemon's half of a role profile: where [`letibot_tools::Profiles`] meets this box's seats.
-//!
-//! A profile is a file (`crates/tools/src/profiles.rs`); a SEAT is what a daemon can open (its
-//! backend class, its adjudicator need, its plan mode). A profile names the seat it is seated on,
-//! so `--role explore` and `task {role: "explore"}` reach the same table. A seat's own name
-//! (`--role m1`) resolves to a profile that is nothing but that seat.
+//! A profile is a file (`crates/tools/src/profiles.rs`) naming the seat it is seated on, so
+//! `--role explore` and `task {role: "explore"}` reach one table; a seat's own name resolves to it.
 
 use std::path::PathBuf;
 use std::sync::Arc;

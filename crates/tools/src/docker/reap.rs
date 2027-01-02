@@ -1,15 +1,6 @@
-//! What docker holds for one owner, and how it goes (`docs/lifecycle.md` d.5 and d.7).
-//!
-//! Discovery is a label filter: `docker ps -a --filter label=letibot.owner=<id>` is the whole
-//! proof, because the label is the only ownership docker offers and the proxy is the only way a
-//! seat could put an object on the engine without one. Containers and networks are `compute` and go
-//! at close; a named volume is `work` - it may hold the only copy of something a person wants - so
-//! it waits for the work grace and goes at settle, and its size comes from `/system/df`.
-//!
-//! An image is where this build stops. The design's own rule is "never per owner": an image is a
-//! shared cache, a pulled one carries no label at all, and deleting one can break a container
-//! another owner still runs. So nothing here removes an image per owner; `--docker-report` names
-//! them, and the opt-in `[gc.docker]` policy is the only thing that ever prunes one.
+//! What docker holds for one owner, and how it goes. Discovery is the owner label - the only
+//! ownership docker offers. Containers and networks are compute and go at close; a volume is work
+//! and waits for the work grace. An image is never removed per owner: it is shared cache.
 
 use letibot_tokencore::store::HoldingClass;
 
@@ -29,11 +20,9 @@ pub const VOLUME: &str = "volume";
 /// whole package exists to stop, so every call is bounded and a timeout is `kept`.
 pub const BOUND: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// An engine, as everything in this module uses one: one request in, one answer out.
-///
-/// Two doors: [`Socket`], for a reaper or a plan that has no hands and goes straight at the socket
-/// the box configured, and a [`crate::lifecycle::Hands`] wrapper for the pass, so a test can drive
-/// the whole reap without an engine at all.
+/// An engine, as everything in this module uses one: one request in, one answer out. Two doors:
+/// [`Socket`], straight at the socket the box configured, and a [`crate::lifecycle::Hands`]
+/// wrapper for the pass, so a test can drive the whole reap without an engine.
 pub trait Engine: Send + Sync {
     fn call(&self, req: &Request) -> Result<Response, String>;
     /// The socket it answers from, for a line that has to say where a fact came from.
@@ -586,8 +575,8 @@ fn project_of(labels: &serde_json::Value) -> String {
         .unwrap_or_else(|| "(no compose project)".to_string())
 }
 
-/// `2026-11-01T04:12:33.123456789Z` as unix ms. The engine writes RFC3339 with nanoseconds and an
-/// all-zero stamp for "unknown", which is not a date anybody wants in a report.
+/// An engine's RFC3339 stamp, with nanoseconds, as unix ms. The engine writes an all-zero stamp
+/// for "unknown", which is not a date anybody wants in a report, so it answers `None`.
 fn rfc3339_ms(s: &str) -> Option<i64> {
     let s = s.trim();
     if s.is_empty() || s.starts_with("0001-") {

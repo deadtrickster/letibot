@@ -25,7 +25,7 @@ pub const OFFER_FLOOR: f64 = 0.18;
 pub const OFFERS_MAX: usize = 2;
 
 /// How many characters of the subject are scored, taken from the most recent end. A cap and not a
-/// budget: the subject is *what is happening now*, and the 200 KB a tool last printed is not.
+/// budget: the subject is what is happening now, and a long tool output is not.
 pub const SUBJECT_CHARS: usize = 8_000;
 
 /// Why a policy skill is skipped by the offers: it is never optional, and arrives as rules.

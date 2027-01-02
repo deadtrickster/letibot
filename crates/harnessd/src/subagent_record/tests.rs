@@ -477,8 +477,7 @@ fn a_killed_child_is_never_resumed() {
 
 /// What ENDS a child is who stopped it, not that it was stopped: a person's `job_kill` is final,
 /// a daemon closing its own court interrupted it. The state column says `killed` for both, and the
-/// cause column is the whole difference. Neither is respawned by itself - a resume is the parent's
-/// act through `task_resume`.
+/// cause column is the whole difference.
 #[test]
 fn a_daemons_close_leaves_the_child_resumable_and_a_persons_kill_does_not() {
     for word in ["daemon:close", "daemon:stop", "daemon:vm-reap"] {
@@ -546,10 +545,8 @@ fn a_stop_of_the_jobs_door_names_the_job_and_not_a_person() {
 }
 
 /// The store's SQL writes `stopped_by` only when the row carries no cause or a daemon's own, and it
-/// has to recognise the daemon's words without the tools enum (tokencore cannot depend on it). Its
-/// test is `stopped_by LIKE 'daemon:%'`, so that is what finality has to BE: every non-final cause
-/// starts with `daemon:` and every final one does not. A new arm on either side reddens here before
-/// it silently makes a person's stop resumable or a daemon's final.
+/// recognises the daemon's words without the tools enum: `stopped_by LIKE 'daemon:%'`. Every
+/// non-final cause starts with `daemon:` and every final one does not; a new arm reddens here.
 #[test]
 fn finality_is_exactly_the_words_that_do_not_start_with_daemon() {
     use letibot_tools::builtins::task::StopBy;

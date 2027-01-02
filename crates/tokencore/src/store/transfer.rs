@@ -186,10 +186,9 @@ impl Store {
         if self.session(session_id)?.is_none() {
             return Err(StoreError::NotFound(format!("session {session_id}")));
         }
-        // A set opened at a project file that is not there has the session's ROW (the index is
-        // shared) and none of its history. Reading on answers an export with no transcript in it,
-        // or with `no such table` from the index, and calls that the conversation - the failure a
-        // wrong project key produces, so the set says what it is missing instead.
+        // A set opened at a missing project file has the session's ROW (the index is shared) and no
+        // history. Reading on would answer an export with none, or `no such table` from the
+        // index, and call that the conversation; the set says what it is missing instead.
         if self.is_set() && self.project_file_conn().is_none() {
             return Err(StoreError::Refused(format!(
                 "this set holds no project file {} to export session {session_id} from: its row is \
@@ -636,10 +635,8 @@ fn settle(
 }
 
 /// The index names the project file each session's history is in. A transfer carries the key the
-/// session had WHERE IT CAME FROM, and these rows are landing in THIS store's file, so the
-/// carried value is replaced by the file they are actually in - a row that names another project
-/// file is a session whose history a reader cannot find. Nothing to say for a single-file store
-/// (which has no key) or an index written before the column.
+/// session had WHERE IT CAME FROM, but these rows land in THIS store's file, so the carried value
+/// is replaced by the file they are actually in. A single-file store has no key to replace.
 fn record_project(tx: &rusqlite::Transaction<'_>, id: &str, project: Option<&str>) -> Result<()> {
     let Some(key) = project else {
         return Ok(());
@@ -817,12 +814,9 @@ fn opened_file(tx: &rusqlite::Transaction<'_>) -> String {
         .unwrap_or_else(|| "this store".to_string())
 }
 
-/// The refusal when the file coming in names a column this store's table has not got - and the
-/// truth of it. The FILE is the thing an operator can change, so the file is what is named.
-///
-/// Not a build mismatch: `session.project` came in with the SPLIT, and the DDL a single
-/// `sessions.db` is created from (`split::all_schema_sql`) has no part of it, so two boxes at ONE
-/// commit can refuse each other over a file's shape.
+/// The refusal when the file coming in names a column this store's table has not got. The FILE is
+/// what an operator can change, so the file is named. This is not a build mismatch: the column
+/// `session.project` came with the SPLIT, and the single `sessions.db` DDL has none of it.
 fn column_missing(
     tx: &rusqlite::Transaction<'_>,
     who: Option<&str>,

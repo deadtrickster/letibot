@@ -1,9 +1,6 @@
-//! An older build's reading of another build's frames. Names only `protocol::{ClientFrame,
+//! An older build's reading of another build's frames. It names only `protocol::{ClientFrame,
 //! ServerFrame}` and serde_json, so `scripts/wire-skew.sh` can drop it into an old checkout.
-//!     cargo run -q --example wire_decode -p letibot-sessionlog -- <server.jsonl> <client.jsonl>
-//! A file named `server*` holds daemon frames, any other head frames. Exit 1 on a frame this
-//! build cannot decode, or one whose shared fields it reads with another value. A head frame
-//! newer than this build is noted, not failed.
+//! Exit 1 on an undecodable frame or a shared field read differently; a newer head frame is noted.
 
 use letibot_sessionlog::protocol::{ClientFrame, ServerFrame};
 use serde_json::Value;

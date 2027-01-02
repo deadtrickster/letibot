@@ -68,7 +68,7 @@ impl Session {
 
 /// What a pane's scope is capped by, PER SESSION like a `bash` call's: the box's `[memory]` under
 /// the user's and the project's. A pane is somebody at a keyboard who cannot be asked, so it runs
-/// at the CEILING - the default is a model call's 64 MiB, and it killed `sudo apt install` there.
+/// at the CEILING - a model call's default killed `sudo apt install` there.
 #[derive(Clone)]
 pub struct PaneMemory {
     /// The box-wide numbers, `providers.toml`'s `[memory]`.
@@ -972,8 +972,8 @@ mod tests {
     }
 
     /// A pane is capped at what a call may take WITHOUT asking, and the number is on the scope
-    /// before the program starts. Not the default: that is a model call's 64 MiB, and at it
-    /// `sudo apt install` in a pane died at *Solving dependencies*.
+    /// before the program starts. Not a model call's default, at which `sudo apt install` died
+    /// while solving dependencies.
     #[test]
     fn a_pane_is_capped_at_what_a_call_may_take_without_asking() {
         let Some(_) = letibot_tokencore::apparatus::present(
@@ -1033,7 +1033,7 @@ mod tests {
         let asked = hub.attach("tui", "dead", Caps::default(), 0);
 
         // ---- Killed at the cap: the program waits for the word, and the scope says the kernel
-        // ended one at 96 MiB before it is given.
+        // ended one at the cap before it is given.
         let pane = terminals
             .open(
                 "s-pane",

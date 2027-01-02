@@ -8,8 +8,7 @@ use std::ops::ControlFlow;
 /// The card's first row: the bare `/reseat`, which carries the conversation across.
 pub(crate) const RESEAT_NOW: &str = "Reseat now — carry the conversation onto the current prompt";
 /// The first row once the daemon has said the conversation no longer fits verbatim:
-/// `/reseat summarise`, the reseat that can work. The operator pasted the card still offering
-/// `alt-r reseats now` under the refusal that said it could not.
+/// `/reseat summarise`, the reseat that can work.
 pub(crate) const RESEAT_SUMMARISE: &str =
     "Reseat with a summary — the conversation no longer fits onto the prompt verbatim";
 /// The card's second row: abstain, which pins the card rather than closing it.

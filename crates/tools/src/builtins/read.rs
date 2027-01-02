@@ -475,9 +475,8 @@ fn missing(ctx: &mut InvokeCtx<'_>, path: &str) -> Invocation {
         body.push_str(&format!("\nclosest names here: {}\n", near.join(", ")));
     }
     // `Ok`, because that is what the description promises: "a missing path returns the nearest
-    // directory listing instead of an error". The listing IS the answer - what directory the
-    // guess was close to, and the names in it - so the wrong guess needs no second call. As
-    // `Failed` it read as a tool that broke, and every one of the 959 such rows counted as one.
+    // directory listing instead of an error". The listing is the answer - which directory the
+    // guess was close to, and the names in it - so the wrong guess needs no second call.
     Invocation::ok(body)
         .with_note("Call read again with one of these paths — do not guess a second one.")
 }

@@ -1,11 +1,6 @@
 //! The bound a workflow asks for is the bound it gets: sessions asked in batches of two never
 //! overlap with the next batch, and the host does not fan a batch out wider than the guest named.
-//!
-//! The engine is a script that writes down when it was running, so the bound is read from what
-//! actually ran rather than from what the driver intended. No model is asked anything.
-//!
-//! One test in this file: the launcher is named in the environment, which the whole process shares,
-//! so a second test running beside it would read the first one's launcher.
+//! One test in this file: the launcher is named in the process environment.
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;

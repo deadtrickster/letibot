@@ -445,11 +445,9 @@ fn the_block_a_check_is_shown_carries_the_request_and_the_digest() {
 
 const ROOM: &str = "#12 [project] from dead (say) to all\n\nthe gate is green";
 
-/// The rano sequence (`tui-letichat-divergence.md`, rows 885-924): the operator's turn, which
-/// wrote outside the worktree, answered; then a wake turn - a room line, "Standing by." The turn
-/// ending now began at the room line, so the monitor reads that turn alone: the operator's write is
-/// not re-found, the digest the model is shown does not carry it, and the wake's own line is the
-/// ask it is shown, under the harness's name.
+/// The operator's turn wrote outside the worktree and answered; then a wake turn began at a room
+/// line ("Standing by."). The monitor reads that turn alone: the operator's write is not re-found,
+/// the digest does not carry it, and the wake's own line is the ask, under the harness's name.
 #[test]
 fn a_wake_turn_is_read_on_its_own_rows() {
     let items = vec![

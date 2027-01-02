@@ -156,10 +156,8 @@ const WANTED: &[&str] = &[
 ];
 
 /// The one program that reads the pasteboard: `argv[0]` is [`WANTED`] joined, `argv[1]` the path
-/// stem to write under. It answers `data:<type> <path>` for the first flavour that is there, or
-/// `types:<list>` with none of them. JavaScript for Automation and not AppleScript's `the
-/// clipboard`: that command coerces the picture into every standard type before answering, and
-/// this asks for the one type.
+/// stem to write under; it answers `data:<type> <path>` for the first flavour, or `types:<list>`.
+/// JavaScript for Automation, not AppleScript's `the clipboard`, which coerces it to every type.
 #[cfg(target_os = "macos")]
 const CLIPBOARD_JS: &str = r#"function run(argv) {
 	ObjC.import("AppKit");

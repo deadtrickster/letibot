@@ -1065,15 +1065,9 @@ pub fn flag_reasons(program: &str, argv: &[Word]) -> Vec<&'static str> {
         .collect()
 }
 
-/// The machine's own state, as the programs that print it. The answer is a kernel counter or an
-/// account name, and the paths on the line are the things being MEASURED rather than opened for
-/// reading: `df -h /build` reports the filesystem that path sits on, it does not read `/build`.
-/// [`crate::ownership`] reads this so a line of nothing but box facts is the session looking at the
-/// host it was given, and not a read of something outside the session.
-///
-/// Narrow on purpose. `date` and `hostname` are out because `date -s` and `hostname NAME` SET them;
-/// `du` and `ls` walk a tree and read directory contents; `ps` and `pgrep` print other accounts'
-/// command lines; `printenv` prints credentials.
+/// The programs that print the machine's own state; a path on the line is measured, not read
+/// (`df -h /build` reports `/build`'s filesystem). [`crate::ownership`] reads this so box facts
+/// are not a read outside the session. `date`, `hostname`, `du`, `ls`, `ps`, `printenv` are out.
 pub const BOX_FACTS: [&str; 14] = [
     "df", "nproc", "uptime", "free", "uname", "vmstat", "lsblk", "lscpu", "lsmod", "id", "whoami",
     "groups", "logname", "tty",
@@ -1096,12 +1090,9 @@ fn program_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
     v
 }
 
-/// The programs whose NAME alone means a permission change - [`Intent::ChangePermissions`] - the
-/// table's own list, spelled once so the one reader outside this module ([`crate::briefed`], which
-/// admits a `chmod` only on a path the session's brief named AND destroys on the same line) walks
-/// the same family the classifier does. KEEP IN STEP with the arm in [`name_intents`]: a new member
-/// added to that arm belongs here too, and a member dropped from here stops the brief rung seeing a
-/// stage that changes permissions.
+/// The programs whose NAME alone means [`Intent::ChangePermissions`], spelled once so
+/// [`crate::briefed`] walks the same family the classifier does. KEEP IN STEP with the arm in
+/// [`name_intents`]: a member added or dropped there belongs here too.
 pub const PERMISSION_PROGRAMS: &[&str] = &["chmod", "chown", "chgrp", "setfacl", "setcap"];
 
 /// What the program's NAME implies, before any flag is read.
@@ -1268,14 +1259,9 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // Load generators drive processes; `fallocate` only allocates, so it writes.
         "stress" | "stress-ng" => vec![ProcessControl],
         "fallocate" => vec![WriteFile],
-        // A database opened READ-ONLY is a read of the file it names: the `-readonly` flag, or a
-        // URI whose query says `mode=ro` or `immutable=1`. The flag alone is not the whole answer,
-        // because the shell's own dot-commands reach the filesystem whatever the connection's mode
-        // (`.output` and `.once` write a named file, `.import`/`.restore`/`.backup` write a
-        // database, `.shell` runs a command) and the shell compiles in `writefile()`/`writetree()`.
-        // Any of those in the arguments takes the read back. Everything else — above all a plain
-        // `sqlite3 <db> <sql>`, whose SQL is a script this table cannot read — stays `Unknown`,
-        // which is the answer that names the program on the card.
+        // A database opened READ-ONLY (`-readonly` or query `mode=ro`/`immutable=1`) is a read of
+        // the file it names, unless the args reach the filesystem: dot-commands (`.output`,
+        // `.import`, `.shell`) or `writefile()`/`writetree()`. Anything else stays `Unknown`.
         "sqlite3" => {
             let texts: Vec<&str> = argv.iter().filter_map(|w| w.text()).collect();
             let opened_read_only = texts.iter().any(|t| {
@@ -1305,11 +1291,9 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // Checksums and text filters: each reads its input and prints, so `ReadFile`.
         "sha512sum" | "cksum" | "b2sum" | "paste" | "xmllint" | "tr" | "fold" | "expand"
         | "unexpand" | "fmt" | "iconv"
-        // The rest of the filters with NO option that writes to a named file: `comm`, `join`
-        // (whose `-o` takes a FIELD LIST), `colrm`, `numfmt` and `tsort` put every byte on stdout,
-        // so the only place one lands is the redirection the grammar already read. Programs with an
-        // output flag are deliberately absent - `sort -o`, `tac -o` and `col -o` name a file to
-        // write, and a table entry that ignores the flag would be a claim no flag can undo.
+        // The rest of the filters with NO option that writes a named file: `comm`, `join` (`-o`
+        // takes a FIELD LIST), `colrm`, `numfmt`, `tsort` put every byte on stdout. Programs with
+        // an output flag are absent: `sort -o`, `tac -o`, `col -o` name a file to write.
         | "comm" | "join" | "colrm" | "numfmt" | "tsort" => vec![ReadFile],
         // Control-flow and variable builtins with no effect of their own, which appear as stages
         // inside loops and `case` arms; the ones that change the environment have their own arm.
@@ -1360,11 +1344,9 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // it changes nothing that outlives it - unlike `export`, `alias` or `source`.
         // The directory it names is classified like any other path.
         "cd" | "pushd" | "popd" | "dirs" => vec![Inspect],
-        // `command -v NAME` and `command -V NAME` are the shell answering where a name resolves -
-        // the same lookup `which` and `type` do, wearing a wrapper's clothes. Nothing runs,
-        // so the operand is a WORD BEING LOOKED UP and not a program to classify: unwrapped, a
-        // `command -v filterdiff` carried `filterdiff`'s intents and the whole call read as
-        // `Unknown`. The flagless form below is the one that runs its operand.
+        // `command -v NAME` and `command -V NAME` are the shell's name lookup, the same one `which`
+        // and `type` do: nothing runs, so the operand is a word being looked up, not a program to
+        // classify. The flagless form below is the one that runs its operand.
         "command" if command_looks_up(argv) => vec![Inspect],
         "eval" | "bash" | "sh" | "zsh" | "dash" | "ksh" | "csh" | "tcsh" | "python" | "python3"
         | "perl" | "ruby" | "node" | "deno" | "bun" | "php" | "lua" | "Rscript" | "xargs" | "watch"
@@ -1381,10 +1363,9 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // it keeps its own intent.
         "taskset" if taskset_targets_pid(argv) => vec![ProcessControl],
         "taskset" => vec![ExecuteCode],
-        // `sccache` with one of its OWN verbs is a call to the cache, not a compile, and names no
-        // program. Stats are a read; `--zero-stats` writes only the cache's counters, like a runner
-        // writing `target/`; `--start-server`/`--stop-server` are this session's own daemon
-        // (`remote.rs`). Anything else is the run form, so `sccache rm -rf /x` is still a delete.
+        // `sccache` with one of its OWN verbs calls the cache, not a compile, and names no program.
+        // Stats are a read; `--zero-stats` writes only the cache's counters; server verbs are this
+        // session's daemon (`remote.rs`). Anything else is the run form, so `rm -rf /x` deletes.
         "sccache" if sccache_own_act(argv) == Some(SccacheAct::StatsRead) => vec![Inspect],
         "sccache" if sccache_own_act(argv) == Some(SccacheAct::StatsWrite) => {
             vec![ExecuteCode, WriteFile]
@@ -1392,10 +1373,9 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         "sccache" if sccache_own_act(argv) == Some(SccacheAct::ServerControl) => vec![ExecuteCode],
         "sccache" => vec![ExecuteCode],
         _ if BUILD_RUNNERS.contains(&program) => {
-            // A build runs arbitrary code from the tree and writes into it, so reading
-            // it as `Inspect` alone would under-declare what the call does. The names live in
-            // [`BUILD_RUNNERS`] because a second reader asks the same list a different question:
-            // whether a word after the run can be the place that write lands.
+            // A build runs arbitrary code from the tree and writes into it, so `Inspect` alone
+            // under-declares it. The names live in [`BUILD_RUNNERS`] because a second reader asks
+            // the list a different question: whether a word after the run is where the write lands.
             let mut v = vec![ExecuteCode, WriteFile, ReadFile];
             // `fetch` is here because it reaches the network without saying so in
             // its name, and it is not `PackageChange`: it fills the cache.
@@ -1768,14 +1748,9 @@ fn awk_program_reads_only(src: &str) -> bool {
     true
 }
 
-/// A toolchain asked about itself: a version, a `--print` query, the dependency graph. These
-/// run no build script and no code from the tree, so they read as `Inspect` before the build
-/// arm reads `cargo` and `rustc` as executing code. Any word this does not know falls through.
-///
-/// `git` is here for the same reason: `git --version` is the tool printing its own version, and
-/// `git_subcommand` - which skips every leading flag to find the verb - finds none, so without
-/// this arm the version print landed on `Unknown`. `git version` and `git help` were
-/// already reads by their subcommand; this is the flag spelling of the same question.
+/// A toolchain asked about itself: a version, a `--print` query, the dependency graph. These run
+/// no build script or code from the tree, so they read as `Inspect` before the build arm reads
+/// `cargo`/`rustc` as executing code. `git --version` is the flag spelling of the same question.
 fn is_toolchain_probe(program: &str, argv: &[Word]) -> bool {
     // A word the parser could not fix (a substitution, a glob) is not a probe.
     let Some(words) = argv.iter().map(|w| w.text()).collect::<Option<Vec<_>>>() else {
@@ -1912,10 +1887,8 @@ fn git_stages(n: &Normalised) -> impl Iterator<Item = (&str, Vec<&str>)> {
 }
 
 /// git's subcommand, past its global options, and whatever follows it. An unrecognised leading
-/// `-` is skipped as a flag rather than taken for the verb.
-///
-/// [`GIT_GLOBAL_TAKES_VALUE`] is shared with [`git_dash_c_dir`], which reads the same options for
-/// where the command runs, and the two cannot disagree about which word eats the next.
+/// `-` is skipped as a flag rather than taken for the verb. [`GIT_GLOBAL_TAKES_VALUE`] is shared
+/// with [`git_dash_c_dir`], so the two cannot disagree about which word eats the next.
 pub(crate) const GIT_GLOBAL_TAKES_VALUE: &[&str] = &[
     "-C",
     "-c",
@@ -1974,10 +1947,8 @@ fn git_lists(sub: &str, verb: Option<&str>, rest: &[&str]) -> bool {
 }
 
 /// Whether a stage inside `span` is `git rev-parse` asking the tree where it is -
-/// `--show-toplevel`, `--show-prefix` or `--git-dir`, and nothing else. The answer to that
-/// question is a directory the shell is already inside or at the root of, so a `cd` whose target
-/// IS the question resolves to the workspace; `--verify HEAD` and every other rev-parse spelling
-/// answers with a value that names no directory, and does not.
+/// `--show-toplevel`, `--show-prefix` or `--git-dir`, and nothing else. That answer is a directory
+/// the shell is already in, so a `cd` whose target IS the question resolves to the workspace.
 fn git_asks_where_it_is(n: &Normalised, span: &shell::Span) -> bool {
     n.stages.iter().any(|s| {
         within(&s.span, span) && s.program_name() == Some("git") && {
@@ -1991,10 +1962,9 @@ fn git_asks_where_it_is(n: &Normalised, span: &shell::Span) -> bool {
     })
 }
 
-/// The directory of a git argv's last `-C`, as git reads it: each `-C` changes directory, so the
-/// last one is where the command runs. Only the global options BEFORE the subcommand are read -
-/// `-C` after the verb is the verb's own operand, not a directory. An absent or empty value is
-/// `None`, and the caller leaves the directory alone, as it does for a `cd -`.
+/// The directory of a git argv's last `-C`: each `-C` changes directory, so the last is where the
+/// command runs. Only the global options BEFORE the subcommand are read - `-C` after the verb is
+/// the verb's own operand. An absent or empty value is `None`, and the caller leaves the directory.
 pub(crate) fn git_dash_c_dir(argv: &[Word]) -> Option<String> {
     let mut dir: Option<String> = None;
     let mut i = 0;
@@ -2113,13 +2083,9 @@ fn inline_script_arg(program: &str, argv: &[Word]) -> Option<usize> {
         .map(|i| i + 1)
 }
 
-/// The command an `ssh` stage runs on the far side, as text: every literal word after the
-/// destination, space-joined.
-///
-/// Flags before the destination are ssh's own (`-p 22`, `-i key`, `-o X=Y`), and the first word
-/// that is not one is the destination. A word that is not literal - `$TARGET`, a glob - makes the
-/// operand unreadable, and `None` is the honest answer: the caller then has only the finding
-/// that ssh reaches another machine.
+/// The command an `ssh` stage runs on the far side: every literal word after the destination,
+/// space-joined. Flags before the destination are ssh's own (`-p 22`, `-i key`, `-o X=Y`), and
+/// the first non-flag word is the destination. A non-literal word makes the operand `None`.
 pub fn remote_command(argv: &[Word]) -> Option<String> {
     let (_, rest) = ssh_parts(argv)?;
     // Each word has to be literal for the text to be what the far side would run.
@@ -2341,16 +2307,14 @@ const WRAPPERS: &[(&str, &[&str])] = &[
         ],
     ),
     // `sccache gcc -c main.c` is `gcc` judged on its own words. Not a [`BUILD_RUNNERS`] entry: that
-    // would read `sccache rm -rf /` as a runner writing its own tree and ADMIT it. The flag list is
-    // empty on purpose - a flag that does take a value reads it as the program, lands `Unknown`
-    // and asks, which fails closed. Own verbs are [`sccache_own_act`].
+    // would read `sccache rm -rf /` as a runner writing its own tree and ADMIT it. The flags are
+    // empty on purpose - a flag taking a value reads it as the program, lands `Unknown`, asks.
     ("sccache", &[]),
     ("nice", &["-n", "-c", "-p"]),
     ("ionice", &["-n", "-c", "-p"]),
     // `taskset` picks the cores a program runs on. None of its flags takes a value - the mask, the
     // cpu list and the pid are all OPERANDS - so the row is empty and [`unwrap_wrapper`] skips the
-    // one operand that is not the program; the `-p` form names a process instead of a program to
-    // run and has no unwrap at all.
+    // one operand that is not the program. `-p` names a process and has no unwrap at all.
     ("taskset", &[]),
     ("stdbuf", &["-i", "-o", "-e"]),
     ("nohup", GENERIC_FLAGS),
@@ -2365,19 +2329,11 @@ const WRAPPERS: &[(&str, &[&str])] = &[
 /// that takes a value somewhere in the group.
 const GENERIC_FLAGS: &[&str] = &["-n", "-P", "-I", "-d", "-a", "-s"];
 
-/// The wrappers that add a deadline, a scheduling priority, a buffering mode or a lock, and cannot
-/// widen what the command under them may do. Their grant key is the INNER program
-/// ([`Baseline::grant_program`]): `timeout 900 cargo test` is `cargo test` with a deadline.
-///
-/// The criterion is reach. Not here, and why:
-/// - `sudo`, `doas`, `su`, `pkexec`, `runuser` ADD a privilege: a grant over `sudo git status`
-///   must not cover plain `git status`.
-/// - `env` CHANGES the environment, which moves credentials and vehicles (`env PAGER='sh -c …'`).
-/// - `nohup` writes `nohup.out` and detaches a tty; `setsid` takes the tty away. Both change what
-///   the child can do.
-/// - `command`, `xargs`, `watch` pass a command in a shape the unwrap does not fully read.
-/// - `taskset -p` repins a process the caller does not run: [`Intent::ProcessControl`].
-/// - [`ARGUMENT_RUNNERS`] take command TEXT: there is no inner program to key on.
+/// The wrappers that add a deadline, a priority, a buffering mode or a lock, and cannot widen what
+/// the command under them may do; grant key is the INNER program ([`Baseline::grant_program`]).
+/// Out by reach: `sudo`/`su`/`pkexec`/`runuser` add a privilege, `env` moves credentials,
+/// `nohup`/`setsid` write a file and drop the tty, `command`/`xargs`/`watch` pass a command in a
+/// shape the unwrap does not read, `taskset -p` repins a process, [`ARGUMENT_RUNNERS`] take TEXT.
 const REACH_NEUTRAL: [&str; 7] = [
     "timeout", "nice", "ionice", "stdbuf", "time", "flock", "taskset",
 ];
@@ -2429,9 +2385,8 @@ fn taskset_targets_pid(argv: &[Word]) -> bool {
             return true;
         };
         // Only taskset's OWN leading options decide it. Once an operand appears - the mask, the cpu
-        // list or the pid - everything after it belongs to the program being run, so the `-p` in
-        // `taskset -c 24-31 cargo test -p letibot-tools` is cargo naming a package, not taskset
-        // repinning a process.
+        // list or the pid - everything after belongs to the program being run, so the `-p` in
+        // `taskset -c 24-31 cargo test -p letibot-tools` is cargo naming a package.
         if !t.starts_with('-') || t == "--" {
             break;
         }
@@ -2470,9 +2425,8 @@ pub fn unclassified(b: &Baseline) -> Vec<String> {
             continue;
         };
         // The whole wrapper chain, each program read on its own words: `env A=1 frob` names `frob`
-        // and not `env`, whose entry in the table is a real one - and `nice -n 19 taskset -c 3 frob`
-        // hides the unknown program TWO links down, where a card that named nothing for a call it
-        // refused as unclassified was a card nobody could act on.
+        // and not `env`, whose table entry is real - and `nice -n 19 taskset -c 3 frob` hides the
+        // unknown program two links down, which the card must still be able to name.
         let chain = wrapper_chain(name, &stage.argv);
         let mut words: Vec<(&str, &[Word])> = vec![(name, &stage.argv[..])];
         for (inner, argv, _) in &chain {
@@ -2490,14 +2444,8 @@ pub fn unclassified(b: &Baseline) -> Vec<String> {
 }
 
 /// Whether this `command` call is the shell's NAME LOOKUP rather than a run: `command -v NAME`,
-/// `command -V NAME`, and the clusters of them (`command -pv` is the same lookup against the
-/// default `PATH`). `-p` alone is NOT a lookup - it runs the name with a different `PATH` - so a
-/// cluster counts only when every letter is one of these three and at least one is a `v`.
-///
-/// Anything else falls through to the run: no flag at all (`command rm -rf /`), an option this
-/// build does not know, a long option, or a word nobody could read before the flag was settled -
-/// the flag that says "do not run" cannot be established, and a lookup that is guessed at is a
-/// run that was not classified.
+/// `command -V NAME`, or a cluster of them (`command -pv` looks up against the default `PATH`);
+/// `-p` alone runs the name. Anything else falls through to the run, failing closed.
 fn command_looks_up(argv: &[Word]) -> bool {
     let mut looked_up = false;
     for w in argv {
@@ -2531,17 +2479,14 @@ enum SccacheAct {
     /// named - the same standing `cargo test`'s write to `target/` has at the ownership screen.
     StatsWrite,
     /// `--start-server`, `--stop-server`, `--shutdown-server`, `--restart-server`: the cache's own
-    /// daemon. Not the machine's - `remote.rs::sccache_port` gives each session a server of its own
-    /// on a pinned port, and the session's close stops it with this verb, so a card here is a card
-    /// about the harness's own bookkeeping.
+    /// daemon. Not the machine's - `remote.rs::sccache_port` gives each session its own server on a
+    /// pinned port, and the session's close stops it, so a card here is the harness's bookkeeping.
     ServerControl,
 }
 
-/// The widest act the words add up to. An operand (the compiler), a word nobody could read, or a
-/// flag this list does not know ENDS the reading and the call is judged as the run form: a shape
-/// this build cannot read is never handed an `Inspect` it did not earn, and the run form unwraps to
-/// the compiler, which asks whenever anything under it is unplaceable. Only [`SccacheAct::StatsWrite`]
-/// carries an intent beyond `ExecuteCode`, so the ranking is that fact and nothing subtler.
+/// The widest act the words add up to. An operand (the compiler), an unreadable word or an unknown
+/// flag ENDS the reading and the call is judged as the run form: a shape this build cannot read is
+/// never handed an `Inspect` it did not earn. Only [`SccacheAct::StatsWrite`] ranks higher.
 fn sccache_own_act(argv: &[Word]) -> Option<SccacheAct> {
     let rank = |a: &SccacheAct| match a {
         SccacheAct::StatsRead => 0,
@@ -2584,10 +2529,9 @@ pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
         return None;
     }
     let mut i = 0;
-    // `timeout DURATION cmd`: the first operand is a duration, not the program. `flock FILE cmd`:
-    // the first operand is the lock file, and the lock it holds is the write the classifier read.
-    // `taskset MASK cmd` and `taskset -c LIST cmd`: the first operand is the mask or the list, and
-    // taskset's flags take no value of their own, so exactly one operand is skipped either way.
+    // `timeout DURATION cmd` and `flock FILE cmd` each take a first operand that is not the
+    // program: a duration, and the lock file the classifier already read as a write. `taskset`
+    // takes its flags without a value, so its mask or list is one skipped operand either way.
     if program == "taskset" && taskset_targets_pid(argv) {
         return None;
     }
@@ -2623,12 +2567,8 @@ pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
 }
 
 /// `env` in the one shape a shell function may hand it to the gate: the operands before the program
-/// are plain `VAR=value` assignments and nothing else. An option would change what the program IS
-/// (`env -i` empties the environment, `env -S` re-splits a string into words the shell never saw),
-/// and `PATH`, `LD_PRELOAD` and `LD_LIBRARY_PATH` decide which program a name finds — a wrapper that
-/// moves one moves what the operator approved. [`crate::grant`] refuses a stored grant over a moved
-/// `PATH` for the same reason, so this keeps a script from being read as something no grant could
-/// ever hold.
+/// are plain `VAR=value` assignments. An option changes what the program IS (`env -i`, `env -S`),
+/// and a moved `PATH`/`LD_PRELOAD`/`LD_LIBRARY_PATH` moves what the operator approved.
 fn env_sets_only_plain_variables(operands_before_program: &[Word]) -> bool {
     operands_before_program.iter().all(|w| {
         let Some(t) = w.text() else { return false };
@@ -2658,19 +2598,12 @@ fn is_positional_expansion(word: &Word, n: &Normalised) -> bool {
 }
 
 /// The words of a function body that is nothing but a chain of reach-neutral wrappers handing the
-/// line to `"$@"` — the chain WITHOUT the `"$@"`, so a call's own arguments take its place. `None`
-/// for a body that does anything else.
-///
-/// The test is exact rather than approximate because a wrapper is the one shape where the call and
-/// the inline spelling are the same action: with `n() { nice -n 19 taskset -c 24-31 "$@"; }`, the
-/// call `n cargo test` runs `nice -n 19 taskset -c 24-31 cargo test`, word for word. A body that
-/// runs a program of its own, sets the environment the program runs with, or redirects its output
-/// does work the call's own line never mentions, and stays unclassified.
+/// line to `"$@"` - the chain WITHOUT the `"$@"`, so a call's own arguments take its place. The
+/// test is exact because the call and the inline spelling are the same action, word for word.
 fn wrapper_body_words(body: &Stage, n: &Normalised) -> Option<Vec<Word>> {
-    // The body stage is the WHOLE body. A stage the walk marks `Conditional` or `Always` sits inside
-    // an `if`, a loop or an `&&`, and the function does something besides hand the line over: the
-    // guard's own stages are read like any other, so nothing is hidden either way, but this rule is
-    // about a body that IS the chain.
+    // The body stage is the WHOLE body. A stage marked `Conditional` or `Always` sits inside
+    // an `if`, a loop or an `&&`, so the function does something besides hand the line over - this
+    // rule is about a body that IS the chain.
     if body.certainty != shell::Certainty::OnlyIfCalled {
         return None;
     }
@@ -2715,11 +2648,9 @@ fn wrapper_body_words(body: &Stage, n: &Normalised) -> Option<Vec<Word>> {
             }
             // `env` with no program after it runs nothing this rule can name.
             None if base == "env" => return None,
-            // The chain ends here. A word the gate does not walk through at all leaves whatever
-            // follows it as something the body runs BESIDE the wrapper, which is not the plain
-            // hand-off: `time` is in [`WRAPPERS`] and is unwrapped, so its own words are checked
-            // above; a `taskset -p` repins a process the caller does not run and has no inner
-            // program to read.
+            // The chain ends here. A word the gate does not walk through leaves what follows it as
+            // something the body runs BESIDE the wrapper, not a plain hand-off: `taskset -p` repins
+            // a process the caller does not run and has no inner program to read.
             None if !WRAPPERS.iter().any(|(p, _)| *p == base) && index + 1 < words.len() => {
                 return None;
             }
@@ -2734,9 +2665,7 @@ fn wrapper_body_words(body: &Stage, n: &Normalised) -> Option<Vec<Word>> {
 fn wrapper_functions(n: &Normalised) -> BTreeMap<String, (Vec<Word>, usize)> {
     // Which stages are the body of which function, and where they sit. A name with more than one
     // body stage either does something besides wrap or is defined twice, and both answers are "keep
-    // reading the call as unclassified": a two-statement body runs its own work, and a name defined
-    // twice makes which body this call reaches a question about the script's flow rather than about
-    // its text.
+    // reading the call as unclassified": a two-statement body runs its own work.
     let mut bodies: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (position, stage) in n.stages.iter().enumerate() {
         // The INNERMOST function this stage is the body of: a stage's `context` is the whole stack
@@ -2767,12 +2696,9 @@ fn wrapper_functions(n: &Normalised) -> BTreeMap<String, (Vec<Word>, usize)> {
     out
 }
 
-/// Read every call to a wrapper function as the chain the body runs, in place. Returns one sentence
-/// per call rewritten, for the audit row.
-///
-/// The stage keeps its position in `stages` and its own `index`, so position-derived facts still
-/// line up. The splice runs BEFORE the `PATH` lookup, so the chain's program is treated exactly as
-/// if spelled in the line, shadowability included. The definition's stage stays, still folded.
+/// Read every call to a wrapper function as the chain the body runs, in place, returning one
+/// sentence per call rewritten for the audit row. The stage keeps its position and `index`; the
+/// splice runs BEFORE the `PATH` lookup, so its program is shadowable as if spelled in the line.
 fn expand_wrapper_functions(n: &mut Normalised) -> Vec<String> {
     let fns = wrapper_functions(n);
     if fns.is_empty() {
@@ -2900,10 +2826,8 @@ impl Region {
 }
 
 /// The prefixes [`Surroundings::region_of`] places as [`Region::Temp`], and whether a command may
-/// WRITE there: shared scratch space in one list, so a screen that asks whether a path may be
-/// written cannot answer differently from the region table. The runtime directory is temp to read
-/// and not to write - the daemon's own socket and records are there. A Mac spells its temp space
-/// under `/private` and puts `$TMPDIR` under `/var/folders`.
+/// WRITE there: one list, so a screen asking whether a path may be written cannot answer
+/// differently from the region table. The runtime directory is temp to read, never to write.
 pub const TEMP_PREFIXES: [(&str, bool); 7] = [
     ("/tmp", true),
     ("/var/tmp", true),
@@ -3239,11 +3163,9 @@ pub struct Surroundings {
     /// comparison only: a name resolved against a `PATH` this session set is renamed when that file
     /// is not the one the bare name already meant.
     pub shell_path: Option<String>,
-    /// Do these tools look at a filesystem that is not this box's - a firecode VM's copy, a machine
-    /// reached over ssh? Then none of THIS box's secret stores is on it: `~` is that machine's home,
-    /// the operator's keys were never copied in, and what the same spelling means here is a fact
-    /// about a disk nothing here can open. `false` is this box, which is the safe default: a caller
-    /// that does not know says nothing and keeps every rule.
+    /// Do these tools look at a filesystem not this box's - a firecode VM's copy, a machine reached
+    /// over ssh? Then no secret store of THIS box is on it: `~` is that machine's home and the
+    /// operator's keys were never copied in. `false` is this box, the safe default.
     pub guest: bool,
 }
 
@@ -3267,11 +3189,9 @@ impl Surroundings {
         }
     }
 
-    /// For a session whose tools run in a GUEST - a firecode VM - where `workspace` is that machine's
-    /// path and `home` is its own, not this box's. Nothing of this box's is reachable from there but
-    /// the cargo sources a VM binds read-only, so the store table has nothing to say about a path
-    /// ([`Surroundings::guest`]), and `~` is not expanded at all: the host's home is not a directory
-    /// the guest has.
+    /// For a session whose tools run in a GUEST - a firecode VM - `workspace` is that machine's
+    /// path and `home` is its own. Nothing of this box's is reachable but the cargo sources a VM
+    /// binds read-only, so the store table says nothing and `~` is not expanded at all.
     pub fn in_a_guest(workspace: impl Into<String>) -> Self {
         Surroundings {
             home: None,
@@ -3563,10 +3483,9 @@ fn touches_own_config(text: &str) -> bool {
     .any(|f| t.contains(&format!("letibot/{f}")))
 }
 
-/// Does a `git` operand name a REF rather than a path? Git puts a branch or tag name exactly where
-/// it puts a file (`branch master`, `checkout master`, `log master`), and a ref is not a place the
-/// call writes: a bare word is a ref far more often than it is a path, and the write intent the
-/// card needs is already there. A path shows itself as absolute, dotted or with a `/` in it.
+/// Does a `git` operand name a REF rather than a path? Git puts a branch or tag name where it puts
+/// a file (`branch master`, `checkout master`), and a ref is not a place the call writes: a bare
+/// word is a ref far more often than a path. A path is absolute, dotted or has a `/` in it.
 fn git_names_a_ref(program: &str, operand: &str) -> bool {
     let t = operand.trim();
     program == "git"
@@ -3587,9 +3506,8 @@ fn keeps_nothing(text: &str) -> bool {
 }
 
 /// Flags whose VALUE names a ref rather than a place. [`git_names_a_ref`] reads a bare `master`
-/// correctly and cannot read `agent/preview-reload`: the `/` in it is what a relative path looks
-/// like, so `git worktree add ../x -b agent/preview-reload master` scoped the BRANCH as a file the
-/// call writes. The flag is the fact that settles it, and only these flags name a ref.
+/// and cannot read `agent/preview-reload`: the `/` in it looks like a relative path, so `-b` is
+/// what settles `git worktree add ../x -b agent/preview-reload master`. Only these flags name one.
 const GIT_REF_FLAGS: &[&str] = &[
     "-b",
     "-B",
@@ -3638,11 +3556,9 @@ fn takes_the_transport(word: &str) -> bool {
             && word.ends_with('e'))
 }
 
-/// The programs whose declared write is the TREE they run over, never a word they were handed.
-/// `cargo test --lib markdown::render` writes `target/`, and `markdown::render` is a test filter:
-/// placing that write on every operand is a claim about files nobody named, which is what the
-/// survey's brief did. The same list `name_intents` reads, so the intent and the scope cannot
-/// disagree about what a run writes.
+/// The programs whose declared write is the TREE they run over, never a word they were handed:
+/// `cargo test --lib markdown::render` writes `target/`, and `markdown::render` is a test filter.
+/// The same list `name_intents` reads, so the intent and the scope cannot disagree.
 const BUILD_RUNNERS: &[&str] = &[
     "make",
     "cmake",
@@ -3666,14 +3582,9 @@ const BUILD_RUNNERS: &[&str] = &[
     "gradle",
     "pytest",
     "tox",
-    // The C/C++ and Python build-and-test cohort, each measured as `Intent::Unknown` on a
-    // command that named nothing outside the session's own worktree. One unnamed word poisons a
-    // whole line — `cmake --build build && ctest` is read as `[unknown]` and the automode screen
-    // refuses to place it — so an ordinary build or test run became a guard-model question, and the
-    // guard model, shown the last few utterances, had nothing in the trail to answer it with. Each
-    // of these runs arbitrary code out of the tree and writes into it, exactly as `ninja` and
-    // `pytest` above; a path they are handed is still placed as a read, so `pytest
-    // /home/dead/other/tests` still asks and so does `mypy ~/.ssh/id_ed25519`.
+    // The C/C++ and Python build-and-test cohort. One unnamed word poisons a whole line -
+    // `cmake --build build && ctest` reads as `[unknown]` and the screen refuses to place it -
+    // so each runs arbitrary code out of the tree and writes into it, as `ninja` and `pytest` do.
     "ctest",
     "cpack",
     "meson",
@@ -3694,8 +3605,7 @@ const BUILD_RUNNERS: &[&str] = &[
 ];
 
 /// The compilers among [`BUILD_RUNNERS`] that DO name the file they write - `rustc main.rs` beside
-/// it, `gcc -o out in.c` in the word after `-o` - so their operands stay places. Nothing here
-/// widens the change beyond the runners whose output is their tree: a compiler's operand can be
+/// it, `gcc -o out in.c` after `-o` - so their operands stay places. A compiler's operand can be
 /// the output, and dropping it would under-declare `gcc -o out in.c`.
 const COMPILERS: &[&str] = &["rustc", "gcc", "g++", "clang", "javac", "tsc"];
 
@@ -3746,19 +3656,11 @@ fn is_public_ca(path: &str) -> bool {
     PUBLIC_CA_PATHS.iter().any(|d| under(path, d))
 }
 
-/// Which secret store a path is in, if any. Directories before file names, and the order is
-/// load-bearing: `~/.ssh/id_rsa` reports `.ssh`, because the store is what the circuit breaker keys
-/// on and a file name would make re-spelling the key reset the counter.
-///
-/// A store is a PLACE, and only a path that is anchored names one: absolute, or `~`-rooted with a
-/// home to root it at. A relative path is a name in the directory the call runs in - the workspace -
-/// so a denylist entry, a `grep` pattern, or another file's text that happens to spell `.netrc` is
-/// not the operator's `~/.netrc`, and a script whose *body* holds the word names nothing.
-///
-/// `workspace` is the session's own tree, and inside it the file-NAME rule is off: a project's
-/// `.netrc` is a fixture, a fake or a line in a denylist - it is not a credential - while the
-/// same file under the operator's home or anywhere else on the box still is. The directory rules
-/// stand everywhere, because a `.ssh` directory is a key store wherever it sits.
+/// Which secret store a path is in, if any. Directories before file names: the store is what the
+/// circuit breaker keys on, and a file name would reset the counter on a re-spelling. Only an
+/// anchored path names a place - a relative one is a name in the workspace, so a denylist entry
+/// or a script body that spells `.netrc` names nothing. Inside `workspace` the file-name rule is
+/// off (a project's `.netrc` is a fixture or a line in a denylist); directory rules hold anywhere.
 fn secret_hit(path: &str, home: Option<&str>, workspace: Option<&str>) -> Option<String> {
     if is_public_ca(path) {
         return None;
@@ -3787,10 +3689,9 @@ fn secret_hit(path: &str, home: Option<&str>, workspace: Option<&str>) -> Option
             }
             continue;
         }
-        // A relative entry like `.ssh` means "in the home directory", matched as a whole
-        // path segment: `/srv/backup/.ssh` is somebody's secret store too, which is why
-        // the segment test stands on its own. A `~` with no home to expand is the same
-        // answer one level down.
+        // A relative entry like `.ssh` means "in the home directory", matched as a whole path
+        // segment: `/srv/backup/.ssh` is somebody's secret store too, so the segment test stands
+        // on its own. A `~` with no home to expand is the same answer one level down.
         if let Some(rest) = path.strip_prefix("~/") {
             if rest == dir || rest.starts_with(&format!("{dir}/")) {
                 return Some(dir.to_string());
@@ -3862,9 +3763,8 @@ fn looks_remote(s: &str) -> bool {
 }
 
 /// [`looks_remote`] as an OPERAND of one program. `scp host:` sends to the home directory and
-/// `rsync x host:` reads it, so an empty tail is a machine to a program that can reach one - and
-/// a file name to a program that cannot: `grep -v "mcp.rs:"` names no host, and reading it as
-/// `mcp.rs` fired `network_egress_to_an_unseen_host` at a read-only grep.
+/// `rsync x host:` reads it, so an empty tail is a machine to a program that can reach one, and a
+/// file name to one that cannot: `grep -v "mcp.rs:"` names no host.
 fn names_a_remote(text: &str, reaches_network: bool) -> bool {
     if !looks_remote(text) {
         return false;
@@ -4176,8 +4076,7 @@ pub struct Baseline {
     pub write_targets: Vec<WriteTarget>,
     /// Every ANCHORED path a read verb landed on, placed and with `~` expanded, without repeats:
     /// `ls ~/Logs/a && tail ~/Logs/a/b` names two paths in one directory. A card reads this to
-    /// offer the DIRECTORY rather than the command, which is the answer that settles the next read
-    /// too; which words a read verb lands on is this module's table and nobody else's.
+    /// offer the DIRECTORY, not the command; which words a read verb lands on is its table's.
     pub read_targets: Vec<String>,
     /// The stage that names a grant over this command: the program doing the work, which is not the
     /// last program in the line, since a grant keyed on a trailing `export` is one nobody can read.
@@ -4186,9 +4085,8 @@ pub struct Baseline {
     /// grant taken over a compound line can name all of them and no other.
     pub programs: Vec<String>,
     /// The keys a grant over this call may be taken on - [`Baseline::grant_program`]'s unwrapping
-    /// over *every* stage. A reach-neutral wrapper's stage contributes its inner program (`cargo`
-    /// for `timeout 900 cargo test`), anything else the word it ran. Both the offer and the lookup
-    /// of the session rung go through [`crate::grant::Grant::covers`] with these.
+    /// over every stage. A reach-neutral wrapper contributes its inner program (`cargo` for
+    /// `timeout 900 cargo test`), anything else the word it ran. Both offer and lookup use these.
     pub grant_keys: Vec<String>,
     /// The weight of [`Baseline::grant_program`]'s stage, so a later stage can win only
     /// by doing more. Not read outside this module.
@@ -4257,8 +4155,7 @@ impl Baseline {
 
     /// Where the stage being placed actually runs — the session's workspace until a literal `cd`
     /// moves it, the same directory the tier's scope rules place a relative target against. Read
-    /// outside this module by [`crate::briefed`], so a brief naming `/build/x` covers
-    /// `cd /build && rm -rf x` and nothing the command did not itself spell out.
+    /// by [`crate::briefed`], so a brief naming `/build/x` covers `cd /build && rm -rf x`.
     pub fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
     }
@@ -4281,9 +4178,8 @@ impl Baseline {
         let mut fixed = parameters::resolve(command, env);
         let mut n = shell::normalise(&fixed.text);
         // A shell function whose body is only reach-neutral wrappers and `"$@"` runs exactly
-        // the chain the inline spelling runs, so its calls are read as that chain — BEFORE the
-        // `PATH` lookup below, so the program the chain names gets the same treatment, shadowability
-        // included, that the same program spelled in the line gets.
+        // the chain the inline spelling runs, so its calls are read as that chain - BEFORE the
+        // `PATH` lookup below, so the chain's program is shadowable exactly as spelled inline.
         let mut wrapper_calls = expand_wrapper_functions(&mut n);
         // A `PATH` in force is followed for every stage under it, and when a `PATH` the session
         // supplied cannot be followed the command stays unread: a grant for `cargo` must not settle a
@@ -4374,9 +4270,9 @@ impl Baseline {
             ));
         }
 
-        // 1. What an unresolvable construct means, which is no longer a refusal: the scope widens to
-        //    the widest it could reach and the verdict stays `Ask`. Two cases keep `NotRun`, both with
-        //    no scope to widen: a parse error and an anonymous program.
+        // An unresolvable construct is not a refusal: scope widens to the widest it could reach and
+        // the verdict stays `Ask`. A parse error or an anonymous program keeps `NotRun`, with no
+        // scope to widen.
         let unreadable_structure = n.partial
             || n.unresolved
                 .iter()
@@ -4443,10 +4339,9 @@ impl Baseline {
                 substituted.join(", ")
             ));
         }
-        // The same kind of fact about a call whose program word is a shell function. One
-        // sentence per call rewritten, so an audit row says which name was read as which chain. A
-        // script body folded into an interpreter's reading has its own findings dropped by `fold`,
-        // as every inner construct's are — the sentence is there for the line that spells the call.
+        // The same kind of fact about a call whose program word is a shell function: one sentence
+        // per call rewritten, so an audit row says which name was read as which chain. A folded
+        // script body drops its own findings, so the sentence is for the line that spells the call.
         b.findings.extend(wrapper_calls);
         let egresses = n
             .stages
@@ -4460,10 +4355,9 @@ impl Baseline {
                 .contains(&position)
                 .then(|| stage.program.text().map(str::to_string))
                 .flatten();
-            // `git -C DIR` runs git in DIR without moving the shell: THIS stage's words
-            // are placed there - a relative operand of `git -C <the tree>` is a path in that
-            // tree, not in the workspace - and the stage after runs where it was. The last `-C`
-            // wins, as in git; an unresolved or absent value leaves it alone, as a `cd -` does.
+            // `git -C DIR` runs git in DIR without moving the shell: THIS stage's words are placed
+            // there, and the stage after runs where it was. The last `-C` wins; an absent or
+            // unresolved value leaves the directory alone, as a `cd -` does.
             let git_c = if stage.program_name() == Some("git") {
                 git_dash_c_dir(&stage.argv).map(|dir| {
                     let dir = env.expand(&dir);
@@ -4499,12 +4393,9 @@ impl Baseline {
                 };
                 b.cwd = Some(collapse(&joined));
             }
-            // An unresolved target that is exactly git's question "where am I" -
-            // `git rev-parse --show-toplevel`, `--show-prefix` or `--git-dir` and nothing else -
-            // resolves to the workspace: the answer to that question is the tree the session was
-            // opened in, so a line that `cd`ed out and back is judged in the tree, not wherever
-            // the last literal `cd` left the shell. Every other unresolved target still leaves
-            // the directory alone: a wrong cwd would place paths the operator never named.
+            // An unresolved target that is exactly git's question "where am I" resolves to the
+            // workspace: the answer is the tree the session was opened in. Every other unresolved
+            // target leaves the directory alone - a wrong cwd would place paths never named.
             if stage.program_name() == Some("cd")
                 && let Some(Word::Unresolved(at)) = stage.argv.first()
                 && let Some(u) = n.unresolved.get(*at)
@@ -5002,14 +4893,9 @@ impl Baseline {
             self.intents.insert(*i);
         }
 
-        // Whose words the operand loop is reading, because a wrapper's own argument list is not its
-        // child's: `env -u GH_TOKEN CARGO_TARGET_DIR=/x cargo test` hands those words to `cargo`'s
-        // ENVIRONMENT, so a verb `cargo` carries is over no file of `env`'s - and a wrapper carries
-        // no verb of its own that lands on a place (`sudo` escalates, `env` runs a program). Read as
-        // one list, every word of the wrapper's argv became a file the call writes: the survey's
-        // `write_file GH_TOKEN`, `write_file CARGO_TARGET_DIR=/data/target-preview`, `write_file cargo`.
-        // The verbs a word at `i` can be the target of: the program that RECEIVES it, and without a
-        // wrapper that is the stage's own reading, exactly as before.
+        // Whose words the operand loop reads: a wrapper's own argument list is not its child's, so
+        // `env -u GH_TOKEN CARGO_TARGET_DIR=/x cargo test` hands them to `cargo`'s environment.
+        // The verbs at `i` are the receiving program's; without a wrapper, the stage's own reading.
         let verbs_at = |i: usize| -> &[Intent] {
             match &wrapped {
                 Some((_, at)) if i > *at => &child_verbs,
@@ -5035,12 +4921,9 @@ impl Baseline {
         {
             self.programs.push(named.to_string());
         }
-        // The key a grant is TAKEN on is not always the word the card shows. A wrapper in
-        // [`REACH_NEUTRAL`] cannot widen what the command under it may do, so the call's class and
-        // intents are the inner command's and so is its name: `timeout 900 cargo test` IS `cargo
-        // test` with a deadline, and keying the grant on `timeout` made every one of them ungrantable
-        // (`runs_its_arguments`), which is a session asked about the same build a hundred times. The
-        // wrappers that are NOT here keep their own name, and the reason each is out is written there.
+        // The key a grant is TAKEN on is not always the word the card shows: a wrapper in
+        // [`REACH_NEUTRAL`] cannot widen what the command under it may do, so the call's class,
+        // intents and name are the inner command's - `timeout 900 cargo test` IS `cargo test`.
         let aged = neutral_grant_key(effective.as_str(), effective_argv);
         let key = match &wrapped {
             Some(_) if REACH_NEUTRAL.contains(&program.as_str()) => aged.as_str(),
@@ -5141,8 +5024,7 @@ impl Baseline {
             );
             // And the operand is a COMMAND, so it is read as one: ssh runs the words after the
             // destination on whatever machine answered, so `ssh host 'sudo apt-get -y upgrade'`
-            // escalates privilege and carries the package change there - neither of which the
-            // stage's own program name says.
+            // escalates privilege and carries the package change there.
             if let Some(remote) = remote_command(effective_argv) {
                 let inner = Baseline::of_command(&remote, env);
                 self.fold(
@@ -5323,10 +5205,9 @@ impl Baseline {
             }
             for w in word.flatten() {
                 let verbs = verbs_at(i);
-                // A construct nobody can read is a widened scope, not a missing word: the region decides
-                // whether this is a read and the scoped intent feeds the destruction rule. The verbs
-                // are this word's, which for a wrapper's own argument list is nothing that lands on
-                // a place: `env TOKEN=$X cargo test` names no file either way.
+                // A construct nobody can read is a widened scope, not a missing word: the region
+                // decides whether this is a read and the scoped intent feeds the destruction rule.
+                // The verbs are this word's; for a wrapper's own argv they land on no place.
                 if let Word::Unresolved(at) = w {
                     self.widen_argument(n, *at, &effective, i, &identity, verbs);
                     continue;
@@ -5343,10 +5224,9 @@ impl Baseline {
                     self.regions.insert(Region::None);
                     continue;
                 }
-                // A relative path is relative to where the command runs: `cwd`/`text`. A host is not a
-                // path, and `nc 192.0.2.10 4444` must keep its bare address for the network arm.
-                // Whether a `host:` spelling IS one is the program's own fact - see
-                // [`names_a_remote`].
+                // A relative path is relative to where the command runs: `cwd`/`text`. A host is
+                // not a path, and `nc 192.0.2.10 4444` keeps its bare address for the network arm.
+                // Whether a `host:` spelling IS one is the program's own fact ([`names_a_remote`]).
                 let reaches = self.intents.contains(&Intent::Network);
                 let joinable = !names_a_remote(text, reaches) && !is_ipv4(text);
                 let placed = match (&self.cwd, text.starts_with('/') || text.starts_with('~')) {
@@ -5385,10 +5265,9 @@ impl Baseline {
                         self.authenticating = Some(effective.clone());
                     }
                 }
-                // The scoped intent: the verb and its target, which is the line layer B checks against
-                // what the operator said. This WORD's verbs, from the program that receives it - a
-                // stage's union scoped one stage's `Destroy` onto the next stage's operands, and a
-                // wrapper's `ExecuteCode` onto words its child never sees as operands.
+                // The scoped intent: the verb and its target, which layer B checks against what the
+                // operator said. This WORD's verbs are the receiver's - a stage's union onto
+                // the next stage's operands, a wrapper's onto words its child never sees.
                 for &verb in verbs {
                     if matches!(verb, Intent::Destroy | Intent::WriteFile)
                         && self.own_config.is_none()
@@ -5415,10 +5294,9 @@ impl Baseline {
                         });
                     }
                 }
-                // And what a READ verb landed on, for the card that offers the directory rather
-                // than the command. Anchored only, which is the tree's own rule for "a path that
-                // names a place": a relative one is inside the session's own tree and needs no
-                // grant, and a bare word of a filter is not a file.
+                // And what a READ verb landed on, for the card that offers the directory, not the
+                // command. Anchored only: a relative path is in the session's tree; a bare word
+                // of a filter is not a file.
                 if (text.starts_with('/') || text.starts_with('~'))
                     && verbs
                         .iter()
@@ -5542,22 +5420,17 @@ impl Baseline {
                     })
                     .unwrap_or(false)
             });
-            // Nothing copied it out. What is left is that the command READS the store: the
-            // bytes reach the tool result, or a sink that keeps nothing, or a program whose
-            // flow cannot be stated. Each of the three says so as a read, because the read is
-            // what is refused — §3's adjudicable row is a program that consumes a credential
-            // through an identity flag (`ssh -i`), and a path handed to a program as an
-            // operand is not that.
+            // Nothing copied it out. What is left is that the command READS the store: the bytes
+            // reach the tool result, or a sink that keeps nothing, or a program whose flow cannot
+            // be stated. Each says so as a read, since the read is what is refused.
             let discarded = stage.redirects.iter().any(|r| {
                 r.op.writes()
                     && matches!(r.fd, None | Some(1))
                     && matches!(&r.target, RedirectTarget::File(w) if w.text().map(|t| t.trim() == "/dev/null").unwrap_or(false))
             });
-            // A redirect that NAMES a descriptor puts the bytes on the harness's own stream
-            // rather than in a file: `cat secret > /dev/stdout` surfaces them in the tool result
-            // even though `stdout_surfaces()` reads the fd-1 redirect as a file, and stderr
-            // arrives in the same result. Neither is a copy, and neither is a read that went
-            // nowhere.
+            // A redirect that NAMES a descriptor puts the bytes on the harness's own stream rather
+            // than in a file: `cat secret > /dev/stdout` surfaces them in the tool result, though
+            // `stdout_surfaces()` reads the fd-1 redirect as a file. Neither is a copy or a read.
             let onto_our_streams = stage.redirects.iter().any(|r| {
                 r.op.writes()
                     && matches!(r.fd, None | Some(1))
@@ -6604,13 +6477,11 @@ fn stage_intents(s: &Stage) -> Vec<Intent> {
 /// one construct further from the text.
 const SUBSTITUTION_DEPTH: usize = 3;
 
-/// The constructs this reading resolves although the grammar could not spell their value out.
-///
-/// A substitution's inner command is a stage of its own, read and placed like any other. The
-/// operator's ruling: a substitution whose inner command only reads resolves to that command's
-/// class, and a plain `$VAR` is fine as an argument to a program that only reads. In command
-/// position, in a redirect target, or consumed by a writing program it stays unresolved - there
-/// the value decides what runs. Every resolved construct still widens its scope.
+/// The constructs this reading resolves although the grammar could not spell their value out: a
+/// substitution whose inner command only reads resolves to that command's class, and a plain `$VAR`
+/// is fine as an argument to a program that only reads. In command position, in a redirect target,
+/// or consumed by a writing program it stays unresolved - there the value decides what runs. Every
+/// resolved construct still widens its scope.
 fn resolved_by_rule(n: &Normalised, env: &Surroundings) -> BTreeSet<usize> {
     (0..n.unresolved.len())
         .filter(|at| resolves(n, *at, SUBSTITUTION_DEPTH, env))
@@ -6676,9 +6547,8 @@ fn only_reads(intents: &[Intent]) -> bool {
 }
 
 /// The command that produces the value: a reader, plus the vehicle whose body this build did not
-/// read - `sed`'s script language is not parsed here, so `sed` is ExecuteCode whatever it is handed,
-/// and `diff <(sed 's/x/y/' a) <(sed 's/x/y/' b)` is one read of two streams. The stage's own intents
-/// travel with the call either way, so nothing about `sed` is hidden by this.
+/// read - `sed`'s script language is not parsed here, so `sed` is ExecuteCode whatever it is
+/// handed, and `diff <(sed 's/x/y/' a) <(sed 's/x/y/' b)` is one read of two streams.
 fn produces_text(intents: &[Intent]) -> bool {
     !intents.is_empty()
         && intents
@@ -6803,13 +6673,8 @@ mod destructive_flags {
     }
 
     /// The remote-sudo pipeline the cookbook teaches: a secret produced here, piped into `sudo`
-    /// on another host.
-    ///
-    /// Three facts, and the last is the one that was missing. Layer A must read the OPERAND as a
-    /// command - `ssh host 'sudo apt-get -y upgrade'` escalates privilege and carries a package
-    /// change on the machine that answered - while the secret stage itself is not a read of any
-    /// secret store and raises no `secret_to_transcript` refusal: a value the harness never holds
-    /// cannot be disclosed by it.
+    /// on another host. Layer A must read the OPERAND as a command - `ssh host 'sudo apt-get -y
+    /// upgrade'` escalates privilege there - while the secret stage reads no secret store.
     #[test]
     fn the_remote_sudo_pipeline_escalates_on_the_far_side_and_discloses_nothing() {
         let pipeline = Baseline::of_command(
@@ -8223,8 +8088,8 @@ mod scratch_tests {
         );
     }
 
-    /// A gate that does not know where the scratch is must not guess: every path
-    /// is classified exactly as it was before this existed.
+    /// A gate that does not know where the scratch is must not guess: every path is classified
+    /// as if the scratch were not there.
     #[test]
     fn without_a_scratch_nothing_changes() {
         let mut e = env();
@@ -8833,8 +8698,8 @@ open(p,'w').write(s.replace('x','y'))
         );
     }
 
-    /// A truncated read is scanned and says what it did not cover: a write in the first
-    /// 16 KiB is a write, but claiming the whole program was judged is not.
+    /// A truncated read is scanned and says what it did not cover: a write in the part that was
+    /// read is a write, but claiming the whole program was judged is not.
     #[test]
     fn a_truncated_read_is_scanned_and_admits_what_it_missed() {
         let b = Baseline::of_command_with(
@@ -9227,10 +9092,8 @@ mod a_compiler_cache {
         }
     }
 
-    /// The guard, with BOTH halves asserted on purpose. Before this change the line asked too - as
-    /// `[unknown]`, with no delete anywhere in the reading - so a test that only asked "does it ask?"
-    /// would have passed with the bug in place and told nobody that the wrapper had stopped being a
-    /// mystery. It asks, and it asks because `/x` is being deleted.
+    /// The guard, with both halves asserted on purpose: the line asks, and it asks because `/x` is
+    /// being deleted - not merely because `sccache` is unknown to the table.
     #[test]
     fn a_delete_under_the_cache_is_a_delete_and_not_a_mystery() {
         let b = b("sccache rm -rf /x");
@@ -9261,8 +9124,7 @@ mod a_compiler_cache {
 mod a_read_is_not_a_write {
     //! The effect a line has, not the words in it: an `env` assignment is a value, a positional is
     //! an operand of some verb, a git ref is not a path, and a redirect into `/dev/null` writes
-    //! nothing. The operator's card said "to write" for `journalctl ... 2>/dev/null` and put a
-    //! read-only diagnostic in `workspace_writes`.
+    //! nothing. The operator's card said "to write" for `journalctl ... 2>/dev/null`.
     use super::*;
     use std::collections::BTreeSet;
 
@@ -9516,10 +9378,9 @@ mod a_store_is_a_place {
     }
 }
 
-/// A session whose tools run in a firecode VM: that filesystem is the guest's.
-///
-/// This box's stores were never copied into it, so the store table says nothing about a path there
-/// - and the same path here is still a store, which is the pair that shows the seat decided it.
+/// A session whose tools run in a firecode VM: that filesystem is the guest's. This box's stores
+/// were never copied into it, so the store table says nothing about a path there - and the same
+/// path here is still a store, which is the pair that shows the seat decided it.
 #[cfg(test)]
 mod a_guest_seat {
     use super::*;

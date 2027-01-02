@@ -186,11 +186,8 @@ impl ContextLengthRefusal {
 }
 
 /// Is this body the context wall? A provider refuses an over-long prompt with a status, which
-/// lands as a backend error, so every recovery gated on a typed wall misses it. Read as fields
-/// when the body is JSON (`error.type = "exceed_context_size_error"` with `n_prompt_tokens`/
-/// `n_ctx`, or `error.code = "context_length_exceeded"`), else by the text's two anchors
-/// (`maximum context length is`, `However, you requested`). Otherwise it does not guess.
-/// The fold reads it to size its next plan, and a rolling fold to size its next pass.
+/// lands as a backend error, so a recovery gated on a typed wall misses it. Read as JSON fields
+/// (`error.type`, `error.code`), else by the sentence's two anchors; never a guess.
 pub fn context_length_refusal(body: &str) -> Option<ContextLengthRefusal> {
     // The structured half: a JSON error object with a field that NAMES the context as the
     // complaint. Both fields are read independently, since an OpenAI-shaped body carries a `type`
@@ -217,9 +214,9 @@ pub fn context_length_refusal(body: &str) -> Option<ContextLengthRefusal> {
             _ => None,
         };
     }
-    // The text half: not JSON at all (the measured deepseek body), so the sentence
-    // is the only carrier. Both anchors must be present - either alone is a phrase a
-    // body about something else could contain.
+    // The text half: not JSON at all, so the refusal sentence is the only
+    // carrier. Both anchors must be present - either alone is a phrase a body
+    // about something else could contain.
     match openai_context_numbers(body) {
         Some(numbers) => Some(numbers),
         // llama.cpp's sentence with the JSON around it taken away. The provider client keeps
@@ -229,11 +226,9 @@ pub fn context_length_refusal(body: &str) -> Option<ContextLengthRefusal> {
     }
 }
 
-/// llama.cpp's own words - `request (265432 tokens) exceeds the available context size (262144
-/// tokens), try increasing it` - as they reach a caller after the envelope was unwrapped. The
-/// phrase is the anchor; the two numbers ride in parentheses and are read when they are there. A
-/// body that carries the sentence and no numbers is still a refusal for length, and says so with
-/// both fields empty.
+/// llama.cpp's refusal, `request (…) exceeds the available context size (…), try increasing it`,
+/// after the provider client dropped the fields, so the words are all that reached the caller.
+/// The phrase is the anchor; the numbers are read when they are there, empty when they are not.
 fn llama_context_refusal(body: &str) -> Option<ContextLengthRefusal> {
     let at = body.find("exceeds the available context size")?;
     Some(ContextLengthRefusal {
@@ -272,24 +267,22 @@ fn paren_number(s: &str) -> Option<u64> {
 }
 
 /// The numbers out of an OpenAI-shaped refusal sentence: the limit, the request, and the
-/// messages' share of it when the sentence gives that apart from the completion's. `None` when
-/// the anchors are absent. Kept private to [`context_length_refusal`] so the text shape has one
-/// spelling and one place to be narrow.
+/// messages' share of it when the sentence gives that apart. `None` when the anchors are
+/// absent. Private to [`context_length_refusal`], so the text shape has one spelling.
 fn openai_context_numbers(body: &str) -> Option<ContextLengthRefusal> {
     let limit = number_after(body, "maximum context length is")?;
     let requested = number_after(body, "you requested")?;
     Some(ContextLengthRefusal {
         requested: Some(requested),
         limit: Some(limit),
-        // `(1463497 in the messages, 0 in the completion)`: the prompt on its own, which is what
-        // a fold compares its ledger with.
+        // The `in the messages` number: the prompt on its own, which is what a fold
+        // compares its ledger with.
         prompt: number_before(body, " in the messages"),
     })
 }
 
-/// The digits immediately after `anchor`, skipping spaces - `is 1048576 tokens`,
-/// `requested 1463497 tokens`. `None` when the anchor is absent or names no number,
-/// because a number this box did not read is a number it must not invent.
+/// The digits immediately after `anchor`, skipping spaces. `None` when the anchor is absent
+/// or names no number, because a number this box did not read is a number it must not invent.
 fn number_after(body: &str, anchor: &str) -> Option<u64> {
     let at = body.find(anchor)? + anchor.len();
     let digits: String = body[at..]
@@ -300,8 +293,8 @@ fn number_after(body: &str, anchor: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// The digits immediately before `anchor` - `1463497 in the messages`: the share of a total that
-/// the sentence gives apart. `None` on the same terms as [`number_after`].
+/// The digits immediately before `anchor`: the share of a total the sentence gives apart.
+/// `None` on the same terms as [`number_after`].
 fn number_before(body: &str, anchor: &str) -> Option<u64> {
     let at = body.find(anchor)?;
     let mut digits: Vec<char> = body[..at]
@@ -334,7 +327,7 @@ mod tests {
         }
     }
 
-    /// The two measured refusal bodies, with their numbers (R560): llama.cpp's JSON and deepseek's
+    /// Refusal bodies in the two shapes a real provider sends: llama.cpp's JSON and a vendor's
     /// own sentence, request id and all.
     #[test]
     fn the_two_measured_refusal_bodies_are_recognised_with_their_numbers() {
@@ -380,9 +373,9 @@ mod tests {
         assert_eq!(openai_json.prompt_tokens(), Some(1_463_497));
     }
 
-    /// What the fold is left with when the provider client has unwrapped the refusal: the client
-    /// keeps `error.message` and drops the fields, so the `type` that named the wall is gone and the
-    /// sentence is all that is left. R560's field failure reached the fold in exactly this shape.
+    /// What the fold is left with when the provider client has unwrapped the refusal: it keeps
+    /// `error.message` and drops the fields, so the `type` that named the wall is gone and the
+    /// sentence is all that is left to read.
     #[test]
     fn the_unwrapped_llama_sentence_is_the_wall_and_brings_its_numbers() {
         assert_eq!(

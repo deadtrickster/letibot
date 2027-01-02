@@ -1,9 +1,6 @@
 //! A session step against a launcher that is a script: what it prints is the step's answer, the
 //! summary it writes names the session that answered, and an answer that is not the shape the step
-//! asked for is a journaled error rather than a value the workflow has to re-check.
-//!
-//! One test in this file: the launcher is named in the environment, which the whole process shares,
-//! so a second test running beside it would read the first one's launcher.
+//! asked for is a journaled error. One test in this file: the launcher is named in the environment.
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;

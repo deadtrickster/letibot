@@ -159,10 +159,9 @@ impl Run {
         })
     }
 
-    /// Take up a run another process left. One that ended is opened as it is.
-    ///
-    /// This is a driver's door: it takes the run's lock and writes `resumed`. Something that only
-    /// means to look - [`View::peek`] - must not come through here.
+    /// Take up a run another process left. One that ended is opened as it is. This is a driver's
+    /// door: it takes the run's lock and writes `resumed`. Something that only means to look -
+    /// [`View::peek`] - must not come through here.
     pub fn open(root: &Path, id: &str) -> Result<Run, String> {
         let dir = run_dir(root, id)?;
         let lock = lock(&dir)?;
@@ -214,8 +213,7 @@ impl Run {
 
 /// A run as it stands on disk, read by a process that does not drive it: no lock is asked for, and
 /// nothing is written or cut off. A watcher looks at a run while its driver is in the middle of it,
-/// which is the only time there is anything to see, so the driver's lock is exactly what a reader
-/// may not take and the half line the driver is writing is exactly what a reader may not truncate.
+/// so the driver's lock is not taken and the half line it writes is not truncated.
 #[derive(Debug, Clone)]
 pub struct View {
     pub dir: PathBuf,

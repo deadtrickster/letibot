@@ -655,10 +655,9 @@ impl Harness {
                 &mut out,
             );
         }
-        // A merge row names no session of its own - the review row that became it does - so whose
-        // branch it is is answered through that row, and a row whose review is gone is nobody's.
-        // Its age is the MERGE's: a branch approved days ago still lands today, so the author is a
-        // point read and not a lookup in the day's reviews.
+        // A merge row names no session of its own, only the review row that became it, so the
+        // author is a point read through it, not a lookup in the day's rows; a row whose review
+        // is gone is nobody's. Its age is the MERGE's: a branch approved days ago lands today.
         for m in store.merge_rows_since(since).unwrap_or_default() {
             let author = match store.review_row(&m.review_id) {
                 Ok(Some(r)) => r.session_id,
@@ -806,10 +805,9 @@ fn lifecycle_moves(
         branch,
         since,
     } = row;
-    // A row seen for the first time brings its whole history - the birth, an old reviewer's claim,
-    // days of it - and moves older than the day this reading covers are not news to an author
-    // who asked nothing yet: the first look marks those told and says nothing; what moved within
-    // the day, and what moves after, is news.
+    // A row seen for the first time brings its whole history, and a move older than the day
+    // this reading covers is not news to an author who asked nothing yet: the first look marks
+    // those told and says nothing; what moved within the day, and after, is news.
     let first_look = told_once(told, store, me, format!("lifecycle:{queue}:{id}:seen"));
     let history = store.transitions(queue, id).unwrap_or_default();
     for (i, t) in history.iter().enumerate() {

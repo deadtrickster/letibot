@@ -86,7 +86,7 @@ impl Verdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Review {
     pub(crate) verdict: Verdict,
-    /// The branch, or `main's red tip 60bf819c` for the review of a red target.
+    /// The branch, or `main's red tip <short sha>` for the review of a red target.
     pub(crate) subject: String,
     /// Who judged it - the reviewer's session when the text names one, `you` for the
     /// operator's own veto. `None` when the daemon's words do not say, and the line then says

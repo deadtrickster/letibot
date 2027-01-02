@@ -1,9 +1,6 @@
-//! A session whose tools run in a firecode VM: the filesystem is the guest's.
-//!
-//! `allow-all` inside a VM means nothing is refused and nothing is asked, because there is nothing
-//! of this box's to protect there - the operator's stores were never copied in, and a path is a
-//! file in the guest. What is NOT exempt is a call whose own files are here: a copy-out target on
-//! the host is a host path, and the host's rules still hold.
+//! A session whose tools run in a firecode VM: the filesystem is the guest's. `allow-all` inside a
+//! VM refuses and asks nothing, because nothing of this box's is there. NOT exempt is a call whose
+//! own files are here: a copy-out target on the host is a host path, and its rules hold.
 
 use super::*;
 
@@ -115,11 +112,9 @@ fn the_guest_exemption_is_the_filesystem_and_not_the_placement() {
     }
 }
 
-/// The one door out of a VM at `allow-all`: the operator's refined ruling (2027-01-01) is that a
-/// VM session at such a point raises no card, and a `host` call is refused outright - work that
-/// needs the host's perimeter (an `ssh` to another box included) is not for a VM, and the reason
-/// names the placement it needs. A command inside the guest is still the guest's, and a host seat
-/// carries no such door.
+/// The one door out of a VM at `allow-all`: a VM session raises no card, and a `host` call is
+/// refused outright - work needing the host's perimeter (an `ssh` elsewhere included) is not for a
+/// VM, and the reason names the placement. A host seat carries no such door.
 #[test]
 fn a_host_call_from_a_vm_at_allow_all_is_refused_with_no_card() {
     let args = json!({ "command": "curl -sS https://example.com" });

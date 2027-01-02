@@ -46,7 +46,7 @@ impl letibot_room::Schedules for ScheduleConsent {
             Some(_) => {}
         }
         // Read again rather than remembered: an operator who took the row away has withdrawn the
-        // word, and a run still going does not keep a consent that no longer exists.
+        // word, and a run still going does not keep a consent that is gone.
         let loaded = super::config::load(&self.registry);
         let Some(row) = loaded.schedules.iter().find(|s| s.id == schedule) else {
             return Err(format!(

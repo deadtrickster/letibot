@@ -68,7 +68,7 @@ pub(crate) struct Open {
     pub answer: Completion,
     pub idx: usize,
     /// How many bytes of the line the candidate showing put there, so the next one replaces the
-    /// candidate and not the fragment again, which is no longer at the span it named.
+    /// candidate and not the fragment again, whose span has moved on.
     pub written: usize,
 }
 

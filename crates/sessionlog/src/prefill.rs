@@ -1,11 +1,8 @@
 //! One prefill's last few seconds, as a rate.
 //!
-//! A server's own `processed / time_ms` is an average from the request's start, so everything
-//! before its first token is in the divisor - the queue at the server, the cache restore, the first
-//! batch a GPU is not warm for - and the number climbs for as long as the prompt runs, from ~800 to
-//! the server's real speed. Two readers want the rate it is running at NOW, not the average: the
-//! head's row, and the daemon's sentence about what a fold's new base costs to read again. So one
-//! window over the frames themselves, and they read the same arithmetic.
+//! A server's own `processed / time_ms` averages from the request's start, so the queue, the cache
+//! restore and a cold first batch are in the divisor and the number climbs while the prompt runs.
+//! Two readers want the rate NOW, not the average, so both read one window over the frames.
 
 use std::collections::VecDeque;
 

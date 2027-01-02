@@ -1,13 +1,6 @@
-//! The shared `git stash` list, and whose entry a command would take.
-//!
-//! Every worktree of one repository shares ONE `refs/stash`, and git records no owner on an
-//! entry, so letibot puts one there: a session in a package worktree stamps its push with its id
-//! (`git stash push -m "<session>: what"`), and an op that would take an entry stamped as somebody
-//! else's is refused before it runs. `list` and `show` stay free.
-//!
-//! The list is read from the reflog FILE, not a `git` subprocess: `drop`, `pop` and `apply` delete
-//! a line, so `<common dir>/logs/refs/stash` holds exactly the live entries and the LAST line is
-//! `stash@{0}`. A gate that runs a program to decide about a program can be made to run anything.
+//! The shared `git stash` list, and whose entry a command would take. Every worktree of one
+//! repository shares ONE `refs/stash` and git records no owner, so a session stamps its push with
+//! its id and another's entry is refused. Read from the reflog FILE: a gate must not run a program.
 
 use std::path::{Path, PathBuf};
 
@@ -81,10 +74,8 @@ pub enum Repo {
 }
 
 /// Every `git stash` stage of a command, in source order, each with the repository it runs in.
-///
 /// The directory is walked by hand rather than taken from [`crate::intent::Baseline`], which keeps
-/// one `cwd` for the whole line: `cd a && git stash pop && cd b && git stash push` names two
-/// trees, and the shared list is one per repository.
+/// one `cwd` for the whole line: `cd a && git stash pop && cd b && git stash push` names two trees.
 pub fn ops(command: &str, workspace: &str, home: Option<&str>) -> Vec<Op> {
     let n = shell::normalise(command);
     let mut out = Vec::new();
@@ -243,15 +234,9 @@ fn message_of(verb: &str, words: &[Option<&str>]) -> Message {
     }
 }
 
-/// The session an entry's message stamps as its owner. git files a push `-m "X"` in the reflog as
-/// `On <branch>: X` (and an unstamped one as `WIP on <branch>: <sha> <subject>`), and a branch or
-/// ref name cannot hold a `:`, so the first `: ` is exactly the seam between git's part and the
-/// message. Past the seam an owner is ONE token, and an id-shaped one: the `s-…` shape a
-/// session's own is, which is also how [`crate::lifecycle::is_package_worktree`] reads an owner
-/// directory. A person's message — "reformat the parser", or one word like "wip" — names nobody,
-/// and the refusal for such an entry says it carries no session stamp rather than inventing an
-/// owner. A shape this rule gets wrong changes the wording only: whether an entry may be TAKEN is
-/// settled by [`stamped_by`], which compares the real id.
+/// The session an entry's message stamps as its owner. git files a push `-m "X"` as `On <branch>:
+/// X`, and a branch name cannot hold a `:`, so the first `: ` is the seam; past it an owner is one
+/// id-shaped token. Whether an entry may be TAKEN is settled by [`stamped_by`].
 pub fn owner(message: &str) -> Option<&str> {
     let body = match message.split_once(": ") {
         Some((head, tail)) if head.starts_with("On ") || head.starts_with("WIP on ") => tail,
@@ -333,9 +318,8 @@ fn common_dir(dir: &Path) -> Result<PathBuf, String> {
         Err(_) => gitdir,
     };
     // Collapsed, because two trees of ONE repository must answer with one path: git writes a
-    // worktree's `commondir` as `../..`, and `<repo>/.git/worktrees/x/../..` is the same
-    // directory as `<repo>/.git` to the kernel and a different string to `==` - which is the
-    // comparison that decides whether a command reaches THIS session's shared list.
+    // worktree's `commondir` as `../..`, and `<repo>/.git/worktrees/x/../..` is the same directory
+    // as `<repo>/.git` to the kernel and a different string to `==`.
     Ok(PathBuf::from(collapse(&common.to_string_lossy())))
 }
 
@@ -414,16 +398,9 @@ fn git_subcommand<'a>(argv: &[Option<&'a str>]) -> (Option<&'a str>, Vec<Option<
     (sub, argv.get((i + 1)..).unwrap_or(&[]).to_vec())
 }
 
-/// The directory of a git argv's LAST global `-C`, as git reads it (each `-C` changes directory,
-/// so the last one is where the command runs), or `Some(None)` when the tree is not knowable: a
-/// `-C` with an unreadable or absent value, or a `--git-dir` / `--work-tree` that moves the
-/// repository out from under the directory.
-///
-/// [`crate::intent::git_dash_c_dir`] answers `None` for both "no `-C`" and "a `-C` whose value I
-/// could not read", which is enough for a rule that leaves the directory alone; this rule refuses
-/// or allows an op on a shared list, so the two are different answers and it reads the same words
-/// itself. Only the options BEFORE the verb are scanned: a `-C` after `stash` is the verb's own
-/// operand.
+/// The directory of a git argv's LAST global `-C`, as git reads it, or `Some(None)` when the tree
+/// is not knowable: a `-C` with an unreadable value, or a `--git-dir`/`--work-tree`. Unlike
+/// [`crate::intent::git_dash_c_dir`], only the options BEFORE the verb are scanned.
 fn git_dash_c(words: &[Option<&str>]) -> Option<Option<String>> {
     let mut dir: Option<Option<String>> = None;
     let mut i = 0;
@@ -463,12 +440,8 @@ fn join(base: String, target: &str, home: Option<&str>) -> String {
 }
 
 /// Why this command may not run, or `None` when the shared stash has nothing to say about it.
-///
-/// The rule speaks to a session PLACED in a package worktree — one of the trees a repository's
-/// packages put beside each other, which is what makes one shared list a hazard. A session whose
-/// own tree is not one works where a person works, and their `git stash` is their own. Within a
-/// package session it follows the STASH, not the directory: the same repository reached from its
-/// main checkout or a sibling tree is the same list, so it is judged there too.
+/// The rule speaks to a session PLACED in a package worktree, where one shared list is a hazard,
+/// and follows the STASH rather than the directory: a sibling tree is the same list.
 pub fn refusal(
     command: &str,
     workspace: &str,

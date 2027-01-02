@@ -1,31 +1,6 @@
-//! A fixture that moves `$XDG_DATA_HOME` and reaches the room names a short room directory of its own.
-//!
-//! `letibot_room::room_dir` keeps a room's socket, lease and chat state in `$XDG_DATA_HOME/letibot`
-//! while `room-<host key>.sock` fits `sun_path` (108 bytes on Linux, the NUL included) and falls back
-//! to `$LETIBOT_ROOM_SHORT_DIR` - `/tmp/letibot-<uid>` when the door is unset - when it does not. A
-//! fixture's scratch is exactly that deep case once the box's host name is long: one of them measured
-//! 114 bytes on lab1x1 against the 107 a socket path is allowed. The fallback is a directory SHARED
-//! with the box, outside the scratch, so the `Drop` that removes the scratch never reaps it: a box
-//! that had run the suite a few times held 88 of them, each with a socket and a lease a later run
-//! reads as a live room, and each with a coordinator process that outlived its own test.
-//!
-//! Two things make the room directory: the coordinator (`harnessd/src/room/coordinator.rs`, reached
-//! from `letibot --room`, which `letibot_bridge::daemon`'s `ensure_host_room` starts from
-//! `ensure_with` and `ensure_as`) and the room client resolving the same path
-//! (`letibot_bridge::rooms::socket_path`). A fixture that does neither cannot leave a directory
-//! behind, and is not asked for the door: which is why `crates/harnessd`'s own room fixtures, which
-//! name the socket with `LETIBOT_ROOM_SOCKET` and never derive it from a data dir, stay out.
-//!
-//! The rule enforced here: a file under `crates/*/tests/` that assigns `XDG_DATA_HOME` and either
-//! names `letibot_bridge` or spawns the daemon binary (`CARGO_BIN_EXE_letibot-mcp`) must also assign
-//! `LETIBOT_ROOM_SHORT_DIR` - `letibot_sessionlog::testing::room_short_root(scratch)` hands out one
-//! whose files stay inside the scratch - or `LETIBOT_ROOM_SUPERVISOR`, which replaces the launcher so
-//! no real coordinator starts at all. A file under a `tests/support/` directory is held to the rule
-//! of the crate it serves: it is the fixture the tests calling it set their env through, and it
-//! names no `letibot_bridge` path of its own.
-//!
-//! Both sides are read as ASSIGNMENTS (`set_var("X"`, `.env("X"`, `.set("X"`), so a comment naming
-//! the door satisfies nothing.
+//! A fixture that moves `$XDG_DATA_HOME` and reaches the room must name a short room directory of
+//! its own, or `LETIBOT_ROOM_SUPERVISOR` to replace the launcher: the socket path falls back to the
+//! shared `/tmp/letibot-<uid>` when it will not fit `sun_path`. Both doors are read as assignments.
 
 use std::path::{Path, PathBuf};
 
@@ -57,9 +32,8 @@ fn is_support_module(rel: &str) -> bool {
 }
 
 /// The line that assigns `var`, through the three spellings a fixture uses: `std::env::set_var`,
-/// `Command::env` and `EnvGuard::set`. The name may sit on the lines below the open paren, which is
-/// what the formatter does to a call whose value is itself a call. `env_remove` and a bare mention
-/// are not assignments: neither puts a `(` against the name.
+/// `Command::env` and `EnvGuard::set`. The name may sit on the lines below the open paren, as the
+/// formatter leaves it; `env_remove` and a bare mention put no `(` against the name.
 fn assigns(src: &str, var: &str) -> Option<usize> {
     let quoted = format!("\"{var}\"");
     let mut found: Option<usize> = None;

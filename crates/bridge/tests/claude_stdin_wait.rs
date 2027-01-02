@@ -1,7 +1,6 @@
-//! The wait that replaced `while !bin.join("stdin").exists()`, tested on the interleaving a loaded
-//! box produced: the file is there, it holds the `initialize` control frame, and the brief arrives
-//! afterwards. A wait that stops at the inode returns the frame, and the assertion on the brief then
-//! fails a start that queued everything correctly - which is what `claude_start.rs:87` did at load 44.
+//! The wait for the brief's stdin line, tested on the interleaving a loaded box produces: the
+//! file is there, it holds the `initialize` control frame, and the brief arrives afterwards. A
+//! wait that stops at the inode returns the frame and fails a start that queued correctly.
 
 #[path = "support/stdin_wait.rs"]
 mod stdin_wait;
@@ -20,8 +19,8 @@ fn a_stdin_holding_only_the_initialize_frame_is_not_the_brief_arriving() {
             .unwrap_or(0)
     ));
     std::fs::create_dir_all(&dir).expect("the fake's directory");
-    // Where the fake is at the moment the old wait used to stop: one line logged, and it is the
-    // frame the bridge sends before the user message.
+    // Where a wait that stops at the inode would stop: one line logged, and it is the frame the
+    // bridge sends before the user message.
     std::fs::write(
         dir.join("stdin"),
         "{\"type\":\"control_request\",\"request_id\":\"letibot-init\",\"request\":\

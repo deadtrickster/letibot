@@ -29,7 +29,7 @@ const THINK_CLOSE: u32 = 248069;
 const TOOL_CALL_OPEN: u32 = 248058;
 const TOOL_CALL_CLOSE: u32 = 248059;
 
-/// The vocabulary load is ~0.6 s and the tests are cheap; share one.
+/// Loading the vocabulary is slow and the tests are cheap; share one.
 fn vocab() -> std::sync::Arc<Vocab> {
     static VOCAB: OnceLock<std::sync::Arc<Vocab>> = OnceLock::new();
     VOCAB
@@ -2397,10 +2397,8 @@ fn an_urgent_steer_is_heard_while_the_server_says_nothing() {
     }
 }
 
-// --------------------------------------------------------------------------
-// Two answers that are not answers: a reply cut at the door's cap, and
-// a reply that says nothing.
-// --------------------------------------------------------------------------
+// Two answers that are not answers: a reply cut at the door's cap, and a reply that says
+// nothing.
 
 /// What a call was asked, for the two claims that are about the SECOND request rather than the
 /// first: whether the cut answer rode in it (the model continues where it stopped), and whether
@@ -2414,9 +2412,8 @@ struct Asking {
 }
 
 /// A `messages` door that answers a scripted list, one answer per call, and remembers what each
-/// call was asked. A canned HTTP server answers every connection with the same bytes, which is
-/// precisely the wrong shape for a test about what the NEXT request looks like; and a door that
-/// runs out of answers panics, so a retry with no bound cannot pass unnoticed here.
+/// call was asked: a canned HTTP server answers every connection with the same bytes, and a door
+/// that runs out of answers panics, so a retry with no bound cannot pass unnoticed here.
 struct Door {
     answers: Vec<letibot_backend::Completion>,
     calls: std::sync::atomic::AtomicUsize,
@@ -2987,9 +2984,9 @@ fn called(id: &str, name: &str) -> letibot_backend::Completion {
     }
 }
 
-/// The row the caller writes for that call — the engine records a call and hands the turn back,
+/// The row the caller writes for that call - the engine records a call and hands the turn back,
 /// and it is the harness's tool loop that puts the result in the record. Without this row the next
-/// request is not the one the measured sessions sent.
+/// request is not the one the sessions sent.
 fn result_of(id: &str, name: &str) -> TranscriptItem {
     TranscriptItem::ToolResult {
         call_id: id.into(),
@@ -3044,7 +3041,7 @@ fn an_empty_reply_after_a_tool_result_is_asked_again_with_a_nudge() {
         .unwrap();
     let door = Door::new(vec![
         called("call-read", "read"),
-        // The measured answer, in shape and in its one word of thinking.
+        // The recorded answer, in shape and in its one word of thinking.
         answered("", "CONTINUE", letibot_backend::Finish::Stop),
         answered(
             "The pane renders.",
@@ -3154,9 +3151,9 @@ fn an_empty_reply_after_a_tool_result_is_asked_again_with_a_nudge() {
     );
 }
 
-/// The bound, in the position it was measured in: the nudge buys ONE more ask. Two empty answers
-/// end the turn on the second, both warnings naming the door, and the record holds one nudge — not
-/// one per empty round. A fourth call panics the fixture, which is the loop bound being tested.
+/// The loop bound: the nudge buys ONE more ask. Two empty answers end the turn on the second,
+/// both warnings naming the door, and the record holds one nudge - not one per empty round. A
+/// fourth call panics the fixture, which is the bound being tested.
 #[test]
 fn one_nudge_and_one_more_ask_after_a_tool_result() {
     let _lock = serial();
@@ -3228,8 +3225,7 @@ fn one_nudge_and_one_more_ask_after_a_tool_result() {
 
 /// A prefill that never ends is a read blocked with no frame to carry the stop, and the operator's
 /// Esc is raised while it is blocked. The round ends as an INTERRUPT: as a transport failure the
-/// retry ladder would take the round again behind the stop, which is an Esc arriving as a fresh
-/// 110k-token prefill.
+/// retry ladder would take the round again behind the stop, as a fresh full prefill.
 #[test]
 fn a_stop_raised_during_a_prefill_ends_the_turn_interrupted_and_not_failed() {
     use std::io::{BufRead, Read, Write};

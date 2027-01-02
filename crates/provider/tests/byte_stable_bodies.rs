@@ -1,9 +1,6 @@
-//! A door we host may match a request against the previous one by raw bytes, without parsing
-//! JSON: the body before `messages` never changes within a conversation, and turn N+1's body
-//! starts with turn N's bytes up to the end of turn N's last message.
-//!
-//! Each case builds consecutive turns of one conversation through the provider's own body
-//! builder; the bytes compared are the bytes `complete` posts (`body.to_string()`).
+//! A door we host may match a request against the previous one by raw bytes, without parsing JSON:
+//! the body before `messages` never changes within a conversation, and turn N+1's body starts with
+//! turn N's bytes up to the end of its last message. Each case builds turns through `complete`.
 
 use letibot_backend::TurnRequest;
 use letibot_provider::openai::OpenAiProvider;

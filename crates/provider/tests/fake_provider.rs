@@ -563,10 +563,9 @@ fn a_generic_parameter_refusal_on_pictures_is_retried_once_with_half_of_them() {
     );
 }
 
-/// The operator's report, as a test: the retry halves the pictures, and the NEXT turn must start at
-/// the halved number instead of sending 51 again and paying the same refusal - and the same halving -
-/// on every turn of the session. The ceiling is the session's own, learned from the one retry that
-/// was answered, and it travels in the marks a session keeps.
+/// The retry halves the pictures, and the next turn must start at the halved number rather than
+/// the original one and pay the same refusal again. The ceiling is the session's own, learned from
+/// the one retry that was answered, and it travels in the marks a session keeps.
 #[test]
 fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fifty_one() {
     const REFUSAL: &str = "{\"error\":{\"code\":\"1210\",\"message\":\"Invalid API parameter\"}}";
@@ -613,8 +612,8 @@ fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fift
         assert_eq!(pictures(&seen[0].1), 51);
         assert_eq!(pictures(&seen[1].1), 25, "half of 51, the newest");
     }
-    // The next turn of the SAME session must not send 51 again. Before this ceiling was kept it did,
-    // and the session paid the refusal plus a second request on every turn.
+    // The ceiling is the session's: the next turn of the SAME session starts at it, so it pays
+    // neither the refusal nor the halving a second time.
     p.complete(&req, &mut |_| StreamFlow::Continue)
         .expect("the next turn is answered at the learned ceiling");
     {
@@ -643,11 +642,9 @@ fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fift
     );
 }
 
-/// The incident, as a test: a llama.cpp server does not drop the pictures over its
-/// `--vision-max-images`, it refuses the WHOLE request, and its refusal names the number. A session
-/// that had read sixty screenshots died on that 400 on every turn. The door's own number becomes the
-/// cap - said once with the provider's words, retried once at it, and kept so the next turn never
-/// pays the refusal again.
+/// A llama.cpp server does not drop the pictures over its `--vision-max-images`, it refuses the
+/// whole request and its refusal names the number. That number becomes the cap: said once with
+/// the provider's words, retried once at it, and kept so the next turn never pays it again.
 #[test]
 fn a_refusal_that_names_its_picture_cap_is_retried_at_that_number_and_kept() {
     const REFUSAL: &str = "{\"error\":{\"code\":400,\"message\":\"a request may hold at most 50 \
@@ -660,8 +657,8 @@ fn a_refusal_that_names_its_picture_cap_is_retried_at_that_number_and_kept() {
     );
     let notices: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = notices.clone();
-    // ONE session: the cap the door named is kept in its marks, as a daemon's `Scoped` wrapper keeps
-    // them for the life of the conversation.
+    // ONE session: the cap the door named is kept in its marks, as a daemon's `Scoped` wrapper
+    // keeps them for the life of the conversation.
     let (_marks, _held) = a_session();
     let p = provider(&f.url).with_notes(Arc::new(move |_, said: String| {
         sink.lock().unwrap().push(said)

@@ -1,7 +1,6 @@
 //! Where the gate's decisions, the operator's and the models', go so they outlive the daemon.
-//!
-//! The corpus is one file per project (§ The corpus, `docs/store-split.md`): the sink here
-//! writes this daemon's own project file, and the sweep below reads every one of them.
+//! The corpus is one file per project: the sink here writes this daemon's own project file, and the
+//! sweep below reads every one of them.
 
 use std::path::Path;
 use std::sync::Mutex;

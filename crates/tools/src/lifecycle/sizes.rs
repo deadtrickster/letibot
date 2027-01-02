@@ -1,17 +1,6 @@
-//! Bounded directory sizes, and the background cache an MCP request path reads instead.
-//!
-//! A request handler must not walk a build tree: an owner's `target/` and `wt/` are gigabytes
-//! across hundreds of thousands of files, and the bridge serves status on a five-second cadence.
-//! The cache answers `None` until its worker has measured the path, then answers the last
-//! measurement with its age, refreshing at most once per [`REFRESH_MS`] per path. A directory
-//! whose modification time has not moved is not walked again: its size cannot have changed by
-//! anything the directory itself records.
-//!
-//! A walk that hits its bound answers a lower bound and not a size. Such an entry is retried after
-//! [`PARTIAL_RETRY_MS`] instead of waiting the full refresh, and a retry resumes where the last one
-//! stopped, because every subtree a walk finished sits in the mtime memo. The reader draws the
-//! number as `>= 4 MiB` (`plan::HoldingView::size`), so a `holds:` line never passes a partial
-//! measurement off as the tree.
+//! Bounded directory sizes, and the background cache an MCP request path reads instead: a request
+//! handler must not walk a build tree, so the cache answers the last measurement with its age,
+//! refreshing at most once per [`REFRESH_MS`], and a walk that hits its bound is a lower bound.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -32,8 +21,7 @@ const CACHE_WALK_DEADLINE_MS: u64 = 2_000;
 const CACHE_WALK_MAX_ENTRIES: usize = 200_000;
 
 /// The bounds the cache worker measures with. [`Bounds::default`] is the box's own answer; a test
-/// replaces them so it never depends on a real 2 s walk finishing on a loaded box: a generous
-/// deadline rules truncation out, and `max_entries: 1` forces it.
+/// replaces them so it never depends on a real walk finishing quickly: `max_entries: 1` truncates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
     /// How long one walk may run before it stops and calls its number a lower bound.
@@ -203,10 +191,8 @@ fn run(w: Arc<Worker>) {
 }
 
 /// When a path is measured again. A whole walk buys the refresh. A truncated one is a lower bound,
-/// so it is retried after [`Bounds::retry_ms`], doubled for every attempt that ended truncated and
-/// capped at the refresh: a tree that never fits inside the bound falls back to the normal cadence
-/// instead of being walked continuously. The retry is not a restart from nothing - every subtree
-/// the last walk finished is in the mtime memo, so only what is left gets walked.
+/// so it is retried after [`Bounds::retry_ms`], doubled per truncated attempt and capped at the
+/// refresh; the retry resumes from the mtime memo, so only what is left gets walked.
 fn next_refresh_delay_ms(complete: bool, partial_tries: u32, b: &Bounds) -> i64 {
     if complete || partial_tries == 0 {
         return b.refresh_ms;
@@ -471,8 +457,7 @@ mod tests {
         );
 
         // Give the retry a bound it can fit: the number stops being a lower bound soon, and the
-        // 300 s refresh is nowhere near. Nothing here waits on a real walk finishing quickly, so
-        // a loaded box cannot make this test fail.
+        // refresh is nowhere near. Nothing here waits on a real walk finishing quickly.
         set_bounds_for_test(Bounds {
             max_entries: 100_000,
             ..bounds()

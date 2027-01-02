@@ -1,6 +1,5 @@
-//! A restart restores a session to a WORKING state, not to a waking one. The acceptance
-//! case: a todo conditioned on a job's end, then a restart of the head and the daemon -
-//! once the server is back it should fire, because the job is gone.
+//! A restart restores a session to a working state, not to a waking one: a todo conditioned on
+//! a job's end fires once the server is back, because the job is gone.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -22,8 +21,8 @@ use letibot_transcript::{TranscriptItem, UserPart};
 /// The dialect this file configures, named once so the fixture and the config cannot drift.
 const WANTED: Dialect = Dialect::Qwen;
 
-/// The handle whose job ended before this daemon came back. The case in hand: the daemon that ran
-/// it is gone, so the row's condition is met by ABSENCE.
+/// The handle whose job ended before this daemon came back: the daemon that ran it is gone, so
+/// the row's condition is met by absence.
 const HANDLE: &str = "j-the-job-that-ended-before-the-restart";
 
 /// The row's own words, so the assertion names the row the operator wrote rather than a count.

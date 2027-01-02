@@ -35,8 +35,7 @@ fn answered(text: &str) -> TranscriptItem {
 }
 
 /// The CPU a compaction spends with no provider call in it is one embedding per item, and `keep`
-/// can only read scores BEFORE the plan's own start. Measured on the embedder's own census: the
-/// whole history is what went to the engine before this bound, and the old half is what goes now.
+/// can only read scores BEFORE the plan's own start, so an item past it is not embedded at all.
 #[test]
 fn only_the_items_a_keep_could_read_are_embedded() {
     let (items, tokens) = history();
@@ -211,7 +210,7 @@ fn the_plan_scores_each_item() {
     assert_eq!(query(&plan), "alpha beta gamma delta");
 }
 
-/// A row's text is what the turn said, and a tool result is capped: the same 200 KB in every round
+/// A row's text is what the turn said, and a tool result is capped: the same output every round
 /// is the cost without the signal.
 #[test]
 fn an_item_is_scored_on_its_own_text() {
@@ -236,10 +235,9 @@ fn an_item_is_scored_on_its_own_text() {
     );
 }
 
-/// A caller whose plans keep nothing verbatim - the local path, where a tail would compete with the
-/// KV pressure that called the compaction - asks for no scores at all, so not even the query is
-/// embedded. `Some` of zeros, because `None` would mean "there is no relevance pass"; the two are
-/// the same to a `keep` that is never called, and only one of them costs nothing.
+/// A caller whose plans keep nothing verbatim - the local path, where a tail would compete with
+/// the KV pressure that called the compaction - asks for none, so not even the query is embedded.
+/// `Some` of zeros, because `None` would mean "there is no relevance pass" rather than "nothing".
 #[test]
 fn a_plan_that_keeps_nothing_embeds_nothing() {
     let (items, _) = history();

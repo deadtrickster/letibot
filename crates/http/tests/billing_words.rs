@@ -1,8 +1,6 @@
-//! A bill that cannot be paid is not a rate limit. Zhipu answers `429` with `(1113)` and a
-//! Chinese sentence - 余额不足或无可用资源包,请充值 - which the retry rule has to read as money that no
-//! wait lifts, and which a person reading a row has to be given in English. The other vendors'
-//! shapes of the same state are here too: the point is that one predicate answers all of them, and
-//! that it does not answer for a rate limit or for a model that is out of its plan.
+//! A bill that cannot be paid is not a rate limit. Zhipu answers `429` with `(1113)` and a Chinese
+//! sentence - 余额不足或无可用资源包,请充值 - which the retry rule reads as money no wait lifts, and a
+//! person reading a row is given in English. One predicate answers every vendor's shape of it.
 
 use letibot_http::HttpError;
 use letibot_http::retry::{Policy, Trouble};

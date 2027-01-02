@@ -1,15 +1,6 @@
-//! `letibot findings verify` — WP33b: the findings table's repro runner.
-//!
-//! A finding's narrative is markdown in `docs/review`; its verdict is a run. Each finding names
-//! one script — `docs/review/<id>/repro.sh`, which exits 0 when the bug is ABSENT — and this verb
-//! runs it in a firecode VM over one sha and appends what it said to that finding's evidence
-//! (33a's `finding_evidence`). Rows keyed by sha are what let the findings page (33c) answer "is
-//! it still there on what is deployed" with a row instead of a claim.
-//!
-//! **The repro never runs on this host.** A box that cannot start a VM is refused, and a refusal
-//! writes nothing: an evidence row means a run happened, which is why `run_id` is never NULL on a
-//! row this writes. `gate_in = "firecode"` keeps the same rule for the same reason
-//! (`mergequeue::gate_firecode`) — no VM leaves the question unasked rather than answered wrong.
+//! `letibot findings verify`: the findings table's repro runner. Each finding names one script,
+//! `docs/review/<id>/repro.sh` (exits 0 when the bug is absent), which this runs in a firecode VM
+//! over one sha and records as evidence. The repro never runs on this host: a refusal writes nothing.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -254,11 +245,9 @@ impl Ran {
     }
 }
 
-/// Run one finding's repro on one sha and record what it said.
-///
-/// The `Err` of this function is a refusal, and a refusal has run nothing and written nothing:
-/// every check that can say "this cannot be answered here" is made before the first write, and
-/// the one thing a refusal must never do is fall back to running the repro here.
+/// Run one finding's repro on one sha and record what it said. The `Err` is a refusal, and a
+/// refusal has run nothing and written nothing: every check that can say "this cannot be answered
+/// here" is made before the first write, and a refusal never falls back to running it here.
 fn verify(v: Verify) -> Result<Ran, String> {
     let repo = resolve_repo(v.repo.as_deref())?;
     let sha = resolve_sha(&repo, &v.sha)?;
@@ -568,9 +557,8 @@ fn run_id(id: &str) -> String {
 }
 
 /// The line that runs `step` in a VM over `dir`: a Mac mounts it read-only with a throwaway layer,
-/// elsewhere `firecode run` sends the files and copies nothing back. The shape is the gate's
-/// (`gate_firecode::launch_with_subject`); the stamp names this run's owner instead of a gate's,
-/// and the owner is who gets to reap the VM.
+/// elsewhere `firecode run` sends the files and copies nothing back. The stamp names this run's
+/// owner instead of a gate's, and the owner is who gets to reap the VM.
 fn vm_line(bin: &Path, session: &str, dir: &Path, step: &str) -> String {
     let stamp = Stamp::here(session, Purpose::Ephemeral).in_project(dir);
     let (bin, step, dir) = (

@@ -68,8 +68,7 @@ pub struct Item {
     /// Normalised: trimmed and lowercased, so `RAM` and `ram` are one queue. The tag is the unit of
     /// contention - a tag is a lock - so two spellings of one resource must not be two queues.
     pub tag: String,
-    /// What is needed, in the poster's words: `8 GB, ~10 min`, `a reviewer for #412`. The room never
-    /// parses it.
+    /// What is needed, in the poster's own words. The room never parses it: it only repeats it.
     pub body: String,
     pub posted_by: String,
     pub posted_ms: u64,
@@ -178,7 +177,7 @@ impl Item {
         self.claim().map(|c| c.by.as_str())
     }
 
-    /// How many claimants this item has lost - the number the threshold is measured on.
+    /// How many claimants this item has lost — the count the give-up threshold is set on.
     pub fn abandonments(&self) -> u32 {
         self.abandonments.len() as u32
     }
@@ -219,8 +218,8 @@ impl fmt::Display for Why {
     }
 }
 
-/// A duration a person reads: `9s`, `1m 36s`, `2h 5m`. Sentences about leases are read at a glance,
-/// and `96000` is not a glance.
+/// A duration in the shape a person reads: `9s`, `1m 36s`, `2h 5m`. Lease sentences are read at
+/// a glance, and a raw millisecond count is not one.
 pub fn duration(ms: u64) -> String {
     if ms < 1_000 {
         return format!("{ms}ms");

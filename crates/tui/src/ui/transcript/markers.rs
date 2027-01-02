@@ -490,8 +490,8 @@ pub(crate) struct Counts {
     pub(crate) events: Option<(String, String)>,
 }
 
-/// The widest room a marker may claim from the sentence it continues, leading space included: measured against the
-/// longest marker a realistic run writes, which is 54 columns plus the space in front.
+/// The widest room a marker may claim from the sentence it continues, leading space included:
+/// the longest marker a realistic run writes plus the space in front.
 pub(crate) const MARKER_ROOM_MAX: usize = 56;
 
 /// The least room a marker may claim, however narrow the frame. Below about twenty columns the

@@ -149,8 +149,7 @@ fn a_write_tx_waits_for_the_lock_and_then_reads_and_writes() {
     holder.join().unwrap();
 }
 
-/// A store write outlasts its own busy timeout. The connection's timeout is cut to 100 ms and
-/// another connection holds the lock for 700 ms. `append_item` must retry, not return
+/// A store write outlasts its own busy timeout: `append_item` must retry, not return
 /// `database is locked` and end a child's turn.
 #[test]
 fn an_append_outlasts_a_lock_held_past_the_busy_timeout() {
@@ -531,8 +530,7 @@ fn number_before(line: &str, label: &str) -> u64 {
 }
 
 /// A write serialised behind another connection's transaction reports the WAIT, and its own body's
-/// time is not in it. The other connection commits the moment this one says it is waiting, so the
-/// two durations are measured rather than guessed at, and the body then spends a second of its own.
+/// time is not in it; the other connection commits the moment this one says it is waiting.
 #[test]
 fn a_lock_wait_is_on_the_line_as_waited_and_the_body_is_not() {
     let db = TempDb::new("waited");
@@ -700,8 +698,8 @@ fn an_unladdered_write_leaves_the_handler_within_its_bound() {
     holder.join().unwrap();
 }
 
-/// A watched wait ends at the watch's stop: the lock is held past the ladder, the stop comes at 300 ms,
-/// and the write returns busy within a second, having told the watch how long it waited.
+/// A watched wait ends at the watch's stop: the lock is held past the ladder, the stop arrives,
+/// and the write returns busy, having told the watch how long it waited.
 #[test]
 fn a_stop_ends_a_laddered_wait_within_a_second() {
     use std::sync::Arc;

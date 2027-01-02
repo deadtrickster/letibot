@@ -138,8 +138,8 @@ fn s_on_a_skill_row_hands_that_skill_over() {
     );
 }
 
-/// The notice says what is HAPPENING, and the daemon's answer is the outcome: it said `handed to
-/// the session` before anything had been asked, over a skill the daemon may still refuse.
+/// The notice says what is HAPPENING, and the daemon's answer is the outcome: `handed to the
+/// session` is said only once the daemon has accepted a skill it may refuse.
 #[test]
 fn the_notice_says_handing_until_the_daemon_answers() {
     let mut a = app();

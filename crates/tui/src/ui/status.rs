@@ -251,10 +251,9 @@ impl App {
                 self.gaps
             ));
         }
-        // A fault is the reason the mark is up more often than a dropped frame, and the class word
-        // alone is not an answer: name the code, which is the word `/notes` lists and the session
-        // log is grepped with. Three registers, in the order a reader should meet them: the red
-        // first, then the harness measuring itself, then their own refusals.
+        // A fault drives the mark more often than a dropped frame, and a class word
+        // alone is not an answer: name the code a reader can grep and `/notes` lists.
+        // Three registers, in order: the red first, the harness measuring itself, their refusals.
         use letibot_sessionlog::warning::Class;
         for (n, want, word) in [
             (self.failed, Class::Failure, "failed"),
@@ -633,8 +632,7 @@ impl App {
 }
 
 /// Time left on a question's clock, in whole seconds - `45s`, `4m12s`, `1h05m`. Whole seconds
-/// rather than [`dur_human`]'s tenths, because this is a countdown a person reads at a glance and
-/// a figure that changes ten times a second is one nobody can read.
+/// rather than [`dur_human`]'s tenths: a countdown changing ten times a second is unreadable.
 pub(crate) fn time_left(ms: u64) -> String {
     let s = ms / 1000;
     match s {

@@ -1,8 +1,6 @@
 //! The background runs' half of the head: which the reader opened, what the history cache was drawn
-//! with, and the doors - a click on a run's line, `alt-u` on the newest one.
-//!
-//! Display only (`ui::transcript::background` finds the runs): the store, the transcript rows and
-//! what the model was sent are untouched, and a fold hides rows and draws nothing twice.
+//! with, and the doors - a click on a run's line, `alt-u` on the newest one. Display only
+//! (`ui::transcript::background` finds the runs): the store, rows and sent prompts are untouched.
 
 use super::*;
 use crate::ui::transcript::background::Drawn;

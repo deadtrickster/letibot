@@ -11,11 +11,8 @@ use super::Job;
 pub const MAX_TOKENS: u32 = 800;
 
 /// The key a judge's calls carry to a router, when the judge has no conversation of its own: not a
-/// session's id - a judge must never claim one - and not nothing either.
-///
-/// A keyless request is placed round-robin, so each verdict would take a seat on whichever
-/// replica is free and spill real conversations. One stable key gathers the verdicts onto one
-/// replica, where they share with each other and displace nobody.
+/// session's id - a judge must never claim one - and not nothing either. A keyless request is
+/// placed round-robin and spills conversations; one stable key gathers the verdicts on one replica.
 pub const SIDE_KEY: &str = "letibot-judge";
 
 /// What a call cost, when the model said: the prompt and how much of it was served from cache.
@@ -235,7 +232,7 @@ pub fn build(
 }
 
 /// [`build`] with a deadline of the caller's choosing: `--shadow-arm` measures a job whose live
-/// budget is 2.5 s, and a measured call has no turn behind it to protect.
+/// budget is short, and a measured call has no turn behind it to protect.
 pub fn build_timed(
     spelling: &str,
     providers_file: Option<&std::path::Path>,
@@ -257,10 +254,9 @@ pub fn build_timed(
                 crate::leticode_config::DEFAULT_PREFILL_POLL_SECS,
             ),
         };
-        // A judge's refusal is the judge's answer, not the session's log: it is said where the
-        // judge's verdict is read. It is still asked out of band, with no conversation behind it -
-        // but `None` here meant NO KEY AT ALL, which a router answers by round-robin: see SIDE_KEY.
-        // So the door is seated under the judge's own name, never a session's.
+        // A judge's refusal is the judge's answer, said where the verdict is read, not the log.
+        // It is asked out of band under the judge's own name: `None` meant NO KEY AT ALL, which
+        // a router answers by round-robin (see SIDE_KEY).
         let backend = crate::harness::build_provider(
             &pc,
             providers_file,

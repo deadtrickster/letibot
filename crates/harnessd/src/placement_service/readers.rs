@@ -183,9 +183,8 @@ impl ProbeFacts {
     }
 
     /// The free count a GRANT can stand on: both halves read. [`Self::vm_free`] treats an unread
-    /// busy count as nothing held, which is right for a decline - an unread box refuses nothing -
-    /// and wrong for an offer, where it would promise a guest a tap that may already carry one
-    /// and send the start waiting minutes to die in `firecode up`.
+    /// busy count as nothing held, which is right for a decline and wrong for an offer - it would
+    /// promise a guest a tap that may already carry one and send the start to die in `firecode up`.
     pub fn vm_free_known(&self) -> Option<usize> {
         match (self.vm_taps, self.vm_busy) {
             (Some(t), Some(b)) => Some((t as usize).saturating_sub(b as usize)),
@@ -330,12 +329,9 @@ pub fn snapshot(
                 .get(&h.name.to_ascii_lowercase())
                 .copied()
                 .unwrap_or(0),
-            // A DECLINE is the box with no tap at all, which no start should commit to and no
-            // wait fixes. A GRANT needs more than a tap: it needs this box's own answer AND a tap
-            // nobody holds, because rule 8 reads `vm_ready` with `[seat] default` and answers a
-            // guest on the word alone. A box with every tap held is left to `vm_free`, which says
-            // which shortage it is; one read without its busy count grants nothing. See
-            // [`HostState::vm_ready`].
+            // A DECLINE is the box with no tap at all. A GRANT needs this box's own answer AND a
+            // tap nobody holds, because rule 8 answers on `vm_ready` alone; a box with every
+            // tap held is left to `vm_free`, and one read without its busy count grants nothing.
             vm_ready: match (vm.vm_ready(), vm.vm_free_known()) {
                 (Some(false), _) => Some(false),
                 (Some(true), Some(free)) if free > 0 => Some(true),

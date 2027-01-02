@@ -1521,10 +1521,8 @@ fn a_host_that_cannot_confine_says_stable_paths_is_not_in_force() {
 }
 
 /// A host that mounts every session's tree at fixed names needs the cache's SERVER inside the same
-/// view as the compile: the server is what writes the objects and the dep-info files, so a server
-/// outside the view would write `/run/letibot/target/...` on a machine where nothing is mounted
-/// there and fail the build. So the client is the sccache program itself, on a port of the
-/// session's own, and the close stops that server.
+/// view as the compile: the server writes the objects and dep-info, so one outside would write
+/// `/run/letibot/target/...` where nothing is mounted. The client is sccache on a port of its own.
 #[test]
 fn a_rebinding_host_runs_the_cache_server_inside_the_sessions_own_view() {
     let mut rig = Rig::new("sccache", FAKE_READBACK, true);

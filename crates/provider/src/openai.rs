@@ -29,29 +29,23 @@ pub const DEFAULT_ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 /// dead a minute into its answer.
 pub const DEFAULT_STREAM_SILENCE: Duration = Duration::from_secs(60);
 
-/// How long a door that is known to put bytes on the stream while it has no answer yet may go
-/// without one at all. Its own number, and shorter than [`DEFAULT_STREAM_SILENCE`] because it asks
-/// a different thing: not "is this answer stalled" but "is this still a connection". A door that
-/// streams its prefill puts a byte on the wire about once a decode batch, so minutes without one
-/// is a connection that died with no FIN and no RST - and the box behind it may still answer
-/// `/health` all day. A queued request is silent by design, so it is bound only on a door heard
-/// restating its place. A door never heard speaking is not bound at all: see [`crate::liveness`].
+/// How long a door known to put bytes on the stream while it has no answer yet may go silent.
+/// Shorter than [`DEFAULT_STREAM_SILENCE`]: it asks "is this still a connection", not "is this
+/// answer stalled". Only a door heard restating its place is bound; see [`crate::liveness`].
 pub const DEFAULT_DEAD_CONNECTION: Duration = Duration::from_secs(30);
 
 /// Request-JSON bytes per token of prompt, for sizing a cold prefill: a chat body is close to its
 /// text, and the whole prompt is the COLD case - a warm prefix only answers sooner.
 const PROMPT_BYTES_PER_TOKEN: u64 = 4;
 
-/// Tokens a door we host is assumed to prefill at when its first byte is bounded. Well under what
-/// the fastest box measured (~1.4k tok/s), because the bound has to cover a slower box, a queued
-/// request behind another's prefill, and a swap of KV cache - and a door reading a prompt it was
-/// given is slow, not dead.
+/// Tokens a door we host is assumed to prefill at when its first byte is bounded. Deliberately
+/// below any real box, so the bound covers a slower box, a queued request behind another's
+/// prefill, and a swap of KV cache - a door reading a prompt it was given is slow, not dead.
 const LOCAL_PREFILL_TPS: u64 = 400;
 
-/// The words a picture carries in a body built for the prompt-cache probe instead of in the body
-/// itself: the probe's endpoint measures text and refuses a prompt that carries media. A constant,
-/// like every other reason a picture is named — these bytes are prompt prefix, and a sentence that
-/// moved between requests would re-prefill what the probe was asked about.
+/// The words a picture carries in a body built for the prompt-cache probe: that endpoint measures
+/// text and refuses media. A constant, like every other reason a picture is named — these bytes
+/// are prompt prefix, and a sentence that moved between requests would re-prefill.
 const PROBE_WITHHOLDS_PICTURES: &str =
     "the cache probe measures the text of a prompt, not its media";
 
@@ -111,11 +105,11 @@ pub struct OpenAiProvider {
     /// protocol, and from this door's own `/props` chat template when it is one we host.
     mid_system: Option<crate::mid_system::MidSystem>,
     /// What kind of request this door carries, said to a router as `x-request-class`. `None` says
-    /// nothing, which is what a bare door (and every fixture) did before this existed.
+    /// nothing, which is what a bare door and every fixture do.
     class: Option<String>,
-    /// Whether a person is waiting on this door's requests, read at every request: `X-Llama-Priority`
-    /// is `interactive` while one is and `batch` while none is. `None` claims nothing at all, which
-    /// is what a bare door (and every fixture) did before this existed.
+    /// Whether a person is waiting on its requests, read at every request: `X-Llama-Priority`
+    /// is `interactive` while one is and `batch` while none is. `None` claims nothing at all, as a
+    /// bare door and every fixture do.
     waiting: Option<crate::priority::Waiting>,
     /// `[provider.<name>] priority`: the operator's fixed claim for this door, over `waiting`.
     pinned: Option<crate::priority::Priority>,
@@ -123,9 +117,7 @@ pub struct OpenAiProvider {
     delta: Option<crate::delta_turns::DeltaTurns>,
     /// The door this client posts to, by its `providers.toml` name, and the file that states its
     /// `max_concurrent`: every request through [`Self::complete`] holds one of that door's seats
-    /// for this box from the moment it is decided until it comes back. `None` on a client nobody
-    /// named — a fixture, a client built without a file — and its requests are uncounted, as
-    /// they were before the key existed.
+    /// until it comes back. `None` on an unnamed client, whose requests are uncounted.
     seat: Option<(String, Option<std::path::PathBuf>)>,
 }
 
@@ -226,9 +218,8 @@ impl OpenAiProvider {
     }
 
     /// Name the door this client serves, so every request it posts counts against the
-    /// `max_concurrent` that door's `[provider.<name>]` states in `providers.toml` - the key
-    /// bounds THIS box's requests, and the only count that cannot be stale about this box is
-    /// this box's own. See [`crate::seats::take`].
+    /// `max_concurrent` that door's `[provider.<name>]` states in `providers.toml` - the only
+    /// count that cannot be stale about this box is this box's own. See [`crate::seats::take`].
     pub fn with_seat(mut self, door: &str, providers_file: Option<&std::path::Path>) -> Self {
         self.seat = Some((
             door.to_string(),
@@ -245,11 +236,8 @@ impl OpenAiProvider {
     }
 
     /// What kind of request this door carries, said to a router as `x-request-class`: `agent` for a
-    /// session's own turn, `guard` / `judge` / `suggest` for the calls made about a session rather
-    /// than in it. The router journals it (`llama-router/src/proxy.rs`, and `reqlog` writes it as
-    /// `class`) and places nothing by it, so this is attribution only - but it is the ONE fact that
-    /// lets an operator tell, from the journal, which of a session's rows are the conversation and
-    /// which are the side calls that landed beside it.
+    /// session's own turn, `guard` / `judge` / `suggest` for calls made about it. The router only
+    /// journals it (`llama-router/src/proxy.rs`), so an operator can tell a turn from a side call.
     pub fn with_class(mut self, class: impl Into<String>) -> Self {
         let c = class.into();
         self.class = (!c.is_empty()).then_some(c);
@@ -270,16 +258,9 @@ impl OpenAiProvider {
         self
     }
 
-    /// What a request to this door claims from a fleet of the same weights, if anything. Only a door
-    /// the operator runs has replicas to choose between - a remote API has one queue and would only
-    /// be handed a header it does not read. And a call made ABOUT a session (a guard, a judge) is
-    /// never one a person is waiting on, whatever that session is doing.
-    ///
-    /// On such a door the answer is never `None`: the router's scheduler reads an ABSENT header as
-    /// `interactive` (`llama-router`, `rt-sched`), so saying nothing is what puts a headless child's
-    /// turn and a side call in the front queue. A door we host says which queue it joins on every
-    /// request, and `batch` is what it says whenever the reading is not interactive - including
-    /// when nobody ever installed a reading, which is the same thing as nobody waiting.
+    /// What a request to this door claims from a fleet of the same weights: only a hosted door has
+    /// replicas, and a call about a session is never interactive. Never `None` there: the router
+    /// reads an absent header as `interactive`, so `batch` is said when nothing says interactive.
     pub fn priority_claim(&self) -> Option<crate::priority::Priority> {
         if self.pinned.is_some() {
             return self.pinned;
@@ -298,12 +279,9 @@ impl OpenAiProvider {
         }
     }
 
-    /// The session this provider serves, by id - a child's own, never its parent's.
-    ///
-    /// On a door the operator hosts this is the `prompt_cache_key` the request carries, so the
-    /// conversation is routed to the instance holding its prefix on every turn: the id is the
-    /// session's row, so a restart, a compaction, a reseat and a model switch all leave it alone,
-    /// where a per-instance name changes on each of them.
+    /// The session this provider serves, by id - a child's own, never its parent's. On a door the
+    /// operator hosts this is the `prompt_cache_key`: the id is the session's row, so a restart, a
+    /// compaction, a reseat and a model switch all leave it alone, unlike a per-instance name.
     pub fn with_session(mut self, session: impl Into<String>) -> Self {
         self.session = Some(session.into());
         self
@@ -318,22 +296,15 @@ impl OpenAiProvider {
         }
     }
 
-    /// The `prompt_cache_key` this door's request carries, if any.
-    ///
-    /// Three answers, and which one it is is the door's: `cache_key = false` sends nothing anywhere;
-    /// a door the operator hosts (`hosting = "self"`, the [`Self::with_self_hosted`] flag) sends the
-    /// session's id, because the same weights answering the same conversation is what makes a cache
-    /// hit - and on such a door a miss costs prefill time on the operator's own hardware, so the key
-    /// is on unless somebody turns it off; a metered door sends the per-instance value its preset
-    /// asked for (Kimi's implicit cache), and nothing when it did not.
+    /// The `prompt_cache_key` this door carries, if any: `cache_key = false` sends nothing; hosted
+    /// doors send the session's id, since a miss costs prefill on the operator's box; a metered
+    /// door sends the per-instance value its preset asked for, and nothing when it did not.
     pub fn prompt_cache_key_value(&self) -> Option<&str> {
         match (self.self_hosted, self.preset.compat.cache_key) {
             (_, Some(false)) => None,
-            // An empty id is not a key. The router that balances the fleet drops an empty one
-            // (`llama-router/src/prefix.rs`, `session_key`: `.filter(|k| !k.is_empty())`), so a body
-            // carrying `""` is placed by round-robin while still claiming to be keyed - which is the
-            // worst of both, because nothing on the wire says the turn went unidentified. `None` is
-            // the honest answer, and the header below then says the same thing.
+            // An empty id is not a key: the router drops one (`llama-router/src/prefix.rs`), so a
+            // body carrying `""` is placed by round-robin while claiming to be keyed. `None` is the
+            // honest answer, and the header below says the same thing.
             (true, _) => self.session.as_deref().filter(|s| !s.is_empty()),
             (false, Some(true)) => self.instance_key.as_deref(),
             (false, None) => None,
@@ -348,13 +319,8 @@ impl OpenAiProvider {
     }
 
     /// The `X-Session-Id` every request to this door carries: the session's id on a door the
-    /// operator runs, and nothing anywhere else.
-    ///
-    /// Deliberately NOT [`Self::prompt_cache_key_value`]. That one answers what the BODY keys its
-    /// cache on, and `cache_key = false` turns it off - a conversation with no cached prefix is
-    /// still one conversation's request, and the header is the half a proxy that rewrites the body
-    /// cannot lose. A cloud door is told nothing: its key is a per-instance name, and the session's
-    /// id is not a fact a third-party API was ever given here.
+    /// operator runs, and nothing elsewhere. Deliberately NOT [`Self::prompt_cache_key_value`]:
+    /// `cache_key = false` turns that off; the header survives a proxy that rewrites the body.
     pub fn session_header_value(&self) -> Option<&str> {
         if self.self_hosted {
             self.session.as_deref().filter(|s| !s.is_empty())
@@ -435,10 +401,9 @@ impl OpenAiProvider {
         self
     }
 
-    /// The response-head deadline for THIS request. On a door we host it grows with the prompt the
-    /// body carries: a cold prefill cannot answer before it has read it, and a door reading a
-    /// prompt it was given is slow rather than dead. Never below the configured first byte, never
-    /// above the answer budget.
+    /// The response-head deadline for THIS request. On a hosted door it grows with the prompt the
+    /// body carries: a cold prefill cannot answer before it has read it. Never below the configured
+    /// first byte, never above the answer budget.
     fn head_deadline(&self, prompt_bytes: usize) -> Duration {
         let base = self.first_byte.min(self.answer);
         if !self.self_hosted {
@@ -486,16 +451,9 @@ impl OpenAiProvider {
         self
     }
 
-    /// Whether a system item that is not the first may go as a `system` turn on this door, decided
-    /// in the order the facts arrive: a refusal that named the template rule (the server proved
-    /// it), then the operator's `mid_system`, then this door's own `/props` chat template - read
-    /// ONCE for the daemon's life, and only on a door the operator hosts.
-    ///
-    /// A door whose server reports a chat template is `as_user`: the template places the leading
-    /// system block and the tool definitions the server attaches to it, and the server pins its
-    /// preamble cache checkpoint at the end of that block. The harness's own lines - the
-    /// session-volatile late block, a summary's record, a /models update - travel in a user turn,
-    /// which every template renders after the tools, so the leading block is the shared prefix.
+    /// Whether a system item that is not the first may go as a `system` turn: a refusal naming the
+    /// template rule wins, then the operator's `mid_system`, then the `/props` template. A reported
+    /// template makes this `as_user`; the leading block stays the shared prefix.
     pub fn mid_system(&self) -> crate::mid_system::MidSystem {
         use crate::mid_system::MidSystem;
         if crate::mid_system::flipped(self.preset.name) {
@@ -519,12 +477,8 @@ impl OpenAiProvider {
     }
 
     /// The chat template the server renders with, from its `/props`, or `None` when it does not
-    /// answer one - a proxy, an older build, or a door that is not llama.cpp at all. A door that
-    /// says nothing keeps its protocol's default rather than being guessed at.
-    ///
-    /// Read once per server for the daemon's life and shared: the mid-system rule and
-    /// [`Self::markup`] want the same bytes, and a door is not asked twice because two rules each
-    /// wanted an answer.
+    /// answer one - a proxy, an older build, or not llama.cpp at all. Read once per server for the
+    /// daemon's life and shared: the mid-system rule and [`Self::markup`] want the same bytes.
     fn props_chat_template(&self) -> Option<String> {
         let props = origin_of(&self.url).map(|o| format!("{o}/props"))?;
         crate::dialect::served_template(&props, || Self::ask_props(&props))
@@ -558,15 +512,9 @@ impl OpenAiProvider {
         Some(v)
     }
 
-    /// What this door's model writes its tool calls in as TEXT: DeepSeek's DSML, or nothing.
-    ///
-    /// The name it is asked with says it, and a door the operator hosts says it again through the
-    /// template its server renders with - which is how a V4 renamed to `ds-v4.1` is still a V4.
-    /// Everything else answers [`Markup::Plain`], and `Plain` never touches a reply: holding back
-    /// another model's `<`s, or cutting a block out of an answer that meant it, would be this
-    /// daemon editing what a person was answered.
-    ///
-    /// [`Markup::Plain`]: crate::dialect::Markup::Plain
+    /// What this door's model writes its tool calls in as TEXT: DeepSeek's DSML, or nothing. The
+    /// name says it, and a hosted door's template says it again; everything else is
+    /// [`Markup::Plain`](crate::dialect::Markup::Plain), which never touches a reply.
     pub fn markup(&self) -> crate::dialect::Markup {
         // The name answers it without asking the server, and a door whose name says V4 is not
         // stopped to be probed first.
@@ -620,9 +568,8 @@ impl OpenAiProvider {
     }
 
     /// The same body, with what the model gets pictures as given rather than decided: the retry
-    /// after a refusal is the one caller, and it must not re-ask a question it has just answered.
-    /// `withheld` is the other half, the pictures a retry tries without and does not record, and
-    /// `budget` is how many pictures this request may carry at all.
+    /// after a refusal is the one caller, and must not re-ask a question it has just answered.
+    /// `withheld` is the pictures it tries without and does not record; `budget` is the cap.
     fn body_for(
         &self,
         req: &TurnRequest<'_>,
@@ -632,9 +579,8 @@ impl OpenAiProvider {
         thoughts: Thoughts,
     ) -> Result<Value, BackendError> {
         // `tools` is built first because it is part of the request, and whether it is empty is one
-        // of the two facts the reasoning rules below are read with - the other is whether this
-        // round thinks, which a door that requires the field on its whole history cares about and
-        // the tools do not tell.
+        // of the two facts the reasoning rules below are read with; the other is whether this round
+        // thinks, which the tools do not tell.
         let mut tools = crate::messages::tools(req.tools_json).map_err(BackendError::Malformed)?;
         if self.preset.compat.tool_schema == crate::presets::ToolSchema::TypedEnum {
             tools.iter_mut().for_each(crate::messages::type_enums);
@@ -764,10 +710,8 @@ impl OpenAiProvider {
             body[cap_field] = cap;
         }
         // Last, because it repairs the messages the conversion above produced: a door that requires
-        // the field refuses a history in which an assistant message carries none - Kimi on every
-        // call it must parse, DeepSeek on every turn while it thinks. Its own client's answer, and
-        // this one's, is the empty string. A door that has TAUGHT us the rule with a 400 - a history
-        // that arrived from another door - gets the field on every assistant turn from then on.
+        // the field refuses a history where an assistant message has none (Kimi, DeepSeek while it
+        // thinks); a door that taught us the rule with a 400 gets the field from then on.
         let learned = thoughts == Thoughts::All
             || crate::messages::known_absent_thoughts(self.preset.name, &self.model);
         match self.preset.compat.fills_absent_thoughts(history_thinks) {
@@ -966,9 +910,8 @@ impl MessagesBackend for OpenAiProvider {
     }
 
     /// A template kwarg is rendered by the server's chat template, and the darwin template prints
-    /// its reasoning instructions at the top of the system block only while thinking is on.
-    /// A budget door says false: its word for "do not think" is `reasoning_budget_tokens: 0`, which
-    /// the server applies after rendering, so the prompt is unchanged and the cheap wake stays on.
+    /// its reasoning instructions only while thinking is on. A budget door says false instead:
+    /// `reasoning_budget_tokens: 0` is applied after rendering, so the prompt stays the same.
     fn thinking_off_reshapes_the_prompt(&self) -> bool {
         matches!(
             self.preset.compat.thinking_off,
@@ -977,12 +920,8 @@ impl MessagesBackend for OpenAiProvider {
     }
 
     /// The body [`Self::complete`] would post, from [`Self::body_for`] — the same builder, with the
-    /// arguments a first attempt uses. The cache probe is asked with it, not a reconstruction:
-    /// every field decides which replica answers and how much prompt it holds.
-    ///
-    /// One difference: `POST /v1/cache/probe` refuses a prompt carrying media, so each picture is
-    /// NAMED in place. The bytes match up to the first picture, the deepest prefix a restore could
-    /// reuse anyway.
+    /// arguments a first attempt uses. But `POST /v1/cache/probe` refuses media, so each picture is
+    /// named in place; the bytes match up to the first picture, the deepest reusable prefix.
     fn probe_body(&self, req: &TurnRequest<'_>) -> Option<String> {
         let withheld = crate::messages::withholds(
             req.items.iter().chain(req.tail.iter()),
@@ -1005,11 +944,8 @@ impl MessagesBackend for OpenAiProvider {
         on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
     ) -> Result<Completion, BackendError> {
         // The box's own seat, taken before anything goes out: `max_concurrent` bounds THIS box's
-        // requests, and the server's reading - the round check's count - is the fleet's and up
-        // to two seconds stale, which is how one daemon came to hold seven requests on a
-        // four-seat door. It is held for this whole completion, the shape-retry reposts inside
-        // it included; a resend through the retry ladder asks for a seat of its own, and a fold
-        // pass or a chunk summary holds one for its own, because every one of them posts here.
+        // requests, where the server's reading is the fleet's and stale. It is held for this whole
+        // completion; a resend, a fold pass or a chunk summary asks for a seat of its own.
         let _seat = crate::seats::take(
             &self.url,
             self.seat
@@ -1054,11 +990,9 @@ impl MessagesBackend for OpenAiProvider {
         else {
             return first;
         };
-        // A refusal that names `reasoning_content` is the door refusing the CONVERSATION's shape, and
-        // it is the one refusal a switch between doors earns: the history was built where that field
-        // was not this door's business, so on every later turn the assistant messages carry it - the
-        // thought where this session has it, the empty string where it does not. The re-render is the
-        // point: the same call through `body_for` with the rule learned, once, and said.
+        // A refusal that names `reasoning_content` is the door refusing CONVERSATION's shape, the
+        // one refusal a switch between doors earns: the history was built where that field was not
+        // this door's business. Re-render the same call through `body_for` with the rule learned.
         if crate::messages::reasoning_refusal(why)
             && !crate::messages::known_absent_thoughts(self.preset.name, &self.model)
         {
@@ -1151,10 +1085,8 @@ impl MessagesBackend for OpenAiProvider {
         }
         // The pictures this request actually carried: the one number a picture refusal is about.
         let sent = crate::messages::sent_pictures(req.items.iter().chain(req.tail.iter()), budget);
-        // A refusal that NAMES the count it stops at - a llama.cpp server over its
-        // `--vision-max-images`, which rejects the WHOLE request rather than dropping what does not
-        // fit - carries its own fix. The door has said the number, so this is not a guess: keep it
-        // for this session, say it once, and go again once at exactly that many.
+        // A refusal naming the count it stops at - a server over its `--vision-max-images`
+        // - carries its fix: keep that number for this session, say it once, and go again at it.
         if let Some(cap) = crate::messages::picture_cap_refusal(why)
             && sent > cap as usize
         {
@@ -1179,10 +1111,9 @@ impl MessagesBackend for OpenAiProvider {
                 Thoughts::Door,
             );
         }
-        // A code that names no field, on a request carrying pictures: the one guess left is that the
-        // pictures are what it would not take. One retry at HALF of what went - the only number the
-        // refusal could be about - and if that is answered, the number is KEPT for this session, so
-        // the next turn starts there instead of sending the refused count again.
+        // A code that names no field, on a request with pictures: the one guess left is that the
+        // pictures are what it would not take. One retry at half of what went, and if that is
+        // answered, the count is kept for this session so the next turn starts there.
         if crate::messages::generic_parameter_refusal(why) && sent > 0 {
             let tighter = budget.half_of(sent);
             let kept = tighter.images.unwrap_or_default();
@@ -1304,11 +1235,9 @@ impl OpenAiProvider {
         on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
         payload: &str,
     ) -> Result<ureq::http::Response<ureq::Body>, BackendError> {
-        // A signal is not the provider failing: the answer bound makes this wait a timed read,
-        // and a timed read ends with `EINTR` when the daemon's own Ctrl-C arrives. Nothing of the
-        // answer has been read, so ask again rather than report a signal as an unreachable model.
-        // The exchange runs on a thread of its own, and this one waits in beats: a server that says
-        // nothing for minutes must not leave the round deaf to a stop or a `/models now`.
+        // A signal is not the provider failing: the answer bound makes this a timed read, which
+        // ends with `EINTR` when the daemon's Ctrl-C arrives, so ask again. The exchange runs on
+        // a thread of its own, and this one waits in beats so a stop or `/models now` is heard.
         let (agent, url) = (self.agent.clone(), self.url.clone());
         // A door the operator runs may carry no key at all: then no authorization header goes,
         // because an empty `Bearer` is still a header a proxy in front of the server reads.
@@ -1317,14 +1246,9 @@ impl OpenAiProvider {
             .has_key()
             .then(|| format!("Bearer {}", self.creds.key));
         let client_gate = self.preset.compat.client_gate;
-        // A router in front of a fleet of the same weights reads the session from EITHER half of the
-        // wire - its `session_key` takes the `x-session-id` header first and the body's
-        // `prompt_cache_key` second - and a body a proxy rewrites keeps its headers. The header is
-        // the door's own answer ([`Self::session_header_value`]), not the body's: a door we host
-        // names itself on every request, even one whose cache key the operator turned off, and a
-        // door we do not host says nothing. Without the header a conversation whose body key was
-        // lost is placed by round-robin, and the turn lands on a replica that holds none of its
-        // prefix: a full re-prefill of a prompt the other replica already had warm.
+        // A router reads a session from EITHER half of the wire - the `x-session-id` header first,
+        // the body's `prompt_cache_key` second - and a proxy rewriting the body keeps its headers.
+        // The header is the door's answer and stays even when the operator turned the key off.
         let session_id = self.session_header_value().map(str::to_string);
         let cls = self.class.clone();
         // Read once per request, so a retry carries the claim it began with: which of a replica's
@@ -1340,9 +1264,8 @@ impl OpenAiProvider {
         let sent = payload.to_string();
         let vitals = self.self_hosted.then(|| Vitals::new(&self.url, head));
         // The wait for the head carries the dead-connection bound only on a door this process has
-        // heard put bytes on the stream while it had no answer: such a door cannot go silent here
-        // and still be a live connection. Read now, because nothing arrives during this phase to be
-        // heard; the stream's own half re-reads it as its bytes come in.
+        // heard put bytes on the stream while it had no answer. Read now, because nothing arrives
+        // during this phase to be heard; the stream's own half re-reads it as its bytes come in.
         let dead = (self.self_hosted && crate::liveness::speaks_while_working(&self.authority()))
             .then_some(self.dead_connection);
         off_thread(on_delta, vitals, dead, move || {
@@ -1364,9 +1287,8 @@ impl OpenAiProvider {
                     posted = posted.header("X-Session-Id", id.as_str());
                 }
                 // `x-request-class` is the journal's `class` field on the far side
-                // (`llama-router/src/proxy.rs`): the only way an operator can tell a session's own
-                // turn from a guard or a suggestion after the fact, and until now nothing in this
-                // tree ever sent it, so every row of that journal was anonymous.
+                // (`llama-router/src/proxy.rs`): how an operator tells a session's own turn from a
+                // guard or a suggestion after the fact.
                 if let Some(c) = &cls {
                     posted = posted.header("x-request-class", c.as_str());
                 }
@@ -1455,12 +1377,9 @@ impl OpenAiProvider {
                 budget,
             },
         );
-        // A 500 whose body is the server's own template refusing the conversation's shape is a
-        // fact about THIS DOOR, not about this request: nothing in it will change by being sent
-        // again. The door is flipped to `as_user` for the rest of the daemon's life - the next
-        // request on it puts a system message after the first into a user turn - and the
-        // operator is told ONCE, in the server's own words. `flip` answers whether this call is
-        // what learned it, which is what makes it once.
+        // A 500 whose body is the server's own template refusing the conversation's shape is a fact
+        // about THIS DOOR, not this request: the door is flipped to `as_user` for the rest of the
+        // daemon's life, and the operator is told once. `flip` says whether this call learned it.
         if (500..600).contains(&status)
             && letibot_http::retry::Policy::names_a_template_exception(&message)
             && crate::mid_system::flip(self.preset.name)
@@ -1510,10 +1429,8 @@ impl OpenAiProvider {
             }
         }
         // The chain goes here, for EVERY turn kind, before the full body is sent: a miss that says
-        // the server has no record for the id named leaves nothing for that id to continue from,
-        // and a full send cut mid-answer - the door restarting under the request - returns before
-        // any chain is written, so the dead id would be tried again as a delta on the next attempt
-        // and cost a second miss. The answered turn writes a fresh chain below, as it always did.
+        // the server has no record for the id leaves nothing to continue from, and a full send cut
+        // mid-answer returns before any chain is written, so the dead id would cost a second miss.
         if missed.record_is_dead()
             && let Some(d) = &self.delta
         {
@@ -1785,10 +1702,9 @@ impl OpenAiProvider {
                         aborted = true;
                         break;
                     }
-                    // The gap that says a connection died with no FIN and no RST. Which fact
-                    // applies is where the request stands: queued, only a door heard RESTATING its
-                    // place owes this stream a byte, and its sentence names the queue; out of it, any
-                    // door heard talking with no answer owes one. Neither asks once the answer began.
+                    // The gap that says a connection died with no FIN and no RST. Which applies is
+                    // where the request stands: queued, only a door heard RESTATING its place owes;
+                    // out of it, any door heard talking with no answer owes one.
                     if let Some(after) = dead
                         && !answered
                         && last_byte.elapsed() >= after
@@ -1874,7 +1790,7 @@ impl OpenAiProvider {
                 }
             }
             // The headers carried a 200 before this byte, so an `{"error":…}` chunk is the only
-            // place a mid-stream refusal can arrive; dropped, it left a half answer standing.
+            // place a mid-stream refusal can arrive; dropped, a half answer would stand.
             if let Some(refusal) = in_band_refusal(&chunk, status, retry_after) {
                 // After early queue headers the door's HTTP errors come as error events. Before
                 // any output they take the paths the status would have: a delta miss goes full,
@@ -2080,9 +1996,8 @@ fn eta_route(door: &str, answers: bool) {
 }
 
 /// The door's estimate of how long the wait to the first token runs, asked while a request stands
-/// in its queue: one ask in flight at most, and the next no sooner than [`qp::ETA_ASK`] after the
-/// last. The read runs on a thread of its own so a box busy working its queue cannot hold this
-/// stream's beat; its answer is taken on a later one.
+/// in its queue: one ask in flight at most, the next no sooner than [`qp::ETA_ASK`]. The read runs
+/// on a thread of its own so a busy box cannot hold this stream's beat; the answer lands later.
 struct Estimate {
     /// The prompt size the estimate is asked about, from the serialised request.
     n: u64,
@@ -2135,10 +2050,9 @@ impl Estimate {
         if Instant::now() < self.next {
             return None;
         }
-        // The line the door sends for its place is the cheap answer, and it comes on a beat of its
-        // own: a door that carries the number there says so within the first second, and asking it
-        // before that is a connect thrown away. A door that admits by header and then says nothing
-        // of its queue is still asked - nothing else will ever say the number.
+        // The line the door sends for its place is the cheap answer, on a beat of its own: a door
+        // that carries the number there says so within the first second, and asking it before that
+        // is a connect thrown away. A door that admits by header is still asked.
         if !restated && self.since.elapsed() < crate::queue_position::ETA_ASK {
             return None;
         }
@@ -2377,10 +2291,9 @@ fn in_band_refusal(chunk: &Value, status: u16, retry_after: Option<u64>) -> Opti
     })
 }
 
-/// The largest run a call block may hold the stream on. A run bigger than this is not a block:
-/// the model wrote `<｜DSML｜` and then an answer, and the held text goes out as the words it
-/// is. Generous on purpose — one call carrying a whole file is a block — but a bound, because the
-/// alternative is holding up a person's answer for the rest of the stream.
+/// The largest run a call block may hold the stream on. A run bigger than this is not a block: the
+/// model wrote `<｜DSML｜` and then an answer, and the held text goes out as words. Generous on
+/// purpose, but a bound: the alternative is holding up an answer for the rest of the stream.
 const MAX_BLOCK_BYTES: usize = 1 << 20;
 
 /// What the deltas build up, and the last chunk's usage.
@@ -2555,14 +2468,9 @@ impl Accumulator {
             .collect()
     }
 
-    /// The text that may go out now: everything up to the first byte that could still become a
-    /// call block.
-    ///
-    /// A block that closed is held out of the stream — it is either a second copy of the calls the
-    /// server made or the calls themselves, and only the end of the round says which — and a block
-    /// still open is held to its close and no further: the text after a block streams on, so a
-    /// block never holds up an answer. A run that stops looking like the marker is released the
-    /// moment it diverges, not at the end of the stream.
+    /// The text that may go out now: everything up to the first byte that could still become a call
+    /// block. A closed block is held out of the stream until the end of the round says which copy;
+    /// an open one is held to its close, and a run that diverges is released at once.
     fn text_out(&mut self) -> Vec<String> {
         let mut out = Vec::new();
         if self.dialect == crate::dialect::Markup::Plain {
@@ -3691,10 +3599,9 @@ mod tests {
         );
     }
 
-    /// Glm wrote one call's arguments as `{"memory": 8G}` and the transcript kept that text,
-    /// and llama-server parses every past `tool_calls[].function.arguments` — so the whole request
-    /// answers 500 and the session is dead on that door. One malformed call must cost its own
-    /// arguments, not the request; a well-formed one must not move a byte.
+    /// Glm wrote one call's arguments as `{"memory": 8G}` and llama-server parses every past
+    /// `tool_calls[].function.arguments`, so the whole request answers 500. One malformed call must
+    /// cost its own arguments, not the request; a well-formed one must not move a byte.
     #[test]
     fn one_malformed_tool_call_in_history_does_not_poison_the_request() {
         use letibot_transcript::{SystemOrigin, TranscriptItem, UserPart};
@@ -3885,14 +3792,9 @@ mod tests {
         );
     }
 
-    /// The cache probe is asked with the request the NEXT round would post, built by the
-    /// same builder `complete` posts from — not a reconstruction of it. Which replica a router sends
-    /// a request to, and how much of its prompt that replica still holds, is decided by `messages`,
-    /// `tools` and the template kwargs; a body assembled separately would report the cache of a
-    /// prompt nobody sends, and the session would keep or drop a prompt on the strength of the wrong
-    /// bytes. The conversation here is the shape a real one has — a seated prompt, tools, assistant
-    /// text, a tool call with its result, and a turn of more than one text part — so the two bodies
-    /// are compared over the fields the answer is about, not over two empty ones agreeing.
+    /// The cache probe is asked with the request the NEXT round would post, built by the same
+    /// builder `complete` posts from — not a rebuild: which replica a router sends to and how much
+    /// prompt it holds is decided by `messages`, `tools` and the template kwargs.
     #[test]
     fn the_probe_body_is_the_body_the_round_posts() {
         use letibot_transcript::{Speaker, ToolOutcome, TranscriptItem, UserPart};
@@ -4000,10 +3902,9 @@ mod tests {
         assert!(MessagesBackend::probe_body(&ResponsesLike, &req).is_none());
     }
 
-    /// A conversation that carries a picture has ONE body the round may post and another the
-    /// probe must post. The probe's endpoint refuses a prompt with media in it (400, by its own
-    /// documented rule), so the picture goes as the sentence a door that cannot see gets — and every
-    /// other part of the body stays the round's own, because the answer is about those bytes.
+    /// A conversation that carries a picture has ONE body the round may post and another the probe
+    /// must post: the probe's endpoint refuses media (400), so the picture goes as the sentence a
+    /// blind door gets, and every other part of the body stays the round's own.
     #[test]
     fn a_probe_names_a_picture_instead_of_sending_media_it_cannot_measure() {
         use letibot_transcript::{Speaker, TranscriptItem, UserPart};

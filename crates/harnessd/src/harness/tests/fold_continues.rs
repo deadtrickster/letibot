@@ -132,7 +132,7 @@ struct Case {
     dir: Scratch,
 }
 
-/// A self-hosted session with about 500 KB of history, whose next live round calls `read` `reads` times.
+/// A self-hosted session with a large history, whose next live round calls `read` `reads` times.
 fn session(tag: &str, reads: usize, flip: bool) -> Case {
     let dir = Scratch::new(tag);
     let root = dir.path.clone();

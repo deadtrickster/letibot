@@ -12,8 +12,8 @@ use letibot_tokencore::store::{DaemonLife, Store, SubagentRun};
 use letibot_tools::firecode::held::{self, HeldVm, Patience};
 
 /// A finished owner's VM is left this long before it is reaped - the most its own `down` waits
-/// on a copy-out (`firecode::COPY_OUT_CAP`, 600 s), so a reap never races the delivery of a
-/// child that has just finished.
+/// on a copy-out (`firecode::COPY_OUT_CAP`), so a reap never races the delivery of a child that
+/// has just finished.
 pub const FINISHED_GRACE_MS: u64 = 10 * 60 * 1000;
 
 /// A child whose parent finished this long ago, and which has written nothing for as long, is
@@ -24,7 +24,7 @@ pub const STALL_MS: u64 = 30 * 60 * 1000;
 pub const SWEEP_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// A daemon whose heartbeat is older than this is not known to be alive by its beat
-/// (`restart::BEAT` is 30 s).
+/// (`restart::BEAT`).
 const BEAT_STALE_MS: u64 = 3 * 30 * 1000;
 
 /// The daemon a running child's row names, as far as this store and this host can tell.

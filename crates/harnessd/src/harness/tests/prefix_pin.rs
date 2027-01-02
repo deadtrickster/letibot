@@ -1,10 +1,6 @@
 //! What a round is SENT above the history is the session's PINNED prefix: the system bytes and the
 //! tool list move only at a base rebuild - a re-seat or a compaction - so a note written off disk and
 //! a deploy that changes a tool's text leave every round until then byte-identical.
-//!
-//! The byte vocabulary throughout: a provider stub answers, so no GGUF and no server is needed, and
-//! these tests cannot be skipped by a build without `local` (`vocab_gguf()` is `None` there, and a
-//! fixture that returns early on it reports `ok` for a check that never ran).
 
 use super::*;
 
@@ -286,9 +282,9 @@ fn a_resumed_session_keeps_the_fixed_head_and_the_late_tier_it_was_sent() {
     assert!(!h.late_system().contains("note-two"));
 }
 
-/// A deploy that changes the fixed head tool list - here an earlier build seated a tool this one
-/// no longer has - is not sent to a session that was seated before it: the pinned bytes stay, the
-/// stale-prompt state is raised, and only a re-seat puts the new list on the wire.
+/// A deploy that changes the fixed head tool list is not sent to a session seated before it: the
+/// pinned bytes stay, the stale-prompt state is raised, and only a re-seat puts the new list on the
+/// wire.
 #[test]
 fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
     let dir = Scratch::new("pin-deploy");
@@ -304,7 +300,7 @@ fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
     let was = sent.rounds();
     assert_eq!(was.len(), 1);
 
-    // The deploy: an old build's head carried a tool this build's `head::schemas` no longer names.
+    // The deploy: a head seated with a tool this build's `head::schemas` does not name.
     let retired = serde_json::json!({
         "type": "function",
         "function": {
@@ -366,10 +362,9 @@ fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
     );
 }
 
-/// The late tier's tool-policy block is the one the session was SEATED with until a
-/// re-seat. A box that comes up with another threshold in force - as a deploy that changes the
-/// wording does - still gets the seated sentence on the resumed session's rounds, and only the
-/// re-seat composes the new one.
+/// The late tier's tool-policy block is the one the session was SEATED with until a re-seat: a box
+/// that comes up with another threshold in force still gets the seated sentence on the resumed
+/// session's rounds, and only the re-seat composes the new one.
 #[test]
 fn a_resumed_session_keeps_the_tool_policy_it_was_seated_with() {
     let dir = Scratch::new("pin-tool-policy");
@@ -389,8 +384,8 @@ fn a_resumed_session_keeps_the_tool_policy_it_was_seated_with() {
         );
         turn(&mut h, &sent, "first");
     }
-    // The deploy: an old build's head carried a tool this build's `head::schemas` no longer names,
-    // so the resume has a prompt to re-seat onto; and the box now seats another threshold.
+    // The deploy: a head seated with a tool this build's `head::schemas` does not name, so the
+    // resume has a prompt to re-seat onto; and the box now seats another threshold.
     let retired = serde_json::json!({
         "type": "function",
         "function": {
@@ -428,8 +423,7 @@ fn a_resumed_session_keeps_the_tool_policy_it_was_seated_with() {
 
 /// The tool text a restarted daemon sends is the STORED row's, byte for byte: the record of what the
 /// conversation was seated with, never what the new build would render. Staged here by rewriting
-/// that row, which is the only place a deploy's older text can live - a session cannot be handed a
-/// build it was not opened by.
+/// that row, the only place a deploy's older text can live.
 #[test]
 fn the_stored_tool_text_is_what_a_restarted_session_sends() {
     let dir = Scratch::new("pin-tools");
@@ -504,10 +498,9 @@ fn the_stored_tool_text_is_what_a_restarted_session_sends() {
     assert_ne!(third.1, now[1].1, "and it is not the stored copy");
 }
 
-/// The FIRST request of a fresh session has a budget, and the size of the notes directory
-/// does not set it. Three hundred notes here and every tool seated: the prefix (system + tool
-/// schemas) is in bytes on the byte vocabulary, and the budget is the number a change adding a
-/// tool's prose or a second copy of a note has to stay under.
+/// The FIRST request of a fresh session has a budget, and the size of the notes directory does not
+/// set it. The prefix (system + tool schemas) is in bytes on the byte vocabulary, and the budget is
+/// the number a change adding a tool's prose or a second copy of a note has to stay under.
 #[test]
 fn a_fresh_sessions_first_request_is_bounded_whatever_the_notes_directory_holds() {
     let dir = Scratch::new("first-request-budget");

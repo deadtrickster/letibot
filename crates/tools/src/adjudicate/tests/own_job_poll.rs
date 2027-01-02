@@ -1,8 +1,6 @@
 //! A session that waits on its OWN job with a clock of its own, instead of trusting the delivery.
-//!
-//! A `background: true` job's completion arrives on its own and `job_wait` returns the moment it
-//! ends. A shell command that sleeps and then reads the spill file is itself a job that dies at
-//! the foreground bound with no answer. The rung refuses the shape and names the handle.
+//! A `background: true` job's completion arrives on its own; a shell command that sleeps and then
+//! reads the spill file is itself a job that dies at the foreground bound. The rung refuses it.
 
 use super::*;
 
@@ -78,9 +76,8 @@ fn a_poll_on_the_sessions_own_job_is_refused_and_names_the_job() {
 }
 
 /// A plain `sleep` is nobody's job: the wait is refused only when the same command also names one
-/// of this session's job files, so the call a model makes to pace itself is untouched. The second
-/// row is the same read without a wait in it — one look at the output is exactly what `job_output`
-/// does, and a gate that refused it would be refusing the thing it tells the model to do instead.
+/// of this session's job files, so pacing is untouched. The second row is the same read without a
+/// wait in it - one look at the output is what `job_output` does, and it must not be refused.
 #[test]
 fn a_wait_that_touches_no_job_of_this_sessions_is_untouched() {
     for command in [

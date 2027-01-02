@@ -1,11 +1,6 @@
 //! Just enough HTTP/1.1 to speak the Docker Engine API over a unix socket: one request, one
-//! response, no keep-alive, no TLS.
-//!
-//! The proxy is the only path between a seat and the engine, so it has to read what a client wrote
-//! and write back what the engine said without either side noticing. Two pieces of HTTP matter and
-//! neither is optional: a `Transfer-Encoding: chunked` body (compose and the build client send
-//! one) is decoded and re-sent with a `Content-Length`, and a chunked answer is decoded the same
-//! way. A client cannot tell the difference; a proxy that dropped the body could.
+//! response, no keep-alive, no TLS. A chunked body is decoded and re-sent with a `Content-Length`,
+//! both ways, because a proxy that dropped a body is one a client could notice.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

@@ -75,9 +75,9 @@ fn the_header_shows_the_sessions_printed_handle_and_follows_a_rename() {
     );
 }
 
-/// The keymap line is centred, measured on the visible width of an already-painted bar, so the
-/// assertion is a BALANCE within one column - an odd remainder has to sit on one side and naming a
-/// side would be a rule nobody asked for. An over-long bar centres to itself and keeps its head.
+/// The keymap line is centred on the visible width of the painted bar, so the assertion is a
+/// balance within one column - an odd remainder sits on either side, and naming a side would be a
+/// rule nobody asked for. An over-long bar centres to itself and keeps its head.
 #[test]
 fn the_keymap_line_is_centred() {
     let a = app();
@@ -402,8 +402,8 @@ fn a_click_on_the_subagents_label_opens_the_subagents_pane() {
     let (col, w) = hits
         .subagents
         .expect("one subagent is running, so its label is drawn");
-    // The frame the click is measured against really does carry the label on that row  -
-    // the record and the glass agree, or the click below proves nothing.
+    // The frame the click is taken against really carries the label on that row - the record and
+    // the glass agree, or the click below proves nothing.
     let row = screen
         .get(hits.row)
         .expect("the recorded edge row is in the frame");

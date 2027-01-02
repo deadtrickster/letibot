@@ -258,9 +258,9 @@ fn the_call_is_one_exec_that_names_every_host() {
     assert!(schema.description.contains("deadline_s"));
 }
 
-/// What a book is told is what the supervisor needs, the start and then the ending, measured here because
-/// it is the contract between the two crates: a record with no identity is one the supervisor must not act
-/// on.
+/// What a book is told is what the supervisor needs, the start and then the ending: it is the
+/// contract between the two crates, and a record with no identity is one the supervisor must
+/// not act on.
 #[test]
 fn every_started_branch_is_written_down_with_its_host() {
     let _one = serial();

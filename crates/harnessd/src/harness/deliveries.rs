@@ -174,8 +174,8 @@ pub fn monitor_entries_of(
             ended: String::new(),
         })
         .collect();
-    // The last event of each name that is no longer live is how it ended; a name armed again
-    // later is live and listed above, and its earlier end is history the pane does not repeat.
+    // The last event of each name that is not live is how it ended. A name armed again is live and
+    // listed above, so the pane does not draw its earlier end beside it.
     let mut ended: Vec<&letibot_tools::exec::monitor::Firing> = Vec::new();
     for f in firings.iter().rev() {
         if live.iter().any(|m| m.name == f.name) || ended.iter().any(|e| e.name == f.name) {
@@ -386,13 +386,9 @@ fn stopped_closing(done: &[JobCompletion], tail: &str) -> String {
     )
 }
 
-/// The same sentence for a subagent, and the same rule: a subagent settles through the job channel
-/// because it IS one, and only the verb differs, since a child is read with `task_result`. A
-/// handed-up child is still collectable here, because every level shares the tree's handle list.
-///
-/// `inline_chars` is `leticode.toml`'s `subagent_answer_inline_chars`: an answer of at most that
-/// many characters is written into its own bullet whole, and a notice that inlined every answer says
-/// no `task_result` line at all - there is nothing left there to go and fetch.
+/// A subagent IS a job and settles through the job channel; a handed-up child is collectable here
+/// because every level shares the tree's handle list. `inline_chars` is the answer budget: within
+/// it the answer is written into its bullet whole, and a fully inlined notice says no pointer.
 pub(crate) fn subagent_notice(done: &[JobCompletion], mine: bool, inline_chars: usize) -> String {
     let mut s = String::from("[task] ");
     match (mine, done.len() == 1) {
@@ -442,10 +438,9 @@ pub(crate) fn subagent_notice(done: &[JobCompletion], mine: bool, inline_chars: 
         }
     }
     if mine {
-        // "calling `task_result` would only hold you … Read what it said with
-        // `task_result`" said don't and do in one breath, with `task="…"` for a known handle.
-        // Only over the children whose answer is not already here: the line points at what the
-        // notice left out, and a notice that carried all of them has nothing left to point at.
+        // The pointer names `task_result` with a real handle, and only over the children whose
+        // answer is not already in the notice: one that carried all of them has nothing left to
+        // point at.
         if !pointed.is_empty() {
             s.push_str(&format!("{TASK_CLOSING}{}.", handles_as("task", &pointed)));
         }
@@ -461,12 +456,9 @@ pub(crate) fn subagent_notice(done: &[JobCompletion], mine: bool, inline_chars: 
     s
 }
 
-/// The whole of a child's answer on one line, when the budget says the notice may carry it: `None`
-/// for a budget of `0` (pointer-only), for an answer over it, for a settle that carried no text, and
-/// for one whose lines are all blank - each of those keeps the first line and the pointer.
-///
-/// One line, because a notice is a row of bullets and the head's fold (`tui`'s `folded_notice`)
-/// knows no rule for a line inside one: an answer with newlines in it would be dropped whole.
+/// The child's whole answer, on one line, when the budget allows it: `None` for no budget, for an
+/// answer over it, or for one with no words on any line - each keeps the first line and pointer.
+/// One line because `tui`'s `folded_notice` drops a bullet that spans more than one line.
 fn inline_answer(c: &JobCompletion, inline_chars: usize) -> Option<String> {
     if inline_chars == 0 || c.answer.is_empty() || c.answer.chars().count() > inline_chars {
         return None;
@@ -494,10 +486,9 @@ pub(crate) fn handles_as(field: &str, done: &[JobCompletion]) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-/// One channel, two nouns: a job and a subagent arrive through the same queue and ring the same bell,
-/// and are told apart here rather than in two queues, because two queues would be a second mechanism
-/// for one thing. `owner != me` is what says whose a settlement was. `inline_chars` is the budget a
-/// child's own answer may be written into its notice whole - see [`subagent_notice`].
+/// One channel for both nouns: a job and a subagent arrive through the same queue and ring the
+/// same bell - two queues would be a second mechanism for one thing. `owner != me` says whose
+/// settlement it was; `inline_chars` is the child's answer budget, see [`subagent_notice`].
 pub(crate) fn completion_notices(
     done: Vec<JobCompletion>,
     me: &str,

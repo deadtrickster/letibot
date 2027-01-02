@@ -263,8 +263,8 @@ impl Fleet {
         self
     }
 
-    /// Shorten the wall clock on this module's own steps. A fake ssh answers in milliseconds,
-    /// and a test that measured [`remote::STEP_BOUND`] would be measuring a constant.
+    /// Shorten the wall clock on this module's own steps: a fake ssh answers in milliseconds, so a
+    /// test using the real bound would be waiting on a constant.
     pub fn with_bound(mut self, bound: Duration) -> Fleet {
         self.bound = bound;
         self
@@ -711,9 +711,8 @@ impl Ready {
         }
     }
 
-    /// How often this check may be asked, and the three numbers are three different costs: a port is a
-    /// TCP connect there, a log line is one read, and a `check` is a job of its own, so asking it every
-    /// 150 ms would spend two hundred processes on a thirty-second wait.
+    /// How often this check may be asked; the three numbers are three different costs: a port is a
+    /// TCP connect, a log line is one read, and a `check` is a job of its own.
     pub fn pace(&self) -> Duration {
         match self {
             Ready::Port(_) | Ready::Lease => Duration::from_millis(150),

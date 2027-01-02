@@ -1,10 +1,6 @@
-//! Prefill progress for a provider on this box (`hosting = "self"`). Three doors answer it, and
-//! which one a door uses is decided once for the door and remembered: the stream's own
-//! `return_progress` chunks (llama.cpp's chat-completions, the preferred one - nothing is polled),
-//! `GET /slots` (llama.cpp's per-slot counters), or sushi's `GET /metrics.json`. Each reading goes
-//! out as the `PromptProgress` the local llama path sends. A door that answers none of them - a
-//! TensorFold route that ignores `return_progress` and serves no endpoint at all - still gets a bar:
-//! the one [`super::prefill_estimate`] guesses from the prompt size and the speed this door showed.
+//! Prefill progress for a provider on this box (`hosting = "self"`). Its source is chosen once per
+//! door: the stream's own `return_progress` chunks (preferred, nothing polled), `GET /slots`, or
+//! sushi's `/metrics.json`; a door that answers none gets [`super::prefill_estimate`].
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -170,12 +166,9 @@ pub(crate) fn reading(metrics: &serde_json::Value) -> Option<(u64, u64)> {
     (total > 0).then(|| (n("prefill_tokens_live").unwrap_or(0).min(total), total))
 }
 
-/// A reading of the same gauges for the wait BEFORE a prefill: how many requests the door is holding
-/// for a slot. This is the stage `reading` cannot see - nothing is prefilling, so there is no bar -
-/// and the one the operator's own server makes them sit through: a door with one slot answered a
-/// second request 132 s later with nothing on the screen but the wait row, which reads as a hang.
-/// `None` only when the door says no gauge at all; a `0` is the door saying its queue is empty, and
-/// that is what takes the row's clause down.
+/// A reading of the same gauges for the wait BEFORE a prefill: how many requests the door holds
+/// for a slot - the stage `reading` cannot see, since nothing is prefilling and there is no bar.
+/// `None` only where the door says no gauge; a `0` is an empty queue, which takes the clause down.
 pub(crate) fn waiting(metrics: &serde_json::Value) -> Option<u64> {
     metrics
         .get("gauges")?
@@ -218,10 +211,9 @@ pub(crate) struct Round {
     /// Set by the sink when the stream itself carried the progress: the door needs no endpoint, and
     /// a round that says nothing this way takes the door off `Stream`.
     pub progress: Arc<AtomicBool>,
-    /// Set on anything the door has said about this round - a progress frame, a prefill reading,
-    /// a queue depth. The silence watch reads this as well as `spoke`; the first-byte ladder does
-    /// not, since a door that says "three ahead of you" has not started answering, and re-sending
-    /// while it waits is what that ladder exists to stop.
+    /// Set on anything the door said this round: a frame, a prefill reading, a queue depth.
+    /// The silence watch reads this and `spoke`; the first-byte ladder reads only `spoke`, since
+    /// a door that says "three ahead of you" has not started answering.
     pub said: Arc<AtomicBool>,
     /// What the session knows about the prompt this round is sending, for the bar a door that says
     /// nothing gets anyway. `Some` only on a self-hosted door: [`super::prefill_estimate`].
@@ -263,9 +255,8 @@ impl PrefillWatch {
         };
         let plan = plan_of(&door, on_the_stream);
         // The estimated bar needs this thread even where the polling plan has settled on `Nothing`,
-        // and a door that answers no progress endpoint at all is exactly the one that decides
-        // `Nothing` - which is how a 140 000-token round on such a door came to have no watch, and
-        // no bar, from its second round on.
+        // and a door that answers no progress endpoint is exactly the one that decides `Nothing` -
+        // so the plan alone would leave that door with no thread to draw the bar it never reports.
         let estimating = round.estimate.is_some_and(|e| e.to_read() > 0);
         if matches!(plan, Plan::Nothing) && !estimating {
             return watch;
@@ -415,10 +406,9 @@ impl PrefillWatch {
                         }
                     }
                     Ok(Some(Pick::Reading(_))) => {}
-                    // Nothing is prefilling and the door says requests are waiting for a slot: this
-                    // round is one of them. Said ONCE per change - two minutes in the line is one row
-                    // that moves, not a frame every poll - and the watch keeps polling, because the
-                    // wait ends with a reading and the bar takes the clause's place.
+                    // Nothing is prefilling and the door says requests wait for a slot: this round
+                    // is one of them. Said ONCE per change, not per poll: a long wait is one row
+                    // that moves; the watch keeps polling until a reading replaces the clause.
                     Ok(Some(Pick::Queued(n))) if stream_only => {
                         if seen != Some(n) {
                             seen = Some(n);
@@ -502,20 +492,9 @@ struct Silent {
     queue: Option<Plan>,
 }
 
-/// A round whose stream has said nothing about its own prefill, which the operator reads as a
-/// hang: a door that ignores `return_progress` and has no progress endpoint gives neither a bar
-/// nor a queue depth.
-///
-/// Two things come out of that silence, in this order:
-///
-/// * the depth of the line at the door, after six of the door's own poll intervals. A door
-///   holding the request for a free slot sends no byte until one is free, and "three ahead of
-///   you" beats any guess at speed, so the bar stays down while the door says there is a line;
-/// * the estimated bar, from [`prefill_estimate::ESTIMATE_AFTER`] of silence, once a second, until
-///   the door speaks - a measured frame always takes over.
-///
-/// The first token closes the bar at `processed == total` and ends the thread; the head takes the
-/// row down on the delta itself, whatever this last frame says.
+/// A round whose stream says nothing about its own prefill: no bar, no queue depth. First the
+/// line depth, after six of the door's own polls, beats any guess: a door holding a slot sends no
+/// byte; then the estimated bar until the door speaks - a measured frame always takes over.
 fn silent_stream(s: Silent, round: Round, started: Instant) {
     let Silent {
         hub,
@@ -1171,8 +1150,7 @@ mod tests {
     }
 
     /// The door is full and says so BEFORE there is a token counter to read: the depth is said once
-    /// per change, and when the door admits the prompt the bar takes the clause's place carrying the
-    /// REAL counters. This is the whole of what the operator could not see for 132 s.
+    /// per change, and the bar that follows carries the real counters and takes its place.
     #[test]
     fn a_round_waiting_for_a_slot_says_its_depth_then_the_bar() {
         let said = Arc::new(AtomicBool::new(false));

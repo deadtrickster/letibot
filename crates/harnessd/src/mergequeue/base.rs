@@ -1,9 +1,6 @@
 //! Where a new package's branch is cut from: the repository's queue target by default, never the
-//! HEAD of whatever checkout happens to be open; `head` or a ref is an explicit opt-in.
-//!
-//! The target is the project's `[queue] target` (else `main`/`master`), fetched from `origin` into
-//! `refs/remotes/origin/<target>` when there is one, and falling back to the local branch when
-//! there is no remote.
+//! HEAD of whatever checkout happens to be open; `head` or a ref is an explicit opt-in. The target
+//! is `[queue] target` (else `main`/`master`), fetched from `origin` when there is one.
 
 use std::path::Path;
 
@@ -23,10 +20,9 @@ pub struct Base {
 pub const TARGET: &str = "target";
 pub const HEAD: &str = "head";
 
-/// Resolve the commit a package's branch is cut from.
-///
-/// `repo` is the repository the branch lives in. `source` is the folder the caller named, whose
-/// HEAD `base: head` means. `base` is the argument as given: `None` or `target`, `head`, or a ref.
+/// Resolve the commit a package's branch is cut from. `repo` is the repository the branch lives
+/// in; `source` is the folder the caller named, whose HEAD `base: head` means; `base` is the
+/// argument as given: `None` or `target`, `head`, or a ref.
 pub fn resolve(repo: &Path, source: &Path, base: Option<&str>) -> Result<Base, String> {
     let given = base.map(str::trim).filter(|b| !b.is_empty());
     match given {

@@ -102,13 +102,9 @@ impl Harness {
         self.append_imported(&[item])
     }
 
-    /// Run an operator's admitted call, in this session, and put it in the transcript: the daemon runs it because the
-    /// payload must be the one this program would have produced, and the gate is not consulted because the call was
-    /// already admitted against the door's allowlist. The size is noted between the run and the append.
-    ///
-    /// This is the PERSON's console: a head that is a program's reaches
-    /// [`Self::run_operator_call_by`] with [`letibot_tools::Actor::Unsaid`], and nothing about a call
-    /// it made is recorded as a person's act.
+    /// Run an operator's admitted call here and put it in the transcript: the gate is skipped
+    /// because the call was already admitted against the door's allowlist, and the daemon runs it
+    /// so the payload is this program's own. A program head uses [`Self::run_operator_call_by`].
     pub fn run_operator_call(
         &mut self,
         call_id: &str,
@@ -173,12 +169,9 @@ impl Harness {
             .map_err(|e| e.to_string())
     }
 
-    /// Run the operator's own shell line (`!`), and append both halves as rows: the daemon runs it because a head has
-    /// no exec host, no confinement and no standing environment, and that environment carries the socket `sudo` needs.
-    /// Nothing gates it, and both rows go in one append, the result as a `ToolResult` that gets no `Speaker`.
-    ///
-    /// This is the PERSON's console: a `!` line from a head whose kind is a program's reaches
-    /// [`Self::run_operator_shell_by`] with [`letibot_tools::Actor::Unsaid`].
+    /// Run the operator's shell line (`!`) as two transcript rows, ungated: the daemon runs it
+    /// because a head has no exec host, confinement or standing environment - and that one carries
+    /// the socket `sudo` needs. A program head uses [`Self::run_operator_shell_by`].
     pub fn run_operator_shell(&mut self, line: &str, who: &str) -> Result<(), String> {
         self.run_operator_shell_by(line, who, letibot_tools::Actor::Person)
     }

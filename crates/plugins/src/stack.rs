@@ -120,9 +120,9 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// A module that burned the whole budget one call is allowed: what it spent, and what it had. Both,
-/// because a sentence about it has to say the spend - the budget alone reads as *all of this was
-/// used* about a number nobody measured.
+/// A module that burned the whole budget one call is allowed: what it spent, and what it had.
+/// Both, because a sentence about it has to say the spend: the budget alone reads as "all of this
+/// was used" about a number nobody measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spent {
     /// What the call burned, as the engine reports it. An engine answers the whole budget for a store
@@ -144,11 +144,9 @@ pub struct Resolved {
     /// Set for a guard hook (`on_tool_call`) when a layer failed or the resolution gave up:
     /// the layer's id and why. The caller refuses the call; a failed guard never reads as a pass.
     pub refused: Option<(String, String)>,
-    /// The layer whose module burned the whole budget one call is allowed, and what it spent, when the
-    /// resolution ended that way. A spent budget is not a distinguishable trap: the engine reports
-    /// it as one with no word about fuel anywhere in it, so the only honest witness is
-    /// [`Module::fuel`] having reached [`Module::budget`] - and a caller that wants to say *ran out
-    /// of fuel* has to be told which layer did it, and how much it burned.
+    /// The layer whose module burned the whole budget one call is allowed, and what it spent, when
+    /// the resolution ended that way. The engine's trap names no fuel, so the only witness is
+    /// [`Module::fuel`] reaching [`Module::budget`]; the caller is told which layer and how much.
     pub spent: Option<(String, Spent)>,
 }
 
@@ -535,8 +533,8 @@ impl Stack {
     }
 
     /// The fuel a layer's module burned on its last call - the price per hook, which `plugin test`
-    /// reports. `None` for a module that never loaded: *nothing was measured* is not *it cost
-    /// nothing*. The number is the engine's last call, so ask it right after the call you care about.
+    /// reports. `None` for a module that never loaded: nothing measured is not it costing nothing.
+    /// The number is the engine's last call, so ask it right after the call you care about.
     pub fn fuel(&self, id: &str) -> Option<u64> {
         self.wired
             .get(id)
@@ -746,12 +744,9 @@ impl Stack {
             .unwrap_or_default()
     }
 
-    /// Resolve one hook through the stack, from the top: pass or unchanged falls through, mask stops
-    /// everything below, `below` round trips, anything else answers. A failed layer is recorded and
-    /// skipped, except a guard hook ([`FAIL_CLOSED`]), where a failure sets `refused`.
-    /// The layers that would have answered `hook` and may not, because it is one only a pinned
-    /// layer decides. The host says the pin line once per layer: a silent fall-through to the fixed
-    /// ladder is how a project's own limit policy comes to be ignored without anybody knowing.
+    /// Resolve one hook from the top: pass or unchanged falls through, mask stops everything below,
+    /// `below` round trips, anything else answers; a failed layer is recorded and skipped, except a
+    /// guard hook ([`FAIL_CLOSED`]), where it sets `refused`. The unpinned layers it skips.
     pub fn unpinned_deciders(&self, hook: &str) -> Vec<&Layer> {
         if !decides(hook) {
             return Vec::new();

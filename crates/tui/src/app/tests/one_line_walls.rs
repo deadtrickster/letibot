@@ -162,10 +162,9 @@ fn the_length_caps_new_closing_is_one_row_at_eighty_columns() {
     assert_eq!(popup, text);
 }
 
-/// A parent's brief in its CHILD's conversation is the prompt it was written as: the speaker named
-/// once on the head of it, the whole text wrapped under that, no notice head and no `click for
-/// details` - the child reads its instructions, it does not click for them. The named form, as the
-/// older rows in the store carry it.
+/// A parent's brief in its CHILD's conversation is drawn as the prompt it was: the speaker named
+/// once on its head, the text wrapped under it, no notice head and no `click for details` - the
+/// child reads its instructions, it does not click for them.
 #[test]
 fn a_parents_message_is_drawn_as_a_prompt_at_eighty_columns() {
     let text = "message from your parent session `s-gatekeeper`: Two new constraints from the \
@@ -263,7 +262,7 @@ fn a_row_mixing_a_parents_message_with_a_notice_keeps_the_card() {
 }
 
 /// And the same words on the OTHER edge stay a notice: a parent's own transcript holds a message
-/// FROM a session, not the prompt it wrote, so it is the one line every notice is measured by.
+/// FROM a session, not the prompt it wrote, so it is one line like every notice.
 #[test]
 fn the_same_words_from_another_session_are_still_one_row() {
     let brief = "Two new constraints from the operator, fold them into the plan before you finish. \

@@ -73,8 +73,7 @@ fn a_start_is_placed_over_the_socket_and_its_hold_is_shown() {
 }
 
 /// The other half of the same call: a headless start whose `[seat] default` says `vm` takes the
-/// warm tap the fleet has. This is the gap closing - `vm_ready` used to be filled only to decline,
-/// so the service answered `host:` for every seat and the file's word never reached the ladder.
+/// warm tap the fleet has, because `vm_ready` is filled for a grant as well as a decline.
 #[test]
 fn a_vm_seat_takes_the_warm_tap_the_fleet_has() {
     let path = temp_socket("vm-seat");

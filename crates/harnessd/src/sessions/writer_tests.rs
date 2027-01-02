@@ -122,10 +122,9 @@ fn a_second_session_cannot_write_one_transcript() {
         .expect("a restart opens the session it left");
 }
 
-/// The resume door's question, answered from the writer row: a session a live process holds is
-/// named as held - here by the first `Sessions`, standing where another daemon would - and the
-/// claim gone, nobody holds it. The door reads this before it announces a restore; the open
-/// refuses the same session by the same rule (`writer::held`), so the two cannot disagree.
+/// The resume door's question, answered from the writer row: a live process's claim names the
+/// session held, a dropped claim names nobody holding it. The open refuses the same session by the
+/// same rule (`writer::held`), so the two cannot disagree.
 #[test]
 fn the_resume_door_is_told_who_holds_a_session_by_the_rule_the_open_refuses_by() {
     let dir = TempDir::new("holder");

@@ -1,7 +1,6 @@
 //! One step in a process of its own, so it ends properly when the driver does not live to see it.
-//! Its directory is the whole conversation: `spec.json` in, `claim.json` when a runner has taken
-//! it, `command.json` for the process it started, `result.json` when it ended. A command's output
-//! is `stdout` and `stderr`; a session's answer is `answer`, its own id and cost in `summary.json`.
+//! Its directory is the whole conversation: `spec.json` in, `claim.json` when a runner takes it,
+//! `command.json` for the process, `result.json` when it ended, and `summary.json` for a session.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -154,8 +153,7 @@ fn command(dir: &Path, spec: &Spec, c: &CommandSpec) -> Result<Outcome, (ErrorKi
 
 /// Start a session and wait for its final answer, through the launcher's one-shot: the launcher is
 /// what knows this box's socket, store and providers, and `--prompt` ends when the answer is in.
-/// The answer is `answer` in the step's folder and the session's own id is in `summary.json`, so
-/// the step can be read after the fact and a lost step can be traced to the session it opened.
+/// The answer lands in the step's folder and the session's own id in `summary.json`.
 fn session(dir: &Path, spec: &Spec, s: &SessionSpec) -> Result<Outcome, (ErrorKind, String)> {
     let failed = |why: String| (ErrorKind::Failed, why);
     let folder = PathBuf::from(&spec.folder).join(s.cwd.as_deref().unwrap_or(""));

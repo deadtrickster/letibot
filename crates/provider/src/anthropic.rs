@@ -1,6 +1,6 @@
-//! The Anthropic Messages client. `anthropic-version: 2023-06-01`, the last that keeps `temperature`,
-//! `top_p`, `top_k`. Thinking is asked as `adaptive` and retried once as `enabled` on a 400; a turn
-//! that must not think sends no `thinking`. A rejected signed thinking block is stripped and retried.
+//! The Anthropic Messages client. The API version keeps `temperature`, `top_p`, `top_k`; thinking
+//! is asked as `adaptive` and retried once as `enabled` on a 400, and a turn that must not think
+//! sends no `thinking`. A rejected signed thinking block is stripped and retried.
 
 pub mod request;
 pub mod stream;
@@ -27,7 +27,7 @@ use crate::openai::{
 use crate::presets::Preset;
 
 /// The version every model and every compatible endpoint reads, and the last one where the
-/// operator's `temperature`/`top_p`/`top_k` are still fields: `2026-10-21` removes them.
+/// operator's `temperature`/`top_p`/`top_k` are still fields.
 pub const API_VERSION: &str = "2023-06-01";
 
 /// `max_tokens` is REQUIRED and has no default of its own. This is the number a request gets when
@@ -301,9 +301,8 @@ impl AnthropicProvider {
         let bearer = (self.creds.from == "$ANTHROPIC_AUTH_TOKEN")
             .then(|| format!("Bearer {}", self.creds.key));
         // The post goes on a thread of its own and this one waits in beats - see [`crate::beat`]. A
-        // door that is holding the request for a slot answers in minutes, and a round that sat in
-        // `send` heard nothing at all in between: no interrupt, no `/models --abort now`, no line
-        // typed while the person waited.
+        // door holding the request for a slot answers in minutes, and a round that sat in `send`
+        // heard no interrupt, no `/models --abort now`, no line typed while the person waited.
         let (agent, url, key, sent) = (
             self.agent.clone(),
             self.url.clone(),
@@ -398,8 +397,7 @@ impl AnthropicProvider {
         }
         // The lines come off a thread of their own for the same reason as the post: a door that has
         // sent its headers and is thinking sends no line at all, and the beat is the only place the
-        // round can hear a stop while that goes on. An open stream has its own silence bound,
-        // which is not the wait for the first byte's.
+        // round can hear a stop. An open stream has its own silence bound, not the first byte's.
         let lines = lines_off_thread(silent_body(
             resp.into_body().into_reader(),
             silence_bound(self.stream_silence, self.answer),
@@ -436,7 +434,7 @@ impl AnthropicProvider {
             let event: Value = serde_json::from_str(data)
                 .map_err(|e| BackendError::Malformed(format!("{e} in event {data}")))?;
             // The headers carried a 200 before this byte, so an `error` event is the only place a
-            // mid-stream refusal can arrive; dropped, it left a half answer standing.
+            // mid-stream refusal can arrive; dropping it leaves a half answer standing.
             if let Some(refusal) = in_band_refusal(&event, retry_after) {
                 return Err(refusal);
             }
@@ -669,9 +667,8 @@ impl MessagesBackend for AnthropicProvider {
                 return outcome;
             };
             // One retry each, never a ladder: a second refusal is the answer. All are 400s, so
-            // nothing of an answer has been read and the same bytes may go again.
-            // A refused DOCUMENT first: the model may be fine with everything else and take no PDF,
-            // and the retry sends the same file's extracted text instead.
+            // nothing of an answer has been read and the same bytes may go again. A refused
+            // document is retried first: the retry sends the same file's extracted text instead.
             if !tried_without_documents
                 && senses.takes_pdfs()
                 && crate::messages::carries_documents(req.items.iter().chain(req.tail.iter()))

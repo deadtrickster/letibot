@@ -88,15 +88,9 @@ impl App {
         self.jobs_view().running_line()
     }
 
-    /// The jobs pane's facts, in rano's words: the daemon's table as it stands, the fold
-    /// of the finished ones, and the cursor.
-    ///
-    /// `JobEntry::slug` is on the wire but not drawn: rano's `JobRow` has no field for it, and a slug put into `id` or `command` would
-    /// break `ReadJobOutput` or encode structure as words. Until rano adds one, `/job` shows it beside the id (`Harness::job_lines`).
-    ///
-    /// `JobEntry::child` is drawn, in the same way: the `how` column is the one the pane reads for
-    /// "how this job came to be", and a child's row says which child. `id` stays the handle, since
-    /// `ReadJobOutput` asks for the output by it — and a child's handle is not this session's to read.
+    /// The jobs pane's facts, in rano's words: the daemon's table as it stands, the fold of the
+    /// finished ones, and the cursor. `child` is drawn in the `how` column; `slug` is on the wire
+    /// but not drawn, since `JobRow` has no field for it and `id` must stay the handle.
     pub(crate) fn jobs_view(&self) -> JobsPane {
         JobsPane {
             // The rows a `/` filter keeps: the stops, the cursor and the drawing are one list, so a

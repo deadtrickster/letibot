@@ -50,9 +50,8 @@ fn restates_outcome(line: &str, word: &str) -> bool {
 }
 
 /// The payload's first line after any `<<<…>>>` marker, when it is the envelope's own `outcome:`
-/// line for this row's word: `ToolResult::render` writes it there, ahead of the notes and the body,
-/// and only for an outcome that did not succeed. A later `outcome:` line is a tool's own field -
-/// `ask_user_question` writes `outcome: ok` in its exchange - and is not this line.
+/// line for this row's word (`ToolResult::render` writes it ahead of notes and body, only for a
+/// failure). A later `outcome:` line is a tool's own field, not this one.
 fn envelope_outcome_line(payload: &str, word: &str) -> bool {
     envelope_outcome_at(payload, word).is_some()
 }
@@ -162,13 +161,9 @@ pub(crate) fn command_run(items: &[SnapshotItem], at: usize) -> Option<String> {
     Some(arguments.get("command")?.as_str()?.to_string())
 }
 
-/// The lists of rows in a call's arguments, as the card's lines: any top-level array whose elements
-/// are objects that say what they are (`content`). That is `todo_write`'s `todos`, `update`,
-/// `operator` and `postponed`, and it is almost nothing else the head runs - `pids`, `hosts` and
-/// `skills` are arrays of scalars, and an `edit` carries prose rather than rows.
-///
-/// The arguments are the call's own JSON text, as the transcript row carries it; one that does not
-/// parse lists nothing, which is what a card with nothing to show does.
+/// The lists of rows in a call's arguments, as the card's lines: any top-level array of objects
+/// that say what they are (`content`), which is `todo_write`'s rows and little else. Arguments
+/// that do not parse as JSON list nothing.
 fn rows_in_arguments(arguments: &str) -> Vec<String> {
     let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(arguments)
     else {
@@ -318,12 +313,9 @@ pub(crate) fn tool_result_row_lines(
     // A write that changed nothing is not `Wrote`: the tool pushes an excerpt for every write it
     // makes, so an `ok` writer with none touched no file, and the reason for that is the row.
     let unchanged = crate::ui::unchanged_write(name, edits, outcome);
-    // The envelope is the model's, so it is noise on a screen. What is left is the command's own
-    // bytes, drawn as code where the payload has a language and by `letibot_ui::ansi::line` where a
-    // program coloured them itself (see [`payload_lines`]).
-    // The envelope's `outcome:` line is the header's word a second time: the header carries
-    // the word, rano draws the reason under it, and this line repeated both. Dropped here, where the
-    // payload is laid out, so the fold, the seam's count and the window all see one text.
+    // The envelope is the model's, so it is noise on a screen; what is left is the command's own
+    // bytes (see [`payload_lines`]). Its `outcome:` line repeats the header's word and reason, so
+    // it is dropped here, where the fold, the seam's count and the window all see one text.
     let word = display_outcome(outcome).word();
     // A leticode tool called from inside Claude Code answers in the bridge's JSON: folded, the
     // row draws one line of it, and `/t` shows the JSON whole.
@@ -394,10 +386,9 @@ pub(crate) fn tool_result_row_lines(
         _ => String::new(),
     };
     let verb = rano::agent::card::Verb::of(&shown);
-    // An edit draws its diff, not the tool's prose - when this head holds both sides; a
-    // row it did not watch keeps the prose, which is the `Replayed` rule. The fold is the head's
-    // own: the rows handed to the widget are the ones the card has room for, and `folded` is what
-    // fell under the cut, said once in the seam under the card.
+    // An edit draws its diff, not the tool's prose, when the head has both sides; a row it never
+    // watched keeps the prose. `folded` is the rows that fell under the card's cut, said once in
+    // the seam under it.
     let (diff, folded) = edit
         .filter(|_| verb.is_an_edit())
         .map_or((None, None), |e| {
@@ -490,11 +481,9 @@ pub(crate) fn tool_result_row_lines(
         cell.set(max);
     }
     let mut rendered = row_strings(&layout.lines, p);
-    // An edit's header counts its CHANGE, not the tool's prose: rano's ` · N lines` is the payload's
-    // line count, and a write's payload is one line of prose however long the file (`Wrote
-    // test_calc.py · 1 line` for 28 lines, the 12-24 sweep's tui-05). The clause is rewritten on
-    // the drawn row, like `/t unfolds it` below; a clause that grew has its columns taken from the
-    // subject, which is what rano would have done with the count itself.
+    // An edit's header counts its CHANGE, not the tool's prose: rano's ` · N lines` is the
+    // payload's line count, and a write's payload is one line however long the file. The clause is
+    // rewritten on the drawn row; one that grew takes its columns from the subject.
     if let Some(e) = count_the_change {
         let words = crate::ui::transcript::call::change_words(e);
         if let Some(old) = count_clause(&without_control_lines(&rendered[0])) {
@@ -616,10 +605,9 @@ pub(crate) fn tool_result_row_lines(
             p,
         ));
     }
-    // The whole of a call whose arguments are prose the header cut short - a child's brief, a
-    // message sent to a child. The clause says the words exist and names both doors onto them. Under
-    // the row's card and never instead of it (`asked_card`'s rule), and LAST: `App::brief_rows_in`
-    // claims exactly the row's last line, so a clause drawn anywhere else is a door on nothing.
+    // The clause for a call whose arguments are prose the header cut short: it says the words exist
+    // and names both doors onto them. Under the row's card and never instead of it, and LAST -
+    // `App::brief_rows_in` claims exactly the row's last line.
     if let Some(brief) = ctx.call_brief {
         rendered.extend(row_strings(
             &[call_clause(brief.text.chars().count()).into()],
@@ -704,15 +692,9 @@ pub(crate) struct CallBrief {
     pub(crate) text: String,
 }
 
-/// The whole text a call carried, when its row could not show it. `task`, `task_start` and
-/// `task_message` write a brief or a message into their arguments, and the result row's header shows
-/// a cut of it: the operator reads `task_message a-child "The two revie…" · ok` and the words the
-/// model sent are nowhere on the screen. Read back off the assistant row that proposed the call - the
-/// same lookback `rows_asked` uses, because a result row says how a call ended and never what was
-/// written into it.
-///
-/// `None` for every other tool, for prose short enough for the header, and for a row with no round
-/// above it (an operator-run call).
+/// The whole text a call carried when its row could not show it: `task`, `task_start` and
+/// `task_message` put a brief in their arguments, and the result header shows only a cut. Read back
+/// off the assistant row that proposed it; `None` for other tools, short prose, or operator calls.
 pub(crate) fn call_brief(items: &[SnapshotItem], at: usize) -> Option<CallBrief> {
     let Some(TranscriptItem::ToolResult { name, call_id, .. }) =
         items.get(at).and_then(|it| it.item.as_ref())
@@ -737,11 +719,9 @@ pub(crate) fn call_brief(items: &[SnapshotItem], at: usize) -> Option<CallBrief>
         .flatten()
 }
 
-/// A call's arguments as a person reads them: the prose first and whole, then the rest of the
-/// arguments as `key: value` lines. Raw JSON escapes every newline, which is what made the row's `…`
-/// unreadable; the popup shows the message the model wrote, with the facts of the call under it.
-///
-/// `None` when no string in the arguments is long enough to need a door of its own.
+/// A call's arguments as a person reads them: the prose first and whole, then the rest as
+/// `key: value` lines - raw JSON escapes every newline. `None` when no string needs a door of
+/// its own.
 fn brief_in_arguments(arguments: &str) -> Option<CallBrief> {
     let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(arguments)
     else {
@@ -899,11 +879,9 @@ fn seam_line(seam: &letibot_transcript::seam::Seam) -> rano::render::Line {
     )])
 }
 
-/// The rows a call asked for, as lines: the list's name in the seam's role, each row plain. One row
-/// each - a card row is one row, and the transcript row above carries the call whole.
-///
-/// Set in by [`BODY_INSET`]: rano's own payload rows carry two columns of gutter under the header,
-/// and these lines continue that column rather than starting a new one at the card's edge.
+/// The rows a call asked for, as lines: the list's name in the seam's role, one plain row each.
+/// Set in by [`BODY_INSET`] to continue rano's two-column gutter rather than start a new column at
+/// the card's edge.
 fn asked_card(asked: &[String], w: usize) -> Vec<rano::render::Line> {
     asked
         .iter()
@@ -1104,8 +1082,8 @@ mod tests {
         assert_eq!(plain, sentences(RUST));
     }
 
-    /// A command's output that is prose stays prose — that is every payload before this existed, and
-    /// an unknown language is not a reason to paint anything.
+    /// A command's output that is prose stays prose: an unknown language is not a reason to paint
+    /// anything.
     #[test]
     fn a_payload_with_no_language_is_drawn_plain() {
         let out = "   Compiling letibot-tui v0.6.0\n    Finished dev profile in 12.3s\n";

@@ -1,7 +1,6 @@
 //! The host side of a workflow (`docs/design/wasm-workflows.md`): [`run::Run`] is one run's
 //! directory and journal, [`driver::drive`] calls the guest and settles what it asks for,
-//! [`step`] is the child process that does one step, [`board`] draws the run as todo rows, and
-//! [`progress`] writes the run's own picture of where each node stands.
+//! [`step`] is one child process, [`board`] draws the run, [`progress`] writes each node's state.
 
 pub mod board;
 pub mod driver;

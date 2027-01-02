@@ -637,7 +637,7 @@ fn an_elbow_edge_goes_round_a_box_it_was_told_to_leave_from_its_far_side() {
 }
 
 /// The plain elbow, with no exit or entry to honour, still crosses between the two boxes at the
-/// midpoint of their facing sides - what every diagram drawn before this relied on.
+/// midpoint of their facing sides.
 #[test]
 fn a_plain_elbow_still_crosses_at_the_midpoint() {
     let pts = polyline_points(&one_edge(&svg_of(&elbow_model(

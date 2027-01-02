@@ -101,7 +101,7 @@ fn picture_of(media: letibot_transcript::media::Media) -> TranscriptItem {
     }
 }
 
-/// A picture whose row says it decodes to 108 MB. Its bytes here are few.
+/// A picture whose row declares a very large decoded size; its bytes here are few.
 fn huge(call: &str) -> TranscriptItem {
     let mut item = picture(300, 100);
     if let TranscriptItem::ToolResult { call_id, media, .. } = &mut item {

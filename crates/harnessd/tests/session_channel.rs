@@ -799,9 +799,9 @@ fn a_peers_message_to_a_busy_worker_owned_session_lands_at_the_round_boundary() 
 
     let peer = a_session(peer_id, &parts, &cfg, registry.clone());
 
-    // The turn is driven on a thread of its own, because the worker is INSIDE a turn when
-    // this test wants to speak to it - which is the whole state being measured. `Sessions` is
-    // borrowed for the length of the turn and nothing else touches it.
+    // The turn is driven on a thread of its own, because the worker is inside a turn when this
+    // test wants to speak to it, which is the whole state being tested. `Sessions` is borrowed
+    // for the length of the turn and nothing else touches it.
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let _ = sessions.submit_operator(main_id, "read the note, then answer");

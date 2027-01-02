@@ -65,8 +65,8 @@ fn deepseek_window() -> Config {
     cfg
 }
 
-/// a reasoning-heavy history is judged at the window's REAL edge. The provider counted 880k over a ledger ~3.4x
-/// that, so the ratio reading put it past the wall and compacted a conversation with 108k of its window free.
+/// A reasoning-heavy history is judged at the window's REAL edge: a ratio reading of the
+/// ledger's ~3.4x count puts it past the wall while the window still has room.
 #[test]
 fn a_reasoning_heavy_history_meets_the_wall_at_the_providers_count() {
     let mut w = Wall::new(20_000);
@@ -117,9 +117,8 @@ fn a_reasoning_heavy_history_meets_the_wall_at_the_providers_count() {
     );
 }
 
-/// a restart whose last append was a notice comes back at the provider's count, and does not compact. Measured: a
-/// session the provider counted at ~740k compacted to 75k, because the stored pair's ledger no longer EQUALLED the
-/// rebuilt one, so the window went unscaled.
+/// A restart whose last append was a notice comes back at the provider's count and does not
+/// compact: the stored pair's ledger must still EQUAL the rebuilt one, or the window goes unscaled.
 #[test]
 fn a_restart_after_a_notice_recovers_the_providers_count_and_does_not_compact() {
     let mut w = Wall::new(20_000);
@@ -266,9 +265,8 @@ fn a_fork_of_a_byte_ledger_is_sized_by_the_last_measured_ratio() {
     );
 }
 
-/// A round that carries tools echoes its reasoning, so the count of what will be sent includes it: before this,
-/// a thought written after the last measurement was left out and the wall was short by a round's thought. A request
-/// with no tools is sent without it and counts nothing.
+/// A round that carries tools echoes its reasoning, so the count of what will be sent includes it,
+/// even a thought written after the last measurement; a request with no tools is sent without it.
 #[test]
 fn a_round_that_carries_tools_counts_the_reasoning_it_echoes() {
     let mut w = Wall::new(20_000);
@@ -314,8 +312,7 @@ fn the_compacted_line_is_one_unit_said_once() {
         since: 0,
     };
     let said = super::compacted_line(937_686, base, "deepseek tokens", true);
-    // An estimate is labelled as one: ≈ 1,039,055 printed and
-    // judged as if measured; the provider then counted 507,355.
+    // An estimate is labelled as one (`≈`), so it is not judged as measured.
     assert!(
         said.starts_with("compacted: 937686 → ≈ 75408 deepseek tokens resident"),
         "{said}"
@@ -745,11 +742,9 @@ fn the_ladder_rungs_carry_less_verbatim_and_the_sliced_one_ignores_size() {
     }
 }
 
-/// A fold's own tail is not free, and it is counted BEFORE the summary turn rather than after it.
-/// Lead 61 measured one: 3874 items kept verbatim and a 6935-character record took 984574 to 983066
-/// of 1048576 - 1.5k freed for a full summary turn, against the 65536 the next turn needed, and the
-/// fold that helped came only afterwards. The fixture is that shape: enough small rows that the
-/// split lands before one huge tool result and keeps it.
+/// A fold's own tail is not free, and it is counted BEFORE the summary turn rather than after it:
+/// a fold that frees less than the next turn needs must be passed over. The fixture is that shape,
+/// with enough small rows that the split lands before one huge tool result and keeps it.
 #[test]
 fn a_fold_whose_tail_sits_at_the_wall_is_passed_over_before_its_summary_turn() {
     let (window, headroom, prefix) = (1_048_576u64, 65_536u64, 15_000u64);
@@ -831,8 +826,8 @@ fn a_fold_is_raised_only_when_its_tail_would_leave_the_wall_in_place() {
 }
 
 /// The fold's re-read line divides the SERVER's count by the server's rate. The cold tokens are the
-/// ledger's, and where the ledger counts another tokenizer they are 3.4x the server's, so the
-/// seconds were 3.4x long; without the pair that converts them the count is said and no time.
+/// ledger's and may be counted by another tokenizer, so without the pair that converts them the
+/// count is said and no time.
 #[test]
 fn a_compaction_reread_is_the_servers_count_over_the_servers_rate() {
     let said = super::reread_said(224_400, Some((66_000, 2_000.0)));
@@ -883,9 +878,8 @@ fn a_verbatim_reseat_is_refused_only_over_the_window() {
 }
 
 /// A fold whose estimate said its base fitted, and whose next round measured it at the wall, is one
-/// warning under its own code - and it names the items the base spends its room on. Said ONCE: the
-/// measurement has already moved the ladder, so a second count on a base nobody folded again must
-/// not repeat it.
+/// warning under its own code, naming the items the base spends its room on. Said ONCE: the
+/// measurement has already moved the ladder, so a second count on an unfixed base must not repeat it.
 #[test]
 fn a_fold_that_said_it_fitted_and_did_not_is_one_warning_naming_the_items() {
     let dir = letibot_sessionlog::testing::scratch_root()

@@ -178,7 +178,7 @@ pub fn clock(at: u64, now_ms: u64, offset_s: i64) -> String {
     }
 }
 
-// 1970-01-01 was a Thursday.
+// Day 0 was a Thursday.
 const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -240,7 +240,7 @@ pub fn age(at_ms: u64, now_ms: u64, every: Duration) -> String {
     }
 }
 
-/// Days since 1970-01-01 as `(year, month, day)` (Howard Hinnant's `civil_from_days`).
+/// Days since the epoch as `(year, month, day)` (Howard Hinnant's `civil_from_days`).
 fn civil(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);

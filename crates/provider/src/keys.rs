@@ -1,7 +1,6 @@
 //! Where a key comes from: `--api-key`, the provider's environment variable,
-//! `~/.config/letibot/providers.toml`, then opencode's store (`type: api` only).
-//! No fallback to another provider's key. A missing key is a refusal naming all three places -
-//! except on a door the operator runs (`hosting = "self"`), which takes no key at all.
+//! `~/.config/letibot/providers.toml`, then opencode's store (`type: api` only). No fallback to
+//! another provider's key; a missing key names all three places, except on a self-hosted door.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -85,10 +84,9 @@ pub struct Gatekeeper {
     /// Tools the guard may answer about whatever rung they land on, by name. Raising
     /// `max_scope` to reach one off-box tool reaches all of them, this names doors instead.
     pub tools: Vec<String>,
-    /// Which guard answers a card when the endpoint and the shadow both could:
-    /// `endpoint`, `shadow`, or `both` (the endpoint first, the shadow when it does not
-    /// answer). Raw because the meaning is the daemon's to parse; absent is the default
-    /// that follows what is configured.
+    /// Which guard answers a card when the endpoint and the shadow both could: `endpoint`,
+    /// `shadow`, or `both` (the endpoint first, the shadow when it does not answer). Raw because
+    /// the meaning is the daemon's to parse; absent follows what is configured.
     pub via: Option<String>,
 }
 
@@ -496,13 +494,9 @@ impl std::fmt::Display for Unreadable {
 
 impl std::error::Error for Unreadable {}
 
-/// The operator's standing choice, from `[default]`: which provider and model answer when a
-/// daemon starts without `--provider`. `Ok(None)` is no file, no section, no provider, or the local
-/// server; `Err` is the fault - the file exists and could not be read.
-///
-/// `model` may name a fleet entry: `[default] model = "local.qwe"` under `provider = "local"` (or
-/// under none) is how a box says *start on the model I declared*, where the entry's own block
-/// carries the address. Any other word there is the local server's alias, which the daemon has.
+/// The operator's standing choice, from `[default]`: which provider and model answer when a daemon
+/// starts without `--provider`; `Ok(None)` is no file, no section, no provider, or local server,
+/// and `Err` is a file that exists and could not be read. `model` may name a fleet entry.
 pub fn default_choice(file: Option<&Path>) -> Result<Option<DefaultChoice>, Unreadable> {
     let file = file.map(Path::to_path_buf).unwrap_or_else(config_file);
     let parsed = if file.is_file() {
@@ -678,8 +672,8 @@ pub struct ShadowLines {
     pub turn_monitor: Option<bool>,
     /// How much of the turn's digest that check is shown, in bytes. `None` is the built-in cap.
     pub turn_monitor_max_chars: Option<usize>,
-    /// The most bytes of watched conversation a persistent job's mirror holds. `None` is the
-    /// built-in 24 KiB.
+    /// The most bytes of watched conversation a persistent job's mirror holds; `None` takes the
+    /// built-in cap.
     pub mirror_bytes: Option<usize>,
 }
 
@@ -1002,12 +996,8 @@ fn parse_file(path: &Path) -> Result<ProvidersFile, String> {
 }
 
 /// Judge bytes rather than a path: what `config propose` holds a proposed `providers.toml` to, so
-/// a file the daemon would refuse is refused there, in this parser's own words. The file's shape
-/// stays private — a caller learns whether it parses and nothing else.
-///
-/// This is also the one place a `[provider.<name>]` key this build does not read is still refused:
-/// a running daemon says it and ignores it, so a typo has to be caught where a person is
-/// checking the file on purpose.
+/// a file the daemon would refuse is refused there, in this parser's own words. This is also the
+/// one place a `[provider.<name>]` key this build does not read is refused, so a typo is loud.
 pub fn validate_text(text: &str) -> Result<(), String> {
     let parsed = parse_text(text)?;
     let unread = crate::registry::unread_in(&parsed.sections);
@@ -1169,10 +1159,9 @@ pub fn model_profile(family: &str, alias: &str, file: Option<&Path>) -> ModelPro
                     out.dialect = Some(v.clone());
                     continue;
                 }
-                // The shape this entry asks the `room` tool to carry, in the door's own two words, so
-                // a fleet entry (`[model."local.darwin"]`) and a `[provider.NAME]` entry say it one
-                // way. Consumed rather than stored: `model_room_schema` reads the answer, and a word
-                // that is neither is filed under `unknown` here, where a typo is loud.
+                // The `room` tool shape this entry asks for, in the door's own words, so a fleet
+                // entry and a `[provider.NAME]` entry say it one way. Consumed rather than stored:
+                // a word that is neither is filed under `unknown`, where a typo is loud.
                 "room_schema" => {
                     match v.trim().trim_matches('"') {
                         "today" | "oneof" => {}
@@ -1208,11 +1197,9 @@ fn model_section<'a>(parsed: &'a ProvidersFile, key: &str) -> Option<&'a BTreeMa
     })
 }
 
-/// The `room` tool's parameter shape a `[model."NAME"]` block states, or `None` when it said nothing
-/// or said a word that is neither. Read on its own rather than as a `ModelProfile` field on purpose:
-/// that struct sits inside `ModelChoice::Local`, where eight more bytes tip clippy's
-/// `large_enum_variant` against `Metered`, and one word a door states is not worth boxing a variant
-/// for. A word that is neither is already loud in `ModelProfile::unknown`.
+/// The `room` tool's parameter shape a `[model."NAME"]` block states, or `None` when it said
+/// nothing or said a word that is neither. Read on its own rather than as a `ModelProfile` field:
+/// that struct sits inside `ModelChoice::Local`, where clippy's `large_enum_variant` is tipped.
 pub fn model_room_schema(alias: &str, file: Option<&Path>) -> Option<crate::presets::RoomSchema> {
     let path = file.map(|p| p.to_path_buf()).unwrap_or_else(config_file);
     let parsed = parse_file(&path).ok()?;

@@ -25,7 +25,7 @@ mod view;
 pub const STATUS_PATH: &str = ".letibot/status.json";
 
 /// The status file is a snapshot the agents overwrite; a rewrite every half minute is soon enough
-/// to notice one and slow enough to cost nothing. The contract's floor for a repeating look is 5 seconds.
+/// to notice one and slow enough to cost nothing, above the contract's 5-second floor for a look.
 pub const EVERY_S: u32 = 30;
 
 /// A status file this old is a claim about the past, and the dashboard says so rather than

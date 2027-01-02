@@ -1,21 +1,6 @@
 //! The gate's build disk: where a gate's `target/` lives, the pass that gives a stale one back,
-//! and the floor below which a gate does not start at all.
-//!
-//! A gate builds beside the tree it judges - `<landing root>/<repo>-<hex>/target` here, or
-//! `<host root>/gate/<repo>-<hex>/target` on a machine `[queue] gate_host` names. On a box whose
-//! root disk is small that is the wrong disk, and a full root stops firecode booting VMs.
-//!
-//! Three answers, each a key in `[queue]`:
-//!
-//! - `gate_cache_root` moves every gate's cache to `<root>/<repo>-<hex>`, on the box's build disk.
-//! - `gate_cache_days` (default [`GATE_CACHE_DAYS`]) is how long a cache may go unwritten before a
-//!   pass removes it - [`gc_now`], run when the daemon starts and before each gate.
-//! - `gate_min_free` (default [`GATE_MIN_FREE`]) is the floor: a gate whose target's filesystem has
-//!   less does not start, and its row says `gate not run: <free> free on <fs>, needs <need>`.
-//!
-//! The scanning, the size and the staleness rule are `letibot_tools::lifecycle::gate_cache`'s; this
-//! module is the policy, and the three places it is applied (the target's path, the daemon's pass,
-//! a gate's guard).
+//! and the floor below which a gate does not start. The scanning, size and staleness rule live in
+//! `letibot_tools::lifecycle::gate_cache`; the three `[queue]` keys are read here.
 
 use std::path::{Path, PathBuf};
 
@@ -29,12 +14,12 @@ use super::settings::GATE_CACHE_DAYS;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
     /// Where every gate's build cache is, `<root>/<repo>-<hex>`. `None` keeps the placement's own
-    /// `target/` - what every box did before this key existed.
+    /// `target/`.
     pub root: Option<PathBuf>,
     /// A cache nothing has written to for this many days is removed.
     pub days: u64,
-    /// Free space a gate's filesystem - and the landing root's - must have, in bytes. **Zero is no
-    /// floor**, which is what a fixture gets: a test's gate must not depend on how full the box it
+    /// Free space a gate's filesystem - and the landing root's - must have, in bytes. Zero is no
+    /// floor, which is what a fixture gets: a test's gate must not depend on how full the box it
     /// runs on is. The daemon's floor comes from `[queue] gate_min_free`.
     pub min_free: u64,
 }
@@ -116,12 +101,8 @@ pub fn target_for(worktree: &Path) -> Option<PathBuf> {
 }
 
 /// Every root this box's gates can have left a cache in: the configured cache root, the landing
-/// root, and each declared host's placement root as this box sees it.
-///
-/// **Empty in a test build.** A box's roots are `~/letibot-remote/gate/*` and the real data
-/// directory's landing trees, and a unit test that started a queue service would remove a real
-/// gate's cache: the same rule as [`super::git::landing_root`]'s, which refuses a test the real
-/// landing root for the same reason. A test that wants the pass builds its own [`tool::Roots`].
+/// root, and each declared host's placement root as this box sees it. Empty in a test build, which
+/// would otherwise remove a real gate's cache; a test that wants the pass builds its own `Roots`.
 pub fn roots() -> tool::Roots {
     if cfg!(test) {
         return tool::Roots::default();
@@ -132,10 +113,9 @@ pub fn roots() -> tool::Roots {
     }
 }
 
-/// The roots a READ-ONLY reader scans - `letibot holds`, the bridge's `gc_plan`. The same rule as
-/// [`roots`], with one difference a reader needs and a daemon does not: `[queue] gate_cache_root`
-/// is read from the project at `repo`, because a reader process has no daemon to have read the
-/// file for it. Nothing is removed here, so a reader may look at a box's roots in any build.
+/// The roots a READ-ONLY reader scans - `letibot holds`, the bridge's `gc_plan`. It reads
+/// `gate_cache_root` from `repo`'s project, since a reader has no daemon that read it. Nothing is
+/// removed here, so a reader may look at a box's roots in any build.
 pub fn roots_for(repo: Option<&Path>) -> tool::Roots {
     let cache = repo
         .and_then(|r| super::settings::for_repository(r).ok())
@@ -193,7 +173,7 @@ pub fn gc_now(roots: &tool::Roots, days: u64) -> tool::Gc {
     done
 }
 
-/// The bounds the host's own sweep keeps per cache: measuring one, and removing one. A 223 GB
+/// The bounds the host's own sweep keeps per cache: measuring one, and removing one. A large
 /// `target/` is minutes of work, and a gate start is not the place to spend them.
 const MEASURE_SECONDS: u64 = 60;
 const REMOVE_SECONDS: u64 = 600;
@@ -202,14 +182,9 @@ const REMOVE_SECONDS: u64 = 600;
 /// above, and room for a handful of placements.
 pub const SWEEP_BOUND: std::time::Duration = std::time::Duration::from_secs(900);
 
-/// The same pass on a declared host, as one shell script: the caches are on that machine and this
-/// box cannot `stat` them, so the rule is spelled where the files are.
-///
-/// A placement is skipped when it cannot be shown stale-and-idle: a `find` that fails (an old find
-/// without `-newermt`) keeps it, a `run/*.beat` newer than a step's tick is a gate running there
-/// now, and a live pid in `run/*.pid` is one that is still in its steps. Only `target/` goes. The
-/// two expensive steps are bounded on that machine (`timeout`), so one enormous cache cannot hold a
-/// gate start for half an hour: what a bounded run did not finish, the next pass finishes.
+/// The same pass on a declared host, as one shell script: the caches are on that machine, so the
+/// rule is spelled where the files are. A placement is kept unless it is shown stale-and-idle; only
+/// `target/` goes, and the expensive steps are bounded so the next pass finishes what one missed.
 pub fn remote_sweep(gate_root: &str, days: u64) -> String {
     format!(
         "for d in '{gate_root}'/*/; do \
@@ -242,12 +217,9 @@ pub struct Guarded {
     pub freed: u64,
 }
 
-/// The floor check, with the pass in front of it: `Err` when the gate must not start.
-///
-/// Both filesystems are asked - the one the gate's target will be on, and the landing root's -
-/// and the stale caches are removed before the second look. A filesystem this box cannot measure
-/// is not a refusal: a gate that will not start because a `df` failed is a worse fault than a full
-/// disk, and the gate's own step would say so.
+/// The floor check, with the pass in front of it: `Err` when the gate must not start. Both
+/// filesystems are asked, and stale caches are removed before the second look. A filesystem this
+/// box cannot measure is not a refusal: a failed `df` is a worse fault than a full disk.
 pub fn guard(
     target: &Path,
     landing: Option<&Path>,

@@ -1024,8 +1024,7 @@ impl HostConfigTool {
         self
     }
 
-    /// Drive another platform - a test's door, and the only way the arm this box is not is ever
-    /// measured.
+    /// Drive another platform - a test's door, so an arm this box is not can be exercised.
     pub fn with_platform(mut self, platform: Arc<dyn Platform>) -> HostConfigTool {
         self.platform = platform;
         self

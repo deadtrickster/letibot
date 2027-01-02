@@ -1,7 +1,6 @@
 //! A chat message or a moved mark the daemon PUSHED, rather than one a poll brought: the
 //! coordinator's read reaches the operator's seat, the daemon fans it out, and the head merges it
-//! like any answer. The poll stays as the net under the push, and slows down while the push is
-//! doing the carrying.
+//! like any answer. The poll stays as the net under the push, slowing while the push carries.
 
 use serde_json::Value;
 

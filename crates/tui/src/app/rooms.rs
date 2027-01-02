@@ -202,9 +202,8 @@ pub(crate) struct Member {
     #[serde(default)]
     pub infra: bool,
     /// The coordinator's verdict that nobody has heard from this seat for a day, whatever state it
-    /// last reported. A head has no age of its own for a seat on another box - the instant of a
-    /// failed call lives in the forwarded state, which no head reads - so this verdict is the only
-    /// one there is.
+    /// last reported. A head has no age of its own for a seat on another box - the failed call's
+    /// instant is in forwarded state no head reads - so this verdict is the only one there is.
     #[serde(default)]
     pub gone: bool,
     /// A session's derived presence, already worded by the coordinator.
@@ -455,9 +454,8 @@ pub(crate) struct RoomsView {
 
 impl RoomsView {
     /// The label the roster holds for a principal, looked up by the identity it is authored by and
-    /// never by the label itself: that is what makes a renamed seat read under its new name. `None`
-    /// where no row carries the principal, where the row's name is only its identity again, and for
-    /// a roster from a coordinator that sends no identity - those rows keep the older rules.
+    /// never by the label itself, so a renamed seat reads under its new name. `None` where no row
+    /// carries the principal, where its name is only its identity again, or with no identity sent.
     pub(crate) fn roster_label(&self, handle: &str) -> Option<String> {
         self.roster.values().flatten().find_map(|m| {
             (!m.id.is_empty() && m.id == handle && !m.name.is_empty() && m.name != m.id)
@@ -467,9 +465,7 @@ impl RoomsView {
 
     /// The printed handle the room prints a seat by (`name@box`), when a roster row carries the
     /// seat: the row's `name` looked up by the seat's id and by the name its board is filed under
-    /// (`cc@folder`, a session id), with the box taken from the id for a bare nick. `None` where
-    /// no row names the seat, or where the name says nothing a reader can use - a bare id is no
-    /// handle. The same rule the bridge's seat names print by.
+    /// (`cc@folder`, a session id), with the box from the id for a bare nick. `None` if unnamed.
     pub(crate) fn seat_handle(&self, seat: &str) -> Option<String> {
         let seat = seat.trim();
         if seat.is_empty() {
@@ -1195,9 +1191,8 @@ impl App {
                 self.rooms.paging.remove(room);
             }
             // The footer is one line under a pane, and it gets a sentence in the operator's words
-            // plus what happens next; the coordinator's own text is the detail behind it, not the
-            // message. A bare Rust error there reads as the harness breaking rather than as one
-            // question the room could not answer.
+            // plus what happens next; the coordinator's text is the detail behind it. A bare Rust
+            // error there reads as the harness breaking, not as one question it could not answer.
             self.rooms.error = Some(format!("{e} — the next poll asks again"));
             return;
         }
@@ -1269,10 +1264,9 @@ impl App {
                 }
             }
             "marks" => {
-                // Two answers share the word: the seat's own reading cursors (`marks`, no room), and
-                // the room's pins and reactions on a room's lines (`room` and `rows`). A daemon
-                // that predates marks answers the cursor read to both, so the answer is told by
-                // the field it carries.
+                // Two answers share a word: the seat's reading cursors (`marks`, no room), and the
+                // room's pins and reactions (`room` and `rows`). A daemon that predates
+                // marks answers the cursor read to both, so the field carried tells them apart.
                 if let Some(rows) = reply.get("rows") {
                     let room = reply.get("room").and_then(Value::as_str).unwrap_or("");
                     if let Ok(r) = serde_json::from_value::<Vec<MarkView>>(rows.clone()) {

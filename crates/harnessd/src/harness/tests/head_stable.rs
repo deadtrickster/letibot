@@ -465,10 +465,9 @@ fn the_head_says_to_ask_about_an_unresolved_referent() {
     );
 }
 
-/// The head is one text per build on every real open path - the operator head session
-/// (leticode role), the coder package session, the child task session, a session with no seat
-/// overlay, and two projects on two boxes with their own AGENTS.md and notes. Every seat-specific
-/// sentence and every note rides in the late tier.
+/// The head is one text per build on every real open path - the operator head session (leticode
+/// role), the coder package session, the child task session, a session with no seat overlay, and
+/// two projects on two boxes with their own AGENTS.md and notes. Seat sentences and notes ride late.
 #[test]
 fn the_head_is_one_text_on_every_open_path() {
     let a = Dir::new("r614-project-a");
@@ -740,8 +739,7 @@ fn a_door_that_asks_for_the_oneof_head_moves_only_the_room_entry() {
         !today[moved[0]].contains("\"oneOf\""),
         "the flat head carries none"
     );
-    // The A/B measured about 1,900 tokens for this on the darwin tokenizer; a jump far past that is
-    // prose in the branches, which is what the tools test pins shut.
+    // A jump far past what the branches cost is prose in them, which is what the tools test pins shut.
     assert!(
         room.len() > today[moved[0]].len(),
         "the branches cost the head something"
@@ -755,8 +753,7 @@ fn a_door_that_asks_for_the_oneof_head_moves_only_the_room_entry() {
 
 /// Which head a session opens with is the door's word in `providers.toml` and nothing else: the
 /// `[provider.NAME]` entry, the `[model."NAME"]` block of one served model over it, and `today` for
-/// a door that says nothing — including a session with no door at all, which is the daemon's own
-/// server. No code names a model to get there.
+/// a door that says nothing, including no door at all. No code names a model to get there.
 #[test]
 fn the_room_shape_follows_the_door_and_nothing_else() {
     use letibot_tools::builtins::room::RoomShape;

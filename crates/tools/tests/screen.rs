@@ -126,9 +126,8 @@ fn stop_ends_the_process() {
 }
 
 /// A started program is one of the SESSION's commands, tmux included: `screen start` builds its own
-/// environment list and `exec/term.rs` clears the child's before it applies it, so a bare `tmux` in
-/// a screen would otherwise resolve the operator's socket. The pairs come from the host, read the
-/// same way a `bash` call's do.
+/// environment list and `exec/term.rs` clears the child's before applying it, so a bare `tmux` in
+/// a screen resolves the operator's socket. The pairs come from the host as a `bash` call's do.
 #[test]
 fn a_started_program_receives_the_sessions_own_tmux_socket() {
     let Some(mut h) = seat() else { return };
@@ -512,11 +511,9 @@ fn web_gives_the_visible_text_of_a_js_rendered_page() {
     assert!(shot.payload.contains(&url), "{}", shot.payload);
 }
 
-/// A page that fills its own text in from a live stream. The command line cannot wait
-/// for this: with a connection still open its settled pass stalls on virtual time and
-/// writes nothing, and its load-time pass paints before the first event has arrived,
-/// so the page came back as the stub it was at load. The settle pass asks the browser
-/// when the document stopped changing instead, inside the same `wait_ms`.
+/// A page that fills its own text in from a live stream. The command line cannot wait: with a
+/// connection still open its settled pass stalls on virtual time and writes nothing, and its
+/// load pass paints before any event; the settle pass asks the browser when it stops changing.
 #[test]
 fn web_gives_the_text_a_live_stream_fills_in() {
     if !chrome_or_skip() || !settle_or_skip() {
@@ -539,9 +536,8 @@ fn web_gives_the_text_a_live_stream_fills_in() {
         "the page was captured before its stream had said anything: {}",
         shot.payload
     );
-    // A page that never closes its stream costs the wait plus the browser's own
-    // picture (~3 s measured); what this bounds is a hang, which is what an open
-    // connection used to cause.
+    // A page that never closes its stream costs the wait plus the browser's own picture;
+    // what this bounds is a hang.
     assert!(
         took < std::time::Duration::from_secs(12),
         "the open stream held the capture for {took:?}"

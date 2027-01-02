@@ -1,10 +1,6 @@
-//! Role profiles: a subagent role in a file - a one-line purpose, a prompt overlay, the tools it
-//! keeps, and what it may start. A profile only narrows, never granting what its parent does not
-//! hold, so one table serves a `--role` seat and a `task {role}` child without a second authority.
-//!
-//! Files, read in this order and first name wins: `<workspace>/.letibot/roles/*.md`,
-//! `~/.config/letibot/roles/*.md`, then this build's own `roles/*.md`. The frontmatter is the
-//! policy; the body is the overlay, and it is the only part the model reads.
+//! Role profiles: a subagent role in a file - purpose, prompt overlay, tools kept, what it may
+//! start. A profile only narrows, never granting what its parent lacks; frontmatter is policy and
+//! the body is the overlay the model reads. First name wins: workspace, user config, then build.
 
 use std::path::{Path, PathBuf};
 
@@ -458,8 +454,7 @@ impl Profiles {
 
 /// The directories a tool call touched, under the session's root: every directory its `path` key
 /// names or passes through, the last segment included so a directory-naming call finds its own
-/// file, and never the root, whose `AGENTS.md` is already in the prompt. `bash` targets are not
-/// guessed at: a wrong guess hands a session a file about a directory it never entered.
+/// file, never the root (`AGENTS.md` is in the prompt). `bash` targets are not guessed at.
 pub fn touched(args: &serde_json::Value) -> Vec<String> {
     let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
         return Vec::new();

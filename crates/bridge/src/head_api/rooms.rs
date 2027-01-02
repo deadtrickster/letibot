@@ -1,13 +1,6 @@
-//! The box's rooms for a chat: the operator's own door onto the room coordinator.
-//!
-//! The TUI's room pane reaches the room through its daemon's operator seat (`Seat::Operator`, the
-//! token the coordinator writes beside its socket). head-api has no daemon of its own and the rooms
-//! are not one session's, so it opens that same seat itself and speaks with the operator's voice —
-//! never a seat's, and never a word of another principal's: the author is the connection's.
-//!
-//! Reading moves nothing. `Request::Read` is a read in the room's own rule, so the operator's inbox
-//! cursor stands where the TUI left it; only a live stream advances it, because the coordinator
-//! marks what it pushes to a non-session seat as seen — which is what it does to the TUI's seat too.
+//! The box's rooms for a chat: the operator's own door onto the room coordinator, opened with
+//! the operator seat's token since head-api has no daemon and the rooms are not one session's;
+//! the author is the connection's. Reading moves nothing; only a live stream advances the cursor.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -152,9 +145,8 @@ impl Rooms {
     }
 
     /// The live seats on every linked box, as the room's `who` prints them (`name` is `name@box`),
-    /// with who owns each box's hardware and services where the operator declared one. `all` answers
-    /// the rows the room folds out of its default list - its own machinery, and a seat nobody has
-    /// been heard from for a day - so a reader with its own "show all" has something to show.
+    /// with who owns each box where declared. `all` answers the rows the room folds out of its
+    /// default list - its machinery, and seats unheard from for a day - so a "show all" can show.
     pub fn who(&self, all: bool) -> Result<Value, RoomError> {
         match self.ask(&Request::Who { all })? {
             Response::Who { rows, you, boxes } => Ok(json!({

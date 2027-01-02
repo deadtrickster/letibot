@@ -21,10 +21,8 @@ pub fn row_strings(lines: &[Line], p: Palette) -> Vec<String> {
 }
 
 /// A line of a card's, picker's or pane's own text, with inline code drawn as code: a
-/// `single-backtick` run loses its backticks and takes [`Role::Code`] over the span's own register.
-///
-/// A run of two or more backticks is a fence's and an unmatched one is a typo: both stay as written,
-/// and a span already carrying [`Role::Code`] (markdown's own inline code) is left alone.
+/// `single-backtick` run loses its backticks and takes [`Role::Code`] over the span's register.
+/// Two or more backticks, or an unmatched one, stays as written; a [`Role::Code`] span is kept.
 pub fn inline_code(l: &Line) -> Line {
     let mut out = l.clone();
     out.spans = l.spans.iter().flat_map(code_spans).collect();

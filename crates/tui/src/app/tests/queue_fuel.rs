@@ -230,11 +230,9 @@ fn the_unfolded_history_of_the_operators_queue_draws_inside_the_same_ceiling() {
     );
 }
 
-/// Whole prose is owed to one row: the entry the person is reading, whose detail is the only one
-/// the host ever shows - and it is carried wherever it sits in the history, beyond the newest rows the
-/// finished budget takes. Every other row - live or finished - carries the head of its prose, which is
-/// all the layer draws under it (its first line), and that is the cut that keeps a busy queue inside
-/// the layer's budget.
+/// Whole prose is owed to one row: the entry the person is reading, whose detail the host shows,
+/// carried wherever it sits in the history. Every other row - live or finished - carries the
+/// head of its prose (its first line), the cut that keeps a busy queue inside the layer's budget.
 #[test]
 fn only_the_entry_being_read_travels_whole() {
     let mut a = a_head_with(the_operators_queue());

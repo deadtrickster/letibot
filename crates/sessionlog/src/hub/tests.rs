@@ -594,9 +594,8 @@ fn a_wake_handed_to_the_own_reader_is_taken_there_and_rings_nothing() {
 }
 
 /// A daemon job posted for the session's own thread is taken as a JOB and not as a wake: it owes
-/// the reader a look at its queue and the model nothing. A wake was the door this used, and every
-/// posted job - a head asking what the idle exit would say, the pane publisher's five-second
-/// round - opened a turn with nothing in it and was metered as a delivery that delivered nothing.
+/// the reader a look at its queue and the model nothing. A wake would open a turn with nothing in
+/// it, metered as a delivery that delivered nothing.
 #[test]
 fn a_posted_job_is_taken_as_a_job_and_not_as_a_wake() {
     let hub = Hub::new("s-job");
@@ -1458,10 +1457,8 @@ fn a_taken_wake_is_not_left_published_as_delivery() {
 }
 
 /// Two refreshes do not overtake each other: the one that READ the queue non-empty cannot publish
-/// its `Busy(Delivery)` after the thread that took the command published `Quiet`. `court_activity`'s
-/// `a_command_that_starts_no_turn_leaves_the_session_quiet` is this race lost one run in thirty -
-/// the last ActivityChanged of the run was `Busy { waiting_on: [Delivery] }` over an empty queue,
-/// and the hub said the session owed a turn nobody owed.
+/// its `Busy(Delivery)` after the thread that took the command published `Quiet`. Without that,
+/// a session reads as owing a turn nobody owes.
 #[test]
 fn a_stale_activity_read_cannot_land_after_the_newer_one() {
     let hub = Hub::new("s-activity-race");
@@ -1473,9 +1470,8 @@ fn a_stale_activity_read_cannot_land_after_the_newer_one() {
     let first = std::sync::Arc::clone(&first);
     hub.set_activity_source(Arc::new(move |_h: &Hub| {
         // The reader that runs first reads a queue with a command in it, and is held there until
-        // the other refresh has done its work. Under the guard that wait times out - the other one
-        // cannot start until this one has published - and the value it publishes is then the older
-        // one, which the other one corrects.
+        // the other refresh has done its work. Under the guard that wait times out, and the value
+        // it publishes is then the older one, which the other one corrects.
         if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
             let _ = computed.send(());
             let _ = first_published
@@ -1768,8 +1764,7 @@ fn an_answer_to_an_expired_decision_is_refused_with_what_the_waiter_said() {
 
 /// A queued stop comes back with the CAUSE the door stated, not with a reading of the id it was
 /// submitted under: a session being stopped has to stop its own children with the act that stopped
-/// it, and an id is not a fact about who acted (a head's own id is `h1-7`, and `job_kill` is one tag
-/// for a person and a parent alike).
+/// it, and an id is not a fact about who acted.
 #[test]
 fn a_queued_interrupt_comes_back_with_the_cause_the_door_stated() {
     let hub = Hub::new("s-stopped");

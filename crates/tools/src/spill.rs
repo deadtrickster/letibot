@@ -102,7 +102,7 @@ pub const DEFAULT_INLINE_BYTES: usize = letibot_transcript::stored::DEFAULT_INLI
 pub const DEFAULT_INLINE_LINES: usize = 2000;
 
 /// The generic cap every tool falls under, a new or plugin tool included. A tool's own tighter
-/// cap (`bash` keeps a 30 KB tail) bites first and this never sees the excess.
+/// cap bites first and this never sees the excess.
 #[derive(Debug, Clone)]
 pub struct OutputCap {
     pub bytes: Option<usize>,
@@ -520,8 +520,7 @@ pub struct StoredOutput {
 
 /// The one function that turns an over-cap output into the stored form: progress redraws collapse
 /// to their last state, binary never inlines, and text keeps a head and a tail around a seam. The
-/// shape is [`letibot_transcript::stored::bound`]'s; this only hands it the store. Blob storage
-/// replaces the pointer this returns, not the callers.
+/// shape is [`letibot_transcript::stored::bound`]'s; this only hands it the store.
 pub fn stored_output(
     payload: &str,
     tool: &str,
@@ -589,10 +588,9 @@ pub fn admit(
         })
         .collect();
     let mut blobs: Vec<BlobRef> = blobs;
-    // A picture with no bytes in it is not recorded. The row would claim an attachment the model
-    // can never be given, and a server handed the empty chunk answers `a media chunk to encode
-    // has no data` and takes the turn with it - every retry, and every later turn, the same.
-    // The sentence goes where the claim was, in the payload the model already reads.
+    // A picture with no bytes in it is not recorded: the row would claim an attachment the model
+    // can never be given, and a server handed the empty chunk fails the turn. The sentence goes
+    // where the claim was, in the payload the model already reads.
     let (media, missing) = match media {
         Some(m) if !m.has_payload_bytes() => (None, Some(m.name().to_string())),
         Some(m) => (
@@ -658,10 +656,8 @@ mod tests {
     use super::*;
 
     /// A tool result whose picture holds no bytes records NO attachment, and says so in the
-    /// payload the model reads. The row is the durable source of every later request, and an
-    /// empty media part in it is the chunk a server answers `a media chunk to encode has no
-    /// data` with - a 500 that reads as "the provider said to try again", on this turn and on
-    /// every turn after it, until the session is wedged.
+    /// payload the model reads. The row is the durable source of every later request, so an empty
+    /// media part in it would fail every turn after this one.
     #[test]
     fn a_media_with_no_bytes_is_not_recorded_and_says_so() {
         let store = MemoryStore::new();

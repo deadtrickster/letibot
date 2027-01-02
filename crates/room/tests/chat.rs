@@ -2438,7 +2438,7 @@ fn the_seats_a_peer_announced_outlive_a_restart_and_are_bounded() {
     );
     assert!(again.remembers_seat("lab2/s-b2", 1_000));
 
-    // The next announcement is the whole truth: a seat the box no longer names is nobody.
+    // An announcement replaces the set: a seat the next one does not name is nobody.
     again.peer_announced("lab2", std::slice::from_ref(&one), 2_000);
     assert!(again.remembers_seat("lab2/s-b1", 2_000));
     assert!(

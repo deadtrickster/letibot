@@ -24,10 +24,8 @@ pub struct LocalSuggester {
     endpoint: Endpoint,
     model: String,
     /// The router key to ask under: this session's id with `-suggest` on it, by
-    /// [`crate::oracle::side_key`]. `None` sends no key.
-    ///
-    /// An unkeyed request is placed by round-robin and takes a replica's sequence slot from a
-    /// waiting conversation; the prompt shares the conversation's prefix, so it keys with it.
+    /// [`crate::oracle::side_key`]. `None` sends no key. An unkeyed request is placed round-robin
+    /// and takes a replica's slot from a waiting conversation; this prompt shares its prefix.
     cache_key: Option<String>,
 }
 
@@ -279,9 +277,8 @@ mod tests {
         );
     }
 
-    /// A model that never answers is nothing, and it is nothing in three seconds. The
-    /// endpoint's own default read timeout is 180 s, which is right for a turn and absurd for a
-    /// completion
+    /// A model that never answers is nothing, and the deadline is short. The endpoint's own
+    /// default read timeout is right for a turn and absurd for a completion.
     #[test]
     fn a_model_that_never_answers_is_nothing_within_the_deadline() {
         let s = LocalSuggester::new(silent_model(), "local".into());

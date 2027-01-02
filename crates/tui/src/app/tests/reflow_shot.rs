@@ -1,13 +1,6 @@
-//! The ANSI → HTML half of the contact sheets.
-//!
-//! The pane-screenshot pipeline is `capture-pane -e` → `aha --black` → headless Chrome. A test has
-//! no pane to capture and this box has no `aha`, and the frames arrive as the rows the head
-//! composed with the SGR state it wrote — so the conversion lives here, in the same crate that
-//! wrote the escapes, and the only thing the shell needs is a browser.
-//!
-//! The mapping is the terminal's, not a theme's: the head's palette is 16-colour SGR plus the two
-//! 256-colour backgrounds the diff roles use, so the table below is what a terminal would show,
-//! with the faint attribute rendered as opacity and reverse video as a swap.
+//! The ANSI → HTML half of the contact sheets: the frames arrive as the rows the head composed
+//! with the SGR state it wrote, so the conversion lives in the crate that wrote the escapes. The
+//! mapping is the terminal's: 16-colour SGR, two 256-colour diff backgrounds, faint as opacity.
 
 /// The column pitch, in the pixels the screenshot is sized with. 13px DejaVu Sans Mono advances
 /// 7.8px; the sheet rounds up so nothing at the right edge is cut by a fraction.
@@ -36,8 +29,7 @@ pub(super) fn escape(s: &str) -> String {
 
 /// The sheet's stylesheet: a dark terminal, one monospace pitch, no wrapping. A wrapped line in a
 /// contact sheet is the very defect the gate looks for, so `white-space: pre` is the point. The
-/// CJK and emoji families are there so the unicode surface's rows land on a glyph rather than on
-/// a box — a missing font would look like a rendering defect and is not one.
+/// CJK and emoji families keep the unicode surface's rows on a glyph rather than a box.
 const CSS: &str = "body{margin:0;padding:12px;background:#0a0a0a;color:#d8d8d8;\
 font:13px/16px 'DejaVu Sans Mono','Noto Sans Mono CJK SC','Noto Color Emoji',monospace}\
 pre{margin:0;white-space:pre;overflow:visible}\
@@ -350,9 +342,8 @@ fn the_converter_keeps_the_columns_and_the_colours() {
         "the added cell: {html}"
     );
     assert!(html.contains("FAILED") && html.contains("plain") && html.contains("added"));
-    // The tags carry no text of their own: stripping them gives the row's own text back, which is
-    // what the sheet's size is measured on. Split on both brackets, so a piece is either a tag's
-    // attributes or text and never a text run glued to the tag that closed it.
+    // The tags carry no text of their own: stripping them gives the row's own text back. Split on
+    // both brackets, so a piece is either a tag's attributes or text, never glued together.
     let back = html
         .split(['<', '>'])
         .filter(|s| {

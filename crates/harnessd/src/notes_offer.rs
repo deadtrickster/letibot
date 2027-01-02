@@ -20,8 +20,8 @@ use letibot_tools::similarity::Corpus;
 pub const OFFER_FLOOR: f64 = 0.18;
 
 /// How many characters of the subject are scored, taken from the most recent end. A cap and not a
-/// budget: the subject is *what is happening now*, and a 200 KB file the last tool call printed is
-/// not. [`subject`] walks backwards, so what survives the cut is the most recent text.
+/// budget: the subject is what is happening now, and a file the last tool call printed is not.
+/// [`subject`] walks backwards, so what survives the cut is the most recent text.
 pub const SUBJECT_CHARS: usize = 8_000;
 
 /// The file the take-up log is appended to, in the session's logs directory - it was

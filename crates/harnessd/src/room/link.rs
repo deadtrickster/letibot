@@ -206,9 +206,7 @@ fn links() -> &'static Mutex<std::collections::BTreeMap<String, Weak<SessionRoom
 }
 
 /// One room message whole, read in `session`'s own name: a head's popup asks for the record a chat
-/// row points at, and the row's text is a pointer because the room files long posts. Only the two
-/// ends of a dm may read it, and the operator's seat is neither of them, so the read is the
-/// session's link's.
+/// row points at. Only the two ends of a dm may read it, so the read is the session's link's.
 pub fn record(session: &str, room: &str, seq: u64) -> Result<Option<String>, String> {
     let link = links()
         .lock()
@@ -335,10 +333,9 @@ impl SessionRoom {
         let named = letibot_room::room_name(&key, project);
         let client = Client::connect_named(socket, Speaker::top_level(session), named, wake)
             .map_err(|e| e.to_string())?;
-        // Where the room says this seat's model stands is where this daemon starts from. A daemon
-        // that restarted, or a session reopened, has no memory of what it said; the room kept the
-        // cursor, and a line at or below it is dropped at the push however the room comes to push
-        // it again. Read before the chat hook is installed, so the join digest is judged by it too.
+        // Where the room says this seat's model stands is where this daemon starts from: a daemon
+        // that restarted has no memory of what it said, so a line at or below the room's cursor is
+        // dropped at the push. Read before the chat hook, so the join digest is judged by it too.
         wake::said_through(session, client.welcome().cursor);
         // Chat: kept for the feed, and a message wakes a turn when it names this session, comes
         // from the operator, or is said to a room it sits in. A tag's agent and the arbiter work
@@ -398,11 +395,8 @@ impl SessionRoom {
                 // wake only the session they are addressed to; a session woke on its own rows.
                 let wakes = m.kind != letibot_room::Seat::System || names;
                 // A peer's passing line rings only a seat whose work it touches (an owned scope, an
-                // edited file, its branch), or a seat with nothing to judge by; the rest take it as a
-                // note. The kinds that ask nothing of the room they are said in ring exactly the
-                // reader they NAME and ride everyone else's next turn as a `[meanwhile]` note - a
-                // `blocker` included, because the room has already rung the person and the poster's
-                // lead for it, and an idle package is neither.
+                // edited file, its branch), or a seat with nothing to judge by. A kind that asks
+                // nothing rings only the reader it NAMES and rides along as a `[meanwhile]` note.
                 if plain && wakes && m.reaches(&me, names, &sits_in) {
                     let reach = wake::reach(m, names);
                     // A plain post that passes by rings only the seat whose work it touches; a kind
@@ -415,12 +409,9 @@ impl SessionRoom {
                             reach != letibot_room::chat::Reach::Passing
                                 || m.kind == letibot_room::Seat::System
                                 || match is_package {
-                                    // A PACKAGE is one piece of work in a room of siblings, and it
-                                    // has no owned scope and no file of its own to judge a passing
-                                    // line by: the judge's `None` rang it for every line the room
-                                    // said. Only a ref pointing at its own rows or at its own
-                                    // package pulls it into a turn; the rest it reads with the next
-                                    // turn it opens for a reason of its own.
+                                    // A PACKAGE is one piece of work in a room of siblings:
+                                    // it has no owned scope or file to judge a passing line
+                                    // by, so only a ref to its own rows or package rings it.
                                     true => {
                                         !m.refs.is_empty()
                                             && wake::points_at_own(m, &its_own_names(&me, &judge))
@@ -507,9 +498,8 @@ impl SessionRoom {
                     // poll rather than on a change is what makes that self-healing.
                     me.say_who_is_here();
                     me.say_how_i_am();
-                    // And a gap in the bell, said once. A connection that was down and is back
-                    // was handed a count with its `Welcome`; the events are gone, so the session is
-                    // woken to re-read the state rather than left believing it heard everything.
+                    // A gap in the bell, said once: a reconnect was handed a count, so the
+                    // session re-reads the state rather than thinking it heard everything.
                     me.note_gap();
                     me.reack_what_the_room_missed();
                     drop(me);
@@ -559,15 +549,9 @@ impl SessionRoom {
             .clone()
     }
 
-    /// A package's door: its project's room and the rooms it was invited into. The host room is the
-    /// whole box's, and a package is one project's - so a frame that names it never reaches the room.
-    ///
-    /// A frame that also names a seat is a private line, not an announcement: the room files a
-    /// `say` with a `to` in the dm, and asks an `ask` there when the seat cannot see the room, so
-    /// the room is rewritten to the dm, the call goes through, and the answer says it went by dm.
-    /// Refusing it put packages in a circle: nine of thirty asks went from this refusal straight
-    /// into the room's own "cannot see". With no addressee the frame is an announcement this
-    /// session cannot make, and the refusal is one sentence and the one call that works.
+    /// A package's door: its project's room and the rooms it was invited into; the host room is the
+    /// whole box's, so a frame naming it never reaches the room. A frame that names a seat is a
+    /// private line, rewritten to the dm and answered as one; an unaddressed frame is refused.
     fn its_own_project_only(
         &self,
         request: &mut Request,
@@ -891,10 +875,9 @@ impl SessionRoom {
         (self.bell)(&self.session);
     }
 
-    /// The room's cursor is where its digest starts at the next join. An ack sent while the link
-    /// was down never landed, and from then on every reconnect would tell this session what it has
-    /// already read - as a digest, which is a turn. Each new connection's `welcome` is read once:
-    /// a cursor behind what this session has read is answered with the ack the room missed.
+    /// The room's cursor is where its digest starts at join: an ack lost while the link was down
+    /// would make every reconnect repeat what the session already read. Each new connection's
+    /// `welcome` is read once, and a cursor behind what this session read gets the missed ack.
     fn reack_what_the_room_missed(&self) {
         let generation = self.client.generation();
         {
@@ -942,11 +925,9 @@ impl SessionRoom {
         }
     }
 
-    /// One room message, whole, read as this session - what a head's popup asks for when the row
-    /// it opened is a record: the room filed the text and carried the first line and a pointer.
-    ///
-    /// `since`/`before` bound the read to exactly `seq`, because a read answers the NEWEST rows it
-    /// was asked for: `since = seq - 1` alone would bring the message after it.
+    /// One room message, whole, read as this session - what a head's popup asks for when the row it
+    /// opened is a record. `since`/`before` bound the read to exactly `seq`, because a read answers
+    /// the NEWEST rows it was asked for; `since = seq - 1` alone would bring the next message.
     pub fn record(&self, room: &str, seq: u64) -> Result<Option<String>, String> {
         let answer = self
             .client
@@ -1129,7 +1110,7 @@ impl SessionRoom {
         Ok(out)
     }
 
-    /// One file, in the room's 512 KiB parts, answered by the id its bytes hash to.
+    /// One file, in the room's parts, answered by the id its bytes hash to.
     fn put_blob(&self, path: &str) -> Result<(String, String), String> {
         let file = std::path::Path::new(path);
         if !file.is_absolute() {

@@ -1,9 +1,6 @@
-//! Stopping an IDLE session must not wait out `CLOSE_PATIENCE`.
-//!
-//! A head's `CloseSession` closes the hub and drops the registry entry before the worker's
-//! `Work::Close` asks the session's own thread to close the harness. That thread has already been
-//! woken by the closed hub, and the job asking it to close arrives behind that. The close must be
-//! answered rather than timing out as an "inside a turn" session.
+//! Stopping an IDLE session must not wait out `CLOSE_PATIENCE`. A head's `CloseSession` closes the
+//! hub and drops the registry entry before the worker's `Work::Close` asks the session's thread to
+//! close; that thread is already awake, so the close is answered rather than timing out.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

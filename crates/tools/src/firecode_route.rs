@@ -258,8 +258,7 @@ type VmFor = Box<dyn Fn(&std::path::Path) -> Arc<dyn Vm> + Send + Sync>;
 
 /// Runs a call between a snapshot of its repository and a restore of everything but
 /// `node_modules/` and the manifests. The repository is the nearest one holding the call's `cwd`
-/// inside the session's folder, and its VM mounts that repository alone, so a workspace of many
-/// repositories routes each call to the one it names. A call no repository holds is not routed.
+/// inside the session's folder, and its VM mounts that repository alone.
 pub struct GuardedVm {
     vm_for: VmFor,
     pub root: std::path::PathBuf,

@@ -159,13 +159,9 @@ impl App {
         self.compose.reply.take().is_some()
     }
 
-    /// Enter on an `@…` word that names a FILE: the completion's own first file candidate becomes
-    /// the chip a paste makes, and the typed `@…` leaves the line. `true` means this Enter was
-    /// spent choosing, so nothing is sent - the chip is in the line and the next Enter sends it.
-    ///
-    /// A handle is not this: `@cc` is a name in the room, and a line of names is text. The test is
-    /// the completion's own - [`complete::pathish`] - and the candidates are the file list alone, so
-    /// a handle that happens to match the word cannot be attached in place of the file.
+    /// Enter on an `@…` word that names a FILE: the completion's first file candidate becomes the
+    /// chip a paste makes, and the typed `@…` leaves the line. `true` means the Enter was spent
+    /// choosing, so nothing is sent. A handle (`@cc`) is a room name and is never attached.
     pub(crate) fn rooms_attach_at_word(&mut self) -> bool {
         if self.focused_surface() != Some(Surface::Rooms) {
             return false;
@@ -321,12 +317,8 @@ impl App {
     }
 
     /// The room's completion, read off the view: the selected room's roster, the other rooms'
-    /// members, this head's own verbs behind the room's, and the bridge's aliases.
-    ///
-    /// Two kinds of row are never offered: the room's own coordinator and its agents, and a seat
-    /// the coordinator says nobody has heard from in a day. A member who is simply not connected
-    /// still is, marked `away`: it may be back in seconds and the line reaches it in the room's
-    /// history, where a day-silent seat reaches nobody.
+    /// members, this head's own verbs behind the room's, and the bridge's aliases. The room's own
+    /// coordinator, its agents and a day-silent seat are never offered; an offline member stays.
     pub(crate) fn room_completer(&self) -> complete::RoomComplete {
         let here = match self.rooms.selected() {
             Some(Chan::Room(id)) => Some(id),
@@ -418,10 +410,9 @@ impl App {
         verbs
     }
 
-    /// The name a handle is read as: the roster's label for the seat that handle is the identity
-    /// of, the session list's title, and the handle itself when neither knows it. The identity is
-    /// tried first, because a renamed seat's roster row is keyed by nothing else - its `name` is
-    /// already the label.
+    /// The name a handle is read as: the roster's label for the seat the handle names, the session
+    /// list's title, and the handle itself when neither knows it. The identity is tried first, as a
+    /// renamed seat's roster row is keyed by nothing else - its `name` is already the label.
     pub(crate) fn rooms_display_name(&self, handle: &str) -> String {
         if let Some(label) = self.rooms.roster_label(handle) {
             return label;

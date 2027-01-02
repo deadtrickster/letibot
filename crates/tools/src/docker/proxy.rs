@@ -1,15 +1,6 @@
-//! The labelling proxy: one socket per owner, and every request through it checked (`docs/lifecycle.md`
-//! d.7, placement 3).
-//!
-//! The engine has no way to label an object by default (a label is fixed for the life of an object
-//! and neither `dockerd` nor the CLI has a default-label switch), so the only place a label can be
-//! put on reliably is the API - which means the only path to the socket has to be ours. A `PATH`
-//! shim is not enough: `/usr/bin/docker`, a compose plugin, an SDK and `curl --unix-socket` all
-//! bypass one, and all four arrive here instead.
-//!
-//! What the proxy is not: a security boundary against the engine itself. An object it refuses to
-//! touch can still be reached by a seat that was granted the real engine socket by hand, which is
-//! why the grant letibot writes is this socket and not that one.
+//! The labelling proxy: one socket per owner, every request through it checked. A label is the
+//! only ownership docker offers and nothing puts one on by default, so the socket a seat reaches
+//! is ours, not the engine's; a seat granted that one by hand bypasses every rule here.
 
 use std::collections::BTreeMap;
 use std::io::BufReader;

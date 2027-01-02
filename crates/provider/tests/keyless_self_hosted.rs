@@ -1,8 +1,6 @@
-//! A door the operator runs takes no key when none is set: `hosting = "self"` is what resolves
-//! a key that is not there, and what keeps `Authorization` off the wire entirely. A metered door
-//! without a key still refuses, naming the variable and the file a key would come from.
-//!
-//! Every assertion reads the request the stub was SENT: a header is only absent on the wire.
+//! A door the operator runs takes no key when none is set: `hosting = "self"` resolves a key that
+//! is not there and keeps `Authorization` off the wire. A metered door without a key refuses,
+//! naming the variable and the file a key would come from. Assertions read the request SENT.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

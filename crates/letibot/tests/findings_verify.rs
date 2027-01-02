@@ -1,11 +1,6 @@
 //! `letibot findings verify` runs one finding's repro on one sha IN A FIRECODE VM and records what
-//! it said (WP33b). The claim this file exists for is the one a verdict alone cannot show: that the
-//! run happened there and not here, on that sha and not this checkout.
-//!
-//! The VM is a script. `$FIRECODE_BIN` is the first place the runner looks, so a fixture hands it a
-//! file that records what it was asked and where it was asked to run it, then plays the VM by
-//! running the step it was handed in that directory. `doctor` is answered the way a working
-//! firecode answers it, so the runner's own readiness check is the real one.
+//! it said: the run happened there and not here, on that sha and not this checkout. The VM is a
+//! script at `$FIRECODE_BIN`, and `doctor` is answered as a working firecode answers it.
 
 use std::path::PathBuf;
 
@@ -221,9 +216,8 @@ impl Fixture {
 }
 
 /// Whether a VM can be started here at all: the runner refuses where `/dev/kvm` is missing, and a
-/// fixture cannot make the device node. The skip is the one door's to announce: `apparatus::present`
-/// names the device, says out loud that a skip is not a pass, and refuses the skip when
-/// `LETIBOT_REQUIRE_APPARATUS` is set, which a printed sentence of our own never did.
+/// fixture cannot make it. The skip goes through `apparatus::present`, which names the device
+/// and refuses the skip when `LETIBOT_REQUIRE_APPARATUS` is set.
 fn vm_here() -> Option<()> {
     let here = !cfg!(target_os = "linux") || std::fs::metadata("/dev/kvm").is_ok();
     apparatus::present("/dev/kvm, which the repro's VM needs", here)
@@ -287,8 +281,8 @@ fn the_repro_runs_in_the_vm_on_that_sha_and_never_on_the_host() {
         return;
     };
     let f = Fixture::new("vm-not-host");
-    // Where the repro ran is what is claimed, and the tree it ran in is gone before this is read:
-    // the script marks a file OUTSIDE the tree, and the `cwd=` the fake left says the run was in it.
+    // Where the repro ran is what is claimed, and the tree it ran in is gone before this is
+    // read: the script marks a file OUTSIDE the tree, and the `cwd=` the fake left says it was.
     let marker = f.root.join("RAN-HERE");
     let sha = f.commit_repro("R1", "#!/bin/sh\ntouch \"$MARKER\"\nexit 0\n");
     f.put_finding("R1", FindingStatus::Open);

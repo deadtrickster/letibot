@@ -613,8 +613,7 @@ fn every_project_method_runs_on_a_split_set() {
     s.interrupt_subagent_run("s2").unwrap();
     // A stop records WHO stopped the child beside the state, which is the one column a resume
     // reads: `killed` alone cannot tell a person's `job_kill` from a daemon closing its court. The
-    // row has to be LIVE for that: `reopen` is what puts it back on `running` after the rest above,
-    // because a stop does not overwrite an ending that is not a stop (see the next assertion).
+    // row must be LIVE: `reopen` puts it back on `running`, because a stop keeps a done ending.
     assert!(s.reopen_subagent_run("s2").unwrap().is_some());
     s.stop_subagent_run("s2", "daemon:close", Some("stopped"))
         .unwrap();

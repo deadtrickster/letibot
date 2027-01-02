@@ -605,8 +605,8 @@ fn a_child_that_is_moving_is_not_sent_to_be_checked_on() {
         "collect the child's answer",
         "s-1-sub-2",
     )];
-    // The room to breathe is measured from the child's last event, so a 45-minute child that
-    // moved eight seconds ago is not spoken about at all.
+    // The room to breathe is counted from the child's last event, so a long child that moved a
+    // moment ago is not spoken about at all.
     let moving = ChildSessions::none().running("s-1-sub-2", child(45 * 60, Some(8), true));
     assert_eq!(nag_with(&plan, &moving, &no_jobs()), None);
 
@@ -914,9 +914,9 @@ fn finishing_a_row_makes_what_waited_on_it_ready() {
     );
 }
 
-/// The sticky choice is held only while the row is READY - the composition of the two
-/// halves. A row that has left the ready set - done, set aside, or BLOCKED - is no longer a
-/// choice, and the head of the ready set is.
+/// The sticky choice is held only while the row is ready - the composition of the two halves. A
+/// row that has left the ready set - done, set aside, or blocked - is not a choice, and the head of
+/// the ready set is.
 #[test]
 fn the_sticky_choice_moves_on_when_the_named_row_becomes_blocked() {
     let plan = vec![

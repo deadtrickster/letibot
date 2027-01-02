@@ -141,12 +141,8 @@ pub fn as_a_write(
 }
 
 /// The one line a command that writes a file through a heredoc gets when it is not converted.
-/// Conservative on purpose: `cargo build | tee out.log` is a program doing its job, not file
-/// contents written by hand.
-///
-/// Both halves must be the SAME stage's, and its program must hand stdin to the file (`cat > f`,
-/// `tee f`): `python3 - <<'PY' … PY > /tmp/out` writes the program's OUTPUT. `cat <<'EOF' | tee f`
-/// is not nudged either - reading a pipe is not this module's to model.
+/// Conservative on purpose: `cargo build | tee out.log` is a program doing its job. Both halves
+/// must be the SAME stage's, and its program must hand stdin to the file (`cat > f`, `tee f`).
 pub fn nudge(command: &str, tools: crate::runtime::WritesWith) -> Option<String> {
     let normalised = shell::normalise(command);
     let body_to_a_file = normalised.stages.iter().any(|stage| {
@@ -621,10 +617,9 @@ mod tests {
         assert!(leading_cd("cd $HOME && ls").is_none());
     }
 
-    /// From the Mac's arangodb session: the two halves of the test were collected over the
-    /// whole command, so a heredoc anywhere plus a redirect anywhere was "a write through a
-    /// heredoc". A program that reads the body from stdin and has its output redirected — or piped
-    /// to `tee` — writes its OUTPUT, not the body, and is not told anything.
+    /// A program that reads the body from stdin and has its output redirected, or piped to `tee`,
+    /// writes its OUTPUT and not the body, so it is not nudged: a heredoc anywhere plus a redirect
+    /// anywhere is not a write through a heredoc.
     #[test]
     fn the_nudge_does_not_fire_on_a_program_that_reads_a_heredoc() {
         let both = crate::runtime::WritesWith {

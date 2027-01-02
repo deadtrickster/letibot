@@ -1,8 +1,6 @@
-//! The composer's image chips as thumbnails: a picture's bytes go to the terminal ONCE when the
-//! chip goes in, placeholder rows drawn above the composer box say where it belongs, and the id
-//! is deleted when the chip is. The rows are ordinary text, which is what lets the thumbnail
-//! survive a scroll and a redraw; the bytes cross a tmux only as DCS passthrough. A terminal
-//! that speaks no kitty graphics gets today's text chip and no bytes at all.
+//! The composer's image chips as thumbnails: bytes go to the terminal once when the chip goes in,
+//! placeholder rows above the composer say where it belongs, and the id dies with the chip. Rows
+//! are plain text, so it survives a redraw; a terminal without kitty graphics gets no bytes.
 
 use std::collections::BTreeSet;
 
@@ -55,10 +53,9 @@ impl ChipThumbs {
 }
 
 impl App {
-    /// Make the terminal's picture memory match the composer's chips: every image chip whose
-    /// bytes decode is sent once under a content id with a virtual placement, and every id
-    /// whose chip is gone is deleted. The frame that runs this is the frame that draws
-    /// [`App::chip_strip`], so a chip and its thumbnail appear and disappear together.
+    /// Make the terminal's picture memory match the composer's chips: every image chip whose bytes
+    /// decode is sent once under a content id with a virtual placement, and every id whose chip is
+    /// gone is deleted. The frame that draws [`App::chip_strip`] is the one that runs this.
     pub(crate) fn sync_chip_thumbs(&mut self) {
         let mut next: Vec<ChipThumb> = Vec::new();
         for chip in &self.chips {
@@ -165,10 +162,9 @@ fn read_chip_thumbnail(path: &str) -> Option<(u32, u32, Vec<u8>)> {
     chip_thumbnail(&bytes)
 }
 
-/// Decode, box-sample down into [`THUMB_MAX_PX`] when larger, re-encode as an RGBA PNG.
-/// Always re-encodes: the bytes handed to the terminal are ones this function produced, so a
-/// file that only announces itself as a PNG never reaches it. The decode streams row by row,
-/// so a 4K paste costs time - bounded by [`MAX_DECODE_PIXELS`] - and not a second image.
+/// Decode, box-sample down into [`THUMB_MAX_PX`] when larger, re-encode as an RGBA PNG. Always
+/// re-encodes, so the terminal only gets bytes this function produced and a file that merely
+/// claims to be a PNG never reaches it. Decoding streams rows, capped by [`MAX_DECODE_PIXELS`].
 pub(crate) fn chip_thumbnail(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     // One output shape for every input: 8-bit channels, alpha where the file had one.
@@ -269,9 +265,8 @@ fn fit_px(w: u32, h: u32) -> (u32, u32) {
 }
 
 /// The cell box a `w`x`h` thumbnail draws in: [`rano::term::graphics::image_cells`]' aspect at
-/// [`THUMB_COLS`], cut to [`THUMB_ROWS`] tall so a row of chips cannot eat the frame. The
-/// terminal fits the picture into the box it is given, so a cut box letterboxes rather than
-/// stretches.
+/// [`THUMB_COLS`], cut to [`THUMB_ROWS`] tall so a row of chips cannot eat the frame. The terminal
+/// fits the picture into the box given, so a cut box letterboxes rather than stretches.
 pub(crate) fn thumb_cells(w: u32, h: u32) -> (u32, u32) {
     let (cols, rows) = rano::term::graphics::image_cells(Some(w), Some(h), THUMB_COLS);
     if rows <= THUMB_ROWS {

@@ -143,12 +143,9 @@ pub enum Action {
         answer: letibot_sessionlog::question::QuestionAnswer,
     },
     Resync,
-    /// This head's word about whether a person can SEE it: the terminal's focus (`?1004`) and,
-    /// where the terminal speaks it, its own surface report (mode 2033) — see
-    /// [`crate::app::App::head_visible`] for how the two combine. The daemon decides with it which
-    /// of the box's server queues this session's model requests join, so the frame is worth sending
-    /// and answers nothing. A head that never sends it - an older build, a terminal with no focus
-    /// reporting - is read as looked at while it is attached.
+    /// This head's word about whether a person can SEE it: the terminal's focus (`?1004`) and its
+    /// surface report (mode 2033), combined by [`crate::app::App::head_visible`]. The daemon uses
+    /// it to pick this session's server queue; a head that never sends it reads as attached.
     HeadVisibility {
         visible: bool,
     },
@@ -185,8 +182,7 @@ pub enum Action {
     ListSkills,
     /// One chat request as the operator: a room `Request` as JSON, or one of the daemon's own ops
     /// (`marks`, `mark`, `record` - the last reads a message in this session's name). The answer
-    /// comes back as `ServerFrame::RoomChat`, routed to the `/rooms` view. `id` is the request id
-    /// the send was minted under, so a send that failed is kept until the operator deals with it.
+    /// comes back as `ServerFrame::RoomChat`; `id` keeps a failed send until the operator answers.
     RoomChat {
         op: serde_json::Value,
         id: Option<String>,

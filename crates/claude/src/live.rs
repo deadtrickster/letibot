@@ -11,9 +11,8 @@ use serde_json::Value;
 use crate::is_session_id;
 
 /// Session ids a Claude Code process holds right now on this box. Claude Code's own registry
-/// (`claude agents --json --all`) answers first; the environment scan catches a build without it:
-/// a process of this uid whose `CLAUDE_CODE_SESSION_ID` names the id and that descends from `claude`.
-/// The registry is one config directory's: `config`, or the operator's own when `None`.
+/// (`claude agents --json --all`, one config directory's) answers first; the environment scan
+/// catches a build without it: a uid process with `CLAUDE_CODE_SESSION_ID` under `claude`.
 pub fn sessions(config: Option<&Path>) -> HashSet<String> {
     let proc_root = Path::new("/proc");
     let mut live = live_in(proc_root);

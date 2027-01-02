@@ -628,7 +628,7 @@ fn a_settled_decision_is_not_offered_for_answering() {
     assert_eq!(a.open_decisions().len(), 1);
     a.apply(ServerFrame::Event(env(2, testing::answered("r1", "deny"))));
     assert!(a.open_decisions().is_empty());
-    // And typing an option id no longer answers it: it becomes a prompt.
+    // And typing an option id does not answer it: it becomes a prompt.
     typed(&mut a, "allow");
     assert!(matches!(a.key(Key::Enter), Some(Action::Prompt(_))));
 }
@@ -1583,8 +1583,7 @@ fn the_deadline_line_is_only_on_a_card_that_is_actually_open() {
 }
 
 /// A note about the decision does not outlive the decision: the gate's "asking the guard" arrives
-/// while the call is `Proposed`, and cleared only by `ToolFinished` it sat under a 300 s run for
-/// all five minutes, reported as an oracle hang.
+/// while the call is `Proposed`, so it is cleared when the tool starts rather than at its finish.
 #[test]
 fn the_guards_note_does_not_survive_the_tool_starting() {
     let mut a = app();
@@ -1758,9 +1757,8 @@ fn a_stored_fact_fills_only_what_the_head_did_not_watch() {
 }
 
 /// A permission card in Russian, at 80 columns: the rungs, the sentence about what a grant lasts,
-/// the keys row and the words a typed line becomes are the head's own and are all translated; the
-/// diacritics and the longer words do not push a row past the frame; and nothing of the migrated
-/// English is left on the card.
+/// the keys row and the words a typed line becomes are the head's own and all translated, and the
+/// longer words do not push a row past the frame.
 #[test]
 fn a_permission_card_reads_in_russian_at_eighty_columns() {
     use letibot_sessionlog::event::{DecisionOption, OptionKind};

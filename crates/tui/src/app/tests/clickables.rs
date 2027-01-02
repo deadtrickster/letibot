@@ -322,9 +322,8 @@ fn history_row(a: &mut App, seq: u64, id: &str, item: TranscriptItem) {
 }
 
 /// A fold as the daemon publishes one - the carried tail under the new ids, and then the statement
-/// naming the transcript that went - whose kept history ends on `above`, its twentieth row. On this
-/// Mac's sessions that row is a thought or a tool result as often as it is prose, and the rung that
-/// hides the working hides exactly those.
+/// naming the transcript that went - whose kept history ends on `above`, a row that is a thought or
+/// a tool result as often as it is prose; the rung that hides the working hides exactly those.
 fn a_fold_over(above: TranscriptItem) -> App {
     let mut a = app();
     a.apply(hello(

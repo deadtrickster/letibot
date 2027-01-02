@@ -1,7 +1,6 @@
-//! The prompt prefix is ordered most-stable-first: fixed instructions and tool schemas, then
-//! the project's instruction index (repository-relative), then session-volatile lines. Two
-//! sessions of one role in different worktrees must share the bytes up to tier 2, and a new
-//! note must only change tier 3.
+//! The prompt prefix is ordered most-stable-first: fixed instructions and tool schemas, then the
+//! project's instruction index (repository-relative), then session-volatile lines. Two sessions of
+//! one role in different worktrees share the bytes up to tier 2; a new note changes only tier 3.
 
 use super::*;
 

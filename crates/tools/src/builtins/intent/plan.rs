@@ -242,9 +242,8 @@ mod tests {
         )))
         .unwrap();
         // `task_model` with the family: plan mode keeps it (it is `Access::Session`, not a write to
-        // the work — moving which model a child answers on plants nothing), and `resolve_role`
-        // refuses a role naming a tool the fixture does not hold, so leaving it out would measure
-        // the gap rather than plan mode.
+        // the work), and `resolve_role` refuses a role naming a tool the fixture lacks, so leaving
+        // it out would measure the gap rather than plan mode.
         r.register(Box::new(crate::builtins::task::TaskModelTool::new(
             no_runner.clone(),
         )))

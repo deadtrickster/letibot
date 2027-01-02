@@ -1,6 +1,6 @@
-//! The three tool-lifecycle events, and the sink they go to. No event carries the payload:
-//! an event fans out to every attached head, so a 200 KB result sent to four heads is four
-//! copies. Events carry a digest and a byte count; the bytes live in the transcript or a spill.
+//! The three tool-lifecycle events, and the sink they go to. No event carries the payload: an
+//! event fans out to every attached head, so a payload would be copied once per head. Events
+//! carry a digest and a byte count; the bytes live in the transcript or a spill.
 
 use letibot_transcript::ToolOutcome;
 

@@ -136,9 +136,8 @@ fn pairing_warnings(hub: &Arc<Hub>) -> Vec<String> {
         .collect()
 }
 
-/// From (arangodb, turn `t88#1235`, round 1244): a round whose reply was cut and
-/// then asked for the rest of announced three rows - the room's dm, the cut answer, the rest - and
-/// reported one, so the head was told about three rows it could pair only one of and drew the long
+/// A round whose reply was cut and then asked for the rest announced three rows - the room's dm,
+/// the cut answer, the rest - and reported one, so the head could pair only one and drew the long
 /// one empty. The pairing is the announcement's own: the id and the row arrive on the same event.
 #[test]
 fn a_round_that_was_cut_and_continued_hands_every_row_its_own_body() {

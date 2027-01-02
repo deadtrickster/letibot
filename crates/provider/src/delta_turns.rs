@@ -1,7 +1,6 @@
 //! Stateful delta turns on a door we host: the request names the previous response and carries
 //! only the messages after it, and the server prefills only that tail from the state it kept.
-//! The contract is the server's `docs/delta-turns.md` (llama.cpp fork); every wire name lives in
-//! this module so a change to the draft is a change here. Design: `docs/delta-turns.md`.
+//! The wire contract is the server's `docs/delta-turns.md` (llama.cpp fork); wire names live here.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -158,7 +157,7 @@ pub enum Why {
     AfterSwap,
     /// The kept link is another door's or model's.
     OtherDoor,
-    /// The history the link stood for is no longer this body's prefix.
+    /// The history the link stood for is not this body's prefix.
     PrefixChanged,
     /// A prompt-shaping field after `messages` changed.
     ParamsChanged,
@@ -396,16 +395,14 @@ pub struct Missed {
 }
 
 /// The `resend_full` reasons that say the server holds NOTHING usable for the id named: no record
-/// at all (`unknown_id`, `gone`), or a record the SAME delta fails again for the SAME reason
-/// (`params_changed`, `hash_mismatch`). A reason about the REQUEST (`media`, `template_unsafe`,
-/// `disabled`) or about our history no longer being the record's (`prefix_changed`) is not one.
+/// at all (`unknown_id`, `gone`), or one the SAME delta fails again for the SAME reason
+/// (`params_changed`, `hash_mismatch`); a request-side reason or `prefix_changed` is not one.
 pub const DEAD_RECORD_REASONS: &[&str] = &["unknown_id", "gone", "params_changed", "hash_mismatch"];
 
 impl Missed {
     /// Whether the server has no usable record for the id the chain names: `resend_full` for one
-    /// of [`DEAD_RECORD_REASONS`], or a 200 that took the delta as a whole conversation. Kept
-    /// past this, the chain sends the dead id again on the next attempt - which costs a second
-    /// miss whenever the full body this miss asks for does not come back whole.
+    /// of [`DEAD_RECORD_REASONS`], or a 200 that took the delta as a whole conversation. Kept past
+    /// this, the chain resends the dead id, costing a second miss if the full body fails.
     pub fn record_is_dead(&self) -> bool {
         match self.outcome {
             Outcome::NotHonoured => true,
@@ -518,11 +515,9 @@ pub fn miss_reason(body: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// A delta answer that means the state the server kept cannot carry this conversation on, so the
-/// full body is the ask instead of another tail: the server's own `resend_full`, or a refusal
-/// naming a media part of the request as having no data. A picture's bytes go out once, inside the
-/// kept prefix; a tail that makes the server re-render that prefix is answered the same empty
-/// chunk every time, and the full body is the one that carries the picture again.
+/// A delta answer that means the server's kept state cannot carry this conversation on: the full
+/// body is the ask, for `resend_full` or a refusal naming an unreadable media chunk. A picture's
+/// bytes go out once in the kept prefix, and the full body is what carries them again.
 pub fn state_cannot_continue(body: &str) -> bool {
     is_resend_full(body) || letibot_http::retry::Policy::names_an_unreadable_media_chunk(body)
 }
@@ -620,10 +615,9 @@ pub fn enabled(props_url: &str, ask: impl FnOnce() -> Option<Value>) -> bool {
     {
         return *on;
     }
-    // Only an ANSWER is cached. A probe that reached nobody - the door is restarting, which is
-    // exactly when a round is about to be sent again - says nothing about what the door does with
-    // `previous_response_id`, and caching it as "no deltas here" for `PROPS_TTL` makes the first
-    // resend of a conversation the server still holds go out whole.
+    // Only an ANSWER is cached. A probe that reached nobody says nothing about what the door does
+    // with `previous_response_id`, and caching it as "no deltas here" for `PROPS_TTL` makes the
+    // first resend after a restart go out whole.
     let Some(props) = ask() else {
         return false;
     };
@@ -689,9 +683,8 @@ mod tests {
 
     #[test]
     fn a_refusal_that_a_media_chunk_has_no_data_breaks_the_chain() {
-        // The measured refusal, verbatim. Left in the chain, one delta body was refused 34 times
-        // over 57 minutes on one session and 21 times on another; the chain broke by luck once
-        // (`resend_full`, `unknown_id`) and that turn went.
+        // The refusal verbatim: left in the chain, it is retried until the chain happens to break
+        // (`resend_full`, `unknown_id`), losing that turn.
         let body = "{\"error\":{\"message\":\"failed to process mtmd chunk: a media chunk to \
                     encode has no data\",\"code\":500}}";
         assert!(
@@ -813,9 +806,8 @@ mod tests {
     }
 
     /// A `/props` that answered NOTHING is not an answer about the door. Caching it as "no deltas
-    /// here" for `PROPS_TTL` is exactly the wrong fact at the wrong moment: the probe fails when
-    /// the door is down, and the round that goes out next - the resend after the restart - then
-    /// sends the whole conversation to a server that kept its state and answers a tail.
+    /// here" for `PROPS_TTL` is wrong at the wrong moment: the probe fails when the door is down,
+    /// and the next round - the resend after the restart - sends the whole conversation.
     #[test]
     fn a_props_probe_that_answered_nothing_is_not_an_answer() {
         let url = "http://props-no-answer.invalid/props";

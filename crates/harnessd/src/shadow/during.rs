@@ -90,10 +90,9 @@ impl Clock {
     /// Why a check is due after the rows up to `items.len()`, or `None`. Reads only the rows it
     /// has not read, so a long session costs the round's rows.
     pub fn due(&mut self, items: &[TranscriptItem], todos: &[TodoItem]) -> Option<String> {
-        // No plan, no check: every trigger below is a reason to hold the work against what was
-        // announced, and a session that announced nothing has nothing to hold it against. Nothing is
-        // consumed here either, so the rows read while there was no plan are read again by the first
-        // trigger after one is stated.
+        // No plan, no check: every trigger below holds the work against what was announced, and
+        // a session that announced nothing has nothing to hold it against. Nothing is consumed
+        // here, so rows read before a plan is stated are read again by the first trigger after it.
         let open = open_todos(todos).len();
         if plan_of(items).is_none() && open == 0 {
             self.calls = 0;
@@ -242,12 +241,9 @@ pub fn shortlist(entries: &[Entry], window: &str, skip: &BTreeSet<String>) -> Ve
         .collect()
 }
 
-/// The pre-filter: `ranked` skills (the offers' blended score, embedding plus lexical) up to
-/// [`SKILLS_SHORT`], then notes by shared words. Names in `skip` are left out.
-///
-/// A SKILL rides the shortlist only when the turn NAMES it: a skill that merely scores well is a
-/// skill the check raises at random, and a shortlist nobody asked for is noise the model has to
-/// read before it can answer. Notes are the operator's own memory and keep the word match.
+/// The pre-filter: `ranked` skills (blended embedding plus lexical score) up to [`SKILLS_SHORT`],
+/// then notes by shared words; names in `skip` are left out. A skill rides the shortlist only when
+/// the turn NAMES it; notes are the operator's memory and keep the word match.
 pub fn shortlist_ranked(
     ranked: &[(String, f64)],
     entries: &[Entry],

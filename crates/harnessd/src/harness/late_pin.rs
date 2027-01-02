@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 /// How many changed files one row names; `notes list` holds the rest.
 const NAMED_FILES: usize = 20;
-/// How much of a line that is no longer in force is quoted back.
+/// How much of a superseded line is quoted back.
 const OLD_LINE_CHARS: usize = 160;
 
 /// What the late tier was composed from, as far as the model has been told.

@@ -571,9 +571,8 @@ fn an_unnamed_stl_is_routed_by_its_bytes() {
     assert!(text.contains("12 facets"), "{text}");
 }
 
-/// A Go source file that embeds a client script. Two of the script's lines start the way an OBJ
-/// statement does, which is how a 39 KiB `server.go` became a mesh card whose chip printed
-/// `the OBJ has no faces` (2026-12-29).
+/// A Go source file that embeds a client script whose lines start the way an OBJ statement
+/// does: the script's lines must not turn the file into a mesh card.
 const GO_WITH_OBJ_LINES: &str = r#"package server
 
 import "net/http"
@@ -762,12 +761,9 @@ fn the_viewer_uploads(a: &mut App, key: &crate::app::media::MediaKey) -> Vec<Str
     uploads(a).into_iter().filter(|u| u.contains(&id)).collect()
 }
 
-/// The distinct pictures the viewer has sent, waiting for the one that is not the canvas it laid
-/// out when it opened: a frame the decoder delivered. The player is paced by `App`'s clock, which
-/// a test drives by hand, while the decoder is a real ffmpeg process on the box's own clock — so
-/// the clock steps one frame interval of the clip at a time and the deadline is on the real
-/// condition, the picture moving, rather than on a fixed pair of ticks the decoder may or may not
-/// have won.
+/// The distinct pictures the viewer has sent, waiting for the one that is not the canvas it
+/// laid out when it opened: a frame the decoder delivered. `App`'s clock is driven by hand while
+/// the decoder is a real ffmpeg process, so the wait is on the picture moving, not on ticks.
 fn until_the_viewer_shows_a_frame(
     a: &mut App,
     key: &crate::app::media::MediaKey,

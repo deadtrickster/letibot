@@ -836,9 +836,8 @@ fn a_wait_on_a_job_nobody_is_delivering_still_blocks_for_its_deadline() {
 // ------------------------------------------------------- reading a job that has not written yet
 
 /// The verb a reader reaches for instead of a `sleep`: a `job_output` that asked to wait comes
-/// back when the job's first line arrives, not when its cap passes. Elapsed time is the
-/// measurement — the same bytes come back either way, so only the clock tells a wait that ended
-/// early from one that ran its whole deadline and found nothing.
+/// back when the job's first line arrives, not when its cap passes. Only the clock tells a wait
+/// that ended early from one that ran its whole deadline and found nothing.
 #[test]
 fn a_job_output_that_asked_to_wait_returns_on_the_first_line() {
     let mut h = runner!("output_wait_early");
@@ -1277,7 +1276,7 @@ fn interrupt_after(
     rx
 }
 
-/// An interrupt ends the foreground run within 2 s and the result keeps what it wrote.
+/// An interrupt ends the foreground run promptly and the result keeps what it wrote.
 #[test]
 fn an_interrupt_ends_a_foreground_command_and_keeps_its_output() {
     let mut h = runner!("interrupt_foreground");

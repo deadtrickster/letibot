@@ -147,17 +147,14 @@ fn a_projects_sessions_layer_renames_a_branch_and_hides_its_rows() {
     std::fs::remove_dir_all(&project).ok();
 }
 
-/// A project layer that names a verb it did not declare is refused, and the pane says so - the
-/// manifest is what a reviewer reads, and a view that reaches past it is not drawn. It is not
-/// quietly replaced by a second drawing either: the refusal is the whole answer.
-///
-/// And the pane says WHICH refusal, not `sdk::UNANSWERED`, which reads as *no layer answered* and
-/// suggests the daemon listed nothing.
+/// A project layer that names a verb it did not declare is refused, and the pane says so: the
+/// manifest is what a reviewer reads, and a view past it is not drawn nor quietly replaced. The
+/// pane says which refusal, not `sdk::UNANSWERED`, which reads as no layer answering.
 #[test]
 fn a_layer_that_uses_an_undeclared_act_is_refused_and_said() {
     let project = the_project_with_the_override();
-    // The same module, with the acts taken out of its manifest: every row it answers carries
-    // `switch`, and the layer no longer declares it.
+    // The same module with the acts taken out of its manifest: every row it answers carries
+    // `switch`, and the layer does not declare it.
     let dir = project.join(".letibot").join("plugins").join("sessions");
     let manifest = std::fs::read_to_string(dir.join("plugin.toml")).expect("a manifest");
     std::fs::write(

@@ -294,11 +294,9 @@ impl std::fmt::Display for Level {
 /// refines it, so a project that wants every child to stop overthinking says it once.
 pub const SUBAGENT_ROLE: &str = "subagent";
 
-/// The most of a child's answer its parent's settlement notice carries inline, in CHARACTERS.
-/// Four thousand is a full short report and a fraction of a long one: the notice is one row of the
-/// parent's conversation, and an answer that needs scrolling belongs in `task_result`, which is
-/// where the parent reads it whole anyway. `subagent_answer_inline_chars = 0` asks for the pointer
-/// for every answer.
+/// The most of a child's answer its parent's settlement notice carries inline, in characters.
+/// An answer that needs scrolling belongs in `task_result`, where the parent reads it whole;
+/// `subagent_answer_inline_chars = 0` asks for the pointer for every answer.
 pub const DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS: usize = 4000;
 
 /// The sampler keys a role's table may set, in the order the dense78 profile writes them. The same five names `providers.toml`'s
@@ -459,11 +457,9 @@ pub struct LeticodeConfig {
     /// `Builtin` for the empty value a missing file yields. Carried on the value so a
     /// disclosure cannot be handed a config and the wrong level for it.
     pub level: Level,
-    /// The top-level `[section]`s the reader skipped rather than refused: a user file written by
-    /// a newer build carries one this build does not know, and refusing the whole file would throw
-    /// away every setting this one does know. One sentence per skipped section, naming the file
-    /// and the section; empty for a file with nothing to skip. A key that is read by nothing any
-    /// more ([`IGNORED_QUEUE_STALL`]) is said here too.
+    /// The top-level `[section]`s the reader skipped rather than refused: a newer build's key
+    /// must not throw away every setting this build knows. One sentence per skipped section,
+    /// naming the file and the section, and a dead key ([`IGNORED_QUEUE_STALL`]) too.
     pub skipped_sections: Vec<String>,
     /// The `[memory]` table - a tool call's default cap and ceiling for sessions in this
     /// project , over the box-wide `providers.toml` numbers. See
@@ -497,10 +493,9 @@ pub struct LeticodeConfig {
     /// How many consecutive model timeouts earn that move. `None` is the daemon's own
     /// number, and `0` never reaches here: it is refused at the parser by name.
     pub fallback_after_timeouts: Option<u32>,
-    /// How many times a turn asks a reply the door cut at its output cap for the rest of ITSELF
-    /// before it keeps what it has and says the answer is incomplete. `None` is the daemon's own
-    /// number; `0` is a real answer - never continue, end on the cut and say so. See
-    /// [`length_continuations`].
+    /// How many times a turn asks the door to continue a reply it cut at its output cap, before
+    /// keeping what it has and saying the answer is incomplete. `None` is the daemon's own number;
+    /// `0` is never continue, end on the cut and say so. See [`length_continuations`].
     pub length_continuations: Option<u32>,
     /// The `[notes]` table: where the notes checkout is and the remote it pushes to.
     pub notes: NotesKeys,
@@ -806,8 +801,8 @@ pub struct TableKeys {
     pub pictures: PictureKeys,
 }
 
-/// Today's numbers, for a key no level sets. They mirror `letibot_provider::openai::DEFAULT_*`
-/// (60 s, 600 s) and the daemon's silence notice (15 s).
+/// Defaults for a key no level sets, matching `letibot_provider::openai::DEFAULT_*` and the
+/// daemon's silence notice.
 pub const DEFAULT_SLOW_NOTICE_SECS: u64 = 15;
 pub const DEFAULT_PREFILL_POLL_SECS: u64 = 1;
 pub const DEFAULT_FIRST_BYTE_SECS: u64 = 60;
@@ -1569,8 +1564,8 @@ pub struct McpServerKeys {
     /// A file holding a bearer token, read at start and at each reload. Its contents are never
     /// printed, and an explicit `headers.Authorization` alongside it is a config error.
     pub token_file: Option<PathBuf>,
-    /// Deadline for opening the connection, which `timeout_seconds` does not cover: a host that is
-    /// away from the LAN is failed in seconds rather than in a minute. `None` is the client's 5 s.
+    /// Deadline for opening the connection, which `timeout_seconds` does not cover: an unreachable
+    /// host fails here. `None` is the client's 5 s.
     pub connect_timeout_seconds: Option<u64>,
     /// `false` keeps the table and starts nothing.
     pub enabled: bool,
@@ -1718,10 +1713,9 @@ pub fn mcp_pin(pinned: &BTreeMap<PathBuf, String>, file: &Path, sha256: &str) ->
     }
 }
 
-/// `${VAR}` and `${VAR:-default}`, as Claude Code reads them in `.mcp.json`. A variable that is
-/// unset and has no default refuses the server by name: an empty string is a value nobody wrote,
-/// and the failure it causes is far from the file that made it. A refusal never quotes the text,
-/// which can be a header's value or a default holding one.
+/// `${VAR}` and `${VAR:-default}`, as Claude Code reads them in `.mcp.json`. An unset variable
+/// with no default refuses the server by name, since an empty string is a value nobody wrote; a
+/// refusal never quotes the text, which can be a header's value or a default holding one.
 fn mcp_expand(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -2135,7 +2129,7 @@ fn output_keys(value: &toml::Value) -> Result<OutputKeys, String> {
     })
 }
 
-/// The budget each project's spill store is held to: 2 GiB, then the user file, then the
+/// The budget each project's spill store is held to: the default, then the user file, then the
 /// nearest project file. `None` is a `0`, which keeps every spill.
 pub fn spill_budget(user: &LeticodeConfig, workspace: &Path, read_project: bool) -> Option<u64> {
     let mut budget = user
@@ -2154,8 +2148,8 @@ pub fn spill_budget(user: &LeticodeConfig, workspace: &Path, read_project: bool)
     (budget > 0).then_some(budget)
 }
 
-/// The generic output cap a session runs under: 50 KiB / 2000 lines, then the user file, then
-/// the nearest project file. A tool's own tighter cap is unaffected.
+/// The generic output cap a session runs under: the default, then the user file, then the
+/// nearest project file. A tool's own tighter cap is unaffected.
 pub fn output_cap(
     user: &LeticodeConfig,
     workspace: &Path,
@@ -2182,11 +2176,8 @@ pub fn output_cap(
 }
 
 /// `[seat] default` as a session is placed: the project file's word, else the user's, else
-/// [`SeatDefault::Vm`]. Read where a HEADLESS seat is about to be started - a package, a
-/// subagent, a queue gate - and never for an interactive session, which stays on the host.
-///
-/// A file that will not parse is not a refusal here: the placement is a preference with a
-/// fallback, so the level below is used and the reason is said once, as the open says it.
+/// [`SeatDefault::Vm`], and read only for a headless seat - an interactive one stays on the host.
+/// A file that will not parse falls to the level below and says why once, as the open says it.
 pub fn seat_default(
     user: &LeticodeConfig,
     workspace: &Path,
@@ -3491,11 +3482,8 @@ pub struct QueueKeys {
 }
 
 /// `[compaction]` in a `leticode.toml`: how much of its window a fold's verbatim tail may take,
-/// in per-mille. `None` is the door's own answer - `[provider.<name>] tail_share`, and failing that
-/// this build's default for the door's kind (`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE` on a door
-/// the operator runs, `LOCAL_TAIL_PER_MILLE` on the daemon's own server). The share is what a fold
-/// costs to read again: the base it opens is prefilled cold after the record, so a bigger tail is
-/// more prefill seconds (or money) for a gap the model does not have to re-read.
+/// in per-mille; `None` is the door's `[provider.<name>] tail_share`, else this build's default
+/// for the door's kind. The base opens prefilled cold, so a bigger tail costs more prefill.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CompactionKeys {
     /// Per-mille of the window. A zero is refused at load: an absent tail is `plan_tail`'s own
@@ -3543,10 +3531,8 @@ impl AutomodeKeys {
     }
 }
 
-/// What a session nobody is watching does with a call that would be a card.
-///
-/// A session with no head attached is not one where a card is a question: it is one where the card
-/// waits out its whole budget and then fails closed, for as long as the run lasts.
+/// What a session nobody is watching does with a call that would be a card: with no head
+/// attached the card is not a question, so it waits out its whole budget and fails closed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Unattended {
     /// Wait for a head, as a card always has: a head that attaches in time answers it, and one that
@@ -3604,9 +3590,8 @@ impl NagKeys {
 }
 
 /// `[room]` in a `leticode.toml`: the model that arbitrates the room's items. `tie_breaker: None`
-/// is `room::coordinator::DEEPSEEK`. There is no digest clock any more: a room line that names
-/// nobody and touches no work is a note for the session's next turn, never a turn of its own, so
-/// `held_quiet_seconds` has nothing to delay and is refused by name.
+/// is `room::coordinator::DEEPSEEK`. A room line that names nobody and touches no work is a note
+/// for the session's next turn, never a turn of its own, so `held_quiet_seconds` is refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomKeys {
     pub tie_breaker: Option<String>,
@@ -3633,9 +3618,8 @@ pub struct SessionKeys {
 }
 
 /// `[rolling_compaction]` in the user's `leticode.toml`: the doors whose sessions summarise chunks
-/// in their pauses and fold from those records at the wall. Off unless a key says on. A table of
-/// its own, so a daemon too old to know it skips it with a warning instead of refusing the file.
-/// `LETIBOT_ROLLING_COMPACTION` (1 or 0) in a daemon's environment wins over it.
+/// in their pauses and fold from those records at the wall. Off unless a key says on; its own
+/// table so an older daemon skips it with a warning. `LETIBOT_ROLLING_COMPACTION` wins over it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RollingKeys {
     /// `default`: on for every door no other key names.
@@ -3663,26 +3647,17 @@ pub struct DaemonKeys {
     pub reexec_on_update: Option<String>,
 }
 
-/// `[catalogue]` in a `leticode.toml`. `refresh: None` is on: the daemon fetches models.dev when
-/// the cache is a day old, in the background, and asks nobody.
-///
-/// `false` is for a box whose network is metered, or one that pins its own catalogue where
-/// nothing may overwrite it. `LETIBOT_MODELS_JSON` says the same thing more sharply - a file the
-/// operator named is not one this box may replace - and is read by
-/// `letibot_provider::refresh::wanted`, not here.
+/// `[catalogue]` in a `leticode.toml`. `refresh: None` is on: the daemon fetches models.dev in
+/// the background when the cache is a day old; `false` is for a metered box or one that pins its
+/// own catalogue. `LETIBOT_MODELS_JSON` says the same more sharply in `refresh::wanted`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CatalogueKeys {
     pub refresh: Option<bool>,
 }
 
 /// `[peering]` in a `leticode.toml`: whether this box's room coordinator links to the other boxes
-/// on its LAN, and what a project of this box does about being introduced to the same repository
-/// elsewhere.
-///
-/// The two levels own different keys on purpose. Whether a box peers, and on what port, is the
-/// OPERATOR's and lives in the user file: a cloned repository must not be able to open a port on
-/// the box that reads it. Whether a repository is introduced is the PROJECT's, because only the
-/// project knows what its seats are working on.
+/// on its LAN, and what a project does about being introduced to the same repository elsewhere.
+/// The operator owns the user keys (a cloned repo must not open a port); the project owns the rest.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PeeringKeys {
     /// `false` keeps a box that has a cookie file from peering at all. `None` is on.
@@ -5228,9 +5203,8 @@ impl LeticodeConfig {
     }
 
     /// Whether this daemon keeps the catalogue's cache fresh by itself: `[catalogue] refresh`, on
-    /// when no level says otherwise. The operator's `LETIBOT_MODELS_JSON` is not read here - it
-    /// names a file this box may not replace, and `letibot_provider::refresh::wanted` is where the
-    /// two answers meet.
+    /// when no level says otherwise. `LETIBOT_MODELS_JSON` is not read here; `refresh::wanted`
+    /// is where the two answers meet.
     pub fn catalogue_refresh(&self) -> bool {
         self.catalogue.refresh.unwrap_or(true)
     }
@@ -5249,8 +5223,7 @@ impl LeticodeConfig {
 
     /// The most of a child's answer the parent's settlement notice carries inline, in characters:
     /// the file's number, else [`DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS`]. Zero is pointer-only: the
-    /// notice keeps its first line and the `task_result` line, which is every notice as it read
-    /// before the whole answer was carried in it.
+    /// notice keeps its first line and the `task_result` line.
     pub fn subagent_answer_inline_chars(&self) -> usize {
         self.subagent_answer_inline_chars
             .unwrap_or(DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS)
@@ -5374,11 +5347,9 @@ impl LeticodeConfig {
         f(&p.api.deadlines).map(|n| (n, KeyFrom::Provider))
     }
 
-    /// The first-byte deadline for `name` and `model`, with the tables it came from.
-    ///
-    /// The first byte is part of the answer, so the two are reconciled by specificity: a
-    /// `first_byte_seconds` set for this door raises an `answer_seconds` that only a wider table
-    /// or the built-in set, and an `answer_seconds` at least as specific holds the first byte down.
+    /// The first-byte deadline for `name` and `model`, with the tables it came from. The first
+    /// byte is part of the answer, so the two reconcile by specificity: a `first_byte_seconds`
+    /// set for this door raises a wider `answer_seconds`; a more specific one holds the first byte.
     pub fn first_byte_from(&self, name: &str, model: Option<&str>) -> FirstByteFrom {
         let set = self
             .deadline_key(name, model, |k| k.first_byte_seconds)
@@ -5568,10 +5539,9 @@ fn role_settings(role: &str, value: &toml::Value) -> Result<RoleSettings, String
     Ok(out)
 }
 
-/// The file's shape, as parsed. `deny_unknown_fields` on the top level is the report for
-/// a key this version does not know, and the shape IS the capability boundary: four model
-/// keys, a fallback list and a role table, with no field for a seat, a tool list or a window.
-/// The user level's one exception is [`read_file`]'s: an unknown `[section]` there is skipped.
+/// The file's shape, as parsed. `deny_unknown_fields` reports a key this version does not know,
+/// and the shape is the capability boundary: four model keys, a fallback list and a role table,
+/// with no field for a seat, a tool list or a window. The user file skips an unknown section.
 #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LeticodeConfigFile {
@@ -5806,12 +5776,9 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "project",
 ];
 
-/// One file read for [`LeticodeConfig::parse_text`]: the shape, and the `[section]`s the USER file
-/// carried and this build does not know. Each of those is skipped with a sentence naming it, since
-/// the operator's own file is read by binaries of different ages and a table a newer build added
-/// must not cost this one every setting it knows. A PROJECT file is a repository's and keeps
-/// `deny_unknown_fields`'s refusal, as does an unknown scalar key or nested key at either level -
-/// that is what catches a typo.
+/// One file read for [`LeticodeConfig::parse_text`]: the shape, and the `[section]`s the user file
+/// carried and this build does not know, each skipped with a sentence naming it. A project file
+/// keeps `deny_unknown_fields`'s refusal, as does an unknown key at either level, catching a typo.
 fn read_file(
     text: &str,
     path: &Path,
@@ -5984,9 +5951,8 @@ fn fallback_timeouts(value: &toml::Value) -> Result<u32, String> {
 }
 
 /// The continuation bound as the file wrote it: a whole number of askings, `0` included - it says
-/// "end on the cut and say so, never ask it for the rest". Sixteen is the ceiling: each asking is a
-/// round of its own against the door, so a bigger number is a typo for one of the two answers this
-/// key has, and a door that cuts every round would spend sixteen calls on one answer.
+/// "end on the cut and say so, never ask it for the rest". Sixteen is the ceiling: each asking is
+/// a round against the door, and a bigger number is a typo for one of its two answers.
 fn length_continuations(value: &toml::Value) -> Result<u32, String> {
     let toml::Value::Integer(i) = value else {
         return Err(format!(
@@ -6005,9 +5971,8 @@ fn length_continuations(value: &toml::Value) -> Result<u32, String> {
 }
 
 /// A character count as the file wrote it: a whole number, and zero is a real answer here (it says
-/// "never inline it, point at `task_result` every time"), unlike a budget that would read `0` as a
-/// mistake. A negative or a non-number is refused by name rather than read as zero, because a
-/// negative is someone's typo for a count and zero is an instruction.
+/// "never inline it, point at `task_result` every time"). A negative or a non-number is refused by
+/// name rather than read as zero, since zero is an instruction and a negative is a typo.
 fn answer_inline_chars(value: &toml::Value) -> Result<usize, String> {
     let n = match value {
         toml::Value::Integer(i) => *i,

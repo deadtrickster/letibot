@@ -139,9 +139,8 @@ fn a_seat_held_on_a_permission_card_is_marked_from_its_kind_not_its_words() {
 }
 
 /// The three rows a person does not chat with, in the shapes the coordinator sends them: its own
-/// session, a seat that last spoke days ago (still connected, `provider error` for five days), and
-/// a package that finished. None is listed by default; the roster key lists all of them, the
-/// folded connected seats before the offline one.
+/// session, a seat long silent but still connected, and a package that finished. None is listed
+/// by default; the roster key lists all of them, connected seats folded before the offline one.
 #[test]
 fn the_member_column_folds_the_rows_that_are_not_chat_targets() {
     let mut a = opened(1_000);

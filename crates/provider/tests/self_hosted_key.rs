@@ -1,10 +1,6 @@
-//! `prompt_cache_key`: what a door the operator hosts keys its cache on, and what a metered one
-//! keeps doing. A router in front of a fleet of one model's instances keeps a conversation where
-//! its prefix is; the value it reads is the SESSION's id, so the conversation stays put across a
-//! restart, a compaction and a reseat - none of which a per-instance name survives.
-//!
-//! Every assertion here reads the body the door was SENT, not a field of the provider: the key is
-//! only worth anything on the wire.
+//! `prompt_cache_key`: a door the operator hosts keys its cache on the SESSION's id, so one
+//! conversation stays put across a restart, a compaction and a reseat — a per-instance name
+//! survives none of them. A metered door keeps its own key. Assertions read the body SENT.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

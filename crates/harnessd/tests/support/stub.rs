@@ -56,7 +56,7 @@ pub fn read_request(mut s: TcpStream) -> (String, String) {
 }
 
 /// The window a session asks for before its first turn. A spawned child takes it as its own, so it
-/// holds a child's prompt (~30k tokens) with room for more than one round.
+/// holds a child's prompt with room for more than one round.
 pub fn write_props(mut stream: TcpStream) -> std::io::Result<()> {
     const BODY: &str = "{\"default_generation_settings\":{\"n_ctx\":131072}}";
     write!(

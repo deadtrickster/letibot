@@ -1,10 +1,6 @@
 //! A round's tool calls through the harness itself: adjacent reads run at once, rows keep the
-//! model's order, a failing call costs only its own row, and `[tools] parallel = false` puts every
-//! call back on its own.
-//!
-//! The concurrency is proved by a rendezvous, not by a clock: a read that does not run beside its
-//! neighbours never gets past it, and the wait is bounded so the failure is a sentence rather than
-//! a hung test on a loaded box.
+//! model's order, a failing call costs only its own row, and `[tools] parallel = false` serialises
+//! them. The concurrency is proved by a rendezvous, not by a clock.
 
 use std::sync::Condvar;
 
@@ -402,8 +398,8 @@ impl Tool for Sleepy {
     }
 }
 
-/// A round's calls of other access classes are independent. A slow session call (the
-/// `digest` of the report) no longer holds a read beside it: both start together.
+/// A round's calls of other access classes are independent: a slow session call (the `digest` of
+/// the report) does not hold a read beside it - both start together.
 #[test]
 fn a_slow_session_call_does_not_hold_a_neighbour_of_the_same_round() {
     let spans: Spans = Arc::default();

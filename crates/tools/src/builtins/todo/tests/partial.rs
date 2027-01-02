@@ -1,7 +1,6 @@
-//! `[tools] todo_write_partial`, the knob that decides what a `todos` list with a bad entry in it
-//! costs. On (the default): the good entries are written and the bad one is named by its index, so
-//! one typo does not throw away the rest of the plan. Off: the old rule, one bad entry refuses the
-//! whole call and nothing is written.
+//! `[tools] todo_write_partial`, the knob deciding what a `todos` list with a bad entry costs. On
+//! (the default): the good entries are written and the bad one named by its index. Off: one bad
+//! entry refuses the whole call and nothing is written.
 
 use super::*;
 

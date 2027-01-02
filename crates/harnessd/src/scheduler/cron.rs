@@ -257,7 +257,7 @@ mod tests {
     use super::*;
 
     const DAY: i64 = 86_400;
-    // 2026-12-25 00:00:00 UTC, a Friday.
+    // A Friday at midnight UTC, so a weekday rule can be checked.
     const XMAS: i64 = 1_798_156_800;
 
     #[test]

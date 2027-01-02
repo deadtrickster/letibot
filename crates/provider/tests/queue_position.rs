@@ -404,7 +404,7 @@ fn a_position_that_stands_still_is_waited_out_and_sent_once() {
 /// sooner than `ETA_ASK`, and the wait itself is still waited out.
 #[test]
 fn the_door_is_asked_how_long_the_wait_runs_while_the_request_stands_in_its_line() {
-    // Six seconds at one place, 100 ms beats: the ask's own bound is what paces the reads.
+    // The door restates its place on every beat: the ask's own bound is what paces the reads.
     let d = door(
         ADMITTED,
         vec![
@@ -601,8 +601,8 @@ fn the_doors_estimate_moving_while_the_request_waits_is_told_again() {
 /// take it out of until that line drains.
 #[test]
 fn a_stop_is_heard_while_the_door_restates_its_place() {
-    // One place restated every 100 ms for six seconds: the door speaks the whole time and answers
-    // nothing, so the only silence in this round is the answer's.
+    // The door restates one place on every beat: it speaks the whole time and answers nothing, so
+    // the only silence in this round is the answer's.
     let d = door(
         ADMITTED,
         vec![

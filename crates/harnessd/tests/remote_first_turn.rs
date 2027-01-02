@@ -19,9 +19,8 @@ use support::stub::{answer_probe, is_probe, read_request};
 use support::wait::PATIENCE;
 
 /// This run's own session id, whose last eight characters name the checkout, the branch and the
-/// ledger. The fake host is this box, so a shared id would have a close read another run's
-/// still-marked process as this session's and refuse to sweep - and this suite holds a marked step
-/// on the box for seconds at a time.
+/// ledger. The fake host is this box, so a shared id would let a close read another run's marked
+/// process as this session's; this suite holds a marked step on the box for seconds at a time.
 static SESSION: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(letibot_tools::testing::session_id);
 const SHORT: &str = "01abcdef";
@@ -231,7 +230,7 @@ fn a_session_placed_on_a_host_is_reopened_on_that_host() {
     assert_eq!(rig.placement(), "host", "{}", rig.log());
 }
 
-/// A recorded host this box no longer declares refuses the reopen: running the tools here instead
+/// A recorded host this box does not declare refuses the reopen: running the tools here instead
 /// would work in another tree.
 #[test]
 fn a_session_whose_host_is_no_longer_declared_is_not_reopened_here() {

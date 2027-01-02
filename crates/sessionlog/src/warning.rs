@@ -1,8 +1,6 @@
-//! Which warnings are routine, and which are failures.
-//! Routine: something that worked or was asked for; deleting it leaves the reader no worse off.
-//!
-//! The five severity roles a head has are picked here and nowhere else: [`Class::role`] is the
-//! table's own answer, and a head that hard-codes a colour for a code is a second answer.
+//! Which warnings are routine, and which are failures. Routine: something that worked or was
+//! asked for; deleting it leaves the reader no worse off. The five severity roles a head has are
+//! picked here and nowhere else: [`Class::role`] is the table's answer, not a head's colour.
 
 // The severity vocabulary a role is drawn from is the pane wire's, so the log, the head and a
 // layer all name one set of words rather than three.
@@ -74,17 +72,15 @@ impl Class {
     }
 
     /// Worth being seen, and not a fault. The register `memory_creep` sits in: the daemon's own
-    /// measurement of a floor that is rising, said as a warning because a daemon does not fail
-    /// by holding memory it has not given back, and said at all because a floor that keeps
-    /// rising is how a daemon ends up killed by the kernel.
+    /// measurement of a rising floor, said as a warning because holding memory is not a failure
+    /// and said at all because a floor that keeps rising gets the daemon killed by the kernel.
     pub fn is_warned(self) -> bool {
         matches!(self, Class::Warned)
     }
 
     /// The role this register is drawn in - the one place a warning's class picks a colour.
     /// `Routine` asks nothing of the reader, so it is [`pane::Role::Info`]; `Refused` and
-    /// `Warned` are both worth knowing and neither is a fault, so both take the amber; only a
-    /// real failure spends the red.
+    /// `Warned` are worth knowing, not faults, so amber; only a real failure spends the red.
     pub fn role(self) -> pane::Role {
         match self {
             Class::Routine => pane::Role::Info,
@@ -96,10 +92,8 @@ impl Class {
 }
 
 /// What a code asks of the reader - the second half of every drawn line, which is
-/// "what happened - what to do".
-///
-/// A code with no move a person can make is not the operator's: it is a developer's diagnostic,
-/// and it belongs in the daemon's log and in `/notes` rather than in the conversation.
+/// "what happened - what to do". A code with no move a person can make is not the operator's: it
+/// belongs in the daemon's log and in `/notes` rather than in the conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// The move, in the reader's own words. Short, because it is drawn after the fact on one line.
@@ -125,10 +119,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // head keeps it as the state behind the progress line, so one compaction leaves one row;
     // a head that does not know the code draws the sentence, as it did before.
     ("compacting", Class::Routine, Action::Nothing),
-    // A fold whose own estimate said its base fitted and whose measurement said otherwise, with the
+    // A fold whose estimate said its base fitted and whose measurement said otherwise, with the
     // items the base spends the room on named. Its own code because that comparison is news the
-    // `auto_compact` escalation does not carry, and because the next rung is chosen for it already -
-    // the operator's move is needed only if it repeats. Said once per fold.
+    // `auto_compact` escalation lacks, and the next rung is chosen already; said once per fold.
     (
         "compaction_estimate_missed",
         Class::Failure,
@@ -152,10 +145,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ("plugin_refused", Class::Routine, Action::Nothing),
     ("plugin_view_refused", Class::Routine, Action::Nothing),
     ("model_refused_images", Class::Routine, Action::Nothing),
-    // A door whose own chat template refuses a system message after the conversation's start: the
+    // A door whose chat template refuses a system message after the conversation's start: the
     // summary turn's instruction is the usual one, and the door is flipped to send later system
-    // items as user turns for the rest of the daemon's life. Handled - the refusal is the door
-    // teaching the daemon its shape - and the operator can say it in `providers.toml` instead.
+    // items as user turns for the daemon's life. The operator can say it in `providers.toml`.
     ("model_refused_mid_system", Class::Routine, Action::Nothing),
     // A door that requires `reasoning_content` on the history it is sent, refusing a conversation
     // built on another door. Handled - the round went again once in this door's shape, and every
@@ -454,10 +446,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ("limit_new_session", Class::Routine, Action::Nothing),
     // A park kept across a daemon restart: the parked turn is owed again at the same reset.
     ("limit_park_restored", Class::Routine, Action::Nothing),
-    // Three of the provider's four troubles, as a type (`SessionEvent::ProviderTrouble`): the wait
-    // IS the handling and nothing is at risk. While one is being handled it is one LIVE line and no
-    // row at all, so these rows are only what a head reads when one arrives outside a ladder. The
-    // fourth, `provider_quota`, is a failure - no wait lifts a spent account.
+    // Three of the provider's four troubles (`SessionEvent::ProviderTrouble`): the wait IS the
+    // handling and nothing is at risk. While one is handled it is one LIVE line and no row, so
+    // these are what a head reads outside a ladder; `provider_quota` is the failure.
     ("provider_rate_limit", Class::Routine, Action::Nothing),
     // The claude engine's own: its usage limit is the provider's in other words, and the next
     // prompt resumes a process the reaper closed.
@@ -472,10 +463,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // and the new wording lands at its next fold or an explicit `/reseat`. By design, nothing at
     // risk, and the sentence says which - so the box's own hum is not painted as a fault.
     ("rules_move_deferred", Class::Routine, Action::Nothing),
-    // The prompt this turn sends against the one the turn before sent: wherever the two part, every
-    // row behind the cut re-prefills, and this one line says so - once per turn, whatever moved the
-    // bytes (a re-seat allowed, a late tier re-read, a `/model` switch). Records only; the decision
-    // is `auto_reseat_before_turn`'s, so it is no fault of the reader's.
+    // The prompt this turn sends against the one the turn before sent: wherever the two part,
+    // every row behind the cut re-prefills, and this one line says so, whatever moved the bytes.
+    // Records only; the decision is `auto_reseat_before_turn`'s, so it is no fault of the reader's.
     ("prefix_break", Class::Routine, Action::Nothing),
     // Codex's own notices - `warning`, `configWarning`, the `error` status notice - passed
     // through. A turn that truly fails ends on its own red line, so these stay said-once news.
@@ -565,19 +555,17 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("fix the file; the list follows at the next /models"),
     ),
-    // A `[provider.<name>]` key this build has never heard of: the file a NEWER build wrote, read by
-    // an older daemon. Nothing was refused - the door loads and every key this build reads is
-    // used, only this one is not - so it is routine beside the red one above, said by the same
-    // follow, once per edit.
+    // A `[provider.<name>]` key this build has never heard of: a NEWER build's file read by an
+    // older daemon. Nothing was refused - the door loads and every key this build reads is used,
+    // only this one is not - so it is routine beside the red one, once per edit.
     (
         "provider_keys_ignored",
         Class::Routine,
         Action::Do("update letibot, or drop the key; the door loads without it"),
     ),
-    // `providers.toml` moved the door this session is on - its address, its protocol or its key -
-    // and the client was built again from the file, so the NEXT request goes to the new door.
-    // News, not a fault: the file is followed instead of frozen at daemon start. The re-prefill is
-    // named because the operator reads it exactly when the next answer is slow.
+    // `providers.toml` moved the door this session is on - its address, protocol or key - and the
+    // client was built again, so the NEXT request goes there. News, not a fault: the file is
+    // followed rather than frozen at daemon start; the re-prefill is why the next answer is slow.
     ("provider_door_moved", Class::Routine, Action::Nothing),
     // `leticode.toml` moved this session's deadlines or picture caps, and the client was built
     // again with them: the next request is given the file's numbers. News, not a fault.
@@ -1036,18 +1024,16 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("read it, then send the turn again"),
     ),
     // The model endpoint did not answer and the ladder is spent: the ONE row an outage ends in,
-    // with the count and the provider's own sentence behind the click. While the ladder is still
-    // trying this is a live line and not a row, and an endpoint that came back leaves nothing -
-    // a retry that worked is not a finding.
+    // with the count and the provider's sentence behind the click. While the ladder is still
+    // trying this is a live line and not a row; an endpoint that came back leaves nothing.
     (
         "model_endpoint_retry",
         Class::Failure,
         Action::Do("check the provider, or `/models` to another"),
     ),
     // The door was not there at all - a refused connection, a name that does not resolve, an
-    // address no route reaches. Said on the attempt that found it, because this is the one failure
-    // a reader can fix in a second and every wait in the tree is a wait for somebody else to start
-    // a server. A failure and not a routine wait: the round cannot answer whatever the deadline.
+    // address no route reaches. Said on the attempt that found it, because a reader can fix it in
+    // a second; the round cannot answer whatever the deadline, so it is a failure, not a wait.
     (
         "endpoint_refused",
         Class::Failure,
@@ -1062,8 +1048,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ),
     // The `[provider.<name>]` entry this session is on left the file. The session keeps answering
     // from the endpoint it resolved - a section deleted by hand must not stop a conversation - but
-    // it is now pinned to a door nothing on this box describes, which is what the operator has to
-    // see and either put back or move off. Said once per edit by `Harness::follow_door`.
+    // is pinned to a door nothing on this box describes: the operator puts it back or moves off.
     (
         "provider_gone_from_file",
         Class::Failure,
@@ -1151,15 +1136,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("send the turn again"),
     ),
-    // A reply the door cut at its cap, and the turn is asking it for the rest of ITSELF now. Handled,
-    // and said so the person watching knows the answer is still coming rather than stopped: the bug
-    // this line exists against is a continuation nobody could tell from a hang, and a turn that ended
-    // mid-sentence with no word that anything was missing.
+    // A reply the door cut at its cap, and the turn is asking for the rest of ITSELF now. Handled,
+    // and said so the person watching knows the answer is still coming: a continuation nobody
+    // could tell from a hang would read as a turn that stopped mid-sentence without a word.
     ("length_cut_continued", Class::Routine, Action::Nothing),
     // A reply the door cut at its cap, asked for the rest of, and the rest never came. What was
-    // written is kept, so the answer is INCOMPLETE rather than absent - and this line is the part
-    // that must never be silent: the turn that stopped mid-sentence at the door's 2000-token
-    // default ended with no word that anything was missing.
+    // written is kept, so the answer is INCOMPLETE rather than absent - and this line must never
+    // be silent: the turn stopped mid-sentence, with no word that anything was missing.
     (
         "length_cut_unfinished",
         Class::Failure,
@@ -1173,9 +1156,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("send the turn again"),
     ),
     // A door answered with nothing in it once, and the harness asked the round again after saying
-    // so in its own voice. Handled - the recovery is the ask - and Routine for the same reason as
-    // `model_refused_images`: a door that misbehaved and was worked around. Named because the door
-    // is the fact worth counting: three sessions on one door did this and ended idle.
+    // so in its own voice. Handled - the recovery is the ask - and Routine like
+    // `model_refused_images`: a door that misbehaved and was worked around, named for the door.
     ("empty_reply_reasked", Class::Routine, Action::Nothing),
     (
         "length_batch_refused",
@@ -1199,9 +1181,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("stop it and say what it missed"),
     ),
-    // The prompt this box rebuilt diverged from what the server was sent - the code's own comment
-    // calls it *our defect*. A check that did not run found nothing and is no defect: see
-    // `prefix_check_skipped` in the routine half.
+    // The prompt this box rebuilt diverged from what the server was sent - our defect. A check
+    // that did not run found nothing and is no defect: see `prefix_check_skipped`.
     // A Claude Code subagent's row that did not reach its child session: the rows are still in
     // Claude Code's own subagent file.
     ("claude_child_unstored", Class::Failure, Action::Developer),
@@ -1572,9 +1553,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("restart: `letibot --stop`"),
     ),
     // A floor that will not come back down: the daemon's own measurement, no reader has a move,
-    // and no act of anybody's failed - which is why this is a warning and not the red. It was a
-    // `Failure` while the rule counted consecutive rising readings, a rule that fired 18 598
-    // times in the metrics database on daemons whose heap was flat; see `Class::Warned`.
+    // and no act of anybody's failed - why this is a warning and not the red. See `Class::Warned`.
     ("memory_creep", Class::Warned, Action::Developer),
     // A bound the daemon relies on to keep its memory flat did not hold. The same shape as
     // `memory_high` and reported beside it: the harness, not the session, is what is failing.
@@ -1795,10 +1774,9 @@ pub fn destination(code: &str) -> Go {
     }
 }
 
-/// Which register a code is drawn in. See [`TABLE`].
-///
-/// A code the table does not know is [`Class::Routine`]: an unclassified code is not evidence that
-/// something failed, and red for every new code teaches a reader to skim the red.
+/// Which register a code is drawn in. See [`TABLE`]. A code the table does not know is
+/// [`Class::Routine`]: an unclassified code is not evidence that something failed, and red for
+/// every new code teaches a reader to skim the red.
 pub fn class(code: &str) -> Class {
     let code = family(code);
     match TABLE.iter().find(|(c, _, _)| *c == code) {
@@ -1807,9 +1785,8 @@ pub fn class(code: &str) -> Class {
     }
 }
 
-/// What a code asks of the reader - the second half of its drawn line. See [`Action`].
-///
-/// A code the table does not know asks nothing: an unclassified code is not evidence that there is
+/// What a code asks of the reader - the second half of its drawn line. See [`Action`]. A code
+/// the table does not know asks nothing: an unclassified code is not evidence that there is
 /// anything to do about it.
 pub fn action(code: &str) -> Action {
     let code = family(code);
@@ -2254,9 +2231,8 @@ mod tests {
     }
 
     /// Every warning the daemon can raise has exactly ONE destination, and the head asks for it
-    /// rather than deciding for itself: `/notes` by default, the status line for live state, and the
-    /// model's own row where the model was sent the event too. A code that is in none or in two
-    /// fails here, which is what keeps a new code from quietly landing in the conversation.
+    /// rather than deciding: `/notes` by default, the status line for live state, and the model's
+    /// own row where the model was sent the event too. None or two fails here.
     #[test]
     fn every_code_has_exactly_one_destination() {
         let mut counts = [0usize; 3];
@@ -2463,10 +2439,9 @@ mod the_register_census {
         // kind of thing.
     }
 
-    /// The register `memory_creep` moved to, and why it is not the red and not the dim one: a
-    /// rising floor must stay visible (Routine would bury it, and the shape that took a daemon
-    /// to 113 GB was found by exactly this notice's numbers), and a measurement of the harness
-    /// is not a failure of anybody's act.
+    /// The register `memory_creep` is drawn in, and why it is neither the red nor the dim one: a
+    /// rising floor must stay visible, and a measurement of the harness is not a failure of
+    /// anybody's act.
     #[test]
     fn a_rising_memory_floor_is_a_warning_and_not_a_failure() {
         assert_eq!(class("memory_creep"), Class::Warned);

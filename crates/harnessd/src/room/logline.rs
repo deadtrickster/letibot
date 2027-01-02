@@ -1,13 +1,6 @@
-//! The time in front of every line the room's coordinator writes.
-//!
-//! A Mac's log is launchd's `StandardErrorPath` (`~/Library/Logs/letibot/rooms.log`): a file the
-//! daemon appends to and nobody stamps. On a box whose log is the journal, journald puts its own
-//! time on each line; in the file there is only the line's own, and a log whose 190 entries say
-//! `memory caps OFF` and nothing about when cannot be read.
-//!
-//! The prefix is installed by moving fd 2 onto a pipe this process owns, and draining it on a
-//! thread that stamps each line. Every writer is covered without touching a call site: the room's
-//! own `eprintln!`s, the daemon's, a panic message, and a child that inherited the descriptor.
+//! The time in front of every line the room's coordinator writes: a Mac's log is launchd's
+//! `StandardErrorPath`, a file the daemon appends to and nobody stamps. Moving fd 2 onto a pipe
+//! stamped on a thread covers every writer without touching a call site.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{FromRawFd, RawFd};

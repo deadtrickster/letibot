@@ -1,6 +1,6 @@
 //! A close is one session gone while the daemon keeps serving the rest - the test holds two and
-//! asserts the other survives. [`Work::Close`] is the one ring item not filtered for *the registry
-//! no longer holds it*: dropping it would hold the harness for the daemon's life.
+//! asserts the other survives. [`Work::Close`] is the one ring item not filtered for the registry
+//! dropping it: dropping it would hold the harness for the daemon's life.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

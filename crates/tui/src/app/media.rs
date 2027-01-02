@@ -1,9 +1,6 @@
 //! STL/OBJ/3MF models and video in the conversation and in a viewer popup, on rano's canvas.
-//!
-//! rano renders a model or a video frame into a pixel canvas and hands back the kitty bytes; this
-//! module is letibot's half: which rows carry a piece of media, loading and probing the source off
-//! the frame, the canvas the card and the popup each own, and the raw terminal events the viewer
-//! takes while it is open. See `docs/media-viewer.md` for the route and why rano owns the pixels.
+//! rano renders into a pixel canvas and hands back the kitty bytes; this module is letibot's
+//! half: which rows carry media, loading and probing, the canvases, and the viewer's keys.
 
 use super::*;
 use letibot_transcript::{TranscriptItem, UserPart};
@@ -495,8 +492,7 @@ pub(crate) fn kind_of_bytes(bytes: &[u8]) -> Option<MediaKind> {
 }
 
 /// Whether a file's bytes may speak for it at all: a name that says nothing (no extension) or
-/// one that claims a model or a video. Any other extension - `rs`, `go`, `py`, `md`, `json`,
-/// and everything else that is not a model or video one - says what the file is, and a source
+/// one that claims a model or a video. Any other extension says what the file is, and a source
 /// file is never re-read as a mesh because one of its lines happens to start `f `.
 fn bytes_may_speak(name: &str) -> bool {
     let name = name.rsplit('/').next().unwrap_or(name);
@@ -516,9 +512,8 @@ pub(crate) fn kind_of(name: &str, bytes: Option<&[u8]>) -> Option<MediaKind> {
 }
 
 /// A Wavefront OBJ read off its lines as a whole, not off any line that starts `v ` or `f `:
-/// three or four-number `v` lines, `f` lines of vertex refs (`i`, `i/t`, `i//n`, `i/t/n`,
-/// negatives included), and nine lines in ten that are OBJ statements at all. Loose text - a
-/// Go source file quoting a script - fails the ratio and the counts.
+/// three or four-number `v` lines, `f` lines of vertex refs, and a high share of OBJ
+/// statements. Loose text - a Go source file quoting a script - fails the ratio and the counts.
 pub(crate) fn looks_like_obj(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;

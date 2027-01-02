@@ -166,9 +166,9 @@ fn a_wait_holds_on_a_running_job_and_trusts_the_daemons_quiet() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    // The settlement and the turn it wakes, from another thread: the wait is what is being
-    // measured, so nothing it is waiting for may be published by the thread calling it. The clock
-    // starts before the settler's sleep, so `took` cannot be short of it however late this resumes.
+    // The settlement and the turn it wakes come from another thread: nothing the wait awaits may be
+    // published by the thread calling it. The clock starts before the settler's sleep, so `took`
+    // cannot be short of it however late this resumes.
     let began = Instant::now();
     let awakening = hub.clone();
     let settler = std::thread::spawn(move || {

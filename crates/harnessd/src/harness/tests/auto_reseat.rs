@@ -1,7 +1,6 @@
 //! A session no person answers moves onto the current prompt before its turn; the operator's own
 //! session keeps the card. A change to the standing notes does neither: the turn names it, and the
-//! section folds in at the next base rebuild. Byte vocabulary, temp stores, a provider that answers
-//! without a server.
+//! section folds at the next rebuild. Byte vocabulary, temp stores, a provider with no server.
 
 use super::*;
 
@@ -258,8 +257,7 @@ fn the_queue_session_on_a_stale_prompt_keeps_its_bytes_and_waits_for_the_fold() 
     );
     h.submit_operator("review this").expect("the turn runs");
     // The prompt that moved is rules TEXT, and rules are guidance: the conversation keeps the
-    // bytes it was seated with and the new wording waits for the fold. Carrying it cost a live
-    // session 93k tokens on 2026-12-30 to land one reworded sentence.
+    // bytes it was seated with and the new wording waits for the fold.
     assert_eq!(h.prefix, seated, "the seated bytes stay in force");
     assert!(reseat_rows(&h).is_empty(), "{:#?}", h.items());
     assert!(warned(&h, "reseated").is_empty());
@@ -364,7 +362,7 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
     let mut h = open(&dir, QUEUE, None);
     h.submit_operator("one").expect("the first turn runs");
     // The new prompt cannot be recorded: its table is moved away under the harness. The move has
-    // to be a SCHEMAS one: a rules rewording no longer reaches the store at all.
+    // to be a SCHEMAS one: a rules rewording never reaches the store.
     let other = Store::open_private(&dir.0.join("sessions.db")).expect("a connection of its own");
     other
         .connection_of("stable_prefix")
@@ -575,10 +573,9 @@ fn the_next_base_rebuild_folds_the_note_in() {
     assert_eq!(notes_rows(&h).len(), said, "folded once, not said again");
 }
 
-/// The change that no longer carries a live conversation: message 0's INSTRUCTIONS, outside the
-/// notes section. A rules rewording is guidance, so the tail says it and the fold lands it; the
-/// conversation keeps the bytes its cached prefix is made of. The note that moved in the same
-/// breath rides that same fold, which is where both of them belong.
+/// The change that does not carry a live conversation: message 0's INSTRUCTIONS, outside the notes
+/// section. A rules rewording is guidance, so the tail says it and the fold lands it while the
+/// conversation keeps its cached bytes; the note that moved in the same breath rides that fold.
 #[test]
 fn a_reworded_rule_and_a_changed_note_both_wait_for_the_fold() {
     let dir = Scratch::new("note-and-rule");
@@ -618,11 +615,8 @@ fn a_reworded_rule_and_a_changed_note_both_wait_for_the_fold() {
 }
 
 /// The change that must still re-seat, named: message 0's INSTRUCTIONS, outside the notes section.
-/// A tail row cannot replace them - the model would be following two sets of rules at once, and the
-/// prompt is the one place this tree puts a rule. Since `defer_rules_move` the instructions alone no
-/// longer carry a live conversation, so this drives the same change through the SCHEMAS, which is
-/// the move that still forks: the note moved in the same breath and rides that fork, which is the
-/// fold, and there is no second re-seat.
+/// A tail row cannot replace them - the model would follow two sets of rules at once - so this
+/// drives the change through the SCHEMAS, the move that still forks; the note rides that fork.
 #[test]
 fn a_change_outside_the_notes_still_reseats_and_carries_them_in() {
     let dir = Scratch::new("note-and-rule");
@@ -807,8 +801,7 @@ fn a_reseat_at_compaction_choice_is_spent_by_the_next_fold_for_a_provider_door()
 
 /// The half of the stale decision that did NOT change: a schema is functional, so a live
 /// conversation is carried onto it the turn it moves — a tool the model has never seen is one it
-/// cannot call, and one that went away must stop being advertised. Rules wait for the fold; tools
-/// do not, and a rules change that came with one rides the fork the schemas needed.
+/// cannot call, and one that went away must stop being advertised. Rules wait for the fold.
 #[test]
 fn a_moved_schema_still_carries_the_conversation_the_turn_it_moves() {
     let dir = Scratch::new("auto-reseat-schemas");
@@ -833,8 +826,7 @@ fn a_moved_schema_still_carries_the_conversation_the_turn_it_moves() {
 
 /// The head the last turn sent and the head this one sends are compared byte for byte, and where
 /// they part is said ONCE — the offset, which part of the head, the bytes either side — as
-/// `prefix_break`, which the metrics tap counts. This is the row that would have named the
-/// 2026-12-30 break the turn it happened instead of leaving it as a slow turn.
+/// `prefix_break`, which the metrics tap counts.
 #[test]
 fn a_moved_prefix_is_counted_once_where_it_parted() {
     let dir = Scratch::new("prefix-break-live");
@@ -865,10 +857,8 @@ fn a_moved_prefix_is_counted_once_where_it_parted() {
 }
 
 /// A conversation with rows and no recorded late tier is one whose bytes this build cannot know:
-/// what it sends now is this build's composition, and everything behind it re-prefills. That was
-/// the measured break — every session opened before the pin existed paid it on its first turn
-/// after the update that wrote the pin — and there is nothing to compare the bytes with, so the
-/// line names the reason instead of an offset.
+/// what it sends now is this build's composition, and everything behind it re-prefills. There is
+/// nothing to compare the bytes with, so the line names the reason instead of an offset.
 #[test]
 fn a_resumed_conversation_with_no_late_pin_says_its_prompt_moved() {
     let dir = Scratch::new("prefix-break-unpinned");
@@ -898,12 +888,9 @@ fn a_resumed_conversation_with_no_late_pin_says_its_prompt_moved() {
     assert_eq!(warned(&h, "prefix_break").len(), 1, "once, not every turn");
 }
 
-/// The invariant, stated as bytes. A session opened on build N-1's prompt keeps those bytes across
+/// The invariant, stated as bytes: a session opened on build N-1's prompt keeps those bytes across
 /// the restart onto build N, and the first turn it sends begins with them; the new wording arrives
-/// at the tail and lands at the fold. The fixture is a recorded prompt — the tier a live session
-/// was caught with, written back the way the daemon writes it — and the change is the class that
-/// broke it on 2026-12-30: one line of rules reworded, which cost 93k tokens of re-prefill on a
-/// live DeepSeek session for one sentence about a worktree branch.
+/// at the tail and lands at the fold. The fixture is a recorded prompt and one reworded line.
 #[test]
 fn a_session_opened_on_the_previous_builds_prompt_keeps_its_bytes_across_the_restart() {
     let dir = Scratch::new("prefix-frozen-across-update");

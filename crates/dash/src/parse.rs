@@ -66,8 +66,8 @@ pub fn regex_ok(pattern: &str) -> Result<(), String> {
 }
 
 /// `rsync --info=progress2`: `  1,234,567  45%   52.31MB/s    0:01:23 (xfr#1, to-chk=0/1)`.
-/// Separators follow the locale, newer rsync appends `B`, `-h` prints `1.23G`, and at 100% the
-/// time is elapsed rather than left.
+/// Separators follow the locale, rsync may append `B`, `-h` prints `1.23G`, and at 100% the time
+/// is elapsed rather than left.
 pub fn rsync_progress2(line: &str) -> Option<Map<String, Value>> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let pct_at = words

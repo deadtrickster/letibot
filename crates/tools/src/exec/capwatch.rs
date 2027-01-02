@@ -1,13 +1,6 @@
-//! The memory cap on a host whose kernel will not hold one.
-//!
-//! On cgroup v2 the kernel enforces `memory.max` and nothing here runs. With no memory controller
-//! (macOS process groups, a Linux box with no delegated cgroup) `cap_memory` can only record a
-//! number, so a poller keeps it: one look a second at each watched scope through
-//! [`ScopeTree::memory_use`], and the tree's kill when two readings in a row are past the number.
-//! There is no interrupt to hook.
-//!
-//! Not a second policy: the number comes from [`cap_to_hold`], over the same [`MemoryCap`] the
-//! cgroup path wrote.
+//! The memory cap on a host whose kernel will not hold one: on cgroup v2 nothing here runs, and
+//! with no memory controller `cap_memory` can only record a number, so a poller keeps it: two
+//! readings in a row past it, then the kill. The number is [`cap_to_hold`]'s, not a second policy.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -17,33 +10,17 @@ use super::jobs::{Job, JobId, JobState, MemoryCap};
 use super::memory::{poll_default_cap, total_ram};
 use super::scope::{ScopeTree, human_bytes};
 
-/// Who ends a job at its memory cap, as [`JobState::Killed`] says it. Rendered by
-/// [`JobState::word`], so the row reads `killed by its memory cap — killed at 6.2 GiB (cap 4 GiB)`.
+/// Who ends a job at its memory cap, as [`JobState::Killed`] says it. [`JobState::word`] renders
+/// it after the reason, so a row reads "killed by its memory cap".
 pub const MEMORY_CAP_KILL: &str = "its memory cap";
 
 /// How often the watcher looks. Each look walks `/proc` (or every pid's `rusage`) per watched
-/// scope, so smaller costs the box too much; a doubling-per-second job still reaches a 16 GiB cap
-/// at most one doubling late.
+/// scope, so a shorter tick costs the box more than it catches.
 pub const POLL_TICK: Duration = Duration::from_secs(1);
 
-/// The cap a watched job is held to, or `None` when nothing is to hold it. Pure, so the three
-/// cases are tested without a process.
-///
-/// * [`MemoryCap::Capped`] — the cap the host wrote. The same number the cgroup path would have
-///   put in `memory.max`, which is what "the same cap the cgroup path uses" means: this reads the
-///   field the cgroup path wrote, not a second opinion of its own.
-/// * [`MemoryCap::NotAsked`] — no cap was asked for, which on macOS is every job (its policy has
-///   no `/proc/meminfo` to size one from). The default is
-///   [`poll_default_cap`]: a quarter of RAM, never more than 16 GiB. **This includes a `memory:
-///   "uncapped"` the operator granted** — on a host with no kernel controller the grant lifts
-///   `memory.max`, and there is no `memory.max` to lift; the alternative is a job that can take
-///   the box, which is the thing the grant was never a decision about.
-/// * [`MemoryCap::Uncapped`] — a cap was asked for and the TREE refused it. Deliberately not
-///   watched: that is the shape a Linux box with a cgroup tree and no delegated memory controller
-///   produces for every job at its 64 MiB default, and holding those by polling would kill
-///   ordinary builds at 64 MiB on a box whose own cgroup already bounds the whole container. That
-///   host's gap is a delegation problem, said in its own `why`, not a number for a poller to
-///   enforce.
+/// The cap a watched job is held to, or `None` when nothing holds it. `Capped` is the number the
+/// cgroup path wrote. `NotAsked` gets the poll default even for an `uncapped` grant: with no
+/// kernel controller there is no `memory.max` to lift. `Uncapped` is deliberately not watched.
 pub fn cap_to_hold(cap: &MemoryCap, poll_default: u64) -> Option<u64> {
     match cap {
         MemoryCap::Capped(bytes) => Some(*bytes),
@@ -67,9 +44,8 @@ pub struct CapKilled {
 struct Watched {
     job: Arc<Job>,
     cap: u64,
-    /// Whether the last reading was past the cap. A cap is not enforced on one sample: a job that
-    /// was over for a second and is back under it released memory, and a build that touches a
-    /// 4 GiB index for a moment is not a runaway. Two consecutive readings are the verdict.
+    /// Whether the last reading was past the cap. One sample is not a verdict: a job back under it
+    /// released memory. Two consecutive readings past the cap are the verdict, not one spike.
     over: bool,
     /// Settled by this watch and waiting to leave the list.
     done: bool,
@@ -179,13 +155,9 @@ impl CapWatch {
         }
     }
 
-    /// One look at every watched job, and the ends it decided. Public, and split out from the
-    /// thread for the same reason [`super::host::Deadlines::scan`] is: a test can look twice and
-    /// see the second look do what the first only counted.
-    ///
-    /// Reads and decisions happen under the list's lock; the kill happens after it is released,
-    /// because `end` waits up to five seconds for a group to empty and a spawn must not block
-    /// behind somebody else's reap.
+    /// One look at every watched job, and the ends it decided. Public, and split from the thread so
+    /// a test can look twice and see the second look act on what the first only counted. Reads and
+    /// decisions are under the list's lock; the kill is after it, so no spawn waits on a reap.
     pub fn scan(&self, tree: &dyn ScopeTree) -> Vec<CapKilled> {
         let mut acts: Vec<(Arc<Job>, u64, u64)> = Vec::new();
         {
@@ -227,10 +199,8 @@ impl CapWatch {
         let mut killed = Vec::new();
         for (job, cap, used) in acts {
             let scope = job.lifetime().scope;
-            // Settled BEFORE the kill, in the order `kill_job_as` uses for the same reason: the
-            // waiter thread is about to see a SIGKILL, and `signal 9` is the shape of what ended
-            // the job rather than the reason. The sentence names both numbers, which is what a
-            // person reads when a build stops.
+            // Settled BEFORE the kill, in the order `kill_job_as` uses: the waiter is about to see
+            // a SIGKILL, and `signal 9` is the shape of what ended the job, not the reason.
             job.settle(JobState::Killed {
                 by: format!(
                     "{MEMORY_CAP_KILL} — killed at {} (cap {})",
@@ -281,8 +251,8 @@ mod tests {
 
     #[test]
     fn no_cap_asked_for_is_the_poll_default_not_nothing() {
-        // No `memory` argument on a host with no controller: `NotAsked` gets the default, a
-        // quarter of RAM up to 16 GiB.
+        // No `memory` argument on a host with no controller: `NotAsked` gets the poll default,
+        // which `poll_default_cap` sizes, rather than nothing.
         assert_eq!(cap_to_hold(&MemoryCap::NotAsked, 8 * GIB), Some(8 * GIB));
         assert_eq!(
             cap_to_hold(&MemoryCap::NotAsked, poll_default_cap(Some(32 * GIB))),

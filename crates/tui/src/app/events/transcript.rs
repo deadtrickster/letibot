@@ -98,8 +98,8 @@ impl App {
                 }
                 Disposition::Rendered
             }
-            // The daemon has forked the transcript, so these rows are no longer this session's and
-            // the ones that follow carry the same conversation under new ids - keeping both draws it
+            // The daemon has forked the transcript, so these rows are not this session's and the
+            // ones that follow carry the same conversation under new ids - keeping both draws it
             // twice. `load` cannot take this: a fork publishes appends, so its place is taken below.
             SessionEvent::TranscriptForked {
                 transcript_id,

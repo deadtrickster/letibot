@@ -3,10 +3,9 @@ use letibot_transcript::ToolOutcome;
 
 const READ_BASH: &str = include_str!("fixtures/read-bash-answer.jsonl");
 const THINK_ASK: &str = include_str!("fixtures/think-ask-fail.jsonl");
-/// The real CLI (2.1.358), recorded on 2026-12-27 in a scratch folder under the engine's own
-/// flags: three `touch` calls are asked about, and the third again is not, because the session rule
-/// the host sent took. The scratch path is replaced by `/scratch/claude-g1`; every other byte is
-/// the CLI's.
+/// The real CLI, recorded in a scratch folder under the engine's own flags: three `touch` calls
+/// asked about, and the third is not, because the session rule the host sent took. The scratch
+/// path is replaced by `/scratch/claude-g1`; every other byte is the CLI's.
 const REAL_ASKS: &str = include_str!("fixtures/can-use-tool.jsonl");
 /// What the recording's host wrote, in order: the `initialize` request, the prompt, and an answer
 /// per ask. The third answer is the engine's own "allow for this session".
@@ -18,8 +17,8 @@ const FAKE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/claude_engine/fixtures/fake-claude"
 );
-/// One real ask from an earlier recording (2026-12-27): a piped command, which the CLI asks about
-/// with a `decision_reason_type` and the path it turns on.
+/// One real ask from another recording: a piped command, which the CLI asks about with a
+/// `decision_reason_type` and the path it turns on.
 const PIPED_ASK: &str = include_str!("fixtures/can-use-tool-piped-ask.json");
 /// The session the recording ran under, on every line of it.
 const REAL_SESSION: &str = "b67a1d66-5e5e-4907-b61b-ccadedf16d3d";
@@ -238,13 +237,9 @@ fn a_real_can_use_tool_round_trip_replays_through_the_mapper() {
     assert_eq!(f.text, "G1-DONE");
 }
 
-/// "Allow for this session" sends the CLI's own rule, alone and at the session's scope, and the
-/// real CLI honours it: the same command again ran with no ask (`reason_type: rule` on its result).
-/// The CLI suggests that rule for `localSettings`, beside a directory grant and a mode change; a
-/// recording that echoed all three whole wrote `.claude/settings.local.json` into the worktree,
-/// moved the session to `acceptEdits`, and was still asked about the next call. One limit, read
-/// from the same recordings: the rule is the whole command, and the CLI matches a piped command's
-/// subcommands one by one, so `echo … | tee …` is asked about again even with it.
+/// "Allow for this session" sends the CLI's own rule alone, at the session's scope, and the real
+/// CLI honours it: the same command ran again with no ask. The rule is the whole command, so a
+/// piped command is matched subcommand by subcommand: `echo … | tee …` is asked about again.
 #[test]
 fn allow_for_this_session_sends_the_rules_alone_at_the_sessions_scope() {
     let mut m = Mapper::new(REAL_SESSION);
@@ -925,8 +920,8 @@ fn background_tasks_open_and_settle() {
 }
 
 /// The reaper never closes a turn, spares open background work, and closes a quiet idle process.
-/// A long check is silent by nature: closing at half an hour ended a package's 43-minute check with
-/// no news of it (2026-12-28), so the silence that means a wedged process is a long one.
+/// A long check is silent by nature - its output goes to a file, never to the stream - so the
+/// silence that means a wedged process is a long one.
 #[test]
 fn the_reaper_spares_turns_and_live_background_work() {
     let min = Duration::from_secs(60);

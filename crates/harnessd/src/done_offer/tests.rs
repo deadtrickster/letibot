@@ -190,8 +190,7 @@ fn a_repo(at: &Path, subject: &str) -> PathBuf {
 
 /// A package is cut from a commit whose subject names its own brief - the TODO entry it is for,
 /// committed a moment before. The base and the history under it are not the session's work, so
-/// nothing is offered and no model is told its brief is already done; a commit above the cut
-/// point is.
+/// nothing is offered and no model is told its brief is already done; a commit above the cut is.
 #[test]
 fn the_cut_point_and_the_history_under_it_are_not_the_sessions_work() {
     let dir = logs("cut");
@@ -241,7 +240,7 @@ fn the_cut_point_and_the_history_under_it_are_not_the_sessions_work() {
         "{later:?}"
     );
 
-    // A cut point that is no longer a commit of this repository starts again from `HEAD`.
+    // A cut point that is not a commit of this repository starts again from `HEAD`.
     std::fs::write(logs.join(CUT), format!("{}\n", "0".repeat(40))).expect("a stale point");
     assert!(
         records(&logs, &repo).is_empty(),

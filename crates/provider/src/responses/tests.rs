@@ -569,10 +569,9 @@ fn a_transcript_that_leads_with_a_system_row_keeps_it_in_place() {
     assert_eq!(body["input"][0]["role"], "developer");
 }
 
-/// The same rule where it cost 2.4 GPU-hours: a fork's note leads the new transcript, and it
-/// is an `Update`, not the prompt. `instructions` is a top-level field, so there was never an
-/// ordering reason to leave it out — and leaving it out moved the head of every later request off
-/// the bytes the prefix cache is keyed on, and took the harness's instructions with it.
+/// The same rule: a fork's note leads the new transcript, and it is an `Update`, not the prompt.
+/// `instructions` is a top-level field, so leaving it out moves the head of every later request
+/// off the bytes the prefix cache is keyed on, and takes the harness's instructions with it.
 #[test]
 fn a_leading_fork_note_does_not_take_the_instructions() {
     let note =

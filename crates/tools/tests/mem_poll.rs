@@ -1,11 +1,6 @@
 //! A job that outgrows its memory cap on a host with NO kernel memory controller is ended by the
-//! watcher, and its end says the number it reached and the cap it was held to.
-//!
-//! The tree under test is [`ProcessGroups`] - the tree macOS runs on, built with `probe_under` so
-//! the same code runs on Linux. Two halves: the job that passes its cap is ended *and says so*,
-//! and the job that stays under it is left alone while its memory is still read. Without the
-//! poller nothing enforces a number no kernel holds, and the settle-time reader reads
-//! `memory.current`, which only a cgroup has.
+//! watcher, which says the number it reached and the cap it was held to; without it nothing
+//! enforces a number no kernel holds. `ProcessGroups`, built with `probe_under`, runs on Linux.
 
 #![cfg(unix)]
 

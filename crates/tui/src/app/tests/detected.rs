@@ -95,11 +95,9 @@ fn a_python_edit_detected_after_a_command_draws_its_diff() {
     )));
     a.apply(ServerFrame::Event(env_at(3, 2_000, lifted)));
 
-    // The live card is ONE row - the call's own header, naming the command - and it draws no body
-    // of its own: a card that grew when the call finished and shrank when its row replaced it moved
-    // every line above it twice per call, which is the rule `ui::transcript::live::card_head` states
-    // and `bottom`'s instrument measures on every frame. The change itself arrives with the ROW, and
-    // the assertions below are what say so.
+    // The live card is one row - the call's own header, naming the command - and draws no body of
+    // its own: a card that grew when the call finished and shrank when its row replaced it moved
+    // every line above it twice per call. The change itself arrives with the row.
     let live = a.screen(120, 40).join("\n");
     let card = live
         .lines()

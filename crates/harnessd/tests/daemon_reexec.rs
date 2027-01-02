@@ -122,11 +122,9 @@ impl Drop for Daemon {
 }
 
 fn scratch() -> PathBuf {
-    // One home per TEST, not one per binary. Keying this on the process id alone made every test in
-    // this file share a socket, a store, a log and a `bin/harnessd`, and each one wipes the
-    // directory on entry: run together they deleted each other's tree, the second daemon refused
-    // the socket the first was serving, and a test then read back the OTHER test's log — which is
-    // why these two passed alone and failed in parallel.
+    // One home per TEST, not one per binary: keyed on the process id alone, every test in this file
+    // would share a socket, a store, a log and a `bin/harnessd`, and each wipes the directory on
+    // entry, so run together they delete each other's tree.
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let d = letibot_sessionlog::testing::scratch_root()
@@ -266,11 +264,8 @@ fn exe_of(pid: u32) -> String {
 }
 
 /// Watches one fact while the test waits for something else: whether the daemon's executable stops
-/// being the deleted file. `/proc/<pid>/exe` follows an `exec`, so that change IS the re-exec, and
-/// sampling it across a whole interval is what proves a re-exec did not happen DURING it — a pause
-/// followed by one look proves nothing about the time it slept through. The watch runs between two
-/// events the test controls and ends on either of them; a daemon that is simply gone answers "not
-/// re-executed", which is the same reading `exe_of` gives elsewhere here.
+/// being the deleted file. `/proc/<pid>/exe` follows an `exec`, so sampling it across a whole
+/// interval is what proves no re-exec happened during it; a pause and one look proves nothing.
 struct ExeWatch {
     stop: Arc<AtomicBool>,
     saw: Arc<std::sync::Mutex<Option<String>>>,
@@ -498,10 +493,9 @@ fn a_replaced_build_is_taken_up_when_idle_and_the_session_keeps_its_exposure_and
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// How long this test waits for one thing to happen. A gate box running several checks at once
-/// made the two re-exec tests time out at `wait_for`'s two minutes while the same two passed in
-/// ~25 s each alone (lab1x1, load 314, 2026-12-31). What is asserted is WHICH goodbye a head is
-/// given, not how fast it arrives, so the wait is the box's problem rather than the test's.
+/// How long this test waits for one thing to happen. A gate box running several checks at once can
+/// make the re-exec tests time out; what is asserted is which goodbye a head is given, not how
+/// fast it arrives, so the wait is the box's problem rather than the test's.
 const PATIENCE: Duration = Duration::from_secs(300);
 
 fn wait_up_to(what: &str, home: &Path, patience: Duration, mut cond: impl FnMut() -> bool) {
@@ -517,10 +511,8 @@ fn wait_up_to(what: &str, home: &Path, patience: Duration, mut cond: impl FnMut(
 }
 
 /// The goodbye a re-exec leaves a seated head with is the sentence the session is told in its own
-/// transcript, so a holder reading it can tell a handover onto a build from a daemon that died. The
-/// measured cause of `failed: the daemon closed this connection: daemon shutting down` on every
-/// package a deploy touched (2026-12-31, three sessions in one night): the close carried no reason,
-/// and the socket's fallback was the only sentence there was.
+/// transcript, so a holder can tell a handover onto a build from a daemon that died: the close
+/// carries the reason, where the socket's fallback was the only sentence there was.
 #[test]
 fn the_goodbye_a_re_exec_leaves_its_head_with_names_the_build() {
     use letibot_sessionlog::protocol::bye;

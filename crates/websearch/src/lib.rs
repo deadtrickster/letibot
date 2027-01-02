@@ -58,9 +58,9 @@ pub const ENDPOINT: &str = "https://api.search.brave.com/res/v1/web/search";
 /// model is waiting on is a turn nobody can interrupt, so this is short.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Brave's own budget, and it is longer than the general one on purpose: Brave's answer time has
-/// a long tail, and a search that gives up at 15s fails on queries a shell `curl` of the same
-/// endpoint answers. The failure the operator sees is worse than the wait.
+/// Brave's own budget, longer than the general one on purpose: Brave's answer time has a long
+/// tail, and a search that gives up early fails on queries a shell `curl` of the same endpoint
+/// answers. The failure the operator sees is worse than the wait.
 pub const BRAVE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How many times one query is asked of Brave. A timeout is a spike in Brave's answer time, not

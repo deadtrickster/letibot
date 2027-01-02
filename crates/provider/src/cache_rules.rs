@@ -1,26 +1,6 @@
-//! What each door says about its prompt cache: how long an entry is held, what a cached token
-//! costs against an uncached one, and whether a hit restarts the clock. Data and never a policy -
-//! the record is the provider's own, [dated](`CacheRule::fetched`), and a door with no record is
-//! [`Option::None`] rather than a guessed default.
-//!
-//! `data/prompt-cache.json` is the record. Taking it again is a person reading the page named in a
-//! door's `source` and transcribing the sentences the record keeps in `says`: a TTL and a cached
-//! rate are prose on the provider's page, and a script that guessed them from markup would be a
-//! rule of this tree. The `fetched_at` date is the day the page was read, and the tests here pin
-//! that the vendored record still carries one.
-//!
-//! A record is refused, not trusted, when its fetched date is missing or unreadable, when it
-//! names no cached rate, or when a rate is out of its range. A refused door says so
-//! ([`Door::Refused`]); it is not drawn as a door with a flat cache, because a flat cache is a
-//! fact about the provider and a refusal is a fact about the file.
-//!
-//! **A TTL of `null` is the answer, not a gap.** DeepSeek and Z.AI price a cached token and say
-//! nothing about how long the entry lives; those records carry `ttl_s: null` and a keep-warm is
-//! never timed against them. Inventing an hour there would spend real requests on a rule nobody
-//! published.
-//!
-//! **One meter, one record, however many doors it is reached by** (the `also` list, as in
-//! [`crate::pricing`]).
+//! What each door says about its prompt cache: TTL, cached-token cost, and whether a hit restarts
+//! the clock. Data, never a policy: `data/prompt-cache.json` is transcribed from the provider's own
+//! page, and a TTL of `null` means the provider states none rather than a guessed default.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -193,14 +173,9 @@ impl CacheRule {
         (self.cached_per_mille > 0).then(|| (1000 / self.cached_per_mille) as usize)
     }
 
-    /// Whether keeping the cache warm between now (`last_hit_ms`, the last request that touched it)
-    /// and the wake at `wake_ms` costs less than the one re-prefill it replaces.
-    ///
-    /// The bridge needs one keep-warm per TTL that fits in the gap, less the one the TTL already
-    /// covers, and each is billed at the cached rate while the re-prefill is billed at the uncached
-    /// one. So the bridge is cheaper exactly when `keeps × cached_per_mille < 1000`, which bounds
-    /// the spend on its own: Kimi's 10%-of-input hit rate and 5-minute TTL say a wake more than
-    /// fifty minutes out is cheaper re-prefilled, and its 1-hour tier says ten hours.
+    /// Whether keeping the cache warm between now (`last_hit_ms`, the last request touching it)
+    /// and the wake at `wake_ms` costs less than the one re-prefill it replaces: cheaper when
+    /// `keeps × cached_per_mille < 1000`, which bounds the spend on its own.
     pub fn keep_warm_is_cheaper(&self, last_hit_ms: u64, wake_ms: u64) -> bool {
         let Some(ttl_ms) = self.ttl_s.map(|s| s.saturating_mul(1000)) else {
             return false;
@@ -237,12 +212,8 @@ impl CacheRule {
 }
 
 /// What this box applies to `name`: the vendored record, with the numbers the operator wrote in
-/// `file`'s `[provider.<name>]` taking precedence over it. `None` is a door with neither a
-/// record nor an override, which is not a cache that never expires: it is a door this box will not
-/// send a keep-warm to.
-///
-/// An override with no record behind it is honoured and says so in `source`: the operator's word
-/// has no page date, so [`CacheRule::fetched`] is `0` and the door is not presented as transcribed.
+/// `file`'s `[provider.<name>]` taking precedence. `None` is a door this box will not keep warm,
+/// not a cache that never expires. An override with no record has `fetched` 0, not a page date.
 pub fn rule(name: &str, file: Option<&Path>) -> Option<CacheRule> {
     rule_in(name, &crate::registry::Registry::read(file))
 }
@@ -286,9 +257,7 @@ pub fn rule_in(name: &str, reg: &crate::registry::Registry) -> Option<CacheRule>
 
 /// Whether this box keeps `name`'s cache warm at all, before the arithmetic: `off` for none,
 /// `self` for a door whose meter the operator runs, and anything else for every door the record
-/// says something about. The default is the widest, because [`CacheRule::keep_warm_is_cheaper`]
-/// refuses the keep-warms that are not worth one; a knob is for a box that wants no background
-/// requests whatever the arithmetic says.
+/// says something about. The default is widest: the arithmetic refuses what is not worth it.
 pub fn keep_warm_enabled(rule: &CacheRule, env: &dyn Fn(&str) -> Option<String>) -> bool {
     match env("LETIBOT_KEEP_WARM").as_deref().map(str::trim) {
         Some("off") => false,

@@ -1,10 +1,6 @@
-//! What a model server says about its own seats, read the way the round check reads it:
-//! through `seats`, which asks the server at most once per beat, and through `full_at`, which
-//! decides whether a round may go.
-//!
-//! The busy count comes from `GET /metrics` and the capacity from `max_concurrent`, capped by
-//! `/props` `parallel_max`: a `--parallel-max` server opens seats on demand, so its slot list shows
-//! what exists now, never the maximum. `/slots` is read when `/metrics` is absent or unparsable.
+//! Seats as the round check reads them: busy comes from `GET /metrics`, capacity from
+//! `max_concurrent` capped by `/props parallel_max` — a `--parallel-max` server's slots show now,
+//! never the maximum. `/slots` answers only when `/metrics` is absent or unparsable.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -252,7 +248,7 @@ fn the_parallel_max_is_read_out_of_the_props_body() {
 
 /// The slot-list reading caps the key at the seats it lists: that is the FALLBACK's rule, and the
 /// only case where the server's own count of seats is the capacity. Three sessions told to share a
-/// one-slot box that says so is one seat and a queue, and the queue is what the key exists to avoid.
+/// one-slot box that says so is one seat and a queue: the queue is what the key avoids.
 #[test]
 fn the_slot_list_caps_the_key_when_it_is_all_the_server_answers() {
     let three = Reading::Seats { busy: 2, slots: 3 };
@@ -397,12 +393,9 @@ fn an_unparsable_metrics_body_falls_back_to_the_slot_list() {
     assert_eq!(seats::probe(&url), Reading::Seats { busy: 0, slots: 1 });
 }
 
-/// The live read, in ONE test because the beat's cache is one per process: a test that went
-/// through `seats` and counted the requests it spent would be unsettled by another test's
-/// `forget`, so only this one does. It covers a full box, the gauges a box starts publishing, the
-/// startup cap behind them, and a server that answers nothing at all: `seats` asks once per beat
-/// and not once per round, the cap is asked once per server rather than once per beat, and the
-/// sentence about a server that says nothing is said once.
+/// One test for the live read because the beat's cache is per process: a test that counted the
+/// requests `seats` spent would be unsettled by another test's `forget`. It pins that a server is
+/// asked once per beat and not per round, the cap once per server, and a mute one said once.
 #[test]
 fn a_server_is_asked_once_per_beat_and_a_mute_one_is_said_once() {
     let (url, answer, asks) = slots_server();

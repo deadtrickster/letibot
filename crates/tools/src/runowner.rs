@@ -1,16 +1,6 @@
-//! Whose run a path or a pid belongs to, so a door refuses to take somebody else's.
-//!
-//! `rcheck-iso` leaves a checkout and a target dir on the box it checks on, one pair per run. A
-//! model that believes a run is its own can ask the door to `kill -9` and `rm -rf` it, and on
-//! 2026-12-30 a package did exactly that twice to another seat's run, once labelling it "own run";
-//! only a person reading the asks stopped it. This is the fact the door was missing: which session
-//! started which run, on which box, and what the run's paths and processes are.
-//!
-//! The record is written where a run starts — [`crate::exec::HostProcesses::spawn`], the one place a
-//! process begins, so `bash`, the `host` door and a fanout branch are all covered by one hook — into
-//! one file per box that every gate on that box reads. A record older than [`STALE`] claims
-//! nothing, which is the age at which `rcheck-iso.sh` itself treats another run's directories as
-//! left behind. See `docs/check-run-ownership.md`.
+//! Whose run a path or a pid belongs to, so a door refuses to take somebody else's: the record says
+//! which session started which run, on which box, and its paths and processes, written at
+//! [`crate::exec::HostProcesses::spawn`] into one file per box; older than [`STALE`] claims none.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -98,9 +88,8 @@ pub fn started(command: &str, owner: &str, at_ms: u64, pid: u32) -> Option<Run> 
     if let Some(at) = words.iter().position(|w| is_starter(w)) {
         let pos: Vec<&str> = positional(&words[at + 1..]);
         // `rcheck-iso <worktree> <ip> <alias> <crates>`: both spellings of the box, so a later
-        // `ssh` under either one is recognised as the same machine. Only a line with the whole
-        // usage names one: a shorter one has a crate list where the address would be, and a run
-        // with no machine in the line is a run on this one.
+        // `ssh` under either one is recognised as the same machine. Only the whole usage names one;
+        // a run with no machine in the line is a run on this one.
         let mut boxes: Vec<String> = if pos.len() >= 3 {
             [pos.get(1), pos.get(2)]
                 .into_iter()
@@ -154,7 +143,7 @@ pub fn started(command: &str, owner: &str, at_ms: u64, pid: u32) -> Option<Run> 
 }
 
 /// Where the records go and whose they are. The daemon wires one per session; a host with no
-/// writer records nothing, which is the state every session was in before this existed.
+/// writer records nothing.
 #[derive(Debug, Clone)]
 pub struct Writer {
     pub owner: String,
@@ -439,8 +428,7 @@ fn is_wildcard(target: &str) -> bool {
 
 /// The pids a `kill` names and the patterns a `pkill`/`killall` names. Layer A places paths, not
 /// pids, so this is its own reading of the words after the signal verb: a whitespace split is
-/// enough here, because a missed candidate loses a match and a wrong one is not possible — a pid
-/// is a bare number, and a pattern is only ever compared against a run id.
+/// enough, because a pid is a bare number and a pattern is only ever compared against a run id.
 fn signalled(command: &str, pids: &mut Vec<u32>, patterns: &mut Vec<String>) {
     let words = split(command);
     for (i, w) in words.iter().enumerate() {

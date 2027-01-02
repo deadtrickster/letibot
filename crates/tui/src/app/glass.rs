@@ -1,7 +1,6 @@
 //! What the terminal holds of the conversation's pictures, kept to what each finished frame shows.
-//! The frame decides and not a place in the list of rows: rows arrive without their bodies, are
-//! spliced in at the front and get new ids after a fork, and a picture's cells draw blank until the
-//! terminal has both its bytes and its placement.
+//! The frame decides, not a place in the list of rows: rows arrive without bodies and get new ids
+//! after a fork, and a picture's cells draw blank until the terminal has its bytes and placement.
 
 use std::collections::{BTreeSet, HashMap};
 

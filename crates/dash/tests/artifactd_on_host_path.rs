@@ -1,7 +1,6 @@
 //! The supervisor finds artifactd where the operator's tools live: this box's `path` from
 //! `hosts.toml`, not only the daemon's own `PATH`. A publish that keeps failing is logged once.
-//!
-//! Driven as a box drives it: `letibot-dash once` with a bare unit-like `PATH` and a fixture `$HOME`.
+//! Driven as a box drives it: `letibot-dash once` with a bare `PATH` and a fixture `$HOME`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

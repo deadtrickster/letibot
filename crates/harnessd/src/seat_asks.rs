@@ -1,12 +1,6 @@
-//! A Claude Code seat's operator question on a board nobody watches. The head's own board read
-//! (`ServerFrame::Todos`) carries a seat's rows, but a question with no card is a question a
-//! person hears about only when they open the pane; so each open one is relayed onto the main
-//! session of a daemon whose first session is the operator's own - never a seat's child's, where
-//! the seat is a head (`Sessions::relay_seat_asks`) - and the answer settles the seat's row where
-//! it was asked.
-//!
-//! The shape is `crate::queue_asks`'s, because it is the same problem one door over: a board
-//! whose owner has no head of its own.
+//! A Claude Code seat's operator question on a board nobody watches: a question with no card is one
+//! a person hears of only on opening the pane, so each open one is relayed onto the main session
+//! of a daemon whose main session is the operator's own, never a seat's child's where it is a head.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -81,12 +75,9 @@ pub fn open_asks(store: &Store) -> Vec<Ask> {
     out
 }
 
-/// Every open operator ask on the boards of this daemon's OTHER top-level sessions (US-47). The
-/// main session's own asks are its head's already, the queue's tree is [`crate::queue_asks`']
-/// (named by role), and a child's reach its parent's head; the rest are sessions the operator
-/// opened beside the one they sit in, which the head would otherwise never show. A session is
-/// this daemon's when its row is in the main session's project file, or when the daemon holds it
-/// open; `open` names those.
+/// Every open operator ask on the boards of this daemon's OTHER top-level sessions: the sessions
+/// the operator opened beside this one, which the head would otherwise never show. A session is
+/// this daemon's when its row is in the main session's project file or `open` holds it.
 pub fn open_session_asks(
     store: &Store,
     main: &str,
@@ -227,11 +218,8 @@ pub fn relay(
 }
 
 /// Where one relayed card's answer goes: the asking seat's row, in the store the bridge reads.
-/// The seat itself is another process, so the row is settled here and the bridge adopts it on its
-/// next pass - which is what wakes the session. A sibling SESSION of this daemon (US-47) is open
-/// here: its hub takes the answer as the row's own `AnswerTodo`, the same door its own head uses,
-/// so its model is told at once; one that is not open has its stored board settled and reads the
-/// answer when it next opens - `queue_asks`'s rule.
+/// The seat is another process, so the row is settled here and the bridge adopts it on its next
+/// pass. An open sibling's hub takes it as the row's `AnswerTodo`; a closed one reads it later.
 struct Relay {
     ask: Ask,
     registry: Arc<Registry>,

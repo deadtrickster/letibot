@@ -1,7 +1,7 @@
-//! Findings: one row per finding, keyed by the id its `docs/review` front-matter carries —
-//! the markdown stays the narrative, this is the record. Three axes: our own status, the
-//! filing upstream, and the evidence of runs. The stability phase asks "is this fixed on what
-//! is deployed?"; evidence is what answers it in place of a claim.
+//! Findings: one row per finding, keyed by the id its `docs/review` front-matter carries - the
+//! markdown stays the narrative, this is the record. Three axes: our own status, the filing
+//! upstream, and the evidence of runs; evidence answers "is this fixed on what is deployed?" in
+//! place of a claim.
 
 use rusqlite::{OptionalExtension, params};
 
@@ -168,10 +168,9 @@ fn finding_line(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingRow> {
 }
 
 impl Store {
-    /// Write one finding's two claim axes — status and upstream — together. A finding already
+    /// Write one finding's two claim axes - status and upstream - together. A finding already
     /// under the id is moved to what this row says; its `created_ms` and its evidence stay as
-    /// stored, because a re-write of the axes is not a new finding and not a new run. The
-    /// `evidence` of the passed row is not written here.
+    /// stored, because a re-write of the axes is not a new finding and not a new run.
     pub fn put_finding(&self, f: &FindingRow) -> Result<()> {
         if f.id.is_empty() {
             return Err(StoreError::Refused(

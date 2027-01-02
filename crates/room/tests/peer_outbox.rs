@@ -1,7 +1,6 @@
-//! The peer outbox is the held store: a line or mark sent live to a box that acks is written there
-//! before it goes on the wire and removed when the far box acks it. A coordinator restart - orderly
-//! or a kill -9 - therefore still owes it, and the next link ships it. The far side files a line
-//! once by its request id.
+//! The peer outbox is the held store: what goes to a box that acks is written there before it
+//! goes on the wire and removed when the far box acks it. So a coordinator restart - orderly or
+//! a kill -9 - still owes the line, and the next link ships it. The far side files once by id.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
@@ -25,7 +24,7 @@ fn scratch(tag: &str) -> letibot_testenv::TempDir {
     letibot_testenv::TempDir::new(&format!("lb-outbox-{tag}"))
 }
 
-/// A tick that a loaded test box cannot miss: 60 ms, four misses plus two seconds of margin.
+/// A tick a loaded test box cannot miss: the miss budget is wide so a slow box keeps its link.
 fn patient_tick() -> Tick {
     Tick::new(60, 36)
 }
@@ -219,11 +218,9 @@ fn an_unacked_live_line_survives_a_killed_coordinator() {
     far_peer.stop();
 }
 
-/// A box that would not file a line answered it with the same bare `ack` as a box that filed it:
-/// the outbox dropped the line, and the seat that spoke it kept believing it had arrived. A typo'd
-/// addressee, a seat that left the far box and a project the link is not in were each indistinguish-
-/// able from a delivered line. The refusal now crosses back with the far box's own reason, the line
-/// stops being owed, and the seat that spoke it is told.
+/// A far box that will not file a line answers with a refusal carrying its own reason, not the
+/// bare `ack` a delivered line gets: the outbox stops owing it, and the seat that spoke it is
+/// told. A typo'd addressee must not look like a delivery.
 #[test]
 fn a_line_the_far_box_refuses_comes_back_to_the_seat_that_spoke_it() {
     let dir = scratch("nack");

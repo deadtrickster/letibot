@@ -656,10 +656,9 @@ struct Ask {
     first_token_ms: Option<u64>,
 }
 
-/// The conversation's messages as the door serialises them, one string per message, with no
-/// system prompt and no tools: the door's body when it can show one, else the items themselves.
-/// The head is left out because the benchmark seats an exported prompt that its own daemon
-/// re-seats at any fold, which no session speaking its daemon's own prompt does.
+/// The conversation's messages as the door serialises them, one string per message, with no system
+/// prompt and no tools: the door's body when it can show one, else the items themselves. The head
+/// is left out because the benchmark re-seats an exported prompt at any fold.
 fn wire_messages(h: &Harness, door: &dyn MessagesBackend) -> Vec<String> {
     let req = TurnRequest {
         system: "",

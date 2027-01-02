@@ -1,14 +1,6 @@
-//! A fold the door it asked refuses for length.
-//!
-//! A session that grew on a wide model and was switched to a narrow one carries the WIDE model's
-//! measurement: `planning_window` converts the new window with the ratio the old model measured, so
-//! the fold it plans is sized for a door that is no longer answering. The field case held 718528
-//! tokens on a 1M model, moved to a 262144 one, and asked that door for 265432 - refused, `http
-//! 400`, the same request six times, and the child stopped.
-//!
-//! The door answers such a request with two numbers of its own (`exceed_context_size_error`,
-//! `n_prompt_tokens`, `n_ctx`). The fold's next plan is sized by them, and a fold that cannot be
-//! sized is given up on inside a bound - never re-asked.
+//! A fold the door it asked refuses for length. A session that grew on a wide model and switched
+//! to a narrow one carries the wide model's measurement, so the fold it plans is sized for a door
+//! that is no longer answering; the door's own `n_ctx` and `n_prompt_tokens` size the next plan.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -167,8 +159,7 @@ fn answer(mut stream: TcpStream, door: &Door) -> std::io::Result<()> {
 
 /// What the door counts a request's prompt as: every word of every message and the tool schemas it
 /// carries, at this door's own density. `per_mille` of 4000 is one token per byte, which is what
-/// this box's byte vocabulary counts - so a door at 4000 and the ledger agree, and a denser one is
-/// a different tokenizer reading the same text.
+/// this box's byte vocabulary counts, so a door at 4000 and the ledger agree.
 fn prompt_tokens(body: &str, per_mille: u64) -> u64 {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
         return (body.len() as u64) * per_mille / 4000;
@@ -493,9 +484,8 @@ fn a_refusal_that_names_no_numbers_asks_again_with_less_and_stops() {
     );
 }
 
-/// A 114 KB byte prefix (about 29k tokens) against a door at 131k n_ctx that refuses the first
-/// plan. The fold must re-plan inside the door's room and land, not call the byte-counted
-/// prefix hopeless against the door's token window.
+/// A byte-counted prefix against a door that refuses the first plan. The fold must re-plan inside
+/// the door's room and land, not call the prefix hopeless against the door's token window.
 #[test]
 fn a_byte_ledger_prompt_is_planned_in_tokens_after_the_door_refuses_the_fold() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -504,8 +494,8 @@ fn a_byte_ledger_prompt_is_planned_in_tokens_after_the_door_refuses_the_fold() {
     door.reports_usage();
     let dir = TempDir::new("harnessd-fold-byte-ledger-prompt");
 
-    // The prefix is about 114 KB: pad the seated system prompt to that size, measured rather than
-    // assumed, since the tool schemas are this build's own.
+    // Pad the seated system prompt to the target size, measured rather than assumed, since the
+    // tool schemas are this build's own.
     let base_prefix = {
         let (probe, _) = opened(&dir, &door, "r571-prefix-probe", 8_000_000);
         probe.ledger_len()

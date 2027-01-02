@@ -1,8 +1,6 @@
 //! A session records itself before anything it creates: opening a package session writes one
-//! owner row and its root with the stamp in it, and reopening the session updates that row.
-//!
-//! One test, because `XDG_*` and `LETIBOT_GC_ROOT` are process-global: a sibling test would decide
-//! where this one's owner root lands.
+//! owner row and its root with the stamp in it, and reopening the session updates that row. One
+//! test, because `XDG_*` and `LETIBOT_GC_ROOT` are process-global.
 
 use letibot_harnessd::Parts;
 use letibot_harnessd::config::{Config, Seat};

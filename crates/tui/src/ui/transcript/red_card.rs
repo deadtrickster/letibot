@@ -70,7 +70,7 @@ pub(crate) struct RedTip {
     pub(crate) step: Option<String>,
     /// Which step of how many, when the text numbers it.
     pub(crate) of: Option<(usize, usize)>,
-    /// The red tip's review row, `red-main-60bf819c3342`.
+    /// The red tip's review row.
     pub(crate) review: Option<String>,
     /// Who judged the tip broken, for a reviewer's warning.
     pub(crate) by: Option<String>,
@@ -101,7 +101,7 @@ impl RedTip {
         })
     }
 
-    /// `‼ main RED at 60bf819c` - the part drawn in the failure register.
+    /// The `‼ main RED at <sha>` words, the part drawn in the failure register.
     pub(crate) fn head(&self) -> String {
         let short: String = self.sha.chars().take(8).collect();
         let word = match self.trouble {

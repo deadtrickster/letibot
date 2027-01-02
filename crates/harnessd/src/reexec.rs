@@ -1,7 +1,6 @@
 //! A daemon whose executable now holds another build re-executes itself onto it when idle: the
-//! same pid, scope and command line, the sessions it held reopened from the store as a restart
-//! reopens them (`--session` and `--also-session`). `[daemon] reexec_on_update = "never"` keeps
-//! the old build running until something stops it.
+//! same pid, scope and command line, with its sessions reopened as a restart reopens them.
+//! `[daemon] reexec_on_update = "never"` keeps the old build until something stops it.
 
 use std::path::PathBuf;
 use std::sync::Mutex;

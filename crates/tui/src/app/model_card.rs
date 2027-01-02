@@ -149,8 +149,7 @@ impl Take {
 
 /// The door one of the daemon's own spellings names, for a header segment that named none. Only
 /// `provider/model` has no space; the daemon's own server is spelled `local (alias)` or as its
-/// fleet entry, and both post to `local`'s fixed-price door. A one-word spelling answers `None`:
-/// guessing `local` would draw `flat` beside a metered session.
+/// fleet entry, and both post to `local`'s fixed-price door. A one-word spelling answers `None`.
 fn door_named_by(spelling: &str) -> Option<&str> {
     let spelling = spelling.trim();
     if let Some((door, _)) = spelling.split_once('/')
@@ -178,10 +177,9 @@ impl App {
         Some((r.value.clone(), when))
     }
 
-    /// The shortcuts the pending line offers: both while the switch waits for the turn's end or for
-    /// a fold - a round and this moment are each earlier than those - only `abort now` once it waits
-    /// for a round, and none once it is being made. The cancel rides only the fold's wait: that is
-    /// the one with no bound on it, since a conversation that stops growing stops folding.
+    /// The shortcuts the pending line offers: both while the switch waits for the turn's end or a
+    /// fold, only `abort now` once it waits for a round, and none once it is being made. The cancel
+    /// rides only the fold's wait, the one with no bound on it.
     pub(crate) fn model_shortcuts(&self) -> Vec<ModelWhen> {
         match self.model_pending_when().map(|(_, when)| when) {
             Some(PendingWhen::TurnEnd) => vec![ModelWhen::NextRound, ModelWhen::AbortNow],
@@ -193,8 +191,8 @@ impl App {
         }
     }
 
-    /// The `/models` line a shortcut sends: the switch it promotes, with its moment. `None` when the
-    /// frame's shortcut is no longer on offer - the switch landed, or moved on.
+    /// The `/models` line a shortcut sends: the switch it promotes, with its moment. `None` when
+    /// the frame's shortcut is not on offer - the switch landed, or moved on.
     pub(crate) fn model_shortcut_line(&self, w: ModelWhen) -> Option<String> {
         if !self.model_shortcuts().contains(&w) {
             return None;
@@ -284,22 +282,16 @@ impl App {
             .map(|(_, level, words)| (level, words))
     }
 
-    /// The door a name the PICKER lists is spelled with: `deepseek/deepseek-flash` is `deepseek`'s,
-    /// and a bare name there really is the daemon's own server - every row the card draws is the
-    /// daemon's switch name, which is prefixed unless it is `local` or a declared fleet entry.
-    /// Nothing else may read this: the HEADER's segment can be a metered session's bare alias, which
-    /// is no door at all. [`App::header_door`] is that question.
+    /// The door a name the picker lists is spelled with: `deepseek/deepseek-flash` is `deepseek`'s,
+    /// and a bare name there is the daemon's own server. Nothing else may read this: the header's
+    /// segment can be a metered session's bare alias, which is no door. See [`App::header_door`].
     pub(crate) fn door_of(name: &str) -> &str {
         name.split_once('/').map_or("local", |(door, _)| door)
     }
 
-    /// The door the header's model segment is a fact about, and so whose price window belongs on it.
-    ///
-    /// `provider/model` names its own door. A BARE alias does not (it is the local binding that
-    /// renders the prompt), so the door is read from the daemon's own spellings: the `model`
-    /// settings row, then the wiring the head attached with. A one-word spelling counts only when
-    /// `models.doors` PUBLISHED it. `None` when nothing names one: the header then says nothing
-    /// about a price.
+    /// The door the header's model segment is a fact about, whose price window belongs on it.
+    /// `provider/model` names its own door; a bare alias is read from the daemon's own spellings,
+    /// and counts only when `models.doors` published it. `None` when nothing names one.
     pub(crate) fn header_door(&self, model: &str) -> Option<String> {
         if let Some((door, _)) = model.split_once('/') {
             return Some(door.to_string());
@@ -674,7 +666,7 @@ impl App {
     /// on what is being taken.
     pub(crate) fn model_card_enter(&mut self) -> Option<Action> {
         let (_, takes) = self.model_rows();
-        // The settings answer can land while the cursor is at a row this answer no longer has; the
+        // The settings answer can land while the cursor is at a row this answer does not have; the
         // last row is nearer what the reader was looking at than doing nothing on Enter.
         let at = self.mode_sel.min(takes.len().saturating_sub(1));
         match takes.get(at).cloned() {

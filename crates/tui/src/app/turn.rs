@@ -23,7 +23,7 @@ pub(crate) struct CallRow {
     pub(crate) started_ms: u64,
     /// The head's own clock when this call started, or 0 when the head had no clock then: `started_ms`
     /// is the LOG's clock, which stops while a call runs (no event, no new timestamp), so the elapsed
-    /// read off it sat at `0ms` through a `cargo build`. A `--replay` sets no clock, so 0 stays honest.
+    /// read off it would sit at `0ms` through a `cargo build`. A `--replay` sets no clock, so 0 is honest.
     pub(crate) started_at: u64,
     pub(crate) ended_ms: u64,
     /// The most recent `ToolProgress { note }`.
@@ -69,11 +69,9 @@ pub(crate) struct TurnPane {
     /// Once the turn has ended and those rows carry their content the transcript is authoritative, so
     /// the pane stands down and only its summary line survives; otherwise the answer is drawn twice.
     pub(crate) appended: Vec<String>,
-    /// Every row this TURN has produced across all rounds. `appended` is per ROUND (each
-    /// `TurnStarted` builds a fresh `TurnPane`), which is wrong for *does this run hold a row of
-    /// the current turn*: without this, a later round draws a second marker beside the run. One
-    /// turn is one `began_ms`; a boundary with no `began_ms` is *nobody measured this one*, not *a
-    /// new prompt*.
+    /// Every row this turn has produced across all rounds. `appended` is per round (each
+    /// `TurnStarted` builds a fresh `TurnPane`), which is wrong for "does this run hold a row of
+    /// the current turn". One turn is one `began_ms`; a boundary with none is not a new prompt.
     pub(crate) turn_rows: Vec<String>,
     /// How many of `calls` the transcript has taken over: rows are appended in call order after every call was invoked, so the nth row is about `calls[n-1]` with no id matching, the ids repeating every round.
     /// The mark advances at the row's ANNOUNCEMENT: a row with no body still draws its own header, so the call is on the screen in its own row from that moment. The live cards, `live_work` and `settled_rows` all read it, and `App::settle_rows` is the one door that moves it.
@@ -95,7 +93,7 @@ pub(crate) struct TurnPane {
     pub(crate) live_from: Option<usize>,
     /// The row this turn opened at: the previous turn's ending is filed here.
     pub(crate) opened_at: usize,
-    /// Where this turn's ending was filed as a row, once it was: the pane no longer draws it.
+    /// Where this turn's ending was filed as a row: the pane does not draw it.
     pub(crate) ending_at: Option<usize>,
     /// The `ts` of `TurnStarted` and of the last event seen for this turn. The difference is the elapsed
     /// time, taken from the log's own clock: a head reading a recorded session must show the same
@@ -306,9 +304,8 @@ impl App {
     }
 
     /// Is the model WORKING - generating, or waiting on a call it made? A turn can be `finished`
-    /// with a call still running, so this asks the CALLS too: generating, or any call of this turn
-    /// unfinished. `Waiting::Turn` is asked first; the round state is the fallback for an older
-    /// daemon. One definition, so the colour and the status line cannot disagree.
+    /// with a call still running, so this asks the calls too. `Waiting::Turn` is asked first; the
+    /// round state is the fallback for an older daemon. One definition, so colour and line agree.
     pub(crate) fn turn_busy(&self) -> bool {
         // The daemon's answer first (`PROTOCOL_VERSION` 52) - see the paragraph above: `Turn`
         // is the prompt's span and `Calls` the round detail inside it, and together they hold this

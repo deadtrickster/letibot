@@ -166,7 +166,7 @@ fn a_deleted_blob_reads_back_as_its_tombstone() {
     );
     assert!(matches!(store.stat(&id), Err(Error::Gone(_))));
     assert_eq!(store.usage().evicted, 1);
-    // Put again, it is held again and the tombstone no longer answers.
+    // Put again: it is held again, and the tombstone stops answering.
     store.put(b"short-lived", Hints::default()).unwrap();
     assert_eq!(store.stat(&id).unwrap().bytes, 11);
 }

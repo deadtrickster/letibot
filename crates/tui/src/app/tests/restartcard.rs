@@ -31,9 +31,9 @@ const OWED_WORK_NOTICE: &str = include_str!("fixtures/restart_owed_work_notice.t
 /// still reads it; not pinned, because no daemon from this build writes it.
 const PASTED_NOTICE: &str = include_str!("fixtures/restart_pasted_notice.txt");
 const PASTED_WARNING: &str = include_str!("fixtures/restart_pasted_warning.txt");
-/// A real restart, as its store and its daemon log hold it - the notice the
-/// model got (the restart's header and the `[task]` group of the twelve children it handed over)
-/// and the warning the daemon raised. Not pinned: real text, from the build before this change.
+/// A real restart, as its store and its daemon log hold it - the notice the model got (the
+/// restart's header and the `[task]` group of the children it handed over) and the warning the
+/// daemon raised. Not pinned: real text, not a string this build composes.
 const DELIVERED_NOTICE: &str = include_str!("fixtures/restart_with_deliveries_notice.txt");
 const DELIVERED_WARNING: &str = include_str!("fixtures/restart_with_deliveries_warning.txt");
 /// The `prefix_stale` sentence pg-noop's head drew as a wall.
@@ -182,9 +182,9 @@ fn an_orderly_restart_is_news_and_only_a_crash_is_attention() {
     }
 }
 
-/// A restart's warning is no longer a row of the conversation: the model got the `[restart]`
-/// notice, and that is the line. The shape the warning carries is still read - `/notes` opens it -
-/// so its line is asked of the table, and the screen is asked for nothing.
+/// The restart's warning is not a row of the conversation: the model got the `[restart]` notice,
+/// and that is the line. The warning's shape is still read - `/notes` opens it - so its line is
+/// asked of the table, and the screen is asked for nothing.
 #[test]
 fn the_restart_warning_reads_as_one_line_and_is_no_row() {
     for (code, detail, line) in [

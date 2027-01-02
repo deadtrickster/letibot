@@ -1,5 +1,5 @@
-// The tokencore tests that need a real vocabulary, moved here with the llama backend:
-// `tokencore` no longer links llama.cpp, so a GGUF can only be loaded from this crate.
+// The tokencore tests that need a real vocabulary. `tokencore` does not link llama.cpp, so a
+// GGUF can only be loaded from this crate.
 mod tests {
     use letibot_dialect::{
         ControlRole, ControlToken, ControlTokens, RenderSpan, StablePrefix, StopToken,

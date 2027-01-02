@@ -963,10 +963,9 @@ fn a_cancelled_row_stays_on_the_board_and_is_not_open_work() {
     }
 }
 
-/// A row is drawn ONCE, under the author that wrote it: the wire's list is the union of both halves
-/// (`TodoBoard::snapshot`). `by: Operator` does NOT mean "came from the file" - `SetOperatorTodos`
-/// writes the head's half with no line in the file behind it, so origin is never inferred from
-/// `by`.
+/// A row is drawn once, under the author that wrote it: the wire's list is the union of both
+/// halves (`TodoBoard::snapshot`). `by: Operator` does not mean "came from the file" -
+/// `SetOperatorTodos` writes the head's half with no line behind it; origin is never read from `by`.
 #[test]
 fn the_operators_own_rows_are_not_in_the_file_so_by_operator_is_not_file_sourced() {
     let dir = std::env::temp_dir().join(format!(
@@ -1161,8 +1160,8 @@ fn an_empty_heading_carries_no_box_and_no_cookie() {
     assert!(all.contains("[x] Phase 0  [1/1]"), "{all}");
 }
 
-/// Both halves of the pane speak one vocabulary: the items were not painted at all while the jobs pane two keys
-/// away had been painting the same three states all along.
+/// Both halves of the pane speak one vocabulary: a todo is painted by its state in the
+/// operator's half and in the jobs pane alike.
 #[test]
 fn a_todo_is_painted_by_its_state_in_both_halves() {
     let dir = std::env::temp_dir().join(format!(
@@ -1916,8 +1915,8 @@ fn a_long_title_is_added_verbatim_at_the_operators_own_doors() {
         other => panic!("expected the add, got {other:?}"),
     }
 
-    // The card, which composes title and detail into ONE row: same rule, measured on the
-    // composed string.
+    // The card composes title and detail into ONE row: the same rule applies to the composed
+    // string.
     a.command("todo");
     typed(&mut a, &long);
     assert!(a.key(Key::Enter).is_some(), "the row was added");
@@ -2799,8 +2798,9 @@ fn the_picker_marks_a_session_waiting_on_the_operator() {
     assert!(!row("the quiet one").contains('?'), "{lines}");
 }
 
-/// The model taking its wait on the person back takes the card down: a `detach` removes the question from the row,
-/// and the board that comes back no longer asks it, so the card and the resident line go with it.
+/// The model taking its wait on the person back takes the card down: a `detach` removes the
+/// question from the row, and the board that comes back does not ask it, so the card and the
+/// resident line go with it.
 #[test]
 fn a_question_the_model_takes_back_takes_its_card_and_its_line_down() {
     use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoStatus};

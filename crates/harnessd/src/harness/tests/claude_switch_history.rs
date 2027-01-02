@@ -1,8 +1,6 @@
 //! A session that switches onto Claude Code carries its conversation into the first turn, and into
-//! that turn only. `/models claude` flips the engine; Claude Code then opens a `claude -p` that has
-//! never seen the rows before it, so the first turn says them. These tests drive the real switch,
-//! the real turn and the real store, with the fixture's fake `claude` answering; nothing here
-//! reaches the real Claude Code.
+//! that turn only: `/models claude` flips the engine, and the `claude -p` it opens has never seen the
+//! rows before it, so the first turn says them. The fixture's fake `claude` answers these tests.
 
 use super::claude_children::a_box_with_claude;
 use super::*;

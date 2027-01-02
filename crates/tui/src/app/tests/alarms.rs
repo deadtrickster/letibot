@@ -1,5 +1,5 @@
-//! The alarm on the edge says what went wrong in a person's words, and it is a CONDITION: the
-//! endpoint answering, or the daemon's own list no longer carrying the notice, takes it down.
+//! The alarm on the edge says what went wrong in a person's words, and it is a condition: the
+//! endpoint answering, or the daemon's own list dropping the notice, takes it down.
 
 use super::*;
 
@@ -76,8 +76,8 @@ fn an_answer_ends_the_endpoints_fault() {
     assert!(named.is_empty(), "/status still names the fault: {named:?}");
 }
 
-/// A fresh snapshot is the daemon's own list of what still stands: the notice it no longer carries
-/// has ended, and the edge comes down.
+/// A fresh snapshot is the daemon's own list of what still stands: a notice it does not carry has
+/// ended, and the edge comes down.
 #[test]
 fn a_snapshot_without_the_notice_ends_the_fault() {
     let mut a = app();

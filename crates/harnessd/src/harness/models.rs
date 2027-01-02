@@ -98,9 +98,8 @@ impl SwitchWhen {
     }
 
     /// The same row for a switch that is not a [`PendingSwitch`] yet: a `next-round` or `now` line
-    /// the steering poll has taken up stands in the ask's stash, and until its moment comes it is
-    /// the same fact in the same row - so a head's pending line and a parent's `task_result` row
-    /// agree whichever door took the line.
+    /// the steering poll has taken up stands in the ask's stash, so a head's pending line and a
+    /// parent's `task_result` row agree whichever door took the line.
     pub(crate) fn row_for(
         target: &str,
         when: SwitchWhen,
@@ -212,11 +211,8 @@ fn target_of(payload: &str) -> String {
 }
 
 /// What a switch to a door this session has never been sent to costs: the prompt's size, the
-/// model, and why it is cold. The reason is the whole point of the sentence - a prefix cache belongs
-/// to a DOOR, so `no request of this session has gone to <authority>` is exactly why the bytes are
-/// uncached there, and it is a fact this daemon holds rather than a guess about a vendor's cache.
-/// Nothing is said for a door this session has been sent to: it may hold the prefix or may have
-/// dropped it, and neither is this build's to claim.
+/// model, and why it is cold - a prefix cache belongs to a DOOR, so the reason is a fact this
+/// daemon holds, not a guess about a vendor's cache. A door already sent to says nothing.
 pub(crate) fn cold_prefill_said(model: &str, door: &str, tokens: u64) -> String {
     format!(
         "{tokens} tokens go to {model} uncached: no request of this session has gone to {door}, so \
@@ -299,12 +295,9 @@ impl Harness {
     ) -> Result<String, HarnessError> {
         let want = parse_local_url(&m.url)
             .map_err(|e| HarnessError::Setup(format!("[model.\"{}\"] {e}", m.name)))?;
-        // One `/props` probe decides the whole switch, before anything moves, so a refusal leaves
-        // the session exactly as it was. The daemon's own vocabulary is optional, and without one
-        // nothing can be the SAME weights as a vocabulary that does not exist.
-        // The vocabulary's family travels with the probe: it is what decides when the template the
-        // server reports answers no dialect. A daemon with no vocabulary has none to offer, so such
-        // a target is refused for it rather than guessed at.
+        // One `/props` probe decides the whole switch before anything moves, so a refusal leaves
+        // the session as it was. The vocabulary's family travels with it and decides when the
+        // server's template answers no dialect; without one there are no same weights to match.
         let family = self.cfg.vocab_gguf.is_some().then_some(self.cfg.dialect);
         let switch = local_switch_decision(&want, m, self.cfg.vocab_gguf.as_deref(), family)
             .map_err(HarnessError::Setup)?;
@@ -480,11 +473,9 @@ impl Harness {
         })?;
         engine.media_marker = props.media_marker.clone();
 
-        // The fork's prefix, keyed by the NEW dialect's template sha: that is the key a resume
-        // checks before reusing a rendering, so this row is what stops another dialect's cache row
-        // being reused, here or by a daemon that resumes the session later. The notes are re-read
-        // here rather than carried from `cfg.system`: this fork re-renders message 0 anyway, so a
-        // notes change rides it instead of asking for a re-seat of its own.
+        // The fork's prefix, keyed by the NEW dialect's template sha: resume checks that key before
+        // reusing a rendering, so this row stops another dialect's cache row being reused. Notes
+        // are re-read here, not carried from `cfg.system`, since the fork re-renders message 0.
         let next = StablePrefix {
             system: self.system_with_live_notes_measured(engine.vocab()),
             tools_json: crate::harness::open::head_tools_json(
@@ -517,7 +508,7 @@ impl Harness {
             .map_err(|e| HarnessError::Store(e.to_string()))?;
 
         // The engine moves first, because the fork below renders with `self.engine`, and the fork is
-        // the first thing that can no longer fail cheaply.
+        // the first step that can still fail.
         self.engine = engine;
         // The counter the notes pane measures with moves too: the section is assembled with the
         // engine's own vocabulary, so a pane measuring with the one this session OPENED on would
@@ -821,8 +812,7 @@ impl Harness {
 
     /// The one door a pending switch leaves by without being made: called off. Its intent row is
     /// closed, the pending line's segment goes away with the settings publish, and the sentence is
-    /// what the caller returns. Two handles come here and only these: the in-flight arm above, where
-    /// the model already on was chosen again, and the switch card's cancel option.
+    /// what the caller returns. Two callers only: the in-flight arm and the switch card's cancel.
     pub(crate) fn call_off_the_pending_switch(&mut self, why: &str) -> Option<String> {
         let gone = self.pending_switch.take()?;
         self.switch_not_carried_out(gone.id, &format!("called off: {why}"));
@@ -841,27 +831,23 @@ impl Harness {
     /// a later move reaches a spawn.
     fn note_the_live_model(&self) {
         *self.live_model.lock().unwrap_or_else(|e| e.into_inner()) = self.cfg.provider.clone();
-        // And the parent's pane, which draws this child's model from the `Subagent` event: published
-        // once at the spawn only, it named the model the child STARTED on for ever after - after a
-        // `/models` typed at the child, after a session-wide choice, after a fallback. This is the
-        // one function every arm of a switch calls, so every one of them is covered.
+        // The parent's pane draws this child's model from the `Subagent` event, which would name
+        // the model the child started on; this is the one function every arm of a switch calls,
+        // so the pane follows every move.
         self.tell_its_parent_the_model();
     }
 
     /// The twin of `note_the_live_model` at the session's own level: the `harness` view's
     /// `[session model]` disclosure headlines the door the turns go to NOW rather than the
-    /// configured precedence, because a config line no `/models` switch moves is the one that
-    /// made a seat act on a model it was not on. Called wherever the model moves.
+    /// configured precedence, because a config line no `/models` switch moves can name another model.
     pub(crate) fn note_the_model_door(&self) {
         *self.model_door.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.provider_line());
         self.refresh_head_answers();
     }
 
     /// Say this child's model on its PARENT's hub, so the pane that draws the tree re-reads it.
-    /// A child and nothing else: a root has no parent to tell. The event carries the model and says
-    /// nothing else - an empty field is *not said*, which the head's fold honours - because these
-    /// facts (the child's prompt, its state, its answer) are the parent's to publish and not the
-    /// child's to guess.
+    /// A child and nothing else: a root has no parent to tell. The event carries the model and
+    /// nothing else, because the child's prompt, state and answer are the parent's to publish.
     fn tell_its_parent_the_model(&self) {
         let Some(parent) = self.cfg.parent_session_id.as_deref() else {
             return;
@@ -1097,9 +1083,9 @@ impl Harness {
         choice: Option<crate::config::ProviderConfig>,
         coming_back: bool,
     ) -> Result<String, HarnessError> {
-        // A switch clears the measured ratio in both directions: a measurement made on one model is not evidence about
-        // another, and carrying it across presents a stale measurement as a current one. The old pair is kept as an
-        // estimate that names its model, and the clear sits inside each arm so a refusal still changes nothing.
+        // A switch clears the measured ratio in both directions: a measurement on one model is not
+        // evidence about another, so carrying it across would present a stale one as current. The
+        // old pair is kept as an estimate naming its model, and the clear sits inside each arm.
         match choice {
             // The daemon's own server takes token ids, and a byte-vocabulary session has none it could read: refused
             // before anything changes. The guard reads the vocabulary the engine tokenizes with NOW, which a
@@ -1111,13 +1097,9 @@ impl Harness {
             // window and vocabulary, re-seated, not a provider clear. `set_own_server` is this arm.
             None => self.set_own_server(true),
             Some(pc) => {
-                // A door whose SERVER says every seat is working is not moved onto. The count
-                // is the server's own, so it holds the sessions other hosts are driving at the same
-                // box — the ones nobody can see from here, which is why the key asks the machine
-                // instead of counting this daemon's own. The numbers are the answer: "full" without
-                // them cannot be told apart from a door that was never reachable.
-                // A session coming back is not a move: its round waits for a seat there, as it did
-                // before the daemon ended.
+                // A door whose server says every seat is working is not moved onto; the count is
+                // the server's own, so it includes sessions other hosts drive there. "Full" without
+                // them cannot be told apart from a door never reachable. Coming back is not a move.
                 if !coming_back && let Some((busy, capacity)) = self.no_seat_for(&pc) {
                     let target = model_name_of(&Some(pc.clone()));
                     self.hub.warn(
@@ -1158,12 +1140,9 @@ impl Harness {
                     p.name(),
                     p.model()
                 );
-                // What the move costs, when it costs a whole prefill. The claim is about THIS
-                // daemon's own record - a prefix cache belongs to a door, and a door this session has
-                // never been sent to holds no copy of these bytes - so it is read here, before the
-                // switch, from `doors_sent` and the prompt the last round measured. A door that has
-                // carried this session says nothing: it may still hold the prefix and it may have
-                // dropped it, and neither is ours to assert.
+                // What the move costs, when it costs a whole prefill: a prefix cache belongs to a
+                // door, so only this daemon's own record can say. A door this session has been sent
+                // to says nothing - it may hold the prefix or have dropped it.
                 let door = p.authority();
                 let model = format!("{}/{}", p.name(), p.model());
                 if !self.doors_sent.contains(&door)
@@ -1208,9 +1187,9 @@ impl Harness {
         }
     }
 
-    /// Keep the ratio a switch is about to clear, named after the model that measured it. Called only where the switch
-    /// SUCCEEDED, since one refused for a missing key changes nothing. A second switch with nothing measured between
-    /// keeps the older pair rather than overwriting it with `None`.
+    /// Keep the ratio a switch is about to clear, named after the model that measured it. Called
+    /// only where the switch SUCCEEDED, since a refusal changes nothing. A second switch with
+    /// nothing measured between keeps the older pair rather than overwriting it with `None`.
     pub(super) fn carry_the_scale(&mut self) {
         let Some((ledger, provider)) = self.cfg.ledger_scale else {
             return;
@@ -1234,9 +1213,9 @@ impl Harness {
         });
     }
 
-    /// A switch that fails says how to go back, or `None` when this is not that. Without it the operator has to
-    /// remember what the session had been on, while the daemon knew the name and the command. 4xx only, and the armed
-    /// state is TAKEN, so repeating the advice every turn cannot make it furniture.
+    /// A switch that fails says how to go back, or `None` when this is not that: the daemon knows
+    /// the name and the command the operator would otherwise have to remember. 4xx only, and the
+    /// armed state is TAKEN, so repeating the advice every turn cannot make it furniture.
     pub fn switch_back_notice(&mut self, e: &HarnessError) -> Option<String> {
         let back = self.switch_back.take()?;
         let code = provider_refusal(e)?;
@@ -1399,9 +1378,8 @@ impl Harness {
     }
 
     /// The whole ACT of one parsed `/models …` line, scope and all - the one door every caller of a
-    /// typed line goes through (`Sessions::slash` between turns, a running turn's queue, and a
-    /// subagent's own thread). The line is resolved once, here, so a scope cannot be read one way by
-    /// the door that answers it and another by the door that forwards it.
+    /// typed line goes through (`Sessions::slash`, a running turn's queue, a subagent's own thread).
+    /// The line is resolved once, here, so no two doors can read its scope differently.
     pub(crate) fn apply_models_line(
         &mut self,
         provider: &str,
@@ -1465,9 +1443,8 @@ impl Harness {
             );
         }
         // The session's OWN providers file, the one its provider is built from: a door resolved
-        // out of the box default is one this session may not be able to run, and reading the box
-        // default at all makes the act answer differently depending on what the machine holds.
-        // Every other read here (`registry::lookup`, `build_provider`, the listing) takes this.
+        // out of the box default may not run here, and the box default would make the act answer
+        // differently depending on the machine. Every read here takes this file.
         match crate::slash::models_request(
             provider,
             model,
@@ -1478,9 +1455,8 @@ impl Harness {
             Ok(crate::slash::ModelsRequest::Conversation(choice, more)) => {
                 lines.extend(more);
                 // A fold is not a turn, so a switch waiting for one cannot be MADE here even
-                // between turns - the door below would move the session now and the moment named
-                // would be lost. Every other moment means "now" to a door with no call in flight,
-                // which is what `apply_model_choice` is.
+                // between turns - the door below would move now and lose the moment. Every other
+                // moment means "now" to a door with no call in flight, as `apply_model_choice` is.
                 if when == Some(SwitchWhen::OnCompaction) {
                     let (pc, target) = match *choice {
                         crate::slash::ModelChoice::Metered(ref pc) => {
@@ -1488,9 +1464,8 @@ impl Harness {
                         }
                         crate::slash::ModelChoice::OwnServer => (None, "local".to_string()),
                         // A fleet entry is switched by its own door, which RE-SEATS the
-                        // conversation, and a pending switch carries a metered config and nothing
-                        // else. So the moment cannot be kept for it, and that is said rather than
-                        // quietly answered with a different one.
+                        // conversation, and a pending switch carries a metered config only. So
+                        // the moment cannot be kept for it, and that is said, not quietly changed.
                         crate::slash::ModelChoice::Local(ref m) => {
                             lines.push(format!(
                                 "`{}` is a fleet model: a switch to it re-seats the conversation, \
@@ -1524,13 +1499,9 @@ impl Harness {
         }
     }
 
-    /// [`Harness::apply_models_line`] for a line as it was typed or queued, which is what a subagent's
-    /// own thread holds: the parse and the act in one.
-    ///
-    /// The MOMENT the caller named rides through here, the same one the daemon's slash door keeps
-    /// (`Sessions::slash`): a fold has not come, so `on-compaction` still means later. Throwing it
-    /// away made a parent's `task_model NAME on-compaction` reach a parked child as an immediate
-    /// switch, and the model that was supposed to write the next summary had already gone.
+    /// [`Harness::apply_models_line`] for a line as it was typed or queued, which is what a
+    /// subagent's own thread holds: the parse and the act in one. The MOMENT the caller named
+    /// rides through, so `on-compaction` still means later, as it does at `Sessions::slash`.
     pub(crate) fn apply_a_models_line(&mut self, line: &str) -> crate::slash::SlashReply {
         match crate::slash::Slash::parse(line) {
             crate::slash::Slash::Models => self.models_listing_reply(),
@@ -1542,11 +1513,9 @@ impl Harness {
                 subagents,
                 max_turns,
             } => {
-                // Of the moments, only the fold's survives a door with no call in flight, and for
-                // the same reason the daemon's door gives: every other one is the next call, which
-                // is what this door does. Narrowed here rather than passed whole so a `--subagents`
-                // line forwarded to this child's own children spells its moments exactly as a root's
-                // would.
+                // Of the moments, only the fold's survives a door with no call in flight: every
+                // other one is the next call, which is what this door does. Narrowed here so a
+                // forwarded `--subagents` line spells its moments exactly as a root's would.
                 let moment = match SwitchWhen::of_line(when) {
                     Some(SwitchWhen::OnCompaction) => Some(SwitchWhen::OnCompaction),
                     _ => None,
@@ -1569,13 +1538,9 @@ impl Harness {
         }
     }
 
-    /// `/models NAME --subagents`: what this session's CHILDREN run on. The choice is recorded on this
-    /// session's row and in the slot every spawn reads - so a child spawned later STARTS on it - and
-    /// the running children are told the line, each taking it at its own boundary. `None` is
-    /// `inherit`: the tree's `[subagents] model` decides again for the children this session spawns
-    /// FROM NOW ON, and the running ones are left where the choice put them - there is no word to send
-    /// them, since which model a child would have inherited is its own role's answer and not this
-    /// session's to guess. This session's own turns never move either way.
+    /// `/models NAME --subagents`: what this session's CHILDREN run on, recorded on this session's
+    /// row and in the slot every spawn reads; running children are told the line. `None` is
+    /// `inherit`, for children spawned later - a running child's inherited model is its role's.
     pub(crate) fn apply_subagents_model_choice(
         &mut self,
         target: Option<String>,
@@ -2168,10 +2133,9 @@ impl Harness {
         self.apply_a_pending_switch(pending, &how, waited_for);
     }
 
-    /// The switch whose moment is a fold, taken where the fold lands: `Harness::compact_with`, after
-    /// the summary turn has been written. The model the session was on is the one that wrote it -
-    /// that is the whole point of the moment - and the round that goes on the new base is the new
-    /// model's first. A switch waiting for any other moment is left exactly where it is.
+    /// The switch whose moment is a fold, taken where the fold lands (`Harness::compact_with`,
+    /// after the summary turn has been written). The model the session was on wrote it, and the
+    /// round on the new base is the new model's first. Any other moment's switch is left alone.
     pub(crate) fn apply_a_switch_the_fold_brought(&mut self) {
         if matches!(self.pending_switch.as_ref(), Some(p)
             if p.when == SwitchWhen::OnCompaction)
@@ -2244,14 +2208,9 @@ impl Harness {
         }
     }
 
-    /// A limit's move, made HERE rather than at the turn's end. `switch_on_a_refusal` records the
-    /// switch for the span to close, and the round that met the limit is asked again inside this
-    /// turn - which means it must go to the model the session is ON, not the one that refused.
-    /// `false` when nothing is waiting under `target` (an operator's line took its place) or the
-    /// switch cannot be made: the caller then ends the turn as the base always did, on the model
-    /// that refused, rather than re-sending to it and meeting the same `429`.
-    /// The model a person or a seat chose while a turn ran, still waiting for its moment: `None`
-    /// when nothing waits, when a `[fallback]` move recorded it, or when it is the model on now.
+    /// A limit's move is made here, not at the turn's end: the round that met the limit is asked
+    /// again on the model the session is ON, not the one that refused; `false` ends the turn there.
+    /// Also `None` for no waiting switch, a `[fallback]` move's, or the model the session is on.
     pub(crate) fn chosen_switch_waiting(&self) -> Option<String> {
         self.pending_switch
             .as_ref()
@@ -2290,11 +2249,8 @@ impl Harness {
     }
 
     /// The door this session is running on, written down as its own: what
-    /// [`Self::restore_provider_choice`] comes back to.
-    ///
-    /// A child spawned with no `model:` inherits its parent's door and has no switch to write, so
-    /// without this a reopened child restores nothing and runs on the daemon's own model. Written
-    /// once at the child's open; a store failure is logged and swallowed, since the child runs.
+    /// [`Self::restore_provider_choice`] comes back to. A child spawned with no `model:` inherits
+    /// its parent's door and has no switch to write; a store failure here is logged and swallowed.
     pub fn keep_the_door_it_runs_on(&self) {
         let Some(store) = &self.store else {
             return;
@@ -2313,11 +2269,8 @@ impl Harness {
     }
 
     /// The door the row's `model_id` names, when it names one: the fallback for a session whose
-    /// `provider_choice` is NULL because nothing ever wrote it (a child, before this).
-    ///
-    /// Only a DOOR counts. `model_id` on a session of the daemon's own server is that server's
-    /// alias, which `models_choice` refuses - and a refusal here says nothing and changes nothing,
-    /// so an in-process session is left exactly where it was.
+    /// `provider_choice` is NULL. Only a DOOR counts - `model_id` on a session of the daemon's own
+    /// server is that server's alias, which `models_choice` refuses, leaving the session as it was.
     fn door_from_model_id(&self) -> Option<String> {
         let model_id = self
             .store
@@ -2340,13 +2293,9 @@ impl Harness {
         matches!(choice, crate::slash::ModelChoice::Metered(_)).then_some(model_id)
     }
 
-    /// A resume restores the session's own model, from the row the switch wrote, at both open paths. `None` is never
-    /// switched, so the daemon's default stands; `local` is the deliberate switch back, restored as an ACT; a name is
-    /// resolved through the same door the switch went through. A preset this build no longer knows leaves the row alone.
-    ///
-    /// A row with NO recorded switch still says which model the session was on (`model_id`), and that
-    /// is the only place a child's door was ever written down - so it is read here rather than left
-    /// to the daemon's default.
+    /// A resume restores the session's model from the row the switch wrote, at both open paths:
+    /// `None` leaves the daemon's default, `local` is the switch back, a name resolves through the
+    /// switch's door. A row with no recorded switch still names the model in `model_id`, read here.
     pub fn restore_provider_choice(&mut self) -> Option<String> {
         let recorded = self
             .store
@@ -2433,9 +2382,9 @@ impl Harness {
 /// the operator's assertion about the WEIGHTS and says nothing about the dialect, which the same-weights arm keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalSwitch {
-    /// The target serves the weights this session's vocabulary already tokenizes for, measured by basename or asserted
-    /// with `same_vocab = true`: the engine, dialect and vocabulary all stay and only the address moves. A session with
-    /// no vocabulary of its own can never take this arm, since there are no weights to be the same as.
+    /// The target serves the weights this session's vocabulary already tokenizes for, by basename
+    /// or `same_vocab = true`: engine, dialect and vocabulary stay and only the address moves. A
+    /// session with no vocabulary of its own can never take this arm: nothing to be the same as.
     SameWeights,
     /// The target serves other weights: the switch must load their vocabulary and seat their
     /// dialect, and the conversation must be re-rendered into a fork before the first turn on them.
@@ -2552,8 +2501,7 @@ pub fn local_switch_decision(
 
 /// Which dialect does this target render? From its own template when it says, from the block's
 /// assertion when it cannot, and from the vocabulary's family when the template answers nothing
-/// this tree drives: a served template settles it, since it cannot drift from what is rendered,
-/// and guessing a dialect is valid ids meaning other words.
+/// this tree drives: a served template cannot drift from what is rendered; guessing means other words.
 fn dialect_for_target(
     props: &letibot_turn::serving::ServedProps,
     m: &letibot_provider::keys::LocalModel,
@@ -2604,10 +2552,7 @@ fn dialect_for_target(
         ([], None) => match family {
             // The server reported a template and no dialect drives it. The vocabulary this session
             // tokenizes with is a basis the server cannot mislead: its control tokens resolved as
-            // one family, and the fit check in `set_local_model_weights` still refuses if that
-            // family's control and stop literals do not resolve in the weights being loaded. So a
-            // template edited in its text cannot refuse every start, and cannot be driven
-            // with a foreign renderer either. The sha rides so the warning can name the bytes.
+            // one family, and `set_local_model_weights` still refuses mismatched literals.
             Some(basis) => Ok(DialectChoice {
                 dialect: basis,
                 unmatched_template_sha: props.chat_template.as_deref().map(template_sha_hex),
@@ -2788,11 +2733,9 @@ pub(crate) fn told_once(
         .unwrap_or(true)
 }
 
-/// Does `pc`'s key fail to resolve: the one failure a pasted key fixes?
-///
-/// `file` is the session's `providers.toml`: `registry::lookup` and `keys::resolve` both answer
-/// for it. Resolved against the box's file instead, a `hosting = "self"` door the session names
-/// would read as missing a key it never needed.
+/// Does `pc`'s key fail to resolve: the one failure a pasted key fixes? `file` is the session's
+/// `providers.toml`, which `registry::lookup` and `keys::resolve` both answer for; the box's file
+/// would read a `hosting = "self"` door the session names as missing a key it never needed.
 pub(crate) fn key_is_missing(
     pc: &crate::config::ProviderConfig,
     file: Option<&std::path::Path>,
@@ -2840,8 +2783,8 @@ fn unsavable_key(k: &str) -> Option<&'static str> {
     }
 }
 
-/// How long the key card waits for an answer - longer than sudo's 120 s, because this one
-/// may send somebody to a provider's website to make a key.
+/// How long the key card waits for an answer - longer than sudo's, because this one may send
+/// somebody to a provider's website to make a key.
 pub(crate) const KEY_PATIENCE: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Why a session on the byte vocabulary cannot be pointed at a local model.

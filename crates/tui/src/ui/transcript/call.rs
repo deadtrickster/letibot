@@ -62,9 +62,8 @@ pub(crate) fn outcome_role(o: &letibot_transcript::ToolOutcome) -> Role {
 }
 
 /// The name of the call the model is writing, read off the markup as it streams: a JSON function
-/// call opens with it, so the status row can say WHICH call is being written rather than only that
-/// one is. Bounded by the first quoted string after `"name"`, and `None` until that much has
-/// arrived - a half-received name is not a name.
+/// call opens with it, so the status row can say WHICH call is being written. Bounded by the first
+/// quoted string after `"name"`, and `None` until that much arrives - a half name is not a name.
 pub(crate) fn written_name(raw: &str) -> Option<&str> {
     let rest = raw.split_once("\"name\"")?.1.trim_start();
     let rest = rest.strip_prefix(':')?.trim_start().strip_prefix('"')?;
@@ -129,11 +128,9 @@ pub(crate) fn raw_call_lines(cfg: &RenderConfig, raw: &str) -> Vec<String> {
     )
 }
 
-/// A file edit's before/after as `rano::agent` takes it: rano's own edit view at `width`, with
-/// the row budget given. Sanitised before the diff is taken, not after it is rendered, so the two
-/// sides the differ compares are the two the reader sees and a `\r` cannot move the cursor inside
-/// a row. Every surface folds its own diff with [`edit_diff_folded`]; `max_rows` is what rano
-/// cuts at, and a card that measures its rows asks for all of them.
+/// A file edit's before/after as `rano::agent` takes it: rano's edit view at `width`, with the
+/// row budget given. Sanitised before the diff is taken, so a `\r` cannot move the cursor inside a
+/// row, and `max_rows` is what rano cuts at; a card measuring its rows asks for all of them.
 pub(crate) fn edit_diff_rows(
     e: &letibot_transcript::ToolEditExcerpt,
     width: usize,
@@ -192,16 +189,8 @@ pub(crate) fn edit_diff_rows(
 pub(crate) const OPEN_DIFF_ROWS: usize = 60;
 
 /// [`edit_diff_rows`] folded to the rows a card has: the rows it draws and what the fold left out.
-///
-/// Only a folded card calls this. An open one draws every row the renderer gave it and shows no
-/// seam, so it calls [`edit_diff_rows`] with its own budget - [`OPEN_DIFF_ROWS`] for a transcript
-/// row, `usize::MAX` for a permission card, which is laid out whole.
-///
-/// `target` is the header the row is drawn with: `EditDiff::rows_under` drops the diff's own name
-/// line when that header already names the file, and adds a line when the excerpt was capped.
-/// Both take a row of the budget, so the fold has to know about them before it decides what fits.
-/// The rows handed over never exceed `budget`, which is what keeps rano's own row fold from
-/// running a second time over the head's choice.
+/// Only a folded card calls this; an open one calls [`edit_diff_rows`] with its budget. `target`
+/// is the header drawn: `rows_under` drops or adds its line inside `budget`, never exceeding it.
 pub(crate) fn edit_diff_folded(
     e: &letibot_transcript::ToolEditExcerpt,
     width: usize,
@@ -263,10 +252,9 @@ pub(crate) fn drawn_as<'a>(
     }
 }
 
-/// The word a row wears when nothing else words the id. `rano` maps its seven verbs and leaves
-/// every other name as it is, which is right for `notes` and wrong for `mcp__github__create_issue`:
-/// a mounted MCP name is not a phrase, so the shared table words it from the tool's own half.
-/// A single-word id keeps the raw word a person greps for unless a table names it.
+/// The word a row wears when nothing else words the id. `rano` maps its verbs and leaves every
+/// other name as it is - right for `notes`, wrong for `mcp__github__create_issue`, so the shared
+/// table words a mounted MCP name from the tool's own half; a plain id keeps the word greps use.
 pub(crate) fn labelled(name: &str) -> String {
     if !matches!(Verb::of(name), Verb::Other(_)) {
         return name.to_string();
@@ -305,11 +293,8 @@ pub(crate) fn unchanged_write(
 }
 
 /// The size of an edit's CHANGE, as its row's header counts it: a file the call created is its
-/// whole length, and an edit is `+added −removed`, the two sides the excerpt holds minus the
-/// context it carries on both. rano counts the row's PAYLOAD lines, and a write's payload is one
-/// line of prose however long the file - `Wrote test_calc.py · 1 line` for a 28-line file, the
-/// 12-24 sweep's tui-05 - so the clause is rewritten on the drawn row, where `/t unfolds it`
-/// already is.
+/// whole length, and an edit is `+added −removed`, the two sides minus the context on both. rano
+/// counts PAYLOAD lines, so a write's long file is one; the clause is rewritten on the drawn row.
 pub(crate) fn change_words(e: &letibot_transcript::ToolEditExcerpt) -> String {
     use letibot_ui::text::without_control_lines;
     if e.created || e.before.is_empty() {
@@ -365,10 +350,8 @@ pub(crate) struct DiffRows<'a> {
 }
 
 /// The rows a change detected after a command draws; rano draws an [`EditDiff`] only for an edit
-/// verb, the `under_a_panel` case, so each file is drawn here by the row an `edit` is drawn by:
-/// the same diff, the same fold - the change's first rows and `… +3 changed lines · 2 context`,
-/// or all of them when open. A person who wrote the change with a command reads what an edit
-/// card says.
+/// verb, the `under_a_panel` case, so each file is drawn as an `edit` is: the same diff, the same
+/// fold - `… +3 changed lines · 2 context` - so a command's change reads as an edit card.
 pub(crate) fn detected_diff_rows(
     edits: &[letibot_transcript::ToolEditExcerpt],
     d: DiffRows<'_>,
@@ -511,10 +494,9 @@ pub(crate) fn call_card(
             }
         }
     };
-    // `ToolCallProposed` carries a bounded display target beside the digest - the
-    // path, the pattern, the command line - so a call that is still running says `Running
-    // "cargo test --workspace"` rather than `Running bash`. Empty is rendered as nothing.
-    // A finished write with no excerpt touched no file, and the card says so rather than `Wrote`.
+    // `ToolCallProposed` carries a display target beside the digest - the path, the pattern,
+    // the command line - so a running call says `Running "cargo test --workspace"` rather than
+    // `Running bash`. Empty renders as nothing. A write with no excerpt touched no file.
     let nothing_written = matches!(
         &c.state,
         CallState::Finished { outcome, edits, .. } if unchanged_write(&c.name, edits, outcome)

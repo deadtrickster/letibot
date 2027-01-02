@@ -1173,13 +1173,9 @@ fn six_sessions_at_once_on_one_host_all_place_over_one_connection() {
     );
 }
 
-/// One repository's `git worktree add`s never overlap.
-///
-/// `git worktree add` reads the `commondir` of every worktree the repository has, so two adds at
-/// once can read a half-written one and die (`failed to read …/commondir: Success`, which a gate
-/// saw with six packages starting together). The far side's `git` here holds each add until every
-/// add that is coming has arrived, and then a moment longer, so an unserialised pair overlaps
-/// every run rather than once in a few hundred.
+/// One repository's `git worktree add`s never overlap. `git worktree add` reads the `commondir` of
+/// every worktree the repository has, so two at once can read a half-written one and die. The far
+/// side's `git` holds each add until every add that is coming has arrived, then a moment longer.
 #[test]
 fn worktree_adds_into_one_repository_never_overlap() {
     let Some(_) = letibot_tokencore::apparatus::present(

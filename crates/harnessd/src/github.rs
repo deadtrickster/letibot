@@ -1,9 +1,6 @@
-//! The daemon's half of the GitHub reviewer seat: the seat it holds for `letibot attach
-//! github <scope>`, the review panel a pull request is judged by, and the feed `/pane github/github`
-//! is drawn from. The seat itself - the poll, the rows, the drafts - is `letibot_github`'s.
-//!
-//! The seat lives here and not in the terminal that asked for it, because a pane is drawn from the
-//! daemon's snapshot: a held scope is polled for as long as the daemon runs.
+//! The daemon's half of the GitHub reviewer seat: the seat it holds for `letibot attach github
+//! <scope>`, the review panel a pull request is judged by, and the feed `/pane github/github` is
+//! drawn from. The seat lives here because a pane is drawn from the daemon's snapshot.
 
 pub mod panel;
 

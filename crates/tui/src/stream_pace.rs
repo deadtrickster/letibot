@@ -1,9 +1,6 @@
-//! A display-only jitter buffer for streamed model text.
-//!
-//! A self-hosted server stalls a writer for a moment whenever another request's prompt is
-//! prefilled in pieces. Text released straight from the wire freezes for each of those moments.
-//! [`Pacer`] releases a little slower than text arrives, so a short backlog builds up and the
-//! stall is drawn from it. It changes when text reaches the pane, never what reaches it.
+//! A display-only jitter buffer for streamed model text: a self-hosted server stalls a writer
+//! whenever another request's prompt is prefilled in pieces, so [`Pacer`] releases a little slower
+//! than text arrives and draws the stall from a short backlog. It changes when, never what.
 
 use std::collections::VecDeque;
 
@@ -20,7 +17,7 @@ const WINDOW_MS: u64 = 2_000;
 const MIN_SPAN_MS: u64 = 400;
 /// Release this share of the arrival rate while the backlog is below target.
 const BASE_SHARE: f64 = 0.6;
-/// The slowest release, in chars a second: about 18 tokens a second.
+/// The slowest release, in chars a second.
 const FLOOR_CPS: f64 = 72.0;
 /// Backlog, in seconds at the base rate, above which release speeds up.
 const TARGET_S: f64 = 0.8;
@@ -261,7 +258,7 @@ mod tests {
 
     #[test]
     fn a_steady_stream_builds_a_backlog_of_well_under_a_second_and_holds_it() {
-        // 50 tok/s at 4 chars a token, one token every 20 ms, ticked with each arrival.
+        // A steady arrival, one token per tick, so the pacer's own rate sets the backlog.
         let mut p = Pacer::new();
         steady(&mut p, 0, 10_000, 20, 4);
         let cps = 200.0;
@@ -273,7 +270,7 @@ mod tests {
     fn a_half_second_stall_is_drawn_from_the_backlog() {
         let mut p = Pacer::new();
         let mut shown = steady(&mut p, 0, 6_000, 20, 4);
-        // 550 ms of nothing arriving, ticked every 25 ms.
+        // A stall with nothing arriving, ticked at the pacer's own beat.
         let mut t = 6_000;
         while t < 6_550 {
             if !p.release(t).is_empty() {

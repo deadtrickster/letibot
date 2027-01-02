@@ -1,11 +1,6 @@
-//! Quiet waits are COUNTED, not listed.
-//!
-//! A seat with a plan whose rows mostly wait used to read its whole waiting list, with the
-//! full steering sentence per row, at EVERY check — the multi-KB notice the operator's rule of
-//! 2026-12-31 names. The rows that need the model (a broken edge, an ending that has not
-//! reached it, a child that has gone quiet, a cycle of row-to-row waits) are still named in
-//! full; a wait that ends by itself becomes one count line that says the same facts at one
-//! line.
+//! Quiet waits are counted, not listed. Rows that need the model (a broken edge, an ending that
+//! has not reached it, a child that has gone quiet, a cycle of row-to-row waits) are still named in
+//! full; a wait that ends by itself becomes one count line saying the same facts.
 
 use super::*;
 

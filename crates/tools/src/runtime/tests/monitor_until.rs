@@ -1,14 +1,6 @@
-//! A `command` monitor is run ONCE, and the friction was a model that read its exit as
-//! "not yet". Three claims, each its own refusal or its own declaration:
-//!
-//! - a line that is already over says so, in words that name the once-only rule and print the
-//!   caller's own line as the `until` loop that would wait for it;
-//! - `until: true` (with `every_s`) re-runs the line until it exits 0 and fires on that exit —
-//!   the shape a `ssh host 'test -f X'` watch needs;
-//! - a call with two mistakes is refused ONCE, naming both.
-//!
-//! A table in memory stands in for the process host, so no cgroup is needed and the command
-//! line itself runs on this box.
+//! A `command` monitor is run ONCE: a line already over says so and prints the caller's line as
+//! the `until` loop that would wait; `until: true` with `every_s` re-runs until it exits 0; and a
+//! call with two mistakes is refused ONCE, naming both.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,9 +16,8 @@ use crate::exec::{
 use crate::runtime::{Gate, GateCall, GateDecision, Registry, ToolRuntime};
 
 /// A process host with a monitor table and nothing else: every job question is "no such job",
-/// and only `monitors`, `scope_for`, `workspace` and `command_env` answer. That is all the
-/// `monitor` tool asks of it, and it keeps these tests on the command line rather than on a
-/// cgroup this box has none of.
+/// and only `monitors`, `scope_for`, `workspace` and `command_env` answer. It keeps these tests on
+/// the command line rather than on a cgroup.
 struct Table {
     monitors: Arc<Monitors>,
     scope: ScopeId,
@@ -200,10 +191,8 @@ fn failed(r: &crate::result::ToolResult) -> bool {
     matches!(r.outcome, ToolOutcome::Failed { .. })
 }
 
-/// The reported friction, as a refusal: `ssh lab1x1 'test -f X'` armed as a `command`
-/// watch, the model reading a non-zero exit as "not yet, keep polling until 0". The refusal has
-/// to say the line runs ONCE and is not polled, and print the caller's own line rewritten as
-/// the loop that would wait for it.
+/// A line that is already over is refused: the refusal says it runs ONCE and is not polled, and
+/// prints the caller's own line rewritten as the loop that would wait for it.
 #[test]
 fn a_command_that_is_over_says_it_runs_once_and_prints_the_loop() {
     let (rt, monitors) = runtime();

@@ -295,9 +295,9 @@ mod tests {
         );
     }
 
-    /// The delivery is still the plan's to decide (a settlement an open row `needs` is
-    /// handed over at once, one nothing needs is held), and the activity no longer reads the
-    /// board at all, because a held settlement still becomes a turn when it lands.
+    /// The delivery is the plan's to decide (a settlement an open row `needs` is handed over at
+    /// once, one nothing needs is held), and the activity does not read the board at all: a held
+    /// settlement still becomes a turn when it lands.
     #[test]
     fn the_delivery_reads_the_plan_and_the_activity_does_not() {
         use letibot_tokencore::store::{TodoItem, TodoNeed, TodoStatus};
@@ -344,7 +344,7 @@ mod tests {
         assert!(awaited(None));
 
         // A `needs: child` names a SESSION. A job whose handle was written there is not a job the
-        // plan waits on, which is `plan_says`'s answer and no longer the activity's question.
+        // plan waits on - `plan_says`'s answer, not the activity's question.
         let wrong = vec![row(vec![TodoNeed::Child { id: "j9".into() }])];
         assert!(
             !crate::delivery::plan_says(&wrong, "j9", None, job).1,

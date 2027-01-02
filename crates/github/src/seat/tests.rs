@@ -430,7 +430,7 @@ fn the_snapshot_is_the_panes_rows() {
     assert_eq!(serde_json::from_value::<Snapshot>(wire).unwrap(), snapshot);
 }
 
-/// A pull request that is closed and no longer listed is dropped: the pane draws what is open.
+/// A pull request that is closed and off the listing is dropped: the pane draws what is open.
 #[test]
 fn a_closed_pull_request_is_dropped() {
     let source = a_source();

@@ -1,9 +1,6 @@
-//! The fork card: the message to fork at, chosen from the conversation rather than counted.
-//!
-//! A row is one turn of the operator's - the time it landed and its first line - and Enter forks
-//! there. The card names the row by the id a head holds (`<transcript>.<row>`) and not by a number:
-//! the daemon numbers the messages of its whole stored history, a head holds what it was sent, and
-//! a number derived from one of them would fork at the other's message.
+//! The fork card: the message to fork at, chosen from the conversation rather than counted. A row
+//! is one turn of the operator's, and Enter forks there. It is named by the id a head holds
+//! (`<transcript>.<row>`), because a number would fork at another message than the one shown.
 
 use super::*;
 use letibot_transcript::{Speaker, TranscriptItem, UserPart};

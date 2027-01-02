@@ -1,9 +1,6 @@
 //! A relayed seat ask - a card one seat's package asked, posted on the hub of the session that
 //! hosts it, with `subagent.handle` naming the seat it was asked of - reaches only that seat's
-//! channel. Another bridge holding the same session must not see it: the question is not that
-//! seat's to answer, and every seat that did answered or relayed it (the report: asks
-//! "for lab2x1/cc-053ad213…" arriving as another seat's channel events). A card asked of THIS
-//! seat still arrives, and says whose it is.
+//! channel. Another bridge of the session must not see it; a card asked of THIS seat arrives.
 
 use std::path::PathBuf;
 use std::sync::Arc;

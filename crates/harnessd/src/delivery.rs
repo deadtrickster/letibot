@@ -1,11 +1,6 @@
 //! When a finished job or subagent is told to the model: [`decide`], over the [`Facts`] of one
-//! completion. A running turn is not interrupted, so a result is held by default, and said at once
-//! only for what the work waits on - which includes the job a session ENDED its turn over.
-//!
-//! This is a TURN's door and never a wake. `sort` is read from inside a turn that has started, at
-//! a round boundary or a turn's start; a parked session's wake is rung by the settlement itself
-//! (`JobWatchers::push`) and by a turn ending with something held (`turn_ended`), and an ATTACH
-//! rings nothing at all: `Hub::attach_as` only appends `HeadAttached` and hands a snapshot.
+//! completion. A running turn is not interrupted, so a result is held by default and said at once
+//! only for what the work waits on. This is a TURN's door, never a wake: a wake is rung elsewhere.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -276,8 +271,8 @@ pub fn decide(f: &Facts) -> Delivery {
         // it does not need waking for it, so the result is held and batched like any other.
         Some(WantedNow::WakeLater) => Delivery::Held,
         // Nothing asked, but the last ENDED turn left this handle running. Held, that ending waits
-        // for whatever turn is running now to finish, or for the cap - and the live record shows
-        // such a result waiting through a tool-running turn: 40 records, median 610 s, max 1863 s.
+        // for whatever turn is running now to finish, or for the cap, so such a result is said at
+        // once instead.
         None if f.ended_over => Delivery::Immediate(Why::HeldChild),
         None => Delivery::Held,
     }

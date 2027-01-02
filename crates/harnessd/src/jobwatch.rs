@@ -101,19 +101,16 @@ pub struct JobCompletion {
     pub produced: u64,
     /// Wall time from spawn to settlement.
     pub elapsed_ms: u64,
-    /// A subagent's own first word about how it ended: the first line of its answer
-    /// or why it failed. It is what makes the wake actionable rather than a nudge; the
-    /// whole of it is [`JobCompletion::answer`], which a notice writes inline when the
-    /// budget allows it.
+    /// A subagent's own first word about how it ended: the first line of its answer or
+    /// why it failed. It makes the wake actionable; the whole of it is [`JobCompletion::answer`],
+    /// which a notice writes inline when the budget allows it.
     pub detail: String,
-    /// The whole of what a subagent said - or the whole of why it failed. Empty for a job, which
-    /// answers nothing, and for a settle this end never held the text of. `detail` is its first
-    /// line; this is what a notice carries inline when `subagent_answer_inline_chars` allows it,
-    /// and why the notice can then leave the `task_result` pointer out.
+    /// The whole of what a subagent said, or why it failed. Empty for a job, which answers
+    /// nothing, and for a settle this end never held. `detail` is its first line; a notice
+    /// carries it inline when `subagent_answer_inline_chars` allows, dropping `task_result`.
     pub answer: String,
-    /// When the settlement was queued - what a held result's wait is measured from
-    /// . Wall-clock rather than an `Instant` because it is written down and read by
-    /// somebody who was not running this process.
+    /// When the settlement was queued: what a held result's wait is measured from. Wall-clock
+    /// rather than an `Instant` because it is written down and read by another process.
     pub arrived: SystemTime,
     /// A turn of a child the parent has already been told about, and not its first answer: the
     /// same child, settling again. Never set for a job, which ends once.
@@ -394,9 +391,9 @@ pub struct JobWatchers {
     hub: Weak<Hub>,
     /// The other thing that backgrounds.
     tasks: Option<Weak<dyn TaskRunner>>,
-    /// THIS session's settlements, in the order they happened - its own, plus whatever a
-    /// session below handed up because it can no longer be told ([`JobWatchers::stop`]). Per
-    /// session, not per tree : a shared queue delivered a child's job as the main session's.
+    /// THIS session's settlements, in the order they happened: its own, plus whatever a
+    /// session below handed up because it cannot be told ([`JobWatchers::stop`]). Per session,
+    /// not per tree: a shared queue would deliver a child's job as the main session's.
     completions: Arc<Settlements>,
     /// The queue of the set this one was built from, and whose session owns it - the parent's
     /// for a child.
@@ -673,8 +670,8 @@ impl JobWatchers {
             completions: Arc::clone(&self.completions),
             // Copied with the queue it describes, never shared with the tree's.
             in_flight: Arc::clone(&self.in_flight),
-            // Where what it can no longer drain is handed up, with the parent's id - who the
-            // ring for a handed-up settlement names.
+            // Where what it cannot drain is handed up, with the parent's id - who the ring for a
+            // handed-up settlement names.
             parent: Some(Arc::new(Up {
                 queue: Arc::clone(&tree.completions),
                 who: tree.me.clone(),

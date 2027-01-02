@@ -259,8 +259,7 @@ fn a_row_a_parent_writes_nags_the_parked_child() {
 
     let kid = park_a_child(parent, child, canned, &path);
 
-    // The parent writes, through the real resolver. Before this branch the row
-    // landed and nothing else happened; the assertion below is what changed.
+    // The parent writes, through the real resolver.
     kid.parent(parent)
         .upsert_child(
             child,
@@ -333,7 +332,7 @@ fn a_row_a_parent_writes_nags_the_parked_child() {
         .upsert_child(
             child,
             // The first row done and a second one open: the QUESTION moves (a row added beside an
-            // unchanged question no longer makes a new notice).
+            // unchanged question does not make a new notice).
             &[
                 (PARENTS_ROW.into(), TodoStatus::Completed, Vec::new()),
                 (SECOND_ROW.into(), TodoStatus::Pending, Vec::new()),

@@ -1,24 +1,15 @@
-//! Where a live session's prompt stopped being the bytes the turn before sent.
-//!
-//! The prompt is a byte prefix and the server caches it, so the one expensive thing a build can do
-//! to a running conversation is change the bytes in front of it: everything behind re-prefills.
-//! Until now the cost arrived as a slow turn and the only trace was a `reseated` row on the seats
-//! the daemon was allowed to move (measured 2026-12-30: 93k tokens re-prefilled on one live
-//! session, 54 s of prompt eval, to land one reworded rule). This compares the head this turn
-//! would send with the head the last turn sent and says ONCE, in one line, at which offset they
-//! part, which part moved, and the bytes on each side of the cut. The row is `prefix_break`: the
-//! hub shows it and the metrics tap counts it.
+//! Where a live session's prompt stopped being the bytes the turn before sent: the prompt is a
+//! cached byte prefix, so anything changed in front re-prefills everything behind. This compares
+//! this turn's head with the last turn's and says ONCE where they part. The row is `prefix_break`.
 
 /// The head as one turn sent it, in the parts a door's template renders and in that order: the
-/// effort word (a template that prints it puts it at byte 0), the fixed rules text, the tool
-/// schemas, then tier 3. The parts are compared one after another with a running offset, so a cut
-/// is placed in the whole head rather than inside one part.
+/// effort word (a template that prints it puts it at byte 0), the rules text, the tool schemas,
+/// then tier 3. Compared part by part with a running offset, so a cut is placed in the whole head.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Sent {
     /// The canonical effort word this session sends, if it sends one. A door whose chat template
-    /// prints it — DeepSeek V4.1 and the qwen4 deploy both do — renders it into the first system
-    /// block, so a turn that changes it moves every byte behind it. A door that ignores the word
-    /// reads as a break that is not one: a line nobody asked for is the cheap half of the deal.
+    /// prints it renders it into the first system block, so a turn that changes it moves every
+    /// byte behind it; a door that ignores the word shows a break that costs nothing.
     pub effort: String,
     /// The fixed head: the rules text this session was seated with.
     pub head: String,
@@ -75,11 +66,9 @@ impl Break {
     }
 }
 
-/// The head this turn would send against the head the last turn sent: the first place their bytes
-/// part, or `None` while they are the same bytes. Every byte of the head is in the server's cached
-/// prefix, so any cut in it re-prefills the conversation behind it. `ids_a_token` is the box's own
-/// bytes-per-token (`crate::config::ledger_ids_a_token`), the same conversion every other token
-/// number the daemon shows is made with.
+/// The head this turn would send against the last turn's: the first place their bytes part, or
+/// `None` while they are the same bytes. Every byte of the head is in the server's cached prefix,
+/// so any cut re-prefills behind it. `ids_a_token` is `crate::config::ledger_ids_a_token`.
 pub(crate) fn diff(was: &Sent, now: &Sent, ids_a_token: u64) -> Option<Break> {
     let mut at = 0usize;
     let now_parts = parts(now);
@@ -170,8 +159,8 @@ mod tests {
         );
     }
 
-    /// The measured break of 2026-12-30, in miniature: one worktree rule reworded in the seat
-    /// lines, which is tier 3 and rides behind the head.
+    /// The break a reworded seat line makes, in miniature: one worktree rule reworded, which is
+    /// tier 3 and rides behind the head.
     #[test]
     fn a_reworded_seat_rule_names_the_late_tier_and_the_bytes_either_side() {
         let was = sent(

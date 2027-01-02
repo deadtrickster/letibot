@@ -171,10 +171,8 @@ impl Policy {
     }
 
     /// The door was not there at all: the connection was refused, no route reaches it, or its name
-    /// does not resolve. Not one byte was exchanged, so the silence that follows is not a slow
-    /// first byte - an address with nothing behind it answers in microseconds, and every
-    /// first-byte deadline in the tree would be waiting for an answer nobody is going to send
-    ///. A reset, a timeout and a dropped stream are NOT this: something was there.
+    /// does not resolve. No byte was exchanged, so the silence is not a slow first byte; a reset, a
+    /// timeout and a dropped stream are not this, because something was there.
     pub fn nothing_listens(e: &HttpError) -> bool {
         matches!(
             Self::what(e),
@@ -189,8 +187,8 @@ impl Policy {
         Policy::new(0)
     }
 
-    /// The daemon's default: [`STANDARD_RETRIES`], doubling from a second. See the module
-    /// docs for why 31 seconds and why half of what it was.
+    /// The daemon's default: [`STANDARD_RETRIES`], doubling from a second. See the module docs
+    /// for why.
     pub const fn standard() -> Self {
         Policy::new(STANDARD_RETRIES)
     }
@@ -214,15 +212,13 @@ impl Policy {
                     }
                 } else if code_names_money(*code) && Self::states_a_refusal(body) {
                     // A money status whose body says the account cannot pay: the same 429 means
-                    // both *not yet* and *not ever until somebody tops up*, and only the body
-                    // knows which. Another status's money words are its prose, not a verdict - a
-                    // 500 naming a billing service is a server fault worth retrying.
+                    // both not yet and not ever until somebody tops up; another status's money
+                    // words are prose: a 500 naming a billing service is a server fault.
                     Class::Refused
                 } else if Self::names_a_template_exception(body) {
-                    // A server that renders the conversation with the model's own chat template
-                    // refused the shape of it. Deterministic: the same request renders the same
-                    // way, so the six calls a 500 normally earns are six identical refusals -
-                    // measured at SIX in 32 s over one llama-server with Qwen's template.
+                    // A server that renders the conversation with the model's own chat
+                    // template refused the shape of it. Deterministic: the same request renders
+                    // the same way, so the ladder's retries are identical refusals.
                     Class::Refused
                 } else if Self::is_unreadable_media_chunk(e) {
                     // The same for a picture: a media part with no bytes renders the same empty
@@ -256,9 +252,8 @@ impl Policy {
             return None;
         }
         let rung = Duration::from_secs(1u64 << failed.min(31));
-        // The provider's own instant wins when it is longer: a `429` that says sixty seconds is
-        // the only sleep anybody can size, and five calls inside 31 s of it is the whole ladder
-        // spent on a wait that would have lifted.
+        // The provider's own instant wins when it is longer: a `429` that says sixty
+        // seconds is the only sleep anybody can size.
         let asked = match e {
             HttpError::Status { retry_after, .. } => retry_after.map(Duration::from_secs),
             HttpError::Io(_) | HttpError::Malformed(_) => None,
@@ -266,14 +261,9 @@ impl Policy {
         Some(rung.max(asked.unwrap_or(Duration::ZERO)).min(LONGEST_WAIT))
     }
 
-    /// Did the MODEL refuse, rather than the wire failing? A connection refused or a
-    /// half answer is not one, because the endpoint may be restarting and the model
-    /// behind it may be well. Read by the daemon's `[fallback]`, which MOVES a session.
-    ///
-    /// A drain counts, whatever status it arrived on: an instance on its way out is the one
-    /// failure that asks to be served elsewhere, and a `200` drain has no `Trouble` to carry the
-    /// move (`trouble` is `None` for a status that is neither a limit nor money), so this is the
-    /// only door through which that turn can reach `[fallback]` rather than ending here.
+    /// Did the MODEL refuse, rather than the wire failing? A connection refused or a half
+    /// answer is not one: the endpoint may be restarting and the model may be well. A drain
+    /// counts on any status, because a `200` drain has no `Trouble` to carry the fallback move.
     pub fn the_model_refused(e: &HttpError) -> bool {
         matches!(e, HttpError::Status { code, .. } if *code == 429 || *code >= 500)
             || Self::is_draining(e)
@@ -336,13 +326,8 @@ impl Policy {
     }
 
     /// A `429` the provider put its reset ON: GLM's spent-window codes (`1308`, `1310`,
-    /// `1316`-`1321`), or prose that names a wall clock (`will reset at 2026-11-07 09:20:00`).
-    /// This is the limit rule's on the FIRST call and never a rung of the ladder: with the standard
-    /// ladder on, a `1308` was asked six times inside 31 s of a reset four hours away, and then
-    /// switched. The unnamed `1302`/`1305` are the ladder's, and so is a `429` that carries only a
-    /// `Retry-After` - that is a wait of seconds, which the rungs already are. Needs no clock: the
-    /// code and the prose's shape are the whole question, and [`Self::reset_unbounded_ms`] answers
-    /// WHEN once the limit rule has it.
+    /// `1316`-`1321`), or prose naming a wall clock. It is the limit rule's on the FIRST call,
+    /// never a rung; the unnamed `1302`/`1305` and a bare `Retry-After` keep the ladder.
     pub fn names_its_reset(e: &HttpError) -> bool {
         let HttpError::Status { code, body, .. } = e else {
             return false;
@@ -354,12 +339,9 @@ impl Policy {
             || crate::reset::names_a_wall_clock(body)
     }
 
-    /// The ACCOUNT behind the key cannot pay, as opposed to one model refusing: a quota whose
-    /// refusal is money - a `402` saying so (the operator's `Insufficient Balance`), Anthropic's
-    /// `400`, the OpenAI-shaped `429 insufficient_quota` - or GLM's `1113`, `1309`, `1314`, `1315`.
-    /// Every model behind the key fails alike, which is what a fallback has to know to skip the
-    /// whole account rather than land on a sibling that fails the same way. GLM's `1311` - model
-    /// not in the plan - is the one quota refusal that is the MODEL's, and is not this.
+    /// The ACCOUNT behind the key cannot pay, as opposed to one model refusing: a `402` saying
+    /// so, Anthropic's `400`, the OpenAI-shaped `429 insufficient_quota`, or GLM's `1113`/`1309`/
+    /// `1314`/`1315`. Every model behind the key fails alike, so a fallback skips the account.
     pub fn is_out_of_money(e: &HttpError) -> bool {
         if !matches!(Self::trouble(e), Some(Trouble::Quota)) {
             return false;
@@ -401,15 +383,9 @@ impl Policy {
         }
     }
 
-    /// A refusal no retry can lift, because the server's own chat template would render the
-    /// conversation the same way again: the words a template engine uses when it raises. Every
-    /// phrase names the RENDER, not the server's mood - llama.cpp wraps its Jinja errors as
-    /// `Jinja Exception: …`, Qwen's template raises `System message must be at the beginning` for
-    /// any system message that is not the first, and both arrive as a `500` beside a plain
-    /// "server error" that IS worth retrying.
-    ///
-    /// Read by [`Policy::class`], and by a door deciding whether a later system message may go as
-    /// a `system` turn at all (`crates/provider`), so the one detection is written once.
+    /// A refusal no retry can lift: the server's own chat template would render the conversation
+    /// the same way again. Every phrase names the RENDER - llama.cpp's `Jinja Exception: …`,
+    /// Qwen's `System message must be at the beginning` - not the server's mood.
     pub fn names_a_template_exception(body: &str) -> bool {
         const MARKERS: &[&str] = &[
             // llama.cpp's Jinja (minja) renderer, which prefixes its own exception type.
@@ -425,14 +401,9 @@ impl Policy {
         MARKERS.iter().any(|m| b.contains(m))
     }
 
-    /// The server refused the MEDIA in this request, in words that name the part it could not
-    /// read: llama.cpp's mtmd processor answers `failed to process mtmd chunk: a media chunk to
-    /// encode has no data` for a picture that arrived as zero bytes. That is a fact about the
-    /// bytes, not about the server's mood: the same request encodes the same nothing, so the six
-    /// calls a `500` normally earns are six identical refusals.
-    ///
-    /// Every marker names the media AND its absence, so a `500` that merely says `no data` about
-    /// a slot, a cache or a database stays the retryable server fault it is.
+    /// The server refused the MEDIA in this request, in words naming the part it could not read:
+    /// llama.cpp's mtmd processor answers `failed to process mtmd chunk: a media chunk to encode
+    /// has no data` for a picture of zero bytes. Every marker names the media and its absence.
     pub fn names_an_unreadable_media_chunk(body: &str) -> bool {
         let b = body.to_ascii_lowercase();
         (b.contains("media chunk") || b.contains("mtmd")) && b.contains("no data")
@@ -450,18 +421,12 @@ impl Policy {
         }
     }
 
-    /// The server itself is on its way out, and is asking for the call to go somewhere else. The
-    /// words are an operator's load balancer, not a caller's: a self-hosted instance mid-drain
-    /// answers `this instance is draining; retry against the next instance` - and does it on a
-    /// status that says nothing of the kind, because the drain is
-    /// noticed after the headers were sent.
-    ///
-    /// Every marker names the SERVER's state or its own instruction. A bare `drain` is not one:
-    /// that is a word about a pool, a battery or a socket, and a `400` about one is the request's
-    /// fault. See [`Policy::is_draining`], which is what `class` reads.
+    /// The server itself is on its way out and asking for the call to go elsewhere: a self-hosted
+    /// instance mid-drain answers `this instance is draining; retry against the next instance` on
+    /// a status that says nothing of the kind. Every marker names the SERVER's own state.
     pub fn names_a_drain(body: &str) -> bool {
         const MARKERS: &[&str] = &[
-            // The measured sentence, and its shape with any subject.
+            // The sentence, and its shape with any subject.
             "is draining",
             "draining;",
             "drain mode",
@@ -475,12 +440,9 @@ impl Policy {
         MARKERS.iter().any(|m| b.contains(m))
     }
 
-    /// A drain, and only where the server is talking about ITSELF: a status that carries no verdict
-    /// on the prompt - a `2xx`, which is the in-band shape (`in_band_refusal` in
-    /// `crates/provider/src/openai.rs` keeps the response's status when the chunk names no code),
-    /// or a `5xx`. A `400` whose prose happens to say `draining` is still the request's fault and
-    /// stays refused, which is the same discipline as `names_a_template_exception` reading only
-    /// the `500`s.
+    /// A drain, and only where the server is talking about ITSELF: a `2xx` or `5xx`, which carry
+    /// no verdict on the prompt. A `400` whose prose says `draining` is still the request's fault,
+    /// as with `names_a_template_exception` reading only the `500`s.
     pub fn is_draining(e: &HttpError) -> bool {
         match e {
             HttpError::Status { code, body, .. } => {
@@ -594,8 +556,7 @@ impl Policy {
     }
 
     /// A refusal no retry can lift: the account behind the key cannot pay. Only phrases naming
-    /// MONEY, because a bare `quota` is the transient thing the ladder exists for, and swallowing
-    /// it would stop retrying the case it was written around. A body is asked this only on
+    /// MONEY, because a bare `quota` is the transient thing the ladder exists for. Asked only on
     /// [`code_names_money`]'s two statuses - see `class` and `trouble`.
     pub fn states_a_refusal(body: &str) -> bool {
         const FILLED: &[&str] = &[
@@ -763,11 +724,9 @@ impl Ladder {
         self.policy
     }
 
-    /// One call failed. Returns the wait before the next one, or `None` when the
-    /// ladder has nothing left - the answer for a refusal on the very first call, and for a
-    /// window the provider put a clock on ([`Policy::names_its_reset`]), which is the limit
-    /// rule's at once. The wait is added to what this ladder reports, because the caller sleeps
-    /// it next.
+    /// One call failed. Returns the wait before the next one, or `None` when the ladder has
+    /// nothing left: a refusal on the first call, or a window the provider put a clock on
+    /// ([`Policy::names_its_reset`]), which is the limit rule's at once.
     pub fn failed(&mut self, e: &HttpError) -> Option<Duration> {
         let budget = self.policy.offline_budget();
         if !budget.is_zero() && Policy::is_offline(e) {
@@ -1010,8 +969,8 @@ mod tests {
     /// render every time: it ends the turn in ONE call and carries the server's own words.
     #[test]
     fn a_500_that_names_a_template_exception_is_a_refusal_and_is_not_retried() {
-        // The measured refusal, verbatim from llama-server with Qwen's template: a system message
-        // that was not the first. Six calls in 32 s, each one the same render.
+        // The refusal, verbatim from llama-server with Qwen's template: a system message that was
+        // not the first.
         let jinja = "Jinja Exception: System message must be at the beginning";
         let e = said(500, jinja);
         assert_eq!(Policy::standard().class(&e), Class::Refused);
@@ -1105,13 +1064,9 @@ mod tests {
         }
     }
 
-    /// A server mid-drain says so in its own words, on a status that says nothing of the kind.
-    /// A real one is HTTP 200 carrying
-    /// `data: {"error":{"message":"this instance is draining; retry against the next instance"}}`,
-    /// which `in_band_refusal` turns into a refusal wearing the response's status — and a 200 is no
-    /// verdict. That is an outage with a name: the ladder runs, the turn earns the `[fallback]`
-    /// move, and the head is told the server was going away instead of reading "a refusal is not
-    /// retried" over a sentence that asked to be asked again somewhere else.
+    /// A server mid-drain says so in its own words on a status that says nothing of the kind: a
+    /// `200` carrying an error chunk, which `in_band_refusal` turns into a refusal wearing the
+    /// response's status. That is an outage with a name: the ladder runs and the turn falls back.
     #[test]
     fn an_instance_that_is_draining_is_an_outage_and_not_a_refusal() {
         let words = "this instance is draining; retry against the next instance";
@@ -1150,9 +1105,8 @@ mod tests {
     }
 
     /// A drain is the server talking about ITSELF, so it is read only where the status carries no
-    /// verdict on the prompt: the `200` it arrives on, and a `5xx` that says so. A `4xx` whose prose
-    /// happens to use the word is the request's fault still — the discipline
-    /// `names_a_template_exception` keeps, reading only the `500`s.
+    /// verdict on the prompt: the `200` it arrives on, and a `5xx` that says so. A `4xx` using the
+    /// word is still the request's fault, as `names_a_template_exception` reads only the `500`s.
     #[test]
     fn a_drain_is_read_where_the_server_talks_about_itself_and_nowhere_else() {
         let words = "this instance is draining; retry against the next instance";
@@ -1270,8 +1224,7 @@ mod tests {
     }
 
     /// A spent window the provider put a clock on is the limit rule's on the FIRST call and never
-    /// a rung: GLM's `1308` was six calls inside 31 s of a reset hours away. The unnamed `1302`,
-    /// and a `429` that names only a `Retry-After`, keep the ladder - the rungs are what they are for.
+    /// a rung. The unnamed `1302`, and a `429` that names only a `Retry-After`, keep the ladder.
     #[test]
     fn a_429_naming_its_reset_is_not_a_rung_and_an_unnamed_one_keeps_the_ladder() {
         let glm =
@@ -1599,9 +1552,8 @@ mod tests {
         assert!(Policy::new(1).after(&status(503), 1).is_none());
     }
 
-    /// The provider's own instant wins when it is longer than the rung: five calls inside 31 s of a
-    /// sixty-second rate limit spend the whole ladder on a wait that would have lifted, and the
-    /// ending then reports a total nobody waited.
+    /// The provider's own instant wins when it is longer than the rung; the ending reports the
+    /// wait that happened.
     #[test]
     fn a_retry_after_longer_than_the_rung_is_waited_out_and_counted() {
         let p = Policy::standard();
@@ -1647,8 +1599,8 @@ mod tests {
         };
         assert_eq!(p.after(&money, 0), None);
 
-        // The ladder reports the wait it took, so the ending cannot say 31 s for a minute's. The
-        // jitter only lengthens a provider's own instant.
+        // The ladder reports the wait it took, so the ending says what was waited. The jitter only
+        // lengthens a provider's own instant.
         let mut ladder = Ladder::seeded(p, 7);
         let mut slept = Duration::ZERO;
         for n in 0..p.retries() {

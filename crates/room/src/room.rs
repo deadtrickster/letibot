@@ -263,9 +263,8 @@ pub enum Refused {
         seq: u64,
     },
     /// A line in the box-wide host room that names nobody: that room carries announcements and
-    /// mentions, and talk between two sessions belongs in their project room or a dm. `owner` is
-    /// who owns this box's hardware and services when the operator declared one — the seat a line
-    /// about the machine itself is for, which is the question this refusal most often precedes.
+    /// mentions; talk between two sessions belongs in their project room or a dm. `owner` is who
+    /// owns this box's hardware and services when the operator declared one, for a line about it.
     HostRoomUnaddressed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<crate::wire::BoxOwner>,
@@ -344,17 +343,15 @@ pub enum Refused {
     },
     /// A nick that is not a label: 1-24 of `[a-z0-9-]`, no edge `-`, not `operator`, a bridge
     /// alias, or a prefix that reads as a session's or a bridge's id. `next` is one free label the
-    /// seat can take instead - `arangodb-claude` for a folder's own Claude seat, else a numbered
-    /// one - so a refusal never leaves a seat guessing at the rule.
+    /// seat can take instead, so a refusal never leaves a seat guessing at the rule.
     BadNick {
         nick: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next: Option<String>,
     },
     /// A nick a live seat already answers to. `held_by` is who holds it, drawn as that seat names
-    /// itself, and `next` is one free label the seat can take: a Claude seat asking for its own
-    /// folder's name is offered `<folder>-claude` first, then the next counter nobody has
-    /// (`db-fuzz-fable-2`) - `None` when nothing is free.
+    /// itself, and `next` is one free label the seat can take: `<folder>-claude` for a Claude seat
+    /// asking for its folder's name, else the next counter nobody has; `None` when nothing is free.
     NickTaken {
         nick: String,
         held_by: String,
@@ -426,9 +423,8 @@ pub enum Refused {
         name: String,
     },
     /// The target may not see the room the question would be asked in. This box answers with it
-    /// no more: `ask_to` asks in the dm instead, the one room no project decides, so the question
-    /// reaches the seat wherever it is. The variant stays because a frame from an older box still
-    /// decodes, and then the sentence must name the call that works.
+    /// no more: `ask_to` asks in the dm instead, the one room no project decides. The variant stays
+    /// because a frame from an older box still decodes, and then the sentence must name the call.
     AskCannotSee {
         session: String,
         room: String,

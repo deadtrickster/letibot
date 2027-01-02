@@ -737,7 +737,7 @@ fn a_brace_expansion_is_the_words_the_shell_makes() {
         ["-01", "000", "001", "002", "003"],
         "the padding width counts the minus sign"
     );
-    // A step's SIGN is dropped and its magnitude kept: measured, both of these ascend.
+    // A step's SIGN is dropped and its magnitude kept: both of these ascend.
     assert_eq!(argv("echo {1..3..-1}"), ["1", "2", "3"]);
     // The empty alternative makes no word, and a comma pair can still be one word.
     assert_eq!(argv("echo {a,}"), ["a"]);
@@ -802,10 +802,10 @@ fn a_brace_the_shell_leaves_alone_stays_one_literal_word() {
             "a=b"
         ]
     );
-    // A quoted `{` is not a brace: measured, `echo x'{'a,b'}'` prints ONE word `x{a,b}`.
+    // A quoted `{` is not a brace: `echo x'{'a,b'}'` prints ONE word `x{a,b}`.
     assert_eq!(argv("echo x'{'a,b'}'"), ["x{a,b}"]);
-    // A quoted ALTERNATIVE inside unquoted braces is still an expansion (measured:
-    // `echo {a,'b'}` is two words), which this refuses rather than expands - an
+    // A quoted ALTERNATIVE inside unquoted braces is still an expansion
+    // (`echo {a,'b'}` is two words), which this refuses rather than expands - an
     // alternative holding a quote is a word whose bytes this does not model.
     assert!(!n("echo {a,'b'}").is_resolved());
 }

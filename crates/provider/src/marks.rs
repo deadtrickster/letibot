@@ -29,16 +29,14 @@ pub struct Marks {
     /// in every row written before documents existed, and `serde(default)` is what reads those.
     #[serde(default)]
     documents: Vec<String>,
-    /// `(provider/model, the most pictures it would take)` - learned by HALVING a request it refused
+    /// `(provider/model, the most pictures it would take)` - learned by HALVING a refused request
     /// with a code that names no field, once the halved request was answered. The next turn starts
-    /// at the smaller number instead of meeting the same refusal with the same 51 pictures again.
-    /// Absent in every row written before this existed, and `serde(default)` reads those as none.
+    /// at the smaller number instead of meeting the same refusal again.
     #[serde(default)]
     caps: Vec<(String, u32)>,
     /// `provider/model` for the models that refused a conversation whose assistant messages carried
-    /// no `reasoning_content` - a history built on another door. Every later request sends the field
-    /// (empty where no thought was recorded), which is the shape the door accepts. Absent in every
-    /// row written before this existed, and `serde(default)` reads those as none.
+    /// no `reasoning_content` - a history built on another door. Every later request sends it
+    /// (empty where no thought was recorded), which is the shape the door accepts.
     #[serde(default)]
     thoughts: Vec<String>,
 }

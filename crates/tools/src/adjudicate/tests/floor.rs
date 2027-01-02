@@ -309,9 +309,9 @@ fn the_unattended_path_still_runs_the_floor() {
 // With no layer, nothing changed
 // -----------------------------------------------------------------------------------------
 
-/// A session with no floor layer decides exactly as it did before this seam existed: the reading is
-/// layer A's own object, and the request, the decision and the audit row equal a gate whose layer
-/// answered "nothing to say". Those two facts are what make "no layer, no change" a property.
+/// A session with no floor layer decides as if the seam were absent: the reading is layer A's own
+/// object, and the request, the decision and the audit row equal a gate whose layer answered
+/// "nothing to say". Those two facts are what make "no layer, no change" a property.
 #[test]
 fn with_no_layer_the_gate_decides_as_it_did() {
     let args = json!({"command": "sudo -n true"});

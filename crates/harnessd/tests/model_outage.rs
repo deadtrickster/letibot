@@ -1,11 +1,6 @@
-//! A retry that works leaves nothing; a ladder that gives up leaves one row.
-//!
-//! A ladder in flight is one live line, rewritten in place and withdrawn when it ends: one row if
-//! the ladder was spent or the session moved, nothing if the endpoint came back. The count is kept
-//! in `metrics.db` and on the turn's record.
-//!
-//! A real daemon, socket and head, a loopback provider stub, and the ladder's own waits. One test
-//! and three sessions, because `XDG_CONFIG_HOME` is process-global.
+//! A retry that works leaves nothing; a ladder that gives up leaves one row: a ladder in flight
+//! is one live line, withdrawn when it ends. One test and three sessions, because
+//! `XDG_CONFIG_HOME` is process-global.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -540,11 +535,9 @@ fn one_outage_is_one_row_with_a_counter() {
     );
     assert_eq!(rec.failed, 0, "the turn was not lost");
 
-    // ── E. A mid-turn switch is a MOVE, and the row that says `gave_up` names the door that gave up
-    // ──. The session fails on `deepseek`, the operator moves it to `glm` while
-    // the ladder is still trying, and every attempt after that lands on the second door: the first
-    // door's outage ENDS at the switch - it was left, not given up on - and the row that says
-    // `gave_up` is the one for the door whose request actually failed last.
+    // ── E. A mid-turn switch is a move: the session fails on `deepseek`, the operator moves it to
+    // ── `glm` while the ladder is still trying, and every attempt after lands on the second door.
+    // ── The first door's outage ends at the switch; `gave_up` names the door that failed last.
     endpoint.refuse(100);
     spare.refuse(100);
     let mut cfg = config(&scratch, "switched", 1);

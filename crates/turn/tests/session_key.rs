@@ -1,8 +1,6 @@
-//! The token-id `/completion` request names its session, on both halves of the wire: the
-//! `X-Session-Id` header and the body's `prompt_cache_key`. The value is the SESSION's, so a router
-//! in front of several instances of the same weights keeps the conversation where its prefix is -
-//! and a request with no session behind it (the fit probe) sends neither, which is the wire every
-//! request had before.
+//! The token-id `/completion` request names its session on both halves of the wire: the
+//! `X-Session-Id` header and the body's `prompt_cache_key`, so a router in front of several
+//! instances of the same weights keeps the conversation where its prefix is.
 
 mod support {
     pub mod canned;
@@ -150,7 +148,7 @@ fn a_completion_request_names_the_session_it_belongs_to() {
     );
 
     // The engine no session owns sends neither half: a field the caller never asked for is a field
-    // the server did not get before this change.
+    // the server does not get.
     assert_eq!(
         header(&heads[3], "X-Session-Id"),
         None,

@@ -1,7 +1,6 @@
-//! Head commands during a turn's retry ladder: they act at once, not after it gives up.
-//!
-//! A canned provider answers 502 forever, so the turn sits in its retry wait. A head's `/models`,
-//! `/mode`, `/tools` and interrupt must land while that ladder is still running.
+//! Head commands during a turn's retry ladder: they act at once, not after it gives up. A canned
+//! provider answers 502 forever, so the turn sits in its retry wait; a head's `/models`, `/mode`,
+//! `/tools` and interrupt must land while that ladder is still running.
 
 use std::io::Write;
 use std::net::TcpListener;

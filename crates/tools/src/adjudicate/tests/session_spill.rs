@@ -1,5 +1,4 @@
 //! The spill directory the daemon opened for this session, and nothing else under that name.
-//!
 //! `<owner root>/tmp/spill` is 0700 for this session (`lifecycle::session_dirs`), bound read-write
 //! into its confined view and on its file fence, so the gate treats a write there as its own.
 
@@ -69,12 +68,9 @@ fn the_same_write_asks_when_the_gate_was_never_told_the_path() {
     );
 }
 
-/// The path is the BACKEND's answer and never a directory this process happens to hold. A local
-/// `HostBackend` answers the one it was opened with and a gate fed that answer owns it; a session
-/// placed on another box gets a backend whose [`crate::backend::ExecBackend::scratch_dir`] is the
-/// trait default - `None` - and a gate fed that answer owns nothing of this box's. That is why the
-/// door is on the backend rather than on a config field: `Config` is filled in from the LOCAL
-/// backend, before the placement replaces it.
+/// The path is the BACKEND's answer and never a directory this process holds: a session on another
+/// box gets a backend whose [`crate::backend::ExecBackend::scratch_dir`] is the trait default -
+/// `None`. The door is on the backend because `Config` is filled from the LOCAL backend first.
 #[test]
 fn the_spill_the_gate_owns_is_the_one_the_backend_answered() {
     let args = write_to(&format!("{SPILL}/job-j1.out"));

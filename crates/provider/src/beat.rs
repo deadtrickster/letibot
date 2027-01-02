@@ -1,25 +1,8 @@
 //! The beat: how a provider waits for a silent door without going deaf.
-//!
-//! `ureq` blocks: a plain `post.send()` sits in the socket until the door answers, and nothing in
-//! this process runs in between. The engine asks its callback only at a delta
-//! ([`letibot_backend::Delta::Idle`] is "may I stop?"), so a backend that never reaches one never
-//! asks, and an interrupt - Esc, `/models --abort now`, a line typed mid-round - lands at the next
-//! byte instead of now; minutes of it on a door holding the request for a slot. The beat is 250 ms
-//! with one `Idle` each, over both halves: the POST, and a body that sent headers and is thinking.
-//!
-//! **What a `Stop` does NOT do is cancel the request.** The thread is left to finish and the
-//! connection closes when the door next answers: ureq owns the socket and hands out no way to shut
-//! it down, so an abandoned exchange cannot be recalled from here. Two consequences are worth
-//! knowing before reading an `Aborted` as a cancelled call:
-//!
-//! - a request already queued at a single-slot door is SERVED and thrown away, so the next one
-//!   queues behind it - a wasted prefill, never a lock;
-//! - the thread and its socket live until the agent's own deadlines end them, and they are the
-//!   ones the round was going to spend anyway: `timeout_recv_response` (the first byte, grown by
-//!   the prompt's size on a door we host) for the POST half, the silence bound for the body.
-//!
-//! A body has two bounds and no total, since a long answer is progress: [`silent_body`] is how long
-//! it may go without a byte, and [`Progress`] how long its bytes may carry nothing.
+//! `ureq` blocks, so an exchange runs on a thread and asks `Delta::Idle` each `BEAT`; a `Stop`
+//! answers `Aborted` but leaves the request and its socket to the agent's own deadlines. A request
+//! already queued at a single-slot door is SERVED and thrown away, so the next queues behind it -
+//! a wasted prefill, never a lock.
 
 use std::time::{Duration, Instant};
 
@@ -101,8 +84,7 @@ pub(crate) fn silence_bound(silence: Duration, answer: Duration) -> Duration {
     }
 }
 
-/// A non-2xx answer's body. Bounded by its silence, since no request carries a body total, and by
-/// ureq's own 10 MB.
+/// A non-2xx answer's body, bounded by its silence since no request carries a body total.
 pub(crate) fn error_text(body: ureq::Body, silence: Duration) -> String {
     use std::io::Read as _;
     let mut bytes = Vec::new();
@@ -115,13 +97,9 @@ pub(crate) fn error_text(body: ureq::Body, silence: Duration) -> String {
     }
 }
 
-/// Run a blocking exchange on a thread of its own and wait for it in beats, saying
-/// [`Delta::Idle`] at each: a `Stop` leaves the thread to finish on its own and answers `Aborted`.
-/// A door whose `vitals` say it is gone is given up the same way, as a lost connection.
-///
-/// `dead` bounds the wait for a door that is known to put bytes on the stream while it has no
-/// answer yet ([`crate::liveness`]): silence past it is a connection that died without closing.
-/// `None` is the old wait, bounded only by the agent's own timeouts.
+/// Run a blocking exchange on a thread and wait in beats, saying [`Delta::Idle`] at each: a `Stop`
+/// answers `Aborted` and leaves the thread to finish. `dead` bounds a door known to put bytes on
+/// the stream ([`crate::liveness`]); `None` waits only on the agent's own timeouts.
 pub(crate) fn off_thread<T: Send + 'static>(
     on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
     mut vitals: Option<crate::vitals::Vitals>,
@@ -149,10 +127,9 @@ pub(crate) fn off_thread<T: Send + 'static>(
                         Some(crate::queue_position::LOST_KIND),
                     ));
                 }
-                // Asked after the health, which has the better story when the box itself is gone:
-                // this one is for a door that answers `/health` and went silent on THIS connection.
-                // The waiting thread is left as an `Aborted` leaves its own: the agent's deadlines
-                // end it, and the socket closes with it.
+                // Asked after the health, which has the better story when the box is gone: this
+                // is for a door that answers `/health` and went silent on THIS connection. Its
+                // thread is left as an `Aborted` leaves one: the agent's deadlines end it.
                 if let Some(after) = dead
                     && began.elapsed() >= after
                 {
@@ -201,14 +178,9 @@ pub(crate) fn lines_off_thread(
     rx
 }
 
-/// The body, with a bound on its SILENCE: `idle` with no byte at all fails the read as
-/// `io::ErrorKind::TimedOut`. ureq's `timeout_recv_body` is the body's total and not a per-read
-/// one, and it flattens its own `Error::Timeout` into `io::Error::other`, so a gap in a stream
-/// needs a bound of its own and a kind a caller can read.
-///
-/// The blocking read cannot be interrupted and ureq hands out no way to shut the socket, so it
-/// runs on a thread and giving up drops it: the body goes with the receiver, and the connection
-/// closes here rather than when the door next speaks.
+/// The body, with a bound on its silence: `idle` with no byte fails the read as
+/// `io::ErrorKind::TimedOut`, since ureq's `timeout_recv_body` is a total and flattens its own
+/// timeout. The read runs on a thread, so giving up drops the body and closes the connection.
 pub(crate) fn silent_body(
     body: impl std::io::Read + Send + 'static,
     idle: std::time::Duration,

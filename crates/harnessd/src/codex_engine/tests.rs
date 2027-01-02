@@ -1,8 +1,6 @@
 //! The Codex wire as its own tests: the framing that keeps the two id spaces apart, the
-//! notification mapping over the shapes from the live capture, the item rows, the choice word,
-//! and one full handshake-and-turn against the fixture's fake app-server. The fake is copied
-//! into a scratch tree before it runs, so its log files - and its `CODEX_HOME` - never land
-//! beside the source or under the operator's home.
+//! notification mapping, the item rows, the choice word, and a handshake against the fixture's
+//! fake app-server; a scratch tree holds its logs and its `CODEX_HOME`, away from the source.
 
 use super::*;
 use std::path::PathBuf;

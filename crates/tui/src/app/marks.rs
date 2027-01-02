@@ -112,7 +112,7 @@ impl FileMarks {
         self.by_file.retain(|_, groups| !groups.is_empty());
     }
 
-    /// Everything goes: the marks of a conversation this head is no longer reading.
+    /// Everything goes: the marks of a conversation this head has stopped reading.
     pub(crate) fn clear(&mut self) {
         self.by_file.clear();
     }

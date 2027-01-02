@@ -319,9 +319,8 @@ fn a_reviewer_with_no_free_vm_slot_waits_uncounted_and_is_reviewed_when_a_slot_f
         "{}",
         r.failure
     );
-    // The LENGTH of the wait, read off the row's own two stamps: `deadline_ms` is set from the `now`
-    // the pool read and `state_ms` is the store's, taken microseconds later. Measured against
-    // `gate::now_ms` it would instead be how long the fixture had been running.
+    // The LENGTH of the wait, read off the row's two stamps: `deadline_ms` comes from the pool's
+    // `now`, `state_ms` from the store; `gate::now_ms` would measure the fixture's own age.
     let held_for = r.deadline_ms.unwrap().saturating_sub(r.state_ms);
     assert!(
         (59_000..=60_000).contains(&held_for),

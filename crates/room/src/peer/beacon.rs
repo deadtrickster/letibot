@@ -1,10 +1,6 @@
 //! What a beacon loop does when its own socket stops working: say it once, open a new socket, and
-//! tell the operator the box is cut off.
-//!
-//! A coordinator started before the network is up - launchd's, on a Mac whose Local Network privacy
-//! was never granted - keeps a datagram socket the kernel will never route. Every send answers `No
-//! route to host` and the socket cannot recover: measured, 4383 lines in two and a half hours with
-//! no link at all, and the same binary started by hand linked to six boxes in a second.
+//! tell the operator the box is cut off. A socket bound before the network is up - launchd's on a
+//! Mac whose Local Network privacy was never granted - keeps a socket the kernel will never route.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -23,8 +19,7 @@ pub trait BeaconSocket: Send {
     fn reopen(&mut self) -> io::Result<()>;
     /// The LAN this socket sees, as a string that changes when an interface or address does. A
     /// socket bound before a sleep or a Wi-Fi move can keep sending without an error while nothing
-    /// hears it; a changed signature is the loop's reason to bind it again. `None` when the socket
-    /// cannot say - a test's own.
+    /// hears it; a changed signature is why the loop binds it again. `None` if it cannot say.
     fn signature(&self) -> Option<String> {
         None
     }
@@ -133,7 +128,7 @@ pub struct Watch {
     cadence: Cadence,
     /// Consecutive failures: a send that works resets everything below.
     failed: u64,
-    /// Has a line been said in this outage, and when: the window a summary is measured by.
+    /// Has a line been said in this outage, and when: the window a summary is counted over.
     said: bool,
     said_at: u64,
     since: u64,
@@ -266,8 +261,8 @@ mod tests {
     const WHY: &str = "No route to host (os error 65)";
     const GROUP: &str = "239.255.41.7";
 
-    /// Two and a half hours of a two-second tick: what a Mac started by launchd logged as 4383
-    /// lines, one per tick, with no link in all that time.
+    /// Drive a failing send for `ticks` two-second ticks, collecting what it asked to log and the
+    /// ticks it asked to reopen.
     fn an_outage(mut watch: Watch, ticks: u64, linked: usize) -> (Vec<String>, Vec<u64>) {
         let mut lines = Vec::new();
         let mut reopens = Vec::new();
@@ -284,7 +279,7 @@ mod tests {
     #[test]
     fn a_failing_beacon_is_said_at_once_and_then_once_a_window() {
         let (lines, _) = an_outage(Watch::new(Cadence::default()), 4_500, 0);
-        // 9 000 seconds over a five-minute window is thirty lines, not four thousand five hundred.
+        // One line per window for the whole outage, not one per failure.
         assert_eq!(lines.len(), 30, "{lines:#?}");
         assert!(lines[0].contains(WHY), "{}", lines[0]);
         assert!(lines[0].contains("opened again"), "{}", lines[0]);

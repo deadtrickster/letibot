@@ -9,7 +9,7 @@ use crate::app::*;
 pub(crate) use rano::agent::text::first_sentence;
 
 /// A result envelope's marker line: `<<<TOOL_ERROR 5ebfdef6>>>`, `<<<END_OK ...>>>` - rano's rule
-/// now (the tool row filters by it), here for the tests that pin its shape.
+/// (the tool row filters by it), here for the tests that pin its shape.
 #[cfg(test)]
 pub(crate) use rano::agent::text::is_envelope;
 

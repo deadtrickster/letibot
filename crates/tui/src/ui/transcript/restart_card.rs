@@ -31,7 +31,7 @@ const DOWN_FOR: &str = "[restart] the daemon was down for ";
 const CAME_BACK: &str = "[restart] the daemon came back at ";
 /// An unknown one: `… restarted at …; when the previous one stopped is unknown …`.
 const UNKNOWN: &str = "when the previous one stopped is unknown";
-/// What the daemons before this build said for an unknown stop.
+/// An unknown stop as an older daemon words it, still recognised.
 const OLD_UNKNOWN: &str = "estimated from nothing";
 
 /// How long the daemon was down, as the header says it.

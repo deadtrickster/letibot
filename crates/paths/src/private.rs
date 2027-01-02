@@ -1,13 +1,6 @@
-//! Creating a config file, or a copy of one, private from its first byte.
-//!
-//! `std::fs::write` creates at 0666 minus the umask, so a config file letibot writes lands 0664
-//! under the usual umask: readable by every other account on the box, and writable too. Chmodding
-//! afterwards closes that window but not the time before it - between the create and the chmod the
-//! bytes are already there for anybody to read, and a rename that fails leaves the loose file
-//! behind with them in it. These calls hand the mode to `open`, so there is no such moment.
-//!
-//! The rule they exist for: a copy of a config file is created 0600, its directory 0700, and the
-//! mode is never applied after the bytes are.
+//! Creating a config file, or a copy of one, private from its first byte: `std::fs::write` creates
+//! at 0666 minus the umask, and chmodding afterwards leaves a window where the bytes are readable.
+//! These calls hand the mode to `open`: the file is 0600, its directory 0700, never applied after.
 
 use std::io::{self, Write};
 use std::path::Path;

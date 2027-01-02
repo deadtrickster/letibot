@@ -638,7 +638,7 @@ impl Harness {
                                 }
                             }
                         }
-                        // An answer to a request we no longer hold (the old process's, say).
+                        // An answer to a request this process does not hold (the old one's, say).
                         In::Response { .. } => {}
                     }
                 }

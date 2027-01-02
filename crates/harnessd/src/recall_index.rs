@@ -1,9 +1,6 @@
 //! The index the recall offer scores against: this project's past conversation as units, kept in
-//! the project's own store file with the tier's vector for each.
-//!
-//! Nothing here runs at open. A turn asks once, the scan skips the transcript the session is
-//! carrying, and what it finds is cached by unit id - so a warm turn reads no rows and embeds
-//! nothing.
+//! the project's own store file with the tier's vector for each. Nothing here runs at open; a
+//! turn asks once, and what it finds is cached by unit id, so a warm turn reads no rows.
 
 use std::collections::BTreeMap;
 use std::path::Path;

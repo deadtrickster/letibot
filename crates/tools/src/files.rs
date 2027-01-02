@@ -1,12 +1,6 @@
-//! The lines this session was shown of each file, and what it may therefore change.
-//! An `edit` may only replace lines a tool displayed, never their neighbours. One fingerprint per
-//! shown line, not an mtime (a `touch` moves it) and not a whole-file digest.
-//!
-//! The fact belongs to the SESSION and not to the process: a session resumed after a daemon
-//! restart, a child restored by `task_resume`, a folded conversation - each still holds what it was
-//! shown, so the ledger is written to a journal in the session's own log directory and read back
-//! when the session opens. A fold needs nothing of its own: it replaces the conversation, and the
-//! runtime the ledger lives on is not the conversation.
+//! The lines this session was shown of each file, and what it may therefore change: an `edit` may
+//! only replace lines a tool displayed, never their neighbours, and the fingerprint is per line,
+//! not an mtime or a file digest. It belongs to the session, so it is journalled and restored.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -116,9 +110,8 @@ impl Seen {
     }
 
     /// Classify EVERY line of `first..=last`, not just the first uncovered one: shown and
-    /// unchanged, shown by a `read` and changed, or shown only by a search hit and changed
-    ///. A refusal is per line: "changed since this session was shown them" is only
-    /// ever true of a line that was shown, and "not been shown" only of one no tool showed.
+    /// unchanged, shown by a `read` and changed, or shown only by a search hit and changed. A
+    /// refusal is per line: each sentence is true only of the kind of line it names.
     pub fn classify_span(
         &self,
         lines: &[&str],
@@ -284,8 +277,8 @@ impl Seen {
         if first < 1 || last < first || first > total {
             return;
         }
-        // A `read` (or this session's own edit) has now shown these lines: whatever a search
-        // showed there is no longer the last word about them.
+        // A `read` (or this session's own edit) has now shown these lines, which supersedes
+        // whatever a search hit showed there.
         for n in first..=last {
             self.shown_by_hit.remove(&n);
         }
@@ -477,15 +470,8 @@ impl FileLedger {
     }
 
     /// A ledger whose keys are resolved paths: a `grep` answers under the workspace-relative
-    /// spelling and a model that writes absolute paths (kimi among them) edits the same file as
-    /// `/…/x`, so without one resolution a hit never licenses the edit it was for. `root` is the
-    /// session's `workspace_path()` - the cwd, not the root, on a whole-host seat - and `home` what
-    /// a leading `~` expands to.
-    ///
-    /// The ROOT is put through [`real_path`] once, here: a workspace reached through a symlink (a
-    /// Mac's temp dir, a seat's `/tmp/lbt-<pid>` scratch alias) would otherwise give the relative
-    /// and the absolute spelling of one file two keys, which is the one thing this ledger exists to
-    /// prevent.
+    /// spelling while a model edits `/…/x`, so one resolution lets a hit license the edit it was
+    /// for. `root` is put through [`real_path`] once so two spellings cannot hold two keys.
     pub fn under(root: Option<String>, home: Option<String>) -> Self {
         Self {
             seen: Mutex::new(BTreeMap::new()),
@@ -496,13 +482,9 @@ impl FileLedger {
         }
     }
 
-    /// Keep this ledger in `path` across processes: the file is read here, once, and written
-    /// by [`FileLedger::flush`] at the end of every call that showed or changed a line. A session
-    /// resumed after a restart, a child restored, or a daemon reopened then holds what it was shown
-    /// rather than nothing.
-    ///
-    /// A file this build cannot read leaves the ledger EMPTY, which refuses an edit rather than
-    /// licensing one: that is the direction a cache of facts may fail in.
+    /// Keep this ledger in `path` across processes: read here once, written by
+    /// [`FileLedger::flush`] at the end of every call that showed or changed a line. A file this
+    /// build cannot read leaves the ledger empty, which refuses an edit rather than licensing one.
     pub fn with_journal(mut self, path: impl Into<std::path::PathBuf>) -> Self {
         let path = path.into();
         if let Ok(text) = std::fs::read_to_string(&path)
@@ -558,11 +540,9 @@ impl FileLedger {
         self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// The one key every spelling of a file is filed under: `~` expanded as the backend expands it
-    /// (so `~/x` and `/home/<who>/x` agree), a relative path resolved against the workspace root,
-    /// and an ABSOLUTE path put through [`real_path`] - a link in a spelling is not a second file.
-    /// A relative path with no root to join is kept as written: the cwd is not its root.
-    /// Then lexically normalised, so `.`, `..` and empty segments agree.
+    /// The one key every spelling of a file is filed under: `~` expanded as the backend does, a
+    /// relative path resolved against the workspace root (kept as written when there is none), an
+    /// absolute path through [`real_path`], then lexically normalised so `.` and `..` agree.
     pub fn key(&self, path: &str) -> String {
         let home = self.home.as_deref().unwrap_or("");
         let expanded = crate::backend::expand_tilde(path, std::path::Path::new(home));
@@ -744,9 +724,8 @@ impl FileLedger {
         }
     }
 
-    /// What has been shown of `path`, for a refusal that says it. `total` is
-    /// the file's current line count, so the answer never names lines the file
-    /// no longer has.
+    /// What has been shown of `path`, for a refusal that says it. `total` is the file's current
+    /// line count, so the answer never names lines the file does not have.
     pub fn describe(&self, path: &str, total: usize) -> String {
         match self.entry().get(&self.key(path)) {
             Some(s) => {
@@ -769,10 +748,8 @@ impl FileLedger {
 }
 
 /// A path with its links resolved, when the filesystem can answer. A spelling is not a file: a
-/// session's workspace may be reached through a symlink (`/tmp` on a Mac leads to `/private/tmp`, a
-/// seat's scratch is a `/tmp/lbt-<pid>` alias), and the same file must not hold two ledger keys
-/// because two spellings differ in their links. A path the filesystem cannot answer for - one not
-/// written yet - keeps its lexical form, which is what a `write` of a new file marks under.
+/// symlinked workspace would otherwise hold two ledger keys. A path the filesystem cannot answer
+/// for - one not written yet - keeps its lexical form, which is what a new `write` marks under.
 fn real_path(path: &str) -> String {
     std::fs::canonicalize(path)
         .map(|p| p.to_string_lossy().into_owned())
@@ -800,10 +777,9 @@ pub fn normalise(path: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The one key every ledger entry is filed under: a relative path is resolved against
-    /// the workspace root, an absolute one keeps its own meaning, a `~` expands to the home the
-    /// backend expands it to, and `..`/`.`/empty segments are applied - so the spellings a model
-    /// and a tool give one file are one key.
+    /// The one key every ledger entry is filed under: a relative path is resolved against the
+    /// workspace root, an absolute one keeps its meaning, a `~` expands to the backend's home, and
+    /// `..`/`.`/empty segments are applied, so a model's and a tool's spelling are one key.
     #[test]
     fn a_ledger_key_is_the_resolved_path_whatever_it_spells() {
         let l = FileLedger::under(

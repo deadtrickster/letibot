@@ -95,10 +95,9 @@ fn start(module: &str, manifest: Option<&str>, args: &[&str]) -> Result<ExitCode
     go(run)
 }
 
-/// Where a workflow is: a file is the module and its manifest belongs beside it; a NAME is a folder
-/// with the module in it, in `$LETIBOT_WORKFLOWS`, in the checkout's `plugins/workflows`, or in the
-/// box's library. A named folder without a built module says so: building is not this verb's job,
-/// and running the wrong bytes is worse than running none.
+/// Where a workflow is: a file is the module and its manifest belongs beside it; a NAME is a
+/// folder with the module in it, in `$LETIBOT_WORKFLOWS`, the checkout's `plugins/workflows`, or
+/// the box's library. A named folder without a built module says so rather than run wrong bytes.
 fn locate(asked: &str) -> Result<(PathBuf, PathBuf), String> {
     let path = Path::new(asked);
     if path.is_file() {
@@ -226,13 +225,9 @@ fn go(mut run: Run) -> Result<ExitCode, String> {
     })
 }
 
-/// Where a run stands, one line per step, read from the run's own `progress.json`. The journal
-/// decides whether the run is still going; the picture says what each step is doing. The block is
-/// printed again whenever the picture changes, and nothing is cleared or moved, so it reads the
-/// same in a plain window, in a pipe, and in a log.
-///
-/// Every read is a reader's: no lock, nothing written. The driver holds the run's lock for as long
-/// as it drives, so a watcher that asked for it could only read a run that had already stopped.
+/// Where a run stands, one line per step, read from the run's own `progress.json`: the journal
+/// says whether it is going, the picture what each step does. Nothing is cleared or moved, so it
+/// reads the same in a window, pipe and log. Every read is a reader's: no lock, nothing written.
 fn watch(args: &[&str]) -> Result<ExitCode, String> {
     let mut once = false;
     let mut as_json = false;

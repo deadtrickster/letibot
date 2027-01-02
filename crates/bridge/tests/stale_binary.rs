@@ -1,7 +1,6 @@
 //! A bridge refuses start and attach only when the binary at its path is a DIFFERENT BUILD: an
-//! install of the same commit is a new file with the same stamp, and nothing to restart for.
-//! This test replaces its own executable, so it compares a real binary's bytes with the stamp the
-//! build baked into them.
+//! install of the same commit is a new file with the same stamp, and nothing to restart for. This
+//! test replaces its own executable and compares its bytes with the stamp the build baked in.
 
 use std::path::PathBuf;
 

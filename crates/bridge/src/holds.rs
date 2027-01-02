@@ -1,11 +1,6 @@
-//! `holds` and `gc_plan`: what an owner holds and what would be reaped, for every agent, served
-//! over MCP so a Claude Code seat can see its own leftovers. Same index, discovery walk and
-//! verdicts as `letibot holds` and `letibot gc`. Read-only: nothing here removes, stops or writes.
-//!
-//! Both answers are bounded by ROWS and not by bytes: a busy box's plan is tens of megabytes,
-//! and one line that big costs a client its whole connection. `gc_plan` therefore answers counts,
-//! the biggest rows, and what it did not send with the argument that lists it - `mcp::MAX_LINE` is
-//! the backstop for everything else, not the plan's own bound.
+//! `holds` and `gc_plan`: what an owner holds and what would be reaped, served over MCP so a
+//! Claude Code seat can see its own leftovers; read-only, same index and verdicts as `letibot
+//! holds` and `letibot gc`. Both answers are bounded by rows, since one huge line drops a client.
 
 use std::collections::BTreeMap;
 
@@ -83,12 +78,9 @@ pub fn holds(bridge: &Bridge, owner: Option<&str>, full: bool) -> Result<Value, 
     Ok(out)
 }
 
-/// `gc_plan`: what would be reaped and why, and when - the verdicts only, with the read-only
-/// promise in the answer so a caller never has to assume it. A plan is TENS OF MEGABYTES on a box
-/// with thousands of build directories, so what answers is its summary: totals by class, every
-/// owner's counts, the biggest `limit` rows, and `left_out` saying how many rows it did not send,
-/// whose they are, and the argument that lists the next ones. `class` narrows the OWNERS' holdings;
-/// the box's own logs, spills and gate caches are counted as they are, because no owner claims them.
+/// `gc_plan`: what would be reaped and why, and when - the verdicts only, read-only promised in
+/// the answer. It answers a summary: totals by class, owner counts, the biggest `limit` rows and
+/// `left_out` naming the rest. `class` narrows owners; unowned logs and caches are counted as is.
 pub fn gc_plan(
     bridge: &Bridge,
     owner: Option<&str>,
@@ -270,8 +262,8 @@ fn row(owner: &str, h: &HoldingView) -> Value {
     })
 }
 
-/// The one line `leticode_status` carries for a session: its own `holds:` line, or `None` when the
-/// owner was never recorded - a session opened before this build, which is not a failure.
+/// The one line `leticode_status` carries for a session: its own `holds:` line, or `None` when
+/// the owner was never recorded - an absence, not a failure.
 pub fn status_line(bridge: &Bridge, session: &str) -> Option<String> {
     let store_path = store_of(bridge).ok()?;
     if !crate::store::exists(&store_path) {
@@ -363,8 +355,8 @@ mod tests {
         assert_eq!(full["owners"][0]["holds"][0]["kind"], "target");
         assert_eq!(full["owners"][0]["holds"][0]["bytes"], 4096);
 
-        // The plan's answer is the same facts as a summary, and never the rendered plan beside the
-        // JSON: two spellings of one plan on one line is how the line got to 16 MB.
+        // The plan's answer is the same facts as a summary, never the rendered plan beside the
+        // JSON: two spellings of one plan on one line would exceed the line bound.
         let plan = gc_plan(&bridge, Some("s-42"), None, None, None).expect("the plan answers");
         assert_eq!(plan["read_only"], true);
         assert!(
@@ -375,7 +367,7 @@ mod tests {
             "the read-only promise rides the answer: {plan}"
         );
         assert!(plan["plan"].is_null(), "one spelling, not two: {plan}");
-        // The row's 4 KiB is the OWNER's, and `totals` counts what is on this box: a row whose
+        // The row's bytes are the OWNER's, and `totals` counts what is on this box: a row whose
         // resource the walk did not find is `gone`, and a plan does not add up what is not there.
         assert_eq!(plan["owners"][0]["bytes"], 4096);
         assert!(
@@ -461,10 +453,9 @@ mod tests {
         (line.len(), text)
     }
 
-    /// The whole plan is tens of megabytes on a busy box, and a client that is handed one
-    /// line that big drops the connection and every call in flight with it. What answers instead
-    /// is a summary that says how many rows it left out, which owner and class they are under, and
-    /// the argument that lists the next ones.
+    /// The whole plan is huge on a busy box, and a client handed one line that big drops the
+    /// connection and every call in flight with it. What answers instead is a summary naming how
+    /// many rows it left out, their owner and class, and the argument that lists the next ones.
     #[test]
     fn a_plan_of_twenty_thousand_rows_answers_under_the_bound_and_names_the_rows_it_left_out() {
         let f = Fixture::new("huge");

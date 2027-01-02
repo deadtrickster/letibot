@@ -29,7 +29,7 @@ pub struct Source {
     pub file: &'static str,
     pub sha256: String,
     /// What the file weighs, when the pin knows: the sentence before a fetch says how much is
-    /// coming only for bytes somebody here measured.
+    /// coming only when the bytes here were measured.
     pub bytes: Option<u64>,
 }
 
@@ -273,7 +273,7 @@ fn weigh(bytes: u64) -> String {
     }
 }
 
-/// One file, over the ladder: a transport failure or a *not now* is tried again after the
+/// One file, over the ladder: a transport failure or a not-now is tried again after the
 /// wait the tree's rule names, and a refusal, a hash mismatch or a disk error ends it at once.
 pub(crate) fn fetch(
     source: &Source,

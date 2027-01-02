@@ -1,14 +1,6 @@
 //! This box's peering, as the coordinator's owner sets it up: is there a cookie, is peering
-//! switched on, where does a project's repository live, and what are this box's seats on.
-//!
-//! The room crate links the boxes and knows nothing of git or of a config file, and this is the
-//! half that does. Nothing here runs unless the operator wrote `~/.config/letibot/cookie`: a box
-//! with no cookie is a box whose coordinator is exactly what it was before peering existed.
-//!
-//! And the room is not the only place a box cut off its LAN is said: the room's line is a chat row
-//! in a pane nobody sits in while they work in a session, so the two events that say this box can
-//! or cannot announce itself are also **warnings, on the sessions this daemon holds** (see
-//! [`beacon_cut`]).
+//! switched on, where does a project's repository live, and what are this box's seats on. Nothing
+//! runs unless the operator wrote `~/.config/letibot/cookie`, and a cut LAN is also a warning.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -48,21 +40,15 @@ pub fn cookie_path() -> std::path::PathBuf {
 pub enum Lan {
     /// The box's own coordinator, started by `cli::run`: bind, beacon, accept links.
     Own,
-    /// A fixture. It holds a real room and measures it, and it is not on the LAN at all.
-    ///
-    /// This is not a courtesy: a fixture that peered beaconed the box's OWN name from a socket
-    /// that dies with the test. Every peer that believed the beacon cut its live link to the real
-    /// coordinator to reach a port that was already gone, and came back when the black-hole rule
-    /// fired — so one `cargo test -p letibot-harnessd` flapped the fleet's links to that box,
-    /// which is what `lab1x1 is on port 34927 now (it was 34235)` was.
+    /// A fixture. It holds a real room and measures it, and it is not on the LAN at all: a fixture
+    /// that beaconed the box's OWN name would make every peer cut its live link to reach a port
+    /// that dies with the test.
     Fixture,
 }
 
 /// Open this box's peering and give it to `server`, or say why this box does not peer and answer
-/// `None` - which is the ordinary case and not an error.
-///
-/// The refusal is by name and goes to the log: a cookie at a mode anybody could read is the one
-/// thing here that must not be silent, because the operator believes the box is private.
+/// `None` - the ordinary case, not an error. The refusal is by name and goes to the log: a cookie
+/// at a world-readable mode must not be silent, since the operator believes the box is private.
 pub fn start(server: &Server, warn: Option<Warn>, lan: Lan) -> Option<Peer> {
     // First, and without reading anything: a fixture has no business on the LAN whatever the
     // operator's config and cookie say, and reading them is itself a side effect on the box.
@@ -141,10 +127,9 @@ pub fn config_of(host: impl Into<String>, cookie: Cookie, keys: &PeeringKeys) ->
         config = config.at_group(group, port);
     }
     if !keys.named.is_empty() {
-        // A box that names its peers does not wait to be found. `[peering] peers` is the
-        // operator's own answer to a LAN whose beacons do not get out - a Mac that has not granted
-        // Local Network is the case this exists for - and it is read here rather than in the room
-        // crate, which knows no config file.
+        // A box that names its peers does not wait to be found: `[peering] peers` answers a LAN
+        // whose beacons do not get out (a Mac without Local Network), read here rather than in the
+        // room crate, which knows no config file.
         eprintln!(
             "harnessd: peering dials {} named peer(s): {}",
             keys.named.len(),
@@ -167,10 +152,8 @@ pub fn config_of(host: impl Into<String>, cookie: Cookie, keys: &PeeringKeys) ->
 }
 
 /// What a session is told when this box cannot announce itself on the LAN. The room says the same
-/// fact as a blocker in its host room, and that is a chat row in a pane nobody has open while they
-/// work in a session: a box that lost its Local Network grant logged 2 848 failed sends over an
-/// hour and a half with no link at all, and nobody read it. This is the same fact on the session's
-/// own log, in the register a failure is drawn in, with the move that fixes it.
+/// fact as a blocker in a host room pane nobody reads, so this puts it on the session's own log,
+/// in the register a failure is drawn in, with the move that fixes it.
 pub fn beacon_cut(why: &str) -> SessionEvent {
     SessionEvent::warning(
         "beacon_cut",
@@ -270,14 +253,9 @@ pub fn publish(server: &Server, peer: &Peer) {
     peer.publish(seats);
 }
 
-/// A repository by its identity: the first commit of its history and where its remote says it
-/// lives - never the path, because the other box checked it out somewhere else.
-///
-/// The repository is the project ROOT's, which need not be a checkout: `~/Projects/letibot` holds
-/// `letibot/` and the worktrees cut beside it, and its identity is that repository's.
-///
-/// `None` when the folder is in no checkout and holds none or several, which is a project whose
-/// seats are matched with nobody and introduced to nobody.
+/// A repository by its identity: the first commit and where its remote says it lives - never the
+/// path. The repository is the project ROOT's, which need not be a checkout; `None` when the folder
+/// is in no checkout and holds none or several.
 pub fn identity_of(root: &Path) -> Option<RepoIdentity> {
     if root.as_os_str().is_empty() || !root.is_dir() {
         return None;
@@ -289,9 +267,7 @@ pub fn identity_of(root: &Path) -> Option<RepoIdentity> {
 }
 
 /// Why a project root has no identity, when the reason is that it holds SEVERAL repositories -
-/// said once per root, because a seat that matches nobody is otherwise a silence.
-///
-/// `None` when there is nothing to say: one repository or none, or this root was already named.
+/// said once per root. `None` when there is one repository or none, or the root was already named.
 pub fn several_note(root: &Path) -> Option<String> {
     let found = crate::leticode_config::workspace::repositories_under(root);
     if found.len() < 2 {

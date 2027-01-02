@@ -252,10 +252,9 @@ fn config(
     cfg.http_retries = 0;
     cfg.limit_retry_wait = Duration::from_millis(20);
     cfg.limit_retry_rounds = 2;
-    // And the ladder BEHIND them is off: a scenario whose round fails on a refused connection (a
-    // stub that is not there, a refusal with no fallback left) is re-taken after each of the daemon's
-    // endpoint waits, which are minutes, so what these tests mean to happen at once parks for hours
-    // instead. Empty = no rungs.
+    // And the ladder behind them is off: a round that fails on a refused connection is re-taken
+    // after each of the daemon's minute-long endpoint waits, so what these tests mean to happen at
+    // once would park for hours. Empty = no rungs.
     cfg.endpoint_waits = Vec::new();
     // A park waits for the reset alone unless a scenario is about the early re-tries.
     cfg.limit_probe = Vec::new();
@@ -530,10 +529,9 @@ fn a_switch_moves_the_turn_to_the_fallback_and_back_after_the_reset() {
     );
 }
 
-/// The turn that hits a limit whose reset is past `wait_if_within` is not the turn that
-/// ends. The round that met the `429` is asked again on the fallback INSIDE that turn, so an
-/// unwatched package carries on by itself: nothing is published as a failed turn, and the
-/// fallback is sent the operator's own ask rather than a notice opening a second turn.
+/// The turn that hits a limit whose reset is past `wait_if_within` is not the turn that ends: the
+/// round that met the `429` is asked again on the fallback inside that turn, so an unwatched
+/// package carries on by itself, with the operator's own ask and no failed-turn notice.
 #[test]
 fn a_limits_move_re_runs_the_round_on_the_fallback_in_the_same_turn() {
     let _alone = alone();
@@ -684,7 +682,7 @@ fn a_fallback_that_refuses_too_ends_the_turn_naming_both_refusals() {
 }
 
 /// A `429` that named no instant is the long beat, not a park: the round is taken again after it,
-/// and a run of them still ends as it always did.
+/// and a run of them ends as a failed turn.
 #[test]
 fn a_429_with_no_instant_waits_the_long_beat_and_then_fails_as_before() {
     let _alone = alone();
@@ -897,12 +895,12 @@ fn a_429_naming_a_wall_clock_and_a_window_parks_for_the_window() {
     assert!(answered(&hub));
 }
 
-/// A weekly limit as a provider words it: a wall clock and no window. T0 is Fri 2026-11-06
-/// 21:20:00 UTC, so the reset is three and a half days out - past the park's six-hour bound.
+/// A weekly limit as a provider words it: a wall clock and no window, three and a half days out
+/// from T0 - past the park's six-hour bound.
 const WEEKLY_BODY: &str = "{\"error\":{\"message\":\"Weekly/Monthly Limit Exhausted. Your limit \
                            will reset at 2026-11-10 14:00:00.\"}}";
 
-/// 2026-11-10 14:00:00 UTC, in millis.
+/// The weekly reset the body names, in millis.
 const WEEKLY_RESET: u64 = 1_794_319_200_000;
 
 /// The limit's words on the session's activity, the status row a head draws.
@@ -1173,7 +1171,7 @@ const USAGES_5H: &str = r#"{"limits":[{"window":{"duration":300,"timeUnit":"TIME
 /// The same report with the month spent as well.
 const USAGES_MONTH: &str = r#"{"usages":{"limit_5h":{"used_ratio":1,"reset_time":"2026-11-14T01:07:07Z"},"limit_month_total":{"used_ratio":1,"reset_time":"2026-12-13T00:07:40Z"},"limit_month_code":{"used_ratio":0.5,"reset_time":"2026-12-13T00:07:40Z"}}}"#;
 
-/// 2026-11-14T01:07:07Z and 2026-12-13T00:07:40Z, in millis.
+/// The 5-hour and month resets the report names, in millis.
 const RESET_5H: u64 = 1_794_618_427_000;
 const RESET_MONTH: u64 = 1_797_120_460_000;
 
@@ -1533,7 +1531,7 @@ fn a_prompt_after_a_switch_while_parked_is_sent_and_lifts_the_park() {
 const GLM_1302: &str =
     "{\"error\":{\"code\":\"1302\",\"message\":\"Rate limit reached for requests\"}}";
 
-/// `1308` three minutes after T0, in the China time z.ai writes: T0 is 2026-11-06 21:20:00 UTC.
+/// `1308` three minutes after T0, in the China time z.ai writes.
 const GLM_1308_SOON: &str = "{\"error\":{\"code\":\"1308\",\"message\":\"Usage limit reached for 5 \
                              hour. Your limit will reset at 2026-11-07 05:23:00\"}}";
 
@@ -2384,10 +2382,8 @@ fn byte_config(
     (cfg, handle)
 }
 
-/// The account is out, not the model: the operator's `402 Insufficient Balance` on
-/// `deepseek/deepseek-flash` left the fallback free to pick `deepseek/deepseek-v4-flash`, the same
-/// empty account, and it failed the same way. Every model behind the key refuses alike, so a
-/// fallback skips them all - and one call the account answers lets it back in.
+/// The account is out, not the model: every model behind the key refuses alike, so a fallback
+/// skips them all - and one call the account answers lets it back in.
 #[test]
 fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
     let _alone = alone();
@@ -2499,9 +2495,8 @@ fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
     assert_eq!(deepseek.count(), 3, "and the continuation went there");
 }
 
-/// A `429` naming its reset is the limit rule's on the FIRST call, not a rung: with the standard
-/// ladder on, GLM's `1308` was asked six times over 31 s of a reset four hours away before the
-/// switch was made. The unnamed `429` keeps its ladder - the rungs are what it is for.
+/// A `429` naming its reset is the limit rule's on the first call, not a rung: the unnamed `429`
+/// keeps its ladder - the rungs are what it is for.
 #[test]
 fn a_429_naming_its_reset_is_switched_at_once_and_an_unnamed_one_keeps_its_ladder() {
     let _alone = alone();
@@ -2566,10 +2561,9 @@ fn a_429_naming_its_reset_is_switched_at_once_and_an_unnamed_one_keeps_its_ladde
     assert!(said(&hub, "turn_failed").is_empty());
 }
 
-/// The turn a limit moved is owed until a model answers it. The fallback it moved to was a dead
-/// account, so the continuation failed and nothing re-ran the turn: the limit lifted, the session
-/// was put back on its model, and it sat idle. At the lift the failed turn is taken up ONCE, with
-/// the harness's notice; a turn that failed for any other reason owes nothing.
+/// The turn a limit moved is owed until a model answers it: at the lift, a continuation that
+/// failed is taken up once, with the harness's notice, and a turn that failed for any other
+/// reason owes nothing.
 #[test]
 fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lifts() {
     let _alone = alone();
@@ -2673,10 +2667,9 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
     assert_eq!(glm.count(), 1, "and the model was not asked again");
 }
 
-/// The lift undoes only the switch the limit itself forced. glm-coding's `429` moved the
-/// session to the fallback; a seat then picked a third model (`leticode_model`, which is the
-/// `/models` line a head types); the reset passed; the session stays on the pick, and ONE row
-/// names the kept choice and when it was made.
+/// The lift undoes only the switch the limit itself forced: a seat's own pick (`leticode_model`,
+/// the `/models` line a head types) survives the reset, and one row names the kept choice and
+/// when it was made.
 #[test]
 fn a_lift_keeps_a_model_picked_after_the_limit_moved_the_session() {
     let _alone = alone();
@@ -2906,13 +2899,9 @@ impl Child {
     }
 }
 
-/// [`Child`], parked or moved by the limit its parent's message meets. The shape is
-/// `run_to_completion`'s: hub, harness, registry adoption naming the parent, the task's turn run
-/// on THIS thread as the runner runs a first turn, then the parent's message queued BEFORE the
-/// thread starts - so the thread's first act is the turn that meets the limit, and no park window
-/// can close under it first. `ports` are the `glm`, `glm-coding` and `deepseek` stubs. The clock is
-/// the scenario's fixed one, moved through the handed-back handle - or the box's own, when `wall`
-/// is set: for a reset the thread must reach by itself, with nothing moved and nobody poking.
+/// [`Child`], parked or moved by the limit its parent's message meets. The parent's message is
+/// queued before the thread starts, so its first act is the turn that meets the limit; `ports`
+/// are the `glm`, `glm-coding` and `deepseek` stubs, and `wall` puts the clock on the box's own.
 fn a_child_that_meets_a_limit(
     scratch: &std::path::Path,
     tag: &str,
@@ -3007,12 +2996,9 @@ fn wait_for(
     }
 }
 
-/// THE ONE THIS IS FOR: a child parked on a limit is asked again at the reset, on the thread that
-/// serves it. Before, only a session the daemon held was in `Sessions::resume_due_limits`' walk,
-/// and a child's own loop never read the provider's clock: the parked turn sat until the session
-/// closed. The reset is a second out, on the box's own clock, and nothing pokes the thread or moves
-/// a hand-set clock: the thread's own deadline is the whole of the mechanism, as it is for a session
-/// the daemon holds.
+/// A child parked on a limit is asked again at the reset, on the thread that serves it: the
+/// reset is a second out on the box's own clock, and nothing pokes the thread or moves a
+/// hand-set clock - the thread's own deadline is the whole of the mechanism.
 #[test]
 fn a_child_parked_on_a_limit_is_asked_again_at_the_reset_on_its_own_thread() {
     let _alone = alone();
@@ -3063,10 +3049,9 @@ fn a_child_parked_on_a_limit_is_asked_again_at_the_reset_on_its_own_thread() {
     kid.release();
 }
 
-/// The other half: with no lift in sight nothing asks the model, and the child is NOT parked as
-/// idle. A limit park is not idleness - it is a turn owed to the clock - so the idle-child park
-/// stands down for it as the daemon's idle exit does for a session it holds, and the thread that
-/// owes the turn is there when the reset comes.
+/// With no lift in sight nothing asks the model, and the child is not parked as idle: a limit
+/// park is a turn owed to the clock, so the idle-child park stands down for it and the thread
+/// that owes the turn is there when the reset comes.
 #[test]
 fn a_child_parked_with_no_lift_in_sight_is_not_asked_and_keeps_its_thread() {
     let _alone = alone();

@@ -479,10 +479,9 @@ pub fn short_root() -> PathBuf {
     PathBuf::from(format!("/tmp/letibot-{uid}"))
 }
 
-/// A data directory's short name: the first twelve hex of its SHA-256, as `tree::project_key`
-/// names a tree. Two data dirs that both fall back to the short root never share a directory, and
-/// it is cut from the path AS GIVEN (never canonicalised), because `scripts/letibot` derives the
-/// same twelve from the same `$XDG_DATA_HOME`. Pinned against the launcher's `room_dir_digest`.
+/// A data dir's short name: the first twelve hex of its SHA-256, as `tree::project_key` names a
+/// tree, so two data dirs that both fall back to the short root never share one. It is cut from
+/// the path AS GIVEN, never canonicalised: `scripts/letibot` derives the same twelve from it.
 pub fn dir_digest(runtime_dir: &Path) -> String {
     use sha2::Digest;
     use std::os::unix::ffi::OsStrExt;
@@ -491,9 +490,8 @@ pub fn dir_digest(runtime_dir: &Path) -> String {
 }
 
 /// The directory a box's room keeps its files in - socket, lease, chat - given the data directory
-/// and the host key. That directory while `room-<host key>.sock` fits in `sun_path`; otherwise a
-/// short directory of its own under [`short_root`], keyed by the data dir's hash, because the
-/// kernel caps a socket path and a macOS `$TMPDIR` or a deep `$HOME` is not capped.
+/// and the host key. That one while `room-<host key>.sock` fits in `sun_path`; otherwise a
+/// short directory under [`short_root`], keyed by the dir's hash: the kernel caps `sun_path`.
 pub fn room_dir(runtime_dir: &Path, host_key: &str) -> PathBuf {
     let direct = runtime_dir.join(format!("room-{host_key}.sock"));
     if socket_path_fits(&direct) {
@@ -503,9 +501,8 @@ pub fn room_dir(runtime_dir: &Path, host_key: &str) -> PathBuf {
 }
 
 /// Make the room's directory: mode 0700 and the user's own. When the data dir is too deep for the
-/// socket path this is the short directory under `/tmp`, where a directory another user created
-/// first would be theirs to replace the socket in - so it is checked by owner and refused by name,
-/// with the path and the `sun_path` cap in the sentence.
+/// socket path this is the short directory under `/tmp`, where a directory another user made first
+/// would be theirs to replace the socket in — so it is checked by owner and refused by name.
 pub fn ensure_room_dir(dir: &Path) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     // SAFETY: getuid cannot fail.

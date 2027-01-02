@@ -86,10 +86,9 @@ fn names_the_folder(title: &str, folder: &str) -> bool {
     title == folder || word(title) == word(folder)
 }
 
-/// The room handle for a bridge, in the order the facts decide it: `$LETIBOT_ROOM_NAME`; else the
-/// nick this Claude Code session was given; else the title its `/rename` gave it; else the folder's
-/// nick; else `cc@<folder>:<name>` (just `cc@<name>` when the two match), the name being the
-/// repository's and the folder the one holding it.
+/// The room handle for a bridge, in the order the facts decide it: `$LETIBOT_ROOM_NAME`, the
+/// session's nick, its `/rename` title, the folder's nick, else `cc@<folder>:<name>` (just
+/// `cc@<name>` when the two match), the name the repository's and the folder the one holding it.
 pub fn base_name(
     env: Option<&str>,
     session_nick: Option<&str>,
@@ -260,9 +259,8 @@ fn settled_file(dir: &std::path::Path, cwd: &std::path::Path) -> PathBuf {
 }
 
 /// Where ONE Claude Code session's seat is kept: its handle and its room, keyed by the session id
-/// rather than by a folder. Two processes of one session are one seat, and they do not begin in one
-/// folder - the plugin's monitor may run in a subdirectory of the repository its MCP server was
-/// started in - so the folder cannot be what names the seat.
+/// rather than by a folder, since a session's processes do not start in one folder and the folder
+/// cannot name the seat.
 fn session_file(dir: &std::path::Path, session: &str) -> PathBuf {
     dir.join("seats")
         .join(format!("session-{:016x}", hash(session)))
@@ -477,10 +475,9 @@ fn title_cell() -> &'static Mutex<crate::titles::Title> {
     })
 }
 
-/// The label this seat asks the room to draw it by, in the order [`base_name`] names it:
-/// `$LETIBOT_ROOM_NAME` when the operator named it, else the newer of the nick this session was
-/// given and the title Claude Code's `/rename` gave it, else whatever the folder holds. Display
-/// only - the seat's id is the address, so a label that moves moves nothing else.
+/// The label this seat asks the room to draw it by, in [`base_name`]'s order: `$LETIBOT_ROOM_NAME`,
+/// else the newer of the session's nick and its `/rename` title, else the folder's. Display only -
+/// the seat's id is the address, so a label that moves moves nothing else.
 fn label() -> Option<String> {
     if let Ok(named) = std::env::var(NAME_ENV)
         && !named.trim().is_empty()
@@ -488,9 +485,8 @@ fn label() -> Option<String> {
         return title_name(&named);
     }
     // The title is read FIRST, because reading it is what notices a rename: a `/rename` typed
-    // while this bridge was running is NEWER than a nick file written before it, and a person who
-    // renames their session means it. A title the transcript already had when the process
-    // started is not newer than anything, so the nick keeps the seat.
+    // while this bridge ran is newer than a nick file written before it. A title the transcript
+    // already had at startup is not newer than anything, so the nick keeps the seat.
     let title = session_title();
     let moved = title_cell()
         .lock()
@@ -549,7 +545,7 @@ fn refusal_cell() -> &'static Mutex<Option<Refusal>> {
 const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 const TRIES: u32 = 6;
 
-/// The wait after `tries` refusals: 30 s, 1 min, 2 min... to the sixth.
+/// The wait after `tries` refusals: `RETRY_AFTER` doubled per refusal, capped at ten doublings.
 fn backoff(tries: u32) -> std::time::Duration {
     RETRY_AFTER * 2u32.saturating_pow(tries.saturating_sub(1).min(10))
 }
@@ -693,10 +689,9 @@ pub(crate) fn cwd() -> PathBuf {
     std::env::current_dir().unwrap_or_default()
 }
 
-/// The seat a bridge of this folder is, in the order the facts decide it: the Claude Code session id
-/// Claude Code handed this process; else the id this folder was last minted (a bridge started
-/// without the variable is still the seat the folder has); else the folder itself, so the first
-/// mint is stable too.
+/// The seat a bridge of this folder is, in the order the facts decide it: the session id Claude
+/// Code handed this process; else the id this folder was last minted; else the folder itself, so
+/// the first mint is stable too.
 fn mint_seat(dir: &std::path::Path, here: &std::path::Path) -> String {
     let host = letibot_room::id::seat_host(dir);
     if let Some(session) = speaks_for() {
@@ -727,11 +722,9 @@ pub fn seat() -> String {
         .clone()
 }
 
-/// The seat this process already speaks as, or `None` when answering would MINT one. Two facts are
-/// enough to know it without writing anything: Claude Code named this conversation, or this folder
-/// was given a seat before. The third case [`mint_seat`] answers - a folder with nothing to go on -
-/// derives the seat from the folder itself and keeps it, which is a write; and a question like *may
-/// I act on this session* must not be the thing that decides a folder's identity.
+/// The seat this process already speaks as, or `None` when answering would MINT one: Claude Code
+/// named this conversation, or this folder was given a seat before. Otherwise [`mint_seat`] derives
+/// and keeps one, a write that a question about acting must not be the thing to make.
 pub fn known_seat() -> Option<String> {
     let dir = data_dir();
     let here = cwd();
@@ -754,9 +747,8 @@ pub(crate) fn is_folder_seat(seat: &str) -> bool {
         && letibot_room::id::read_folder(&data_dir(), &cwd()).is_some_and(|i| i.to_string() == seat)
 }
 
-/// A seat of this process alone, for the second bridge of a folder whose id is already held: it is
-/// not kept, because the folder's id is the first bridge's and a twin must not take it back - a
-/// bridge started without a session id that read it again would join the twin's seat and its
+/// A seat of this process alone, for the second bridge of a folder whose id is already held: not
+/// kept, because a twin that read the folder's id back would join the first bridge's seat and
 /// cursor, which is two sessions sharing one address.
 fn fresh_seat() -> String {
     let dir = data_dir();
@@ -901,8 +893,7 @@ pub const SEAT_FACTS_STALE_MS: u64 = 3 * SEAT_REPORT_MS;
 
 /// The frame that tells the room what this seat is on: its folder (which the room keeps as its
 /// project's root), the repository, the branch, and the row its board has in progress. A Claude
-/// Code bridge is a seat with no daemon, so nothing else says any of this - and without it a
-/// peer's roster draws a bare id with no project and `(no branch)`.
+/// Code bridge has no daemon, so nothing else says any of this and a peer sees a bare id.
 pub fn seat_frame(folder: &std::path::Path, task: &str) -> Value {
     let root = crate::diff::git(folder, &["rev-parse", "--show-toplevel"])
         .unwrap_or_else(|| folder.display().to_string());
@@ -915,8 +906,8 @@ pub fn seat_frame(folder: &std::path::Path, task: &str) -> Value {
             "working": {
                 "row": task, "repo": repo, "branch": branch, "build": build, "stale": stale,
             },
-            // The reporter's own cadence: a coordinator that knows a bridge reports every 30 s
-            // does not draw a connected seat whose facts are 17 s old as one that went dark.
+            // The reporter's own cadence: a coordinator that knows a bridge's report interval
+            // does not draw a connected seat as dark while its facts are one report old.
             "stale_after_ms": SEAT_FACTS_STALE_MS,
         },
     })
@@ -968,10 +959,9 @@ impl Attention {
         }
     }
 
-    /// Does a live channel already deliver this attention? It pushes what the bridge's own rule
-    /// passes, which is `to_me` and nothing wider - so a waiter asking for `mentions` or `all` is
-    /// NOT made redundant by it, and stepping aside for one leaves the seat deaf to what it asked
-    /// for. The rule the channel applies is `push::room_push`'s `native`.
+    /// Does a live channel already deliver this attention? It pushes `to_me` and nothing wider, so
+    /// a waiter asking for `mentions` or `all` is NOT redundant and stepping aside leaves the seat
+    /// deaf to what it asked for. The rule the channel applies is `push::room_push`'s `native`.
     pub fn delivered_by_the_channel(self) -> bool {
         matches!(self, Attention::ToMe)
     }
@@ -999,9 +989,8 @@ impl Attention {
 }
 
 /// What a pushed message asks of its readers, in the room crate's own words (`Reach`): the fact a
-/// `push_channel` layer decides on, and *only addressed* as a rule. The rule itself is
-/// `Message::reach`'s - one reading for a bridge, a daemon and a head - and a frame that does not
-/// decode is `passing`, which wakes no full turn on words nobody could read.
+/// `push_channel` layer decides on. The rule is `Message::reach`'s, one reading for a bridge, a
+/// daemon and a head; a frame that does not decode is `passing` and wakes no full turn.
 pub fn reach(m: &Value, names_you: bool) -> &'static str {
     let reached = match serde_json::from_value::<letibot_room::Message>(m.clone()) {
         Ok(message) => message.reach(names_you),
@@ -1115,8 +1104,7 @@ pub fn names_you(m: &Value, me: &str) -> bool {
 
 /// A pushed message as Claude Code reads it: the room's header line, then the text quoted. Built
 /// here from the frame's JSON, except the two claim flags, which are the room crate's so a bridge
-/// line and a session's line flag the same words. `names_you` is the frame's own fact - the
-/// coordinator's - and not recomputed here: a second reading is a second answer to one question.
+/// and a session flag the same words. `names_you` is the frame's own fact, not recomputed here.
 pub fn delivered(m: &Value, names_you: bool) -> String {
     let text = m["text"].as_str().unwrap_or("");
     let to = m["to"].as_str();
@@ -1242,15 +1230,8 @@ fn attachment_copy(blob_dir: &Path, id: &str, name: &str) -> Option<PathBuf> {
 }
 
 /// [`attachment_copy`] with its root named, so the write is testable without moving the data dir.
-///
-/// The bytes land on an aside name and rename into place: `fs::copy` creates the destination before
-/// writing it, and a render that met the half-made file took it for the whole attachment and handed
-/// the seat an empty one - the channel event and `room_read` localise one message on two threads,
-/// and a rename inside one directory is the only step a reader cannot catch half-done. The early
-/// return compares the blob's length rather than settling for any file, so a copy a killed process
-/// left at zero bytes is repaired instead of served forever. The hard link is gone for the same
-/// reason: its `EEXIST` path led straight back to the in-place copy, and an attachment is capped at
-/// 8 MiB, so it was never saving what it risked.
+/// The bytes land aside and rename into place, since `fs::copy` creates the destination first and a
+/// reader would take the half-made file for the whole; the early return checks the blob's length.
 fn copy_blob_to(root: &Path, blob_dir: &Path, id: &str, name: &str) -> Option<PathBuf> {
     if !is_blob_id(id) {
         return None;
@@ -1404,10 +1385,9 @@ struct Inner {
     reraise_after: Mutex<Duration>,
     /// The newest seq the coordinator's cursor was acked to, so a reconnect resumes after it.
     acked: AtomicU64,
-    /// The newest seq the coordinator says this seat's CHANNEL was written to - its own pushes, and
-    /// what this bridge told it with `Seen`. A fresh process resumes here, so a restart over a
-    /// coordinator that kept its log hands nothing to Claude Code twice, and a row said while the
-    /// bridge was down is above it and is handed over once (`resume`).
+    /// The newest seq the coordinator says this seat's CHANNEL was written to: its own pushes and
+    /// what this bridge told it with `Seen`. A fresh process resumes here, so a restart hands
+    /// nothing twice, and a row said while the bridge was down is above it and handed over once.
     seen: AtomicU64,
     /// The oldest seq this process was told about and did not hand over (0 for none). The mark above
     /// is the coordinator's word that the channel was written to, and a refusal is invisible to it:
@@ -1424,7 +1404,7 @@ struct Inner {
     /// A welcome named a coordinator start other than the last one's: the gap replay decides whether
     /// the log went backwards with it, and until then what was handed stays handed.
     restarted: AtomicBool,
-    /// A welcome has named this bridge, so its name no longer changes.
+    /// A welcome has named this bridge, so its name is settled.
     named: Mutex<bool>,
     /// The seat THIS connection is. It starts as the process's - one `letibot-mcp` is one Claude
     /// Code session - and turns into a seat of its own only when a second link of the same process
@@ -1604,10 +1584,8 @@ impl RoomLink {
     }
 
     /// Turn the room channel off for good, saying so once. Nothing redials after this: the MCP
-    /// server's own tools go on answering, and only the room goes quiet.
-    ///
-    /// Both doors here are a protocol skew, which is what the code says: the sentence is the one
-    /// the room's `wire` builds for a coordinator this build cannot speak to.
+    /// server's own tools go on answering, and only the room goes quiet. Both doors here are a
+    /// protocol skew: the sentence is the room's `wire` builds for a coordinator it cannot speak.
     fn go_dark(&self, said: String) -> String {
         let said = crate::known_issue::append("protocol_skew", said);
         let mut off = self.inner.off.lock().unwrap_or_else(|e| e.into_inner());
@@ -1642,10 +1620,8 @@ impl RoomLink {
         let _ = writer.set_read_timeout(Some(Duration::from_secs(2)));
         let _ = writer.set_write_timeout(Some(Duration::from_secs(2)));
         // Seat and speaker are constants: nothing a tool says reaches them. The working folder
-        // picks the room: the project's, or the host room outside any folder.
-        //
-        // Once a Claude Code session's seat has spoken, the SEAT decides both: its processes start
-        // in different directories, and minting from each would split one seat across two projects.
+        // picks the room, until a Claude Code session's seat has spoken: then the SEAT decides
+        // both, since its processes start in different directories and minting from each splits it.
         if let Some(speaks_for) = speaks_for() {
             return self.open_as_session(reader, writer, &speaks_for);
         }
@@ -1694,9 +1670,8 @@ impl RoomLink {
         let first: Value = serde_json::from_str(first.trim())
             .map_err(|_| "the room closed the connection before saying hello".to_string())?;
         // Another bridge already holds this name (two folders of one name): take a suffixed one
-        // for good, so the name does not change under a reader mid-session. Bounded, because a
-        // coordinator that holds every name offered would otherwise be asked forever. The name
-        // suffixed is always the folder's own, never one already suffixed or settled.
+        // for good, so the name does not change under a reader mid-session. Bounded, or a
+        // coordinator holding every name offered is asked forever; the base is always the folder's.
         if first["why"]["refused"] == "name_in_use"
             && !*self.inner.named.lock().unwrap_or_else(|e| e.into_inner())
         {
@@ -1771,10 +1746,9 @@ impl RoomLink {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 if seen.is_some_and(|was| was != now) {
-                    // A coordinator restarting is not the LOG restarting: one over a store keeps the
-                    // seat's cursor and the seqs, and the rows this bridge already handed over are
-                    // not its to hand again. Which of the two it was is decided where the answer is
-                    // read - `replay_the_gap`, from the head the inbox reply names.
+                    // A coordinator restarting is not the LOG restarting: one over a store keeps
+                    // the seat's cursor and seqs, and what this bridge handed over is not handed
+                    // again. Which of the two is decided in `replay_the_gap`, from the inbox head.
                     self.inner.restarted.store(true, Ordering::SeqCst);
                 }
                 *seen = Some(now);
@@ -1891,10 +1865,9 @@ impl RoomLink {
     /// the SESSION (or the folder, without a session id) so a restart asks again with it.
     pub fn nick(&self, nick: &str) -> Result<Value, String> {
         let nick = nick.trim().to_lowercase();
-        // Nothing is judged here: the room is the one place that sees every live seat, and it is what
-        // says a word is no label - with one that is free in the same breath. A bridge refusing a set
-        // of its own would be a second rule about a table it cannot read, and the room's own spelling
-        // of a Claude seat (`cc@arangodb`) is one only the room can read as a folder.
+        // Nothing is judged here: the room sees every live seat and says a word is no label - with
+        // one that is free in the same breath. A bridge refusing a set of its own would be a second
+        // rule about a table it cannot read, and only the room reads `cc@arangodb` as a folder.
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let first = handle();
         let reply = self.request(&json!({ "type": "nick", "nick": nick }))?;
@@ -1946,9 +1919,8 @@ impl RoomLink {
         }
         let named = now?;
         // A label the room REFUSED is not the label the room was told - another live seat answers
-        // to it, and the refusal names which. Saying it again on the next tick would be a frame
-        // storm, and saying it never is how the seat silently keeps a name nobody sees, so it is
-        // retried on a doubling wait and given up on aloud.
+        // to it. Saying it again next tick would be a frame storm, and never saying it keeps a name
+        // nobody sees, so it is retried on a doubling wait and given up on aloud.
         if !may_say_the_label(&named) {
             // Said once, with the room's own words, when the tries run out.
             if let Some(why) = gave_up(&named) {
@@ -2192,7 +2164,7 @@ impl RoomLink {
         self.pending_map().keys().copied().collect()
     }
 
-    /// What a tool result put in front of the model, or what it answered: no longer owed.
+    /// The seqs a tool result showed the model, or that the model answered: owed no more.
     pub fn saw(&self, seqs: impl IntoIterator<Item = u64>) {
         let mut p = self.pending_map();
         for seq in seqs {
@@ -2326,10 +2298,9 @@ impl RoomLink {
         self.request(&json!({ "type": "ack", "seq": seq }))
     }
 
-    /// Where this seat's channel already reached: the cursor the model's own reading moved, and the
-    /// mark the coordinator holds for what was written to the channel. The higher, because a bridge
-    /// that restarts owes the coordinator's mark and nothing under it - a row said while it was down
-    /// is above both and is handed over once.
+    /// Where this seat's channel already reached: the cursor the model's reading moved, and the
+    /// mark the coordinator holds for what was written. The higher, because a restarting bridge
+    /// owes the mark and nothing under it; a row said while down is above both and handed over.
     fn resume(&self) -> u64 {
         self.inner
             .acked
@@ -2354,9 +2325,9 @@ impl RoomLink {
                 return;
             };
             self.open_a_new_log(&reply);
-            // The coordinator's mark for this seat: what it already pushed to this channel, and what
-            // a bridge before this one told it. It is the floor of the replay, so a process started
-            // after a restart reads no old row out of an inbox whose cursor never moved.
+            // The coordinator's mark for this seat: what it already pushed to this channel and what
+            // this seat told it. It is the replay's floor, so a process restarted reads no old row
+            // out of an inbox whose cursor never moved.
             self.inner
                 .seen
                 .fetch_max(reply["seen"].as_u64().unwrap_or(0), Ordering::SeqCst);
@@ -2377,10 +2348,9 @@ impl RoomLink {
         }
     }
 
-    /// The welcome named a coordinator start other than the last one's. A coordinator that came back
-    /// over its own store keeps the seat's cursor and the seqs, and its head is above everything this
-    /// bridge wrote down - so nothing it handed over is handed over again. One that came back with no
-    /// log names a head below the mark, and every seq this bridge remembers is a different message.
+    /// The welcome named a coordinator start other than the last one's. One that came back over its
+    /// own store keeps the seat's cursor and the seqs, its head above everything this bridge wrote
+    /// down; one that came back with no log names a head below the mark, and its seqs all differ.
     fn open_a_new_log(&self, reply: &Value) {
         if !self.inner.restarted.swap(false, Ordering::SeqCst) {
             return;
@@ -2425,10 +2395,8 @@ impl RoomLink {
                 return;
             }
             // Read AFTER the connection: a welcome naming a new coordinator start resets this mark,
-            // since its log's seqs start again and the old number would mark unseen messages read,
-            // so `replay_the_gap` would never fetch them.
-            // Never before the gap is replayed: the open push holds only the newest rows, and an ack
-            // over the older ones takes them out of the inbox unseen.
+            // since its log's seqs restart and the old number would mark unseen rows read. Never
+            // before the gap is replayed: an ack over older rows takes them out unseen.
             if !self.gap_closed() {
                 return;
             }
@@ -2438,10 +2406,9 @@ impl RoomLink {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .top;
-            // What the channel was WRITTEN to, which is not where the model stands: the mark tells
-            // the coordinator so a bridge that restarts resumes above this row and hands it over no
-            // second time. Written in this pass, before the cursor's ack, so a process that dies
-            // between the two comes back with the mark already made.
+            // What the channel was WRITTEN to, not where the model stands: the mark tells the
+            // coordinator so a restart resumes above this row. Written before the cursor's ack, so
+            // a process that dies between the two comes back with the mark already made.
             if delivered > self.inner.seen.load(Ordering::SeqCst) && !self.see_delivered(delivered)
             {
                 return;
@@ -2470,10 +2437,9 @@ impl RoomLink {
         }
     }
 
-    /// Tell the coordinator that `upto` reached this seat's channel. Not [`RoomLink::ack`]: the cursor
-    /// is where the MODEL stands and moves only when it shows it read a row, while this mark is where
-    /// the CHANNEL was written - so a bridge that restarts resumes here and hands nothing over twice.
-    /// A round trip and not a `request`, because the caller's pass already holds the call lock.
+    /// Tell the coordinator that `upto` reached this seat's channel. Not [`RoomLink::ack`]: the
+    /// cursor is where the MODEL stands, this mark where the CHANNEL was written, so a restart
+    /// resumes here. A round trip, because the caller's pass already holds the call lock.
     fn see_delivered(&self, upto: u64) -> bool {
         let theirs = *self
             .inner
@@ -2641,9 +2607,8 @@ fn upgrade_note(said: &str) -> String {
 }
 
 /// The room's refusal tag: the code a known-issue row is written against, and the same word
-/// head-api passes through in its JSON body. The line is put at the END of the sentence rather
-/// than woven into it, because the room's own words are what a reader - and `upgrade_note` -
-/// match on. A refusal whose `why` carries no tag is said as it came.
+/// head-api passes through in its JSON body. The line goes at the END, because a reader and
+/// `upgrade_note` match on the room's own words. A refusal with no tag is said as it came.
 fn with_known_issue(why: &Value, said: String) -> String {
     match why.get("refused").and_then(Value::as_str) {
         Some(code) => crate::known_issue::append(code, said),
@@ -3512,9 +3477,8 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
             let mut reply = link.inbox(attention, limit)?;
             if ack {
                 // An ack says the seat HAS what it was shown, so it moves to the highest seq this
-                // read returned - and no further. The head is not that number: every row the filter
-                // left out between the last one and the head was never shown, and a cursor past them
-                // is those rows read for the seat by a call that never said them.
+                // read returned and no further: every row the filter left out before the head was
+                // never shown, and a cursor past it reads rows never said to the seat.
                 let to = reply["rows"]
                     .as_array()
                     .into_iter()
@@ -3556,9 +3520,8 @@ pub const UNREACHABLE: i32 = 20;
 /// The deadline passed with nothing for this attention.
 pub const TIMEOUT: i32 = 30;
 /// The channel pushes this seat's room messages already, so this waiter was not needed and did not
-/// connect. Distinct from [`MESSAGE`] because the plugin's `while :` loop restarts the binary for
-/// every run: told only "no message, try again", it starts a process every two seconds for the
-/// session's life.
+/// connect. Distinct from [`MESSAGE`] because the plugin's `while :` loop restarts the binary per
+/// run: told "no message, try again", it starts a process every two seconds for the session's life.
 pub const CHANNEL_DELIVERS: i32 = 40;
 
 /// `room-wait`: block until a message passes `attention`, print it and move the seat's cursor past
@@ -3577,12 +3540,9 @@ pub fn wait_marked(
     deadline: Instant,
     mark: Option<&Path>,
 ) -> (i32, String) {
-    // A waiter READS a seat; it does not mint one. The bridge of the folder is the seat, and the
-    // two processes agree on the folder and not on an id - Claude Code's session id reaches its
-    // MCP server and may not reach the monitor that runs this loop - so the waiter names none and
-    // the room attaches it to the seat that holds the name.
-    // Inside a letibot session the daemon delivers the seat's mail as turns: a waiter here would
-    // move the session's cursor past lines its daemon has yet to hand over.
+    // A waiter READS a seat; it does not mint one: the two processes agree on the folder, not an
+    // id, so the room attaches it to the seat holding the name. Inside a letibot session the
+    // daemon delivers the mail as turns, and a waiter would move the cursor past lines still owed.
     if speaks_for().is_some() {
         eprintln!(
             "letibot-mcp: this Claude Code is a letibot session's engine; letibot delivers its \
@@ -3591,10 +3551,9 @@ pub fn wait_marked(
         return (CHANNEL_DELIVERS, String::new());
     }
     link.as_reader();
-    // A session started with the development-channels flag already gets every room message as a
-    // channel frame, so the waiter steps aside rather than wake the seat twice. Only for the
-    // attention the channel delivers: standing down for `mentions` or `all` would make `room-wait`
-    // return at once, empty, forever.
+    // A session started with the development-channels flag gets every room message as a channel
+    // frame, so the waiter steps aside rather than wake the seat twice. Only for the attention
+    // the channel delivers: standing down for `mentions` or `all` makes `room-wait` return empty.
     if attention.delivered_by_the_channel() && crate::channel::is_live(&data_dir(), &handle()) {
         eprintln!(
             "letibot-mcp: the channel delivers this session's room messages, so the waiter is not \
@@ -3674,21 +3633,18 @@ fn replay(link: &RoomLink, attention: Attention, mark: &Path) -> Result<Option<S
     Ok(Some(rows.iter().map(line).collect::<Vec<_>>().join("\n")))
 }
 
-/// Move the seat's cursor past what the waiter printed. The cursor outlives this process, while the
+/// Move the seat's cursor past what the waiter printed. The cursor outlives this process while the
 /// handle-keyed mark is dropped when the coordinator restarts, so without it a restarting loop
-/// reprints old rows. Best effort: an unreachable coordinator means the rows are read again, not
-/// lost.
+/// reprints old rows. Best effort: an unreachable coordinator means the rows are read again.
 fn ack_printed(link: &RoomLink, seq: u64) {
     if seq > 0 {
         let _ = link.ack(seq);
     }
 }
 
-/// One mark per SEAT and ATTENTION. The waiter loop restarts this binary for every message, so a
-/// per-process mark would reprint the same message every pass; the handle survives restarts. The
-/// mark is a backstop beside the room's cursor (keyed by seat id, which a waiter cannot mint). The
-/// attention is in the key because a `to_me` waiter that delivered a row has not delivered the
-/// unaddressed row below it. Public so a test can prove which name the mark is under.
+/// One mark per SEAT and ATTENTION: the waiter loop restarts this binary per message, so a
+/// per-process mark would reprint. It is a backstop beside the room's cursor, which a waiter cannot
+/// mint; the attention is in the key because a `to_me` waiter has not delivered the row below it.
 pub fn wait_mark_path(attention: Attention) -> PathBuf {
     let key = format!("{} {}", handle(), attention.word());
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -4540,10 +4496,9 @@ mod tests {
         // The bridge's build rides every frame, so a coordinator can see a stale one.
         assert_eq!(plain["facts"]["working"]["build"], crate::exe_stamp::mine());
         assert_eq!(plain["facts"]["working"]["stale"], false);
-        // And so does the window its facts stand for. A coordinator working to the bare 15 s
-        // floor drew every connected bridge as `unknown: facts 17s old` for half of each poll.
-        // The window is three polls, so the pinned number here is also the check that it outlasts
-        // the report loop in `main.rs`, which sleeps `SEAT_REPORT_MS`.
+        // And so does the window its facts stand for: three polls, which outlasts the report loop
+        // in `main.rs` that sleeps `SEAT_REPORT_MS`. A coordinator working to a shorter floor would
+        // otherwise draw every connected bridge as `unknown` for half of each poll.
         assert_eq!(
             plain["facts"]["stale_after_ms"].as_u64(),
             Some(SEAT_FACTS_STALE_MS),
@@ -4596,10 +4551,8 @@ mod tests {
     }
 
     /// A local attachment that exists but is not the whole blob is not the file a seat is shown:
-    /// `fs::copy` makes the destination before the bytes land, so a render meeting it mid-write - or
-    /// one meeting the stub a killed copy left - handed over an empty file, and the `is_file()` early
-    /// return kept serving that stub forever. The copy lands aside and renames; the early return
-    /// checks the blob's own length.
+    /// `fs::copy` makes the destination before the bytes land, so a render meeting it mid-write
+    /// handed over an empty file. The copy lands aside and renames; the early return checks length.
     #[test]
     fn a_half_written_attachment_is_not_the_whole_file() {
         let _held = letibot_testenv::EnvGuard::lock();

@@ -51,8 +51,7 @@ struct Door {
     thin: bool,
     /// A name of its own, per test. One piece per door is the product's rule and `busy_doors` is a
     /// process global keyed by this name, so a name two tests share makes one of them wait for the
-    /// other's piece: the pause under test answers false, and the test dies saying a pause started
-    /// no piece. Doors are named after the session they belong to.
+    /// other's piece and die saying a pause started no piece. Doors are named after their session.
     name: String,
 }
 
@@ -181,15 +180,9 @@ fn session(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>) {
     cfg.context_window = Some(200_000);
     cfg.auto_compact = false;
     at_always_ask(&mut cfg);
-    // The door this session's pieces go to, named for the session. A piece is counted against the
-    // model name: `busy_doors` (one piece per door) and `door_rates` are process globals keyed by
-    // it, and a session with no provider of its own is named `local` - so every rolling test in
-    // this binary is one door, and the piece one test holds answers another's pause no. Measured:
-    // 7 of 20 runs of this module at 24 threads died on "a pause starts a piece".
-    //
-    // The name has to be a door the session can read, so the test's scratch dir carries its own
-    // `providers.toml`: the address in it is one no process may bind, because the rounds go to the
-    // fake door above and never to the wire.
+    // The door this session's pieces go to, named for the session: `busy_doors` and `door_rates`
+    // are process globals keyed by the model name, so a shared name makes one test wait for another's
+    // piece. The scratch dir's own `providers.toml` names it, at an address no process may bind.
     let name = door_name(id);
     let providers = dir.0.join("providers.toml");
     std::fs::write(
@@ -237,7 +230,7 @@ fn door_name(id: &str) -> String {
     format!("glm-{id}")
 }
 
-/// `n` operator turns of about 8 KB each, every one naming its own file.
+/// `n` operator turns, every one naming its own file.
 fn talk(h: &mut Harness, from: usize, n: usize) {
     for i in from..from + n {
         let text = format!(
@@ -749,8 +742,8 @@ fn a_chunk_record_taken_from_the_thought_is_stored() {
     );
 }
 
-/// The end of a real chunk answer whose thinking left the record too little room: 3512 tokens were
-/// allowed, the thought spent most of them and the record stopped here, in the middle of a line.
+/// The end of a chunk answer whose thinking left the record too little room: the thought spent
+/// most of the allowance and the record stopped here, in the middle of a line.
 const DARWIN_CUT: &str = "\
 ## Decisions
 - Reuse `starter_of_row` for the join instead of writing a second rule.

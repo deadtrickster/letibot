@@ -112,9 +112,8 @@ pub fn run_turn(
     // head count, until a person's own line arrives and says otherwise.
     h.a_turn_begins();
     // A `[fallback]` move is re-decided here, before the door's own act: when the door it moved off
-    // is answering again, this turn runs on the session's own model and not on the one a refusal put
-    // it on for good. Skipped on the fallback's own continuation, which is the refused turn's second
-    // half and must run where the move put it.
+    // is answering again, this turn runs on the session's own model, not the one a refusal put it
+    // on for good. Skipped on the fallback's continuation, which must run where the move put it.
     if !is_continuation {
         h.reconsider_the_fallback_home();
     }

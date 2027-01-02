@@ -15,10 +15,8 @@ pub struct Redacted {
 }
 
 /// `text` with every credential value replaced.
-///
-/// A TOML file is walked by key, so an array of tokens or an inline table of headers is caught;
-/// a file whose keys are not values at all (`permission.json`, `modes.tsv`) is returned as it is,
-/// with a note saying that is what happened and why it is safe.
+/// A TOML file is walked by key, so an array of tokens or an inline table of headers is caught; a
+/// file whose keys are not values (`permission.json`, `modes.tsv`) is returned as it is.
 pub fn redact(text: &str, format: Format) -> Result<Redacted, String> {
     match format {
         Format::Toml => redact_toml(text),
@@ -88,9 +86,8 @@ fn commented_out(line: &str, count: &mut usize) -> String {
 }
 
 /// A TOML refusal as a place and a reason. The parser's own `Display` quotes the source line, and
-/// in these files that line can hold a credential, so every reader of one words it here.
-///
-/// A value of the wrong type also gets its key, which the reason alone does not name.
+/// in these files that line can hold a credential, so every reader of one words it here. A value
+/// of the wrong type also gets its key, which the reason alone does not name.
 pub fn toml_error(text: &str, span: Option<std::ops::Range<usize>>, message: &str) -> String {
     let why = message.trim().replace('\n', ", ");
     let Some(before) = span.and_then(|s| text.get(..s.start)) else {

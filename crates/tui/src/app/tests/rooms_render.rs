@@ -154,7 +154,7 @@ fn entry_block<'a>(drew: &'a [Block], id: &str) -> &'a Block {
 }
 
 /// A fence is drawn by rano's grammar - the language named, the tokens coloured - and a line
-/// longer than the column is cut, never wrapped: a wrapped code line is code that no longer runs.
+/// longer than the column is cut, never wrapped: a wrapped code line is code that does not run.
 #[test]
 fn a_code_fence_draws_highlighted_and_unwrapped() {
     let long = "x".repeat(200);
@@ -687,7 +687,7 @@ fn a_control_byte_in_a_message_never_reaches_the_terminal() {
 }
 
 /// A body is markdown through rano: its headings keep their level, its lists keep their bullets,
-/// and none of it is the wrapped plain text the panes drew before this package.
+/// and it is not drawn as wrapped plain text.
 #[test]
 fn a_stream_entry_body_draws_through_rano_markdown() {
     let mut s = Stream::default();

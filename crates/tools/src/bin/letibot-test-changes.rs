@@ -1,10 +1,6 @@
 //! `letibot-test-changes BASE [HEAD]`: the tests `BASE..HEAD` deletes, renames or rewrites, one
-//! per record, on stdout. It is the gate's front on `letibot_tools::testchange` - the review queue
-//! calls the same library in-process, so the two cannot disagree about what a changed test is.
-//!
-//! Exit status: `0` nothing flagged, `3` the change touches tests that already existed, `2` it
-//! could not be read. `2` is never `0`: a detector that could not read the diff has not passed the
-//! branch.
+//! per record, on stdout. The review queue calls the same library in-process, so the two cannot
+//! disagree. Exit `0` nothing flagged, `3` tests touched that existed, `2` could not be read.
 
 use std::path::PathBuf;
 use std::process::exit;

@@ -92,8 +92,7 @@ impl TurnMetrics {
         }
     }
 
-    /// Tokens that had to be prefilled. The p99 re-prefill is a distribution
-    /// over this.
+    /// Tokens that had to be prefilled: what a re-prefill distribution is drawn over.
     pub fn reprefill(&self) -> u64 {
         self.prompt_tokens.saturating_sub(self.cached_tokens)
     }

@@ -250,8 +250,8 @@ fn a_backgrounded_result_through_the_sink_publishes_the_jobs_settlement() {
 
     let (state, _produced, elapsed_ms) = wait_for_settlement(&hub, &id.0);
     assert_eq!(state, "exited 0", "the word a listing shows, not ok/error");
-    // The job slept ~300ms; the number comes off the job's own stamps, so it is the real runtime
-    // and not the watcher's wait time.
+    // The job slept; the number comes off the job's own stamps, so it is the real runtime and
+    // not the watcher's wait time.
     assert!(
         (250..5_000).contains(&elapsed_ms),
         "elapsed_ms {elapsed_ms} is not the job's runtime"
@@ -326,8 +326,8 @@ fn delivering_is_true_only_while_a_watcher_is_live_for_that_job() {
         "the promise is per job; another id must not inherit it"
     );
 
-    // Let it settle: the watcher publishes and ends, so it is no longer delivering - and the
-    // wait on it is answered by the caller's already-finished branch instead.
+    // Let it settle: the watcher publishes and ends, so it stops delivering and the wait on it
+    // is answered by the caller's already-finished branch instead.
     host.kill_job(&id).expect("killing the job settles it");
     wait_for_settlement(&hub, &id.0);
     assert!(
@@ -1410,8 +1410,8 @@ fn a_job_of_jobs_settles_through_the_jobs_channel_and_carries_its_table() {
         done.detail.contains("fake2 on fake2 · exited 0"),
         "every row is in it: {done:?}"
     );
-    // And the wait is over: the handle is no longer something the session waits on, which is
-    // what lets `wait` say the turn is free to end.
+    // And the wait is over: the handle is not something the session waits on any more, which
+    // is what lets `wait` say the turn is free to end.
     assert!(
         crate::testing::wait_until(crate::testing::PATIENCE, || watchers
             .watching_now()
@@ -1738,9 +1738,9 @@ fn the_dead_soon_warning_names_the_job_both_numbers_and_the_way_out() {
     assert!(note.contains("its output is partial"), "{note}");
     assert!(note.contains("job_extend"), "{note}");
     assert!(note.contains("job_kill"), "{note}");
-    // The two facts measured on the fleet, in the one notice that arrives before the kill: a job
-    // whose work is on another machine still counts as alive through its `ssh` child, and a
-    // `nohup` line inside a job does not outlive it while `setsid nohup` does.
+    // The one notice that arrives before the kill says both facts: a job whose work is on
+    // another machine still counts as alive through its `ssh` child, and a `nohup` line inside a
+    // job does not outlive it while `setsid nohup` does.
     assert!(
         note.contains("ssh") && note.contains("counted as progress"),
         "an ssh child is why a silent job can still be alive: {note}"

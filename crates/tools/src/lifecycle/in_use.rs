@@ -22,10 +22,9 @@ pub fn why_kept(dir: &Path, store: Option<&Store>, here: &Here) -> Option<String
     let mut why = match (kept, cwd.inside) {
         (Some(why), _) => why,
         (None, Some(why)) => why,
-        // A process whose cwd cannot be read is UNKNOWN, not in the tree: another agent's `sleep`
-        // in its own mount namespace kept every worktree on a shared box, and took the blame for
-        // it. Nothing is kept for them alone; what was seen is said on a tree kept for a real
-        // reason, so a reader knows the check was blind for that many processes.
+        // A process whose cwd cannot be read is UNKNOWN, not in the tree: an unreadable cwd is
+        // never a reason on its own, and what was seen is said on a tree kept for a real reason
+        // so a reader knows the check was blind for that many processes.
         (None, None) => return None,
     };
     if !cwd.unknown.is_empty() {
@@ -339,10 +338,9 @@ mod tests {
         assert!(why.to_lowercase().contains("could not"), "{why}");
     }
 
-    /// A process of our own uid whose cwd link cannot be read is UNKNOWN, not in the tree: another
-    /// agent's `sleep` in its own mount namespace kept every worktree on a shared box and took the
-    /// blame for it, so an unreadable cwd is never a reason on its own - and when a tree IS kept,
-    /// the reason says how many processes the check could not judge.
+    /// A process of our own uid whose cwd link cannot be read is UNKNOWN, not in the tree: an
+    /// unreadable cwd is never a reason on its own, and when a tree IS kept, the reason says how
+    /// many processes the check could not judge.
     #[test]
     fn an_unreadable_cwd_is_unknown_and_never_keeps_the_tree_alone() {
         let dir = crate::backend::tempdir::TempDir::new();

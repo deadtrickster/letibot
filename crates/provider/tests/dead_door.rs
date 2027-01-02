@@ -1,5 +1,5 @@
 //! A door whose box is gone without closing its connections: no reset ever arrives, so the
-//! silence is asked about, and a door that no longer answers is given up long before its deadline.
+//! silence is asked about, and a door that stops answering is given up well before its deadline.
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;

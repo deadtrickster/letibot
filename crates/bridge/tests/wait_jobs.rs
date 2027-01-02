@@ -358,10 +358,9 @@ fn job_open_at_turn_end(entries: &[Value], marker: &str) -> Option<String> {
     open
 }
 
-/// Wait until the turn that said `marker` has ENDED: by the ring, which is the durable record, or
-/// by the status snapshot happening to sit on it. Both say the same thing; the ring says it whether
-/// or not a poll was looking, and the snapshot cannot say it if the fold delivered the next turn's
-/// frames in the same batch.
+/// Wait until the turn that said `marker` has ENDED: by the ring, the durable record, or by the
+/// status snapshot happening to sit on it. The ring says it whether or not a poll was looking; the
+/// snapshot cannot if the fold delivered the next turn's frames in the same batch.
 fn settled_with(bridge: &Bridge, session: &str, marker: &str) -> Value {
     let deadline = Instant::now() + PATIENCE;
     loop {
@@ -390,8 +389,7 @@ fn settled_with(bridge: &Bridge, session: &str, marker: &str) -> Value {
 
 /// The job the turn saying `marker` ended on was still RUNNING, read from the ring: a handle whose
 /// `job started` precedes that turn's end and whose `job ended` does not. An ordering cannot be
-/// missed the way a polling window can. Answers the handle, so the caller can ask whether that job
-/// ended.
+/// missed the way a polling window can. Answers the handle so the caller can ask if it ended.
 fn with_a_job_open(bridge: &Bridge, session: &str, marker: &str, what: &str) -> String {
     let deadline = Instant::now() + PATIENCE;
     loop {

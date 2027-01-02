@@ -232,8 +232,8 @@ fn a_watched_subagent_is_not_waited_on() {
         (r, started.elapsed(), asked, wanted)
     };
 
-    // The watched child was asked for no wait at all - the cause, rather than
-    // `elapsed() < 200ms`, which a loaded box trips with the code right.
+    // The watched child was asked for no wait at all - the cause, rather than an elapsed
+    // bound, which a loaded box trips with the code right.
     let (r, _, asked, wanted) = run(true, false);
     assert_eq!(
         asked,
@@ -2446,10 +2446,9 @@ fn a_running_childs_row_says_its_model_and_the_moment_it_landed() {
     );
 }
 
-/// THE WIRING, not the clause: `task_result` ASKS its runner what the child answers on, so a daemon
-/// that knows puts it in the answer and one that does not (every fake, `NoTaskRunner`) is said
-/// exactly what it was said before. The clause itself is pinned by the test above; a runner that
-/// answers and a row that never asks look the same from there.
+/// The wiring, not the clause: `task_result` asks its runner what the child answers on, so a
+/// daemon that knows puts it in the answer and one that does not (every fake, `NoTaskRunner`) is
+/// told what it was told before. A runner that answers and a row that never asks look alike.
 #[test]
 fn a_task_result_look_asks_its_runner_for_the_childs_model() {
     use crate::runtime::{Registry, ToolRuntime};
@@ -2707,10 +2706,9 @@ fn a_remote_placement_needs_a_host_the_operator_declared() {
     assert!(empty.contains("needs a name"), "{empty}");
 }
 
-/// From the Mac's arangodb session: `where: host:NAME` and `model: PROVIDER/MODEL` are the
-/// same shape — a word, a slash at most — so a provider's name typed into `where` was refused as an
-/// unknown host and said nothing about the file that did know it. The refusal has to name the other
-/// argument, and only for a word that really is a door.
+/// `where: host:NAME` and `model: PROVIDER/MODEL` share a shape - a word, a slash at most - so a
+/// provider's name typed into `where` is refused as an unknown host unless the refusal names the
+/// other argument. Only a word that really is a door gets that hint.
 #[test]
 fn a_where_that_names_a_provider_says_where_that_word_lives() {
     use crate::runtime::{Registry, ToolRuntime};
@@ -3994,11 +3992,9 @@ fn the_stop_cause_round_trips_and_its_two_defaults_are_the_safe_ones() {
     assert_eq!(StopBy::DaemonClose.tag(), "daemon_close");
 }
 
-/// The interrupt's ID names the act, and an ancestor's carries its handle: a session id is full of
-/// the `-` every reader of an id cuts on and holds no `:`, so the actor is the part after the colon
-/// and nothing else can be. The id is what a fixture and a parent's watcher match on; it is NOT how
-/// the cause comes back - that is a value on the interrupt itself (`crate::stop_cause`), because a
-/// head's real id is `h1-7` and names no door.
+/// The interrupt's ID names the act, and an ancestor's carries its handle: a session id holds no
+/// `:`, so the actor is the part after the colon and nothing else can be. The cause is not read
+/// back from it - that is a value on the interrupt itself (`crate::stop_cause`).
 #[test]
 fn the_interrupts_id_names_the_act_and_carries_an_ancestors_handle() {
     assert_eq!(StopBy::Person.interrupt_id("a1b2c3d4"), "job_kill-a1b2c3d4");
@@ -4107,8 +4103,7 @@ fn task_on(
 }
 
 /// Every tap held: the child runs in the parent's boundary and the answer names the shortage. The
-/// boot would wait minutes for a slot and die in `firecode up`; the work here does not. The spec
-/// keeps `placement_asked`, because a spawn that reads an unasked placement applies
+/// spec keeps `placement_asked`, because a spawn that reads an unasked placement applies
 /// `[seat] default` - `vm` unless the file says otherwise - and would boot the VM just declined.
 #[test]
 fn a_vm_child_with_no_free_tap_runs_on_the_box_and_says_which_fact_moved_it() {
@@ -4145,9 +4140,8 @@ fn a_free_tap_keeps_the_vm_the_caller_asked_for() {
 }
 
 /// A box that answers nothing about its taps moves nothing and refuses nothing: no facts is a
-/// reason to boot as before, not a reason to stop work. A box with no tap at all is the same case
-/// for this door - firecode itself says "none, gone after a reboot", and nothing frees one by
-/// waiting. A registry built without `with_capacity` is the first case.
+/// reason to boot as before, not a reason to stop work. A box with no tap at all is the same case -
+/// firecode says "none, gone after a reboot". A registry built without `with_capacity` is first.
 #[test]
 fn a_box_that_answers_nothing_about_its_taps_moves_nothing() {
     for capacity in [None, Some(box_with(0, 0))] {
@@ -4282,9 +4276,8 @@ fn task_start_moves_off_a_full_box_and_says_which_fact_moved_it() {
 }
 
 /// `where` is read BEFORE the call, by a model that cannot see the box's taps, and `firecode` is
-/// no longer an unconditional promise of a guest: a box with no free tap keeps the child on its own
-/// boundary. The answer says which; the schema has to say so too, or the caller plans for a VM that
-/// was never there.
+/// not an unconditional promise of a guest: a box with no free tap keeps the child on its own
+/// boundary. The answer says which, and the schema says so too, or the caller plans for a VM.
 #[test]
 fn where_firecode_says_in_the_schema_which_box_it_lands_on() {
     let runner: Arc<dyn TaskRunner> = Arc::new(Echo::default());

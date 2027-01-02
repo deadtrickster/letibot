@@ -205,10 +205,9 @@ pub(crate) fn reading_is_empty(detail: &str) -> bool {
     rest.trim().is_empty() && intents.split_whitespace().all(|i| i == "unknown")
 }
 
-/// A rung's label in the language this head draws in. In English the daemon's label is drawn
-/// unchanged. A translation takes the words from the catalog by the rung's stable id, except where
-/// two rungs share an id and for the two that carry a VALUE (an always-allow's rule, a grant's
-/// program), whose value is the daemon's data and is taken out of its sentence.
+/// A rung's label in the language this head draws in: English draws the daemon's label unchanged.
+/// A translation takes the words from the catalog by the rung's stable id, except where two rungs
+/// share an id and for the two that carry a value (an always-allow's rule, a grant's program).
 fn option_label(o: &letibot_sessionlog::event::DecisionOption) -> String {
     use letibot_sessionlog::event::OptionKind as K;
     if crate::i18n::active() == crate::i18n::Lang::En {
@@ -275,8 +274,7 @@ fn row_body(body: &str) -> String {
 
 /// What a card says over an excerpt that is not a change to the file: the tool's own reason first,
 /// then what allowing the call actually does. A proposal is drawn under it when the call carried
-/// one, and the sentence has to change with it - "the lines below" over nothing is a promise the
-/// card would not keep.
+/// one, and the sentence must change with it: "the lines below" over nothing would be a lie.
 pub(crate) fn card_refusal_line(note: &str, has_proposal: bool) -> String {
     match has_proposal {
         true => {
@@ -288,9 +286,7 @@ pub(crate) fn card_refusal_line(note: &str, has_proposal: bool) -> String {
 
 /// rano draws the ask as ONE row cut at the card's width, so a long question loses its tail while
 /// the ladder still offers every item. The same words go back wrapped, and the rows they take are
-/// where what belongs under the question goes. While the card has the keys the question is drawn in
-/// the attention register: the header is how a reader sees which of the two fields on the screen
-/// an Enter answers.
+/// where what belongs under the question goes. With the keys, the question is drawn in attention.
 fn wrap_the_ask(
     content: &mut Vec<rano::render::Line>,
     d: &OpenDecision,
@@ -311,11 +307,8 @@ fn wrap_the_ask(
 
 impl App {
     /// The diff the call would apply, drawn by the tool row's renderer and folded at
-    /// [`CARD_DIFF_ROWS`] with a count, unless alt-d opened it on this card.
-    ///
-    /// An excerpt that is not a change to the file says so first, in the tool's own words: an `edit`
-    /// whose text is not there would write nothing, and a card that drew its proposal as though it
-    /// were the change would be asking about a file that is not on disk.
+    /// [`CARD_DIFF_ROWS`] with a count, unless alt-d opened it on this card. An excerpt that is not
+    /// a change says so in the tool's own words: an `edit` whose text is not there writes nothing.
     pub(crate) fn card_diff_rows(&self, d: &OpenDecision, w: usize) -> Vec<String> {
         let p = self.cfg.palette();
         let open = self.dec_diff_open == d.req_id;
@@ -464,8 +457,7 @@ impl App {
 
     /// What the card's reply box is for, by what its marked row does with words: a question takes a
     /// reply; a deny takes the reason the model is told, an always-allow the rule it writes; any
-    /// other rung takes nothing, and the box says so rather than promising a spend that never
-    /// happens.
+    /// other rung takes nothing, and the box says so rather than promise a spend never made.
     pub(crate) fn field_purpose(&self, d: &OpenDecision) -> Words {
         if d.kind == "question" {
             return Words::Reason;
@@ -473,11 +465,9 @@ impl App {
         words_for(d, self.sel)
     }
 
-    /// The card's own reply box: three rows, a bordered one-line field inside the card, always drawn
-    /// on every decision card so the card's height does not move with its mark. Its top edge carries
-    /// the box's name (`reply`, `reason`, `rule`, `words`), the row under it the words typed in it or,
-    /// empty, what they are for. The frame is lit while the box has the keys and faint otherwise.
-    /// Returns the rows and, while the box has the keys, the caret's column in the text row.
+    /// The card's own reply box: three rows, a bordered one-line field always drawn on every
+    /// decision card so its height does not move with the mark. Its top edge carries the box's name
+    /// (`reply`, `reason`, `rule`, `words`); the frame is lit while the box has the keys.
     pub(crate) fn field_rows(&self, d: &OpenDecision, w: usize) -> (Vec<String>, Option<usize>) {
         let purpose = self.field_purpose(d);
         let question = d.kind == "question";
@@ -643,10 +633,9 @@ impl App {
         }
     }
 
-    /// The card's hint line, one spelling with the bar under it, saying which field an Enter answers.
-    /// With the composer's keys: `prompt`, and the way up into the card. With a row's: the title being
-    /// answered, the ladder's keys, and the way back down. With the reply box's: the title, what the
-    /// box takes, and the way back down.
+    /// The card's hint line, one spelling with the bar under it, saying which field Enter answers:
+    /// with the composer's keys `prompt` and the way up; with a row's, the title answered, the
+    /// ladder's keys and the way back down; with the reply box's, the title and what it takes.
     pub(crate) fn ladder_hint(&self, d: &OpenDecision) -> String {
         let title = Self::card_title(d);
         if !self.card_focus {
@@ -695,10 +684,8 @@ impl App {
     }
 
     /// The card split in two: `content` is the question and its evidence, a viewport that shrinks
-    /// and scrolls; `choices` is the ladder, the reply box and the hints, never trimmed or scrolled,
-    /// because they are the answer. The answer half is wholly this head's, so rano's rungs take its
-    /// words. The third element says the pane at `h` is too short for the card: its grant sentence
-    /// has been dropped.
+    /// and scrolls; `choices` is the ladder, the reply box and the hints, never trimmed or moved,
+    /// because they are the answer. The third says the pane at `h` is too short for the card.
     pub(crate) fn decision_card(
         &self,
         d: &OpenDecision,
@@ -866,9 +853,7 @@ impl App {
 
     /// Whether the pane is tall enough to hold a card of `card_rows` whole with the frame's chrome
     /// at the ladder's fullest: the header (`HEADER_MIN_ROWS`), the turn's status row, the boxed
-    /// composer and the hint bar, with the row of transcript the ladder keeps left over. This is
-    /// `fit_ladder`'s stopping condition read from the layout code, so a card can give up its
-    /// explanatory rows before the ladder gives up the composer's box for them.
+    /// composer and the hint bar. This is `fit_ladder`'s stopping condition read from the layout.
     fn pane_holds_card(&self, card_rows: usize, h: usize) -> bool {
         let header =
             usize::from(h >= crate::ui::screen::HEADER_MIN_ROWS && !self.session_id.is_empty());

@@ -1,10 +1,6 @@
 //! Rolling compaction, level 1: a transcript cut into chunks at fold seams, each chunk summarised
-//! once in a pause and frozen, and the base at the wall composed from those records plus the raw
-//! tail, with no summary turn. Everything here is arithmetic and text over items: no model call.
-//!
-//! A composed base is `S0? S1 .. Sk F tail`: frozen segments the transcript already opens with are
-//! carried byte for byte, new segments are appended after them, and `F` (the merged harness facts)
-//! is the one item rewritten at every swap. So a swap re-prefills from the first new segment on.
+//! once in a pause and frozen; the base at the wall is those records plus the raw tail, with no
+//! model call. A composed base is `S0? S1 .. Sk F tail`, so a swap re-prefills from the new part.
 
 use letibot_transcript::{SystemOrigin, ToolOutcome, TranscriptItem, UserPart};
 
@@ -583,9 +579,8 @@ fn used_by(next: &[TranscriptItem]) -> Vec<String> {
 }
 
 /// Judge one chunk's record. `items` is the whole transcript the summary was asked over, `held`
-/// what else the model read (system prompt, late notes), `record` the segment as it will be sent,
-/// and `carried` what the base carries beside it that the harness wrote: it counts as named, and
-/// is never read for invented identifiers.
+/// what else the model read, `record` the segment as it will be sent, and `carried` what the base
+/// carries beside it that the harness wrote: it counts as named, never read for invented ids.
 pub fn judge(
     items: &[TranscriptItem],
     chunk: &Chunk,

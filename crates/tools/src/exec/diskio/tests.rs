@@ -334,9 +334,9 @@ fn a_filesystem_under_the_floor_freezes_the_top_writer_with_a_row() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The measured shape: `/build` is below its floor, and a job whose CWD is on `/build` writes
-/// only to another filesystem. It is not the job filling this disk, so it is not frozen - while
-/// the job that DID write here is.
+/// `/build` is below its floor, and a job whose CWD is on `/build` writes only to another
+/// filesystem: it is not the job filling this disk, so it is not frozen, while the job that DID
+/// write here is.
 #[test]
 fn a_filesystem_under_the_floor_blames_only_the_jobs_that_wrote_to_it() {
     let root = temp("floor-dev");

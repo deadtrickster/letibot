@@ -1,14 +1,6 @@
-//! A head whose terminal is gone leaves. It does not draw for nobody.
-//!
-//! A shot or tap driver starts `letibot-tui --replay FILE.jsonl` on a pty, looks at it, and dies
-//! without killing it. The head survives with a descriptor that reads EOF, answers every write
-//! with `EIO` and reports `POLLHUP`, and the loop it is left in renders a whole frame per pass:
-//! 51 of these held lab2x1 at load ~95 on 2026-12-31 and voided a production model gate. The
-//! kernel's own ending is no help — `SIGHUP` goes to the terminal's foreground group and to the
-//! session that holds the line as *controlling*, and a head a driver started in the background is
-//! in neither — so the head is the only one who can notice. Both loops are asked here: `--replay`,
-//! which needs nothing else, and the live one, against a daemon that answers and holds nothing,
-//! because a head with a healthy link and no glass is the same orphan with an excuse.
+//! A head whose terminal is gone leaves. It does not draw for nobody: a driver that starts it on a
+//! pty and dies leaves a descriptor that reads EOF, answers writes with `EIO`, reports `POLLHUP`,
+//! and `SIGHUP` does not reach a head started in the background, so the head must notice itself.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -29,10 +21,9 @@ use letibot_sessionlog::wire::{FrameReader, FrameWriter};
 /// waiting for and nobody is looking at.
 const EXIT_WITHIN: Duration = Duration::from_secs(2);
 
-/// What the head may spend between the terminal going and the exit. A head that leaves renders
-/// its way out in milliseconds; one that spins paints a 100x30 screen every pass and burns a
-/// core — 60-95% each was the measurement this test exists to keep down. A small fraction of what
-/// a spin piles up in this window, and roomy for a loaded check box.
+/// What the head may spend between the terminal going and the exit. A head that leaves renders its
+/// way out at once; one that spins paints a screen every pass and burns a core, which this test
+/// exists to keep down.
 const CPU_BUDGET_MS: u64 = 250;
 
 /// How long the head is given to draw its first frame before the terminal is taken away: the bug
@@ -75,13 +66,9 @@ fn replay_log(dir: &Path) -> PathBuf {
     path
 }
 
-/// The head on a pty the way a driver has it: fds 0,1,2 on the slave, the master held here.
-///
-/// Deliberately **not** the child's controlling terminal. A driver that starts a head in the
-/// background and dies leaves exactly this, and it is why the head is still there to be asked:
-/// the kernel's hang-up signal goes to the foreground group of the terminal's session, and a head
-/// with no controlling terminal belongs to neither. Making it controlling would have the kernel
-/// kill the head, and the test would pass for the wrong reason.
+/// The head on a pty the way a driver has it: fds 0,1,2 on the slave, the master held here, and
+/// deliberately not the child's controlling terminal. A driver that starts it in the background
+/// and dies leaves exactly this, and the kernel's hang-up signal reaches neither.
 fn start_head(
     home: &Path,
     run: &Path,
@@ -153,10 +140,9 @@ fn cpu_ms(pid: u32) -> Option<u64> {
     Some((utime + stime).saturating_mul(1000) / hz)
 }
 
-/// Let the head draw. The first frame is thousands of bytes, so a head that has written some and
-/// then gone quiet for 200 ms has finished a pass and is in the loop this is about. A head that
-/// wrote nothing inside `START_WITHIN` is closed on anyway: a driver that dies before the first
-/// frame leaves the same orphan, and this returns how many bytes it did draw for the report.
+/// Let the head draw: a head that has written some and then gone quiet has finished a pass and is
+/// in the loop this is about. A head that wrote nothing inside `START_WITHIN` is closed on anyway,
+/// since a driver that dies before the first frame leaves the same orphan.
 fn let_it_draw(child: &mut std::process::Child, master: &mut std::fs::File) -> usize {
     let began = Instant::now();
     let mut wrote = 0usize;
@@ -190,14 +176,9 @@ fn let_it_draw(child: &mut std::process::Child, master: &mut std::fs::File) -> u
     wrote
 }
 
-/// The driver dies: every master descriptor this side holds goes, which is what makes the head's
-/// terminal a hung-up one rather than an idle one. Then the two questions the bug is about — did
-/// the head leave, and what did leaving cost — are answered from the process itself.
-///
-/// The exit CODE is not asked about: a live head prints the session it served on its way out, and
-/// that print fails on a dead stdout, which is the launcher's business and not this one. What is
-/// asked is that the head ended by itself rather than on a signal — an exit through a terminal
-/// that answers every write with `EIO` must be an exit.
+/// The driver dies: every master descriptor this side holds goes, making the head's terminal a
+/// hung-up one rather than an idle one, and the exit is answered from the process itself. The exit
+/// CODE is not asked about; that the head ended by itself rather than on a signal is.
 fn expect_a_quick_exit(child: &mut std::process::Child, master: std::fs::File, drew: usize) {
     let pid = child.id();
     let before = cpu_ms(pid);

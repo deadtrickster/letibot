@@ -1,9 +1,6 @@
 //! The seatless session read: one `SessionBriefs` frame answered by a daemon that seats nobody.
-//!
-//! A listing of the box's sessions used to be an attach, so every page load recorded an
-//! `operator.action attach`, built a snapshot and made a head present in somebody's session -
-//! which is what decides interactive priority and the idle clock. The frame answers the same
-//! question from the registry and ends the connection.
+//! A listing must not be an attach: recording one, building a snapshot and making a head present
+//! would decide interactive priority and the idle clock. The frame answers from the registry.
 
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;

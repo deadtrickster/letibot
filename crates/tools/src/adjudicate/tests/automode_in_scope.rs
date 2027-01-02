@@ -1,13 +1,6 @@
-//! In automode, the package's own read-only and test commands are the session's work.
-//!
-//! The operator's complaint was a card for every ordinary call a package session makes: a loop that
-//! runs the test binary once per name in a file it wrote itself, the repository's own `sh
-//! scripts/<x>.sh`, `comm` on two temp files, `df` and `nproc` to see whether the disk is full. All
-//! of it lands inside what the session owns, and none of it was the widening a card is for.
-//!
-//! What still asks here is the other half of the same shapes: the loop that writes to
-//! `/home/dead/out.log`, the loop whose list comes from the operator's home, a delete whose target is
-//! a line of a file, and a read of the host. Those are not made cheaper by anything in this file.
+//! In automode, the package's own read-only and test commands are the session's work: a loop over
+//! a file it wrote, the repository's own `sh scripts/<x>.sh`, `comm` on two temp files, `df` and
+//! `nproc`. What still asks is a write outside the tree, an operator path, a delete, a host read.
 
 use super::*;
 
@@ -74,10 +67,9 @@ fn the_packages_own_scripts_are_the_sessions() {
     );
 }
 
-/// Item 2: an unresolved part that is only a loop variable, or the output of a command in the same
-/// line, does not widen the call. The loop reads its names out of a file in `/tmp` that the session
-/// wrote, and the stages say what runs: `cargo test` with a name as its filter, `cat` of a path,
-/// `echo` of the captured output.
+/// An unresolved part that is only a loop variable, or a command's output on the same line, does
+/// not widen the call: the loop reads names from a `/tmp` file the session wrote, then `cargo test`
+/// with a name as its filter, `cat` of a path and `echo` of the captured output.
 #[test]
 fn a_loop_of_the_commands_own_variables_is_the_sessions() {
     for command in [
@@ -176,11 +168,9 @@ fn the_projects_own_tests_are_the_sessions() {
     assert!(automode("python -m pytest /home/dead/other/tests -q").is_err());
 }
 
-/// Every other coordinate is untouched: the automode ownership screen (rung 4b, the only place this
-/// file's rules are reached) needs the mode's decider to be the model, so at `writes-allowed` and at
-/// `always-ask` none of these is admitted as the session's own work. `df -h /build /data` does admit
-/// at `writes-allowed`, and did before this change - a line that only inspects is read, and a mode
-/// that seats a read admits it. That is the point of asserting on the ground, not on the outcome.
+/// Every other coordinate is untouched: the automode ownership screen needs the mode's decider to
+/// be the model, so at `writes-allowed` and `always-ask` none of these is the session's own work.
+/// A line that only inspects is a read, so `df -h /build /data` is admitted at `writes-allowed`.
 #[test]
 fn another_mode_is_unchanged() {
     for command in [
@@ -212,10 +202,9 @@ fn another_mode_is_unchanged() {
     }
 }
 
-/// A package that prefixes every call with `cd "$(git rev-parse --show-toplevel)" &&` is
-/// working in its own worktree, and the prefix is not a widening. `2>&1` and a pipe into a read-only
-/// filter are not either, before or after it - the row's second half, measured as already true and
-/// pinned here so the fix below cannot quietly break it.
+/// A package that prefixes every call with `cd "$(git rev-parse --show-toplevel)" &&` is working
+/// in its own worktree, and the prefix is not a widening. `2>&1` and a pipe into a read-only filter
+/// are not either, before or after it.
 #[test]
 fn a_cd_into_the_sessions_own_worktree_does_not_widen_the_call() {
     for command in [
@@ -271,12 +260,9 @@ fn a_range_computed_in_the_command_is_the_sessions() {
     }
 }
 
-/// `sed -n '/PAT/,+25p' FILE` — a regex address with a line OFFSET, GNU sed's `addr,+N`
-/// for "the match and the next 25 lines" — was not in the print-only script's address grammar,
-/// so the seed's `sed -n*` row refused it and the ownership screen asked about a read: the
-/// script word, starting with `/`, was placed as the path `/PAT/,+25p` and the call read as a
-/// read of the host. The plain line range already read and is pinned beside it, so the
-/// widening cannot quietly move it; every writing sibling of the offset form still asks.
+/// `sed -n '/PAT/,+25p' FILE` is a print-only read: the regex address with GNU sed's `addr,+N`
+/// offset is in the script's address grammar, so the script word is placed as a path, not as the
+/// host read `/PAT/,+25p`. Every writing sibling of the offset form still asks.
 #[test]
 fn a_printed_range_with_an_offset_address_is_the_sessions() {
     for command in [
@@ -304,10 +290,9 @@ fn a_printed_range_with_an_offset_address_is_the_sessions() {
     }
 }
 
-/// A substitution that is exactly git's "where am I" (`--show-toplevel`, `--show-prefix`,
-/// `--git-dir`) resolves to the workspace, so `cd /home/dead && cd "$(git rev-parse
-/// --show-toplevel)" && rm -rf crates` is placed in the worktree. Any other unresolved target
-/// leaves the directory where it was.
+/// A substitution that is git's "where am I" (`--show-toplevel`, `--show-prefix`, `--git-dir`)
+/// resolves to the workspace, so `cd /home/dead && cd "$(git rev-parse --show-toplevel)" && rm -rf
+/// crates` is placed in the worktree. Any other unresolved target leaves the directory as it was.
 #[test]
 fn a_cd_back_to_the_tree_by_asking_git_resolves_to_the_workspace() {
     // The delete's target is placed where the `cd` left the shell: resolved to the workspace, it
@@ -334,20 +319,18 @@ fn a_cd_back_to_the_tree_by_asking_git_resolves_to_the_workspace() {
             "{command} is not the session's own work"
         );
     }
-    // And a READ of the same line still asks, which is the screen being honest rather than the
-    // fix falling short: the line did `cd` into the operator's home, and a read screen places
-    // against where the shell is - the cwd the substitution resolves to is what the unit test
-    // under `Baseline::of_command` pins, not what takes a host read off the ask list.
+    // A READ of the same line still asks: the line did `cd` into the operator's home, and a read
+    // screen places against where the shell is. The cwd the substitution resolves to is what
+    // `Baseline::of_command` pins, not what takes a host read off the ask list.
     assert!(
         automode("cd /home/dead && cd \"$(git rev-parse --show-toplevel)\" && wc -l crates/tools/src/lib.rs").is_err(),
         "the line cd'd into the operator's home"
     );
 }
 
-/// The third shape was already a read on main - the sqlite3 arm reads the `-readonly`
-/// flag and a URI whose query says `mode=ro` or `immutable=1`, and takes the read back for the
-/// dot-commands that write whatever the mode says - so this pins the URI spellings beside the
-/// flag, and the same URIs WITHOUT the read-only query stay writes.
+/// The sqlite3 arm reads the `-readonly` flag and a URI whose query says `mode=ro` or
+/// `immutable=1`, taking the read back for dot-commands that write whatever the mode says. This
+/// pins the URI spellings beside the flag; the same URIs WITHOUT the read-only query stay writes.
 #[test]
 fn a_database_uri_opened_read_only_is_a_read() {
     for command in [
@@ -372,11 +355,9 @@ fn a_database_uri_opened_read_only_is_a_read() {
     }
 }
 
-/// A package that serialises its own calls with `flock` was asked about every one of them,
-/// because `flock` was a program the table had never heard of - so no `allow_session` could cover
-/// it and the card said "a program in it is not classified". `flock` is a wrapper: the lock file is
-/// the write it holds, and the command under the lock is judged on its own words. A read-only one
-/// is the session's own work exactly as the same command without the lock is.
+/// `flock` is a wrapper: the lock file is the write it holds, and the command under the lock is
+/// judged on its own words. A read-only one is the session's own work exactly as the same command
+/// without the lock is.
 #[test]
 fn a_flock_around_the_packages_own_read_is_the_sessions() {
     for command in [
@@ -413,12 +394,8 @@ fn a_destructive_command_under_a_lock_still_asks() {
 }
 
 /// `command -v X` is the shell answering where a name resolves, and `git --version` prints a
-/// version. Neither reaches anything, so neither is a reason to ask - and neither was a reason a
-/// grant could be taken on, which is what the report hit: the card for
-/// `command -v filterdiff awk python3; git --version` read `[execute_code unknown]` and named
-/// `filterdiff` and `git` as programs that are not classified, because `Unknown` is the one intent no
-/// grant can be taken on and the one intent this screen refuses to place. `type`, `which` and `hash`
-/// already read as reads; they are in this list so the family cannot drift apart again.
+/// version. Neither reaches anything, so neither asks; `type`, `which` and `hash` read as reads and
+/// are in this list so the family cannot drift apart.
 #[test]
 fn a_name_lookup_and_a_version_print_are_reads_of_the_shell() {
     for command in [
@@ -516,10 +493,9 @@ fn a_build_wrapped_in_a_priority_and_a_cpu_mask_is_the_sessions() {
     }
 }
 
-/// The residual, pinned as the pair: layer A reads `taskset -p` as `kill`'s reach, so no grant
-/// over a build reaches it. The automode screen asks about effects that LAND somewhere and a
-/// signal lands nowhere, so it is admitted there, as `kill 1234` is. Refusing
-/// `Intent::ProcessControl` would also refuse the shell's own job control.
+/// The residual, pinned as the pair: layer A reads `taskset -p` as `kill`'s reach, so no grant over
+/// a build reaches it, while the automode screen asks about effects that land somewhere and admits
+/// a signal as `kill 1234`. Refusing `ProcessControl` would refuse the shell's own job control.
 #[test]
 fn a_signal_to_a_process_outside_the_call_is_admitted_by_the_screen_too() {
     for command in ["taskset -p 0f 1234", "taskset --pid 0x1f 1234", "kill 1234"] {
@@ -531,12 +507,9 @@ fn a_signal_to_a_process_outside_the_call_is_admitted_by_the_screen_too() {
     }
 }
 
-/// The status report a session writes for itself: its own reflog, its worktrees, its remotes and
-/// its log, chained and piped. Every line of it reads the repository, and the whole of it asked -
-/// the card the deslop run of 2026-12-28 died on, which sat 300 s with no head attached while the
-/// scheduler's run had already failed. `git remote -v` was the blocker: it reads `.git/config`, and
-/// read as `Network` it is the one intent that ends `ownership::admits`, so the screen refused the
-/// line and a guard model was asked about a `git log`.
+/// The status report a session writes for itself: its own reflog, worktrees, remotes and log,
+/// chained and piped. Each line reads the repository; `git remote -v` reads `.git/config` and must
+/// not read as `Network`, the one intent that ends `ownership::admits`.
 #[test]
 fn a_read_only_git_status_report_is_the_sessions() {
     let command = "git reflog -20 --date=iso && echo --- && git worktree list | head -20 \
@@ -558,10 +531,9 @@ fn a_read_only_git_status_report_is_the_sessions() {
     }
 }
 
-/// The pair that keeps the last test honest, at the one point where the difference shows. A read is
-/// admitted at `always-ask` by the point itself, so a WRITE that reads as a read is admitted there
-/// too — no adjudicator, no card. That is what `git reflog expire` was. The write forms still
-/// reach somebody.
+/// The pair that keeps the last test honest: a read is admitted at `always-ask` by the point
+/// itself, so a WRITE that reads as a read is admitted there too, with no adjudicator and no card.
+/// The write forms still reach somebody.
 #[test]
 fn the_write_form_of_a_read_only_git_verb_asks_where_the_read_does_not() {
     for command in ["git reflog -20 --date=iso", "git worktree list"] {
@@ -586,9 +558,9 @@ fn the_write_form_of_a_read_only_git_verb_asks_where_the_read_does_not() {
     }
 }
 
-/// The 02:00 deslop run (`letibot.deslop-1798506003052`) was asked about its status report: a `cd`
-/// into its own worktree, a git read, `echo`, an `&&`-`||` subshell, `which`. Every one of those
-/// reads, alone and chained, so none of them is what asked — the chain is the session's own work.
+/// A status report made of a `cd` into the session's own worktree, a git read, `echo`, an `&&`-`||`
+/// subshell and `which`: every one of those reads, alone and chained, so the chain is the session's
+/// own work.
 #[test]
 fn a_read_only_status_chain_is_the_sessions_even_with_a_subshell() {
     let sha = "e15c21433f04562c864e3f2624df3811ce7ac819";

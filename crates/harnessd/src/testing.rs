@@ -29,13 +29,8 @@ pub(crate) fn wait_until(deadline: Duration, mut cond: impl FnMut() -> bool) -> 
 }
 
 /// One at a time in the whole lib binary: a test that SPAWNS a real process and reads its
-/// `/proc/<pid>/stat` stamp cannot share the run with another doing the same. Two of them at once
-/// on a loaded box leave a spawned job whose pid is not readable yet, and the reader in the other
-/// test says `pid <n> never had a stamp` (`kept_jobs` at eight threads).
-///
-/// A mutex rather than a `serial` test group because the operator's run is `cargo test`, where
-/// nextest's groups do not apply; `.config/nextest.toml` puts the same tests in the group as well,
-/// so the gate holds them apart ACROSS processes, which a mutex inside one binary cannot.
+/// `/proc/<pid>/stat` stamp cannot share the run with another doing the same. A mutex, not a
+/// `serial` test group, because the operator's run is `cargo test`; nextest's group holds too.
 pub(crate) fn serial_stamps() -> std::sync::MutexGuard<'static, ()> {
     static ONE: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
     ONE.get_or_init(|| std::sync::Mutex::new(()))
@@ -87,9 +82,8 @@ pub(crate) fn a_running_job(id: &str) -> JobView {
 }
 
 /// A CHILD's job table, as its parent's listing reads it: the rows the test handed, and nothing
-/// that runs, kills or scopes. `HarnessTaskRunner::child_hosts` hands one of these up per RUNNING
-/// child, and the daemon's listing has to be testable without a second process host - this box
-/// cannot start a confined one, and a real child would need a model.
+/// that runs, kills or scopes. `HarnessTaskRunner::child_hosts` hands one up per RUNNING child,
+/// so the daemon's listing is testable without a second process host or a real child model.
 #[derive(Default)]
 pub(crate) struct ChildTable {
     jobs: Vec<JobView>,

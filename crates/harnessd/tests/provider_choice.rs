@@ -143,8 +143,8 @@ fn a_resume_restores_the_sessions_own_model_and_a_unknown_preset_is_refused_by_n
     );
 }
 
-/// A session with no row for a choice resumes on the daemon's default - what it always did, and the
-/// reason NULL is not backfilled: a store recorded before this column existed has no opinion.
+/// A session with no row for a choice resumes on the daemon's default, which is why NULL is not
+/// backfilled: a store recorded before this column existed has no opinion.
 #[test]
 fn a_session_that_never_chose_resumes_on_the_daemon_default() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {

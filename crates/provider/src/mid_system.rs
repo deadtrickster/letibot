@@ -1,23 +1,6 @@
-//! Whether one door can take a system message AFTER the conversation has started.
-//!
-//! A `TranscriptItem::System` that is not the first item is a real instruction - the summary
-//! turn's, a `/models` update, a restart notice - and the daemon appends it rather than rewriting
-//! message 0, because rewriting the head of a long conversation costs a full cold re-prefill.
-//! Whether those words may be SENT as `{"role": "system"}` is the DOOR's fact and not the
-//! transcript's:
-//!
-//! - OpenAI's chat-completions API takes a system message anywhere in the list, so a door on it
-//!   keeps what it has always sent ([`MidSystem::Native`]).
-//! - Anthropic's messages API has `system` at the top level only, and Google's GenAI has no
-//!   system role at all: on those, the words go in a user turn ([`MidSystem::AsUser`]).
-//! - A server that renders the conversation with the model's OWN chat template answers a later
-//!   system message with a `500` no retry can lift - Qwen's template raises
-//!   `System message must be at the beginning.`
-//!
-//! Three sources decide it, in this order: a refusal that named the template rule (the server
-//! proved it, so the flip holds for the rest of the daemon's life); the operator's `mid_system`
-//! in `[provider.<name>]`, for a door they know better than this build does; and the default the
-//! protocol - or, on a door the operator hosts, its own `/props` chat template - implies.
+//! Whether one door can take a system message AFTER the conversation has started: a later
+//! `TranscriptItem::System` is a real instruction, and whether it goes as `{"role": "system"}`
+//! is the door's fact, decided by a refusal, the operator's `mid_system`, then the protocol.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -77,17 +60,9 @@ impl MidSystem {
         !matches!(protocol, Protocol::AnthropicMessages | Protocol::GenAi)
     }
 
-    /// What a llama-server's own chat template does with a system message that is not the first.
-    ///
-    /// Read off the template text, because that is what the server will render: a template that
-    /// raises for one is a door that must be sent [`MidSystem::AsUser`]. Two shapes are known -
-    /// Qwen's own sentence, and a `raise_exception` whose guarding `{%- if %}` tests the role,
-    /// which is the same rule written without that phrase.
-    ///
-    /// A door whose server reports a template answers [`MidSystem::AsUser`] whatever this says: a
-    /// template that takes a later system message still places the leading block and the tools
-    /// the server attaches to it, and the server pins its preamble checkpoint at that block's end.
-    /// See [`crate::openai::OpenAiProvider::mid_system`].
+    /// What a llama-server's own chat template does with a system message that is not the first:
+    /// read off the template text, where Qwen's sentence or a guarding `raise_exception` means
+    /// [`MidSystem::AsUser`]. A server that reports a template answers that whatever this says.
     pub fn for_a_template(template: &str) -> MidSystem {
         let t = template.to_ascii_lowercase();
         if t.contains("must be at the beginning") {
@@ -113,17 +88,8 @@ impl MidSystem {
 }
 
 /// Whether the transcript's first row IS the system prompt, so a door may leave its own prompt
-/// string out of the request in favour of it.
-///
-/// The ORIGIN is the fact and the position is not. `SystemOrigin::Bootstrap` is the row a resumed
-/// or imported transcript carries as message 0 — the type's own words are "the system prompt the
-/// session opened with; part of the stable prefix". Every note the harness writes at the head of a
-/// NEW transcript is `SystemOrigin::Update`, which the type defines as "a later change, appended
-/// after the cached history": a compaction's summary, a prune, a re-seat, and the `system` message
-/// an HTTP caller sends to this daemon's own head (`harnessd::httphead`).
-///
-/// Reading the position instead would drop the harness's instructions from every later request
-/// and move the request's head off its shared prefix, re-prefilling the conversation at a fork.
+/// string out of the request. The ORIGIN is the fact, not the position: `Bootstrap` is the prompt,
+/// and every note the harness writes at the head is `Update`; position would move the shared head.
 pub fn leads_with_the_prompt(items: &[TranscriptItem]) -> bool {
     matches!(
         items.first(),

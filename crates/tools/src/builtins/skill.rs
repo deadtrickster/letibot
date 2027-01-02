@@ -1994,7 +1994,7 @@ mod tests {
     }
 
     /// The cap is a count, and the tail says how many it left out: an operator who pins a hundred
-    /// skills must not be handed a prompt that no longer fits.
+    /// skills must not be handed a prompt that does not fit.
     #[test]
     fn the_index_stops_at_its_cap_and_says_how_many_more_there_are() {
         let names: Vec<String> = (0..INDEX_MAX_ROWS + 5)
@@ -2346,7 +2346,7 @@ mod tests {
     }
 
     /// The second tier is filled from the live read: a new skill is embedded on first sight and
-    /// a removed one is no longer ranked.
+    /// a removed one drops out of the ranking.
     #[test]
     fn the_tier_follows_the_skills_on_disk() {
         let root = temp_root("reload-tier");
@@ -2444,8 +2444,8 @@ mod tests {
     }
 
     /// A missing capability hides the skill and says which one; a seat that has it shows the
-    /// skill. `mcp__server` and `mcp__server__*` are the same server, checked the way the declared
-    /// `mcp__` tools already were.
+    /// skill. `mcp__server` and `mcp__server__*` are the same server, checked as the declared
+    /// `mcp__` tools are.
     #[test]
     fn a_missing_capability_names_itself_and_a_present_one_satisfies_it() {
         let skill = Skill {

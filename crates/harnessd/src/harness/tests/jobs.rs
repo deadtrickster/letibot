@@ -375,9 +375,9 @@ mod job_tail {
         (view.command, view.state, slice)
     }
 
-    /// A host over a temp root, or nothing when this box cannot delegate a cgroup v2 subtree: CI's runner is such a box,
-    /// where the harness's own cgroup is not writable. A `#[ignore]` would be a green suite that measured nothing, so the
-    /// absence is SAID and `LETIBOT_REQUIRE_APPARATUS=1` refuses it.
+    /// A host over a temp root, or nothing when this box cannot delegate a cgroup v2 subtree: CI's
+    /// runner is such a box, where the harness's own cgroup is not writable. A `#[ignore]` would be
+    /// a green suite that measured nothing, so the absence is SAID and the require flag refuses it.
     fn a_host(name: &str) -> Option<(std::path::PathBuf, std::sync::Arc<HostProcesses>)> {
         letibot_tokencore::apparatus::present(
             "a process-lifetime tree (cgroup v2; process groups on macOS)",
@@ -393,9 +393,9 @@ mod job_tail {
         Some((root, std::sync::Arc::new(host)))
     }
 
-    /// The measured defect: a compound command whose preamble writes to the capture and whose work redirects to a file.
-    /// The window must answer with the FILE's tail whatever the capture holds, and the capture's bytes must be counted,
-    /// not hidden: the fresh read says how many are outside the window and which file the window is.
+    /// A compound command whose preamble writes to the capture and whose work redirects to a file:
+    /// the window must answer with the FILE's tail whatever the capture holds, and the capture's
+    /// bytes must be counted, not hidden - the fresh read says how many are outside the window.
     #[test]
     fn a_preamble_in_the_capture_does_not_stop_the_window_being_the_file() {
         let Some((root, host)) = a_host("compound") else {
@@ -489,9 +489,9 @@ mod job_tail {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A running job's output is readable by the off-worker source, and grows as it does: the operator's session showed
-    /// 1.8 KB written and Enter drew nothing, because the read was queued behind the turn. It must read a job that has
-    /// not settled, and a handle the host never held is `None`, which sends the read to the worker and the store.
+    /// A running job's output is readable by the off-worker source and grows as it does: the read
+    /// must not queue behind the turn. A job that has not settled must read, and a handle the host
+    /// never held is `None`, which sends the read to the worker and the store.
     #[test]
     fn a_running_jobs_window_is_read_live_and_grows() {
         let Some((root, host)) = a_host("running") else {

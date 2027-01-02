@@ -1,12 +1,6 @@
 //! Every message that names a tool must name one the seat it is shown to actually holds; a child
-//! told to call `job_kill` without it goes looking for a pid to signal.
-//!
-//! Two claims:
-//!
-//! 1. Every role that lists `bash` also lists the verbs `bash`'s own text names ([`BESIDE_BASH`]),
-//!    so `bash`'s one schema string is true wherever it is seated.
-//! 2. Every message composed around a job names only what that seat holds, and a seat holding
-//!    none of the verbs is told the fallback - which covers a seat narrowed below its role.
+//! told to call `job_kill` without it goes looking for a pid to signal. Every role listing `bash`
+//! lists the verbs [`BESIDE_BASH`] names, and a message names only what its seat holds.
 
 use super::*;
 use crate::runtime::BESIDE_BASH;
@@ -76,8 +70,7 @@ fn named(text: &str) -> Vec<&'static str> {
 
 /// Claim 1: a role that can run a command can follow up what it starts - `bash` never travels
 /// without the job verbs its own text tells the model to call. The converse is NOT the rule: a seat
-/// refused a shell keeps them, because they read and shape output it may still be shown (its own
-/// from an earlier open, a child's), which `crates/harnessd/tests/wired.rs` pins for the runner.
+/// refused a shell keeps them, because it may still be shown a job.
 #[test]
 fn every_role_with_bash_holds_the_job_verbs_beside_it() {
     for (name, role) in roles() {
@@ -93,7 +86,7 @@ fn every_role_with_bash_holds_the_job_verbs_beside_it() {
             );
         }
     }
-    // And the coder child - the seat the report measured - holds every verb it was missing.
+    // The coder child holds every one of them.
     let coder = crate::runtime::roles::m2_coder();
     for verb in [
         "job_output",

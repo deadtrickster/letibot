@@ -48,11 +48,9 @@ pub fn spawn(registry: Arc<Registry>) {
     let _ = std::thread::Builder::new()
         .name("late-scope".into())
         .spawn(move || {
-            // The LATCH belongs to this path and not to `watch`. It is one answer for the whole
-            // process, kept so that every session's next wake says what systemd said
-            // (`Harness::wake` asks [`answer`]). Latched inside `watch`, a unit test that drives
-            // `watch` authored that sentence for every other session in the binary - and a wake
-            // that finds a notice it did not earn opens a real turn to say it.
+            // The LATCH belongs to this path, not to `watch`: one answer for the whole process,
+            // so every wake says what systemd said (`Harness::wake` asks [`answer`]). Latched in
+            // `watch`, a unit test would author that sentence for every other session.
             if let Some(said) = watch(&registry, &path, Duration::from_secs(1)) {
                 let _ = ANSWER.set(said);
             }
@@ -107,9 +105,8 @@ mod tests {
     #[test]
     fn a_late_answer_is_warned_on_every_live_session() {
         // `testing::scratch` rather than `late-scope-<pid>`: the pid repeats from run to run (each
-        // test binary is in a pid namespace of its own) and `/tmp` is shared, and `watch` removes
-        // this directory once it has read the probe - so two runs on one name read and clear each
-        // other's probe file.
+        // test binary has its own pid namespace), `/tmp` is shared, and `watch` removes the
+        // directory once read - so two runs on one name would clear each other's probe file.
         let dir = letibot_sessionlog::testing::scratch("late-scope");
         let path = dir.join("answer");
         std::fs::create_dir_all(&dir).unwrap();
@@ -139,10 +136,9 @@ mod tests {
             said.as_deref().is_some_and(|s| s.contains("accepted")),
             "{said:?}"
         );
-        // The rake, and the reason the latch moved out of `watch`: this test runs in the same
-        // binary as every harness test that wakes, and a latched answer reads as news to each of
-        // them. On a box with no model seated that turn goes to a dead endpoint and is waited out
-        // on the production ladder, which is how one test's probe made another test run forever.
+        // Why the latch is not inside `watch`: this test runs in the same binary as every
+        // harness test that wakes, and a latched answer reads as news to each of them - a turn
+        // to a dead endpoint, waited out on the production ladder.
         assert!(
             answer().is_none(),
             "a driven probe does not latch the answer"

@@ -43,8 +43,7 @@ pub fn persist_path() -> Option<PathBuf> {
 /// ordinals, so adding a level between two of these is one variant and no new rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// Warnings and the once-per-life lines. The default: what the log said before this module
-    /// existed, less the periodic readings.
+    /// Warnings and the once-per-life lines. The default level, without the periodic readings.
     Warn = 0,
     /// Plus the idle pass's activity.
     Info = 1,
@@ -115,8 +114,8 @@ pub fn read_persisted() -> Option<Result<Level, String>> {
 }
 
 /// What the file AT `path` says: the half of [`read_persisted`] that needs no environment. A
-/// test hands in its own path, so testing what a persist file says no longer moves [`FILE_ENV`]
-/// for the whole process and sits on a lock while it does.
+/// test hands in its own path, so testing a persist file does not move [`FILE_ENV`] for the
+/// whole process or sit on a lock while it does.
 pub fn read_persisted_at(path: &Path) -> Option<Result<Level, String>> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -165,10 +164,9 @@ pub fn save_to(path: &Path, level: Level) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// The level is process-wide state and these tests run in one process: the lock is what makes
-    /// "the default is warn" a true sentence while they run, and every test that moves the level
-    /// takes it and puts it back. The persist file is read through [`read_persisted_at`] at an
-    /// explicit path, so no test in here moves the process environment.
+    /// The level is process-wide state and these tests run in one process: the lock makes "the
+    /// default is warn" true while they run, and every test that moves the level takes it and puts
+    /// it back. The persist file is read through [`read_persisted_at`], never the environment.
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Holds [`LOCK`] and leaves the level at `Warn`.
@@ -190,8 +188,7 @@ mod tests {
         }
     }
 
-    /// The default is the level a daemon starts on: what the log said before this module
-    /// existed, less the periodic readings.
+    /// The default is the level a daemon starts on: warnings, without the periodic readings.
     #[test]
     fn a_fresh_daemon_is_on_warn_and_warn_is_the_quietest_level() {
         // `set` is the only door, so the default is whatever the static starts at - pinned

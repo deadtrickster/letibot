@@ -382,9 +382,7 @@ impl Perimeter {
 
     /// The `[perimeter.<name>.env]` pairs, as a placement hands them to another machine: the
     /// literals, which may be spelled, and the values a file or a command gave, which are secrets
-    /// and may not. Only `env`: a named `secrets` grant is the seat's own injection and is not a
-    /// placement's business. Every entry is checked by the table's own rule again, and one that
-    /// cannot be read comes back as a line rather than a silent absence.
+    /// and may not. Only `env`: a `secrets` grant is the seat's own injection, not a placement's.
     pub fn env_pairs(&self, home: &Path) -> EnvPairs {
         let label = self.label();
         let mut pairs = EnvPairs::default();

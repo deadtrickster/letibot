@@ -1,9 +1,6 @@
 //! A list pane's `/` filter: which pane it narrows, the composer's words held aside while its line
-//! is the filter, and the one predicate every pane's rows are narrowed by.
-//!
-//! The line is the composer's - one buffer, so typing, undo and the cursor are the editor's, exactly
-//! as the session list's search is. What the words MEAN is `app::query`'s, so a `"quoted phrase"`
-//! and a `re:` pattern narrow a pane the way they narrow the session list.
+//! is the filter, and the predicate every pane's rows are narrowed by. The line is the composer's,
+//! so typing, undo and the cursor are the editor's; what the words mean is `app::query`'s.
 
 use super::*;
 

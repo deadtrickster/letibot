@@ -1,9 +1,6 @@
 //! A deploy replaces a package's daemon underneath the head that is HOLDING it. The holder is owed
-//! one quiet line naming the build, and a session it can still drive: never
-//! `failed: the daemon closed this connection`. Measured on every package a re-exec moved onto a new
-//! build (2026-12-31, three in one night): the goodbye carried the plain `daemon shutting down`
-//! fallback, so a handover read as a death and the session - which was alive the whole time - was
-//! reported as failed to whoever was waiting on it.
+//! one quiet line naming the build, and a session it can still drive: never `failed: the daemon
+//! closed this connection` on a handover, which reads as a death of a session that stayed alive.
 
 #[path = "support/world.rs"]
 mod world;

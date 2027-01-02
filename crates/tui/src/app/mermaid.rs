@@ -1,16 +1,6 @@
 //! Diagram fences drawn as pictures: mermaid through the render service in `[render]`, draw.io
-//! in-process (`app::drawio`), the disk cache keyed by hash(source, theme, width), and the one
-//! render in flight. A draw.io file a tool read or wrote takes the same path.
-//!
-//! Rendering runs in the HEAD, not the daemon. The head is what draws a picture (the kitty
-//! protocol is the head's connection to a terminal), the theme is the terminal's own background
-//! (`RenderConfig::light`), and the cache is the operator's disk cache - shared by every head and
-//! session on the box, so the same diagram is rendered once. The daemon would need a protocol
-//! change to hand pictures back and would still not know the terminal's cell box.
-//!
-//! A render is asked for on the clock and never on the frame, like a PDF page: the worker reads
-//! the cache first, then `POST`s to the service and writes the cache, and the head collects the
-//! answer on the next tick. Until the picture lands the fence draws as source exactly as before.
+//! in-process (`app::drawio`), the disk cache keyed by hash(source, theme, width). Rendering runs
+//! in the head, which owns the kitty connection and knows the terminal's theme and cell box.
 
 use super::*;
 use std::cell::RefCell;
@@ -272,9 +262,8 @@ pub(crate) fn width_px(cols: usize) -> u32 {
 }
 
 /// The same diagram drawn left to right, when a top-down flowchart came back too tall to read: one
-/// taller than twice its width is a sliver at the card's width whatever its resolution. `None`
-/// whenever the swap is not safe: another diagram type, a direction already horizontal, or no
-/// direction header to rewrite in place (a config block or comment in front of it is skipped).
+/// taller than twice its width is a sliver at the card's width. `None` when the swap is not safe:
+/// another diagram type, a direction already horizontal, or no direction header to rewrite.
 pub(crate) fn swap_tall_source(source: &str) -> Option<String> {
     let raw: Vec<&str> = source.split_inclusive('\n').collect();
     fn content(line: &str) -> &str {
@@ -721,10 +710,8 @@ impl App {
                 drawn.clear();
             }
             // No history invalidation here: a width, theme, protocol or config change already
-            // invalidated the rows that drew the old answer (body_window, `set_proto`, Background,
-            // `set_render_config`). A tick that invalidated on its own would throw away rows
-            // between two frames, and a key sliding the view would see a history that vanished
-            // under it.
+            // invalidated the rows that drew the old answer. A tick that invalidated on its own
+            // would throw away rows between two frames.
         }
         // A render past its deadline is a wedged browser, not a slow diagram: say so and let the
         // worker's answer, if it ever comes, be dropped by the generation check.
@@ -1205,8 +1192,7 @@ impl App {
 
     /// A click on a diagram card, or Enter over the newest one: the picture whole, in the viewer
     /// that scrolls a diagram taller than the pane - or, while no picture has landed, the raw
-    /// source in a popup. A tool row's draw.io file has no fence: only its
-    /// picture opens.
+    /// source in a popup. A tool row's draw.io file opens only its picture.
     pub(crate) fn open_mermaid(&mut self, item_id: &str, index: usize) {
         let Some(item) = self.items.iter().find(|i| i.item_id == item_id) else {
             return;

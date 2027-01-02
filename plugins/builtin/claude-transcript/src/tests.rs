@@ -506,7 +506,7 @@ fn a_clip_says_how_much_it_left() {
 
 #[test]
 fn a_stamp_is_a_date_and_how_long_ago() {
-    // 2026-10-28T22:38:00Z, which is the mtime of the transcript this tool was written against.
+    // 2026-10-28T22:38:00Z, the mtime of the transcript fixture.
     let ms = 1_793_227_080_000u64;
     let said = stamp(ms, ms + 3 * 3_600_000);
     assert_eq!(said, "2026-10-28 22:38 (3 h ago)", "{said}");

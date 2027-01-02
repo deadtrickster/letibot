@@ -295,7 +295,7 @@ fn a_bell_goes_to_the_connections_the_event_is_about_and_not_to_a_reader() {
         "a session with nothing under the tag is not rung by a post"
     );
 
-    // `s-b` posts under the same tag: now it is a member, and the claim is news to it.
+    // `s-b` posts under the same tag: it is a member, so the claim is news to it.
     post(&b, "p2", "ram", "2 GB");
     let _ = wait_for(&eb, "its own post", Duration::from_secs(2));
     let _ = wait_for(&ea, "s-b's post", Duration::from_secs(2));
@@ -390,7 +390,7 @@ fn a_closed_connection_gives_its_claim_back_at_once_and_says_so() {
 #[test]
 fn the_clock_takes_back_a_claim_whose_beat_stopped() {
     let scratch = Scratch::new("sweep");
-    // A room whose lease is 200 ms, so the test does not wait out the real ninety seconds.
+    // A short lease, so the test does not wait out the real one.
     let server =
         Server::with_options(&scratch.socket(), Room::with_lease_ms(200), 50).expect("a socket");
     let (a, _ea) = client(&server, "s-a");
@@ -429,8 +429,8 @@ fn the_clock_takes_back_a_claim_whose_beat_stopped() {
 #[test]
 fn the_daemon_beats_for_a_session_while_its_turn_runs() {
     let scratch = Scratch::new("beat");
-    // A lease of 300 ms: a session that never beats loses its item inside the test's patience, and
-    // one whose daemon beats keeps it. That difference IS the feature.
+    // A short lease: a session that never beats loses its item inside the test's patience and one
+    // whose daemon beats keeps it. That difference IS the feature.
     let server =
         Server::with_options(&scratch.socket(), Room::with_lease_ms(300), 100).expect("a socket");
     let (a, _ea) = client(&server, "s-a");
@@ -443,8 +443,8 @@ fn the_daemon_beats_for_a_session_while_its_turn_runs() {
         },
     );
 
-    // The turn runs - and the daemon, not the model, says so: its beats refresh the lease twice
-    // over, which a claim nobody beat for would not have survived at a 300 ms lease.
+    // The turn runs - and the daemon, not the model, says so: its beats keep refreshing the lease,
+    // which a claim nobody beat for would not survive.
     let beat = a.start_beating();
     let claim_beat = beat_ms(&a);
     wait_until("the daemon's beats to refresh the lease twice", || {

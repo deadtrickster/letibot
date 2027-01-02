@@ -27,7 +27,7 @@ pub enum KeeperDecision {
     NeedsPerson,
     /// The tree moved under the note's prose, and the keeper repaired it through `notes`.
     Changed,
-    /// A reference no longer resolves. The keeper repaired it where it could, or said why not.
+    /// A reference that does not resolve. The keeper repaired it where it could, or said why not.
     StaleReferences,
     /// The references resolve and the prose still holds: nothing to do.
     Checked,
@@ -66,7 +66,7 @@ impl KeeperDecision {
 /// different piece of machinery, and the words are the ones the report renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Evidence {
-    /// References that no longer resolve: [`crate::references`], mechanical.
+    /// References that do not resolve: [`crate::references`], mechanical.
     References,
     /// A note superseded by another: the similarity door ([`Supersession`]), the same
     /// arithmetic as the write gate, so the same floor.

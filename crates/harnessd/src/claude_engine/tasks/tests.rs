@@ -205,7 +205,7 @@ fn the_notice_names_the_task_its_ending_and_where_its_output_is() {
     );
     assert!(both.contains("`a6f211fc1` completed"), "{both}");
 
-    // The 2026-12-28 ending: the process went with the task, and nothing names an output file.
+    // The ending where the process went with the task: nothing names an output file.
     see(&tasks, p, MONITOR);
     tasks.process_ended(p);
     let gone = settled_notice(&tasks.take_untold());

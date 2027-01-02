@@ -74,9 +74,8 @@ pub enum Seat {
 }
 
 /// `[seat] default` as the seat's file says it, for a seat with no head. The ladder does not read
-/// the file: whoever does hands the word in on the request. These are the same two answers as
-/// `leticode_config::SeatDefault`, spelled here to keep the crate pure. `Vm` is the default here
-/// for the same reason it is the key's default there: a file that says nothing wants a guest.
+/// the file: whoever does hands the word in on the request. Same two answers as
+/// `leticode_config::SeatDefault`, spelled here to keep the crate pure; `Vm` is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeatDefault {
@@ -113,9 +112,8 @@ pub struct Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moving: Option<String>,
     /// `[seat] default` for this start's workspace. Rule 8 takes a warm VM slot only for a seat
-    /// whose file wants a guest, so a box with a free tap cannot move a `host` seat into one.
-    /// `Vm` is what a request built without reading the file says, which is what a file that
-    /// says nothing says too.
+    /// whose file wants a guest, so a box with a free tap cannot move a `host` seat into one. `Vm`
+    /// is what a request built without reading the file says, and what a silent file says too.
     #[serde(default)]
     pub seat_default: SeatDefault,
 }
@@ -716,9 +714,8 @@ fn placed(
 ) -> Placed {
     let host = host_name(snap, s);
     // 8: seat-default - an interactive seat stays on the host; a headless one takes a VM where a
-    // tap is free THERE and `[seat] default` wants a guest. A warm slot is an offer, not an
-    // order: the file's word decides which seat takes it. An unread fact refuses nothing and
-    // grants nothing, and `[seat] default` decides at the start wherever this one does not answer.
+    // tap is free THERE and `[seat] default` wants a guest. A warm slot is an offer, not an order:
+    // an unread fact refuses nothing and grants nothing; `[seat] default` decides the rest.
     let (ready, free) = match s {
         Spot::Host(h) => (h.vm_ready, h.vm_free),
         // This box's own VM facts are its `HostState` too, when `hosts.toml` names this machine.

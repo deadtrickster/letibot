@@ -52,9 +52,9 @@ impl AgentLedger {
         entry.clone()
     }
 
-    /// This tag's agent is back - it was gone, and the daemon has just seated it again. That is the
-    /// one event the count exists for, and why `seat` and `reseat` are two calls: a caller that has
-    /// not checked liveness must not be able to inflate the number.
+    /// This tag's agent is back after being gone: the one event the count exists for, and why
+    /// `seat` and `reseat` are two calls — a caller that has not checked liveness must not be able
+    /// to inflate the number.
     pub fn reseat(&self, tag: &str, session: &str, now: u64) -> TagAgent {
         let tag = key(tag);
         let mut g = self.lock();

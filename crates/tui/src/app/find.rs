@@ -1,8 +1,6 @@
 //! The find bar: one line that searches the open conversation, or the project's conversations.
-//!
-//! The conversation's half is answered by the head itself, over the rows it holds, so a hit is
-//! tinted as the query is typed; the rows it does not hold are asked of the daemon with the same
-//! syntax (`letibot_transcript::search`), and so is every conversation of the project.
+//! The head answers over the rows it holds, tinting a hit as the query is typed; the rest are
+//! asked of the daemon with the same syntax (`letibot_transcript::search`).
 
 use super::*;
 use crate::app::pointer::restyle;
@@ -69,10 +67,8 @@ pub(crate) struct Find {
     /// Which hit the reader is on. `None` before anything matched.
     pub(crate) sel: Option<usize>,
     /// The hit last put ON THE SCREEN, if any. A reader holding the view selects the first hit as
-    /// they type without the view moving (a search must not park a reader mid-keystroke), so the
-    /// bar said `1/4` while nothing was shown, and Enter - `enter next` - went to the second: the
-    /// 12-24 sweep's first Enter landing on `2/4`. The first Enter now shows the hit the bar already
-    /// names, unless the view is on it already.
+    /// they type without the view moving, so Enter shows the hit the bar already names rather than
+    /// the next one, unless the view is on it already.
     pub(crate) shown: Option<usize>,
     /// The project's conversations, from the daemon: what the sessions scope draws.
     pub(crate) results: Vec<SearchHit>,
@@ -323,10 +319,9 @@ impl App {
         }
     }
 
-    /// Move to the next hit (or the one before), wrapping, and put it on the screen. The hit the
-    /// bar names but the screen has not shown is shown first - that is the first Enter's answer for
-    /// a reader who was following the stream (see [`Find::shown`]) - unless it is already in the
-    /// window, where Enter means what it always did.
+    /// Move to the next hit (or the one before), wrapping, and put it on the screen. A hit the bar
+    /// names but the screen has not shown is shown first (see [`Find::shown`]), unless it is
+    /// already in the window.
     pub(crate) fn find_next(&mut self, forward: bool) {
         let unshown = self.find.as_ref().and_then(|f| {
             (forward && f.shown != f.sel)
@@ -392,12 +387,8 @@ impl App {
     }
 
     /// Reveal a row by id, opening the fold that hid it: a row drawn nowhere is a hit the reader
-    /// cannot read, so the run or the window it belongs to is opened.
-    ///
-    /// The anchor is set here rather than through [`App::reveal_row`], whose two guards are about a
-    /// reader's own scroll: a hit is put on the screen from the first letter typed, before any
-    /// frame has said where the window can hold, and a search is exactly the act that may park a
-    /// view nobody has scrolled.
+    /// cannot read. The anchor is set here rather than through [`App::reveal_row`], whose guards
+    /// are about a reader's own scroll: a search may park a view nobody has scrolled.
     pub(crate) fn find_reveal(&mut self, id: &str) {
         if let Some(ordinal) = self.items.iter().position(|it| it.item_id == id) {
             self.fill_to_row(ordinal);

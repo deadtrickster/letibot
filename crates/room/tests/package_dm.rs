@@ -1,8 +1,6 @@
 //! A PACKAGE's one door that must never be shut: the seat that started it. A package sits in its
-//! project's room and nowhere else - its own daemon refuses it the host room the room answers
-//! `cannot see` with - so the seat that started it has to be reachable by every form that seat is
-//! printed by, with no consent ask in the way, and an ask of it has to be held where it can be
-//! read.
+//! project's room only - its daemon refuses it the host room - so that seat must be reachable by
+//! every form it is printed by, with no consent ask, and an ask of it held where it can be read.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -368,10 +366,9 @@ fn a_session_with_no_starter_named_is_a_stranger_like_any_other() {
     );
 }
 
-/// The other half of the relation, which the coordinator of a package hits first: answering it.
-/// The handle a dm header prints is the seat's drawn one (`…<tail>@box`), and the id form crosses a
-/// project line - so both have to reach the package, with no `unknown addressee` and no consent ask
-/// for work the sender itself opened.
+/// Answering the seat that started a package, which its coordinator hits first: the handle a dm
+/// header prints is the seat's drawn one (`…<tail>@box`) and the id form crosses a project line,
+/// so both have to reach the package - no `unknown addressee`, no consent ask for its own work.
 #[test]
 fn the_seat_that_started_a_package_answers_it_by_the_handle_its_header_prints() {
     let dir = Scratch::new();

@@ -218,7 +218,7 @@ fn rss_kib() -> u64 {
 }
 
 /// The window a session asks the door for before its first turn, answered wide. `support::stub`
-/// answers 32 768, and the byte vocabulary counts a token a byte, so a child measured against that
+/// answers 32 768, and the byte vocabulary counts a token a byte, so a child against that window
 /// tries to fold its own prompt before it can be stopped.
 fn write_wide_props(mut stream: std::net::TcpStream) -> std::io::Result<()> {
     use std::io::Write;
@@ -231,10 +231,9 @@ fn write_wide_props(mut stream: std::net::TcpStream) -> std::io::Result<()> {
     stream.flush()
 }
 
-/// A model endpoint that answers the door's own `GET` and takes every round: the request is read and
-/// nothing is written back, so a turn against it is in flight for as long as the test holds it. That
-/// is the state the daemon's idle close found the planner-loop's children in. [`Self::release`] lets
-/// the held rounds end, which is how the test gets the child's own thread out of the way afterwards.
+/// A model endpoint that answers the door's own `GET` and takes every round: the request is read,
+/// nothing is written back, so a turn against it is in flight for as long as the test holds it.
+/// [`Self::release`] lets the held rounds end, so the child's thread can finish.
 struct HangingStub {
     endpoint: Endpoint,
     /// How many rounds have been taken and are now held open.
@@ -321,10 +320,9 @@ fn the_rows_state_and_outcome(store: &Store, handle: &str) -> String {
         .unwrap_or_else(|| "no row".to_string())
 }
 
-/// The incident, at the daemon's own door: a session closed as idle while its child was mid-round.
-/// `Sessions::close` is what the idle reaper's `ReapAct::Close` reaches through the registry, so
-/// this is the whole route - close, `stop_children`, the runner, the slot, the record, the row - and
-/// the row then says the DAEMON closed it, which is what leaves it the parent's to bring back.
+/// A session closed as idle while its child was mid-round, at the daemon's own door:
+/// `Sessions::close` is what the idle reaper reaches through the registry, so this is the whole
+/// route, and the row then says the daemon closed it, which leaves it the parent's to bring back.
 #[test]
 fn a_child_a_daemons_idle_close_stopped_is_resumable() {
     // The child has to run a turn for the close to catch it mid-round, and a child with no
@@ -663,7 +661,7 @@ fn a_daemon(tag: &str, park: Option<Duration>) -> Daemon {
 
 /// [`a_daemon`] with no model behind it: its canned answer is built out of real token ids, so it
 /// needs the box's GGUF, and a test that never asks a model does not. The byte vocabulary is then
-/// the whole apparatus, which is what lets the idle exit be measured where there is no GGUF.
+/// the whole apparatus, which is what lets the idle exit be tested where there is no GGUF.
 fn a_daemon_with_no_model(tag: &str) -> Daemon {
     let dir = TempDir::new(tag);
     let path = dir.path.join("sessions.db");
@@ -899,12 +897,9 @@ fn a_message_to_a_parked_child_reopens_it_from_the_store() {
 // Opening a session reads no list of the store
 // ---------------------------------------------------------------------------
 
-/// A store source that counts how often the WHOLE store is listed.
-///
-/// Every other read a `SessionSource` offers is FORWARDED to the store, which answers it from its
-/// own index: the trait's defaults are `self.list()` filtered in memory, so a double that let them
-/// stand would count a door's single-session `lookup` as a full scan of the store and fail this test
-/// over a read the product never scans for.
+/// A store source that counts how often the whole store is listed. Every other read a
+/// `SessionSource` offers is forwarded to the store, which answers it from its own index; the
+/// trait's defaults filter `self.list()` in memory, which would count a lookup as a full scan.
 struct CountingSource {
     inner: Arc<letibot_harnessd::sessions::StoreSessions>,
     lists: std::sync::atomic::AtomicUsize,
@@ -1302,12 +1297,9 @@ fn a_settled_package_is_archived_by_the_daemon_once_its_head_goes() {
     d.registry.close();
 }
 
-/// A package session is held live while a bridge head is attached, is `closed` after its idle
-/// TTL once the head goes (notice first, daemon let go), and sending to it reopens it with its
-/// transcript intact.
-///
-/// The notice is not a conversation row: this pass holds no ledger, so it goes to the status line
-/// (`idle_closing`) and the journal, and the conversation keeps exactly the rows the model was sent.
+/// A package session is held live while a bridge head is attached, is `closed` after its idle TTL
+/// once the head goes, and sending to it reopens it with its transcript intact. The notice is not a
+/// conversation row: it goes to the status line (`idle_closing`) and the journal.
 #[test]
 fn an_attached_head_holds_a_package_and_it_closes_once_the_head_goes() {
     let _one = serial();
@@ -1490,9 +1482,8 @@ fn a_child_hub(d: &Daemon, child: &str, parent: &str) -> Arc<Hub> {
 }
 
 /// A child that is turning holds its parent: the close of an idle session takes its children with
-/// it ("a child's compute does not outlive it"), so an idle parent destroyed the turn the operator
-/// was watching. The child's turn renews the parent's lease, which is what idleness is measured
-/// from; a child that has answered and gone quiet holds nothing.
+/// it, so an idle parent would destroy the turn the operator is watching. The child's turn renews
+/// the parent's lease, which is what idleness is measured from; a quiet child holds nothing.
 #[test]
 fn a_root_past_its_idle_ttl_is_not_closed_while_its_child_turns() {
     let _one = serial();
@@ -1713,8 +1704,7 @@ fn an_idle_package_whose_repo_names_its_own_daemon_still_closes() {
 
 /// The row a spawn writes for a child session, in `state` with the cause `cause`: this daemon's
 /// instance and a spec a resume can read back. `running` with no cause is the shape a session a
-/// parent started over MCP kept for its whole life, because the settlement is the child thread's and
-/// that thread never exists for a session the worker holds.
+/// parent started over MCP keeps, because the settlement is the child thread's and it has none.
 fn a_spawn_row(
     store: &letibot_tokencore::store::Store,
     child: &str,
@@ -1772,9 +1762,8 @@ fn resume_refusal(
 }
 
 /// The worker's own idle close of a child session leaves that session's row settled with
-/// `daemon:close`, which is the one cause a resume accepts from a daemon that is still up. Before
-/// this the row said `running` for the session's whole life: the settlement belongs to the child's
-/// thread, and a session the worker holds has no thread and no slot.
+/// `daemon:close`, the one cause a resume accepts from a daemon that is still up: the settlement
+/// belongs to the child's thread, and a session the worker holds has no thread and no slot.
 #[test]
 fn a_child_session_closed_by_the_daemon_leaves_a_row_a_resume_accepts() {
     let _one = serial();
@@ -1815,9 +1804,8 @@ fn a_child_session_closed_by_the_daemon_leaves_a_row_a_resume_accepts() {
 }
 
 /// The reaper's half: the same close, decided from the store by a daemon that is up, on a session it
-/// held. A pass that leaves the child's row `running` after closing the session is the report the
-/// operator met - `task_resume` answers "is running under a daemon that is still up" and the child is
-/// unreachable while that daemon lives.
+/// held. A pass that leaves the child's row `running` makes `task_resume` answer "is running under
+/// a daemon that is still up", and the child is unreachable while that daemon lives.
 #[test]
 fn a_child_session_the_reaper_closes_is_not_reported_as_running_by_a_daemon_that_is_up() {
     let _one = serial();
@@ -1860,9 +1848,8 @@ fn a_child_session_the_reaper_closes_is_not_reported_as_running_by_a_daemon_that
 }
 
 /// A stop that already names who made it is not the daemon's to rewrite: the close of a session a
-/// person stopped leaves `person` in the column, and the refusal with it. The second child is what
-/// makes the assertion bite - the same close settles its `running` row, so a close that reached no
-/// row at all would leave both causes alone.
+/// person stopped leaves `person` in the column. The second child makes the assertion bite, since
+/// the same close settles its `running` row.
 #[test]
 fn a_child_session_a_person_stopped_keeps_its_final_cause() {
     let _one = serial();

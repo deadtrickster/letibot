@@ -513,7 +513,7 @@ fn a_queued_echo_waits_below_the_working_until_the_daemon_takes_it() {
         "the row is drawn in the echo's place, from the words the head already had: \
              {after_text}"
     );
-    // And it no longer claims to be queued: the mark moves when the row lands, and the person's own
+    // And it does not claim to be queued: the mark moves when the row lands, and the person's own
     // order is their message, then the reply, and only then unqueued.
     assert!(
         // The MARK, not the word: this fixture's own message text contains *queued*, so a
@@ -1482,8 +1482,8 @@ fn the_notes_chord_is_advertised_where_it_can_be_seen_and_reaches_nothing_else()
     );
     assert!(!a.raw_calls, "ctrl-n toggled the raw view");
 
-    // On the bar, at 80 columns. The bar is 151 columns now and the frame trims it,
-    // so a chord appended to the end is a chord nobody can see - measured, not assumed.
+    // On the bar, at 80 columns: the bar is wider than the frame and the frame trims it, so a
+    // chord appended to the end is a chord nobody can see.
     let bar = a.screen(80, 24).join("\n");
     assert!(
         bar.contains("ctrl-n clears notes"),
@@ -1494,8 +1494,8 @@ fn the_notes_chord_is_advertised_where_it_can_be_seen_and_reaches_nothing_else()
 
     // `/help` names it, with the rule that matters on the line.
     a.command("help");
-    // Tall enough for the whole help: it names every pane's chord and, now, every key the two
-    // programs share, so it no longer fits sixty rows.
+    // Tall enough for the whole help: it names every pane's chord and every key the two programs
+    // share, which does not fit sixty rows.
     let help = a.screen(120, 200).join("\n");
     assert!(help.contains("ctrl-n"), "{help}");
     assert!(
@@ -1703,11 +1703,8 @@ fn the_bar_says_what_ctrl_v_does_and_names_the_verb_that_does_the_rest() {
     );
 
     // The bar's width is pinned rather than remembered: a chord past the frame is a chord nobody
-    // has. The numbers moved with each entry added, and what is visible at 80 and at 120 is what the
-    // assertions below keep. 203 is 189 plus `ctrl-f find` and its separator, the find bar's chord
-    // ranked second because finding a word on the screen is the reflex the bar is for; 230 adds
-    // `alt-u background updates`, ranked after the notice's own key because it opens what a notice
-    // line folds.
+    // has. The assertions keep what is visible at 80 and at 120; `ctrl-f find` ranks second
+    // because finding a word on screen is the reflex, `alt-u` after the notice's key that opens it.
     assert_eq!(
         bar.trim().chars().count(),
         230,
@@ -5236,10 +5233,9 @@ fn settling_call_is_drawn_in_every_frame(tail: bool) {
             edits: vec![edit_excerpt()],
         },
         "finished",
-        // The pane draws a call's HEAD - one line, in every state - and the diff is the row's: it
-        // is drawn by the row that replaces the card, below. A card that drew the body itself grew
-        // when the call finished and shrank when the row landed, which is the flicker this test is
-        // about, so the frame that must hold still is the card's one line.
+        // The pane draws a call's HEAD - one line in every state - and the diff is the row's, drawn
+        // by the row that replaces the card. A card that drew the body grew when the call finished
+        // and shrank when the row landed, so the frame that must hold still is the card's one line.
         &["Edited"],
     );
     // 2. The result row announced with its body not yet landed: the row draws its own header and
@@ -5290,7 +5286,7 @@ fn settling_call_is_drawn_in_every_frame(tail: bool) {
         "landed",
         &["@@ -1,1 +1,3"],
     );
-    // And the handover is complete: the pane no longer draws the call.
+    // And the handover is complete: the pane does not draw the call.
     assert_eq!(
         a.turn.as_ref().expect("the turn").settled_calls,
         1,
@@ -5504,10 +5500,9 @@ fn the_counts_after_the_operators_own_message_stand_on_their_own_line() {
     );
 }
 
-/// And the model's own sentence does not take them either: the counts stand in a row of their OWN,
+/// And the model's own sentence does not take them either: the counts stand in a row of their own,
 /// under the air the reply ends with. Asserted beside the operator's-message case so the two cannot
-/// drift apart - the rule is the foot's shape (`last drawn row`, `air`, `counts`, `margin`), and it
-/// does not depend on whose row is above them.
+/// drift apart - the rule is the foot's shape, and does not depend on whose row is above them.
 #[test]
 fn the_counts_after_the_models_own_sentence_stand_under_their_air() {
     let mut a = app();
@@ -5574,9 +5569,8 @@ fn the_counts_after_the_models_own_sentence_stand_under_their_air() {
     );
 }
 
-/// A sentence that fills its line read two ways once, because the join was refused for want of room
-/// whenever the prose's last line ran to the frame's edge. The counts now stand on a row of their own
-/// at every width, which is the one thing this test can no longer get wrong.
+/// A sentence that fills its line reads one way: the counts stand on a row of their own at every
+/// width, whatever the prose's last line does at the frame's edge.
 #[test]
 fn the_counts_stand_on_their_own_row_whatever_the_sentence() {
     let mut a = app();
@@ -6000,10 +5994,9 @@ fn changing_the_rung_closes_the_run_it_opened() {
     assert!(!shown.contains("pages down"), "no window is open: {shown}");
 }
 
-/// One turn's work is counted once, even while its own counts are still moving. Only ONE marker
-/// carries the in-flight counts, and a ROUND BOUNDARY (a fresh `TurnPane` while the run on screen
-/// holds the previous round's rows) is the state that splits them. The thinking count moves with
-/// the reasoning deltas, and the colour turns when the call starts running.
+/// One turn's work is counted once, even while its own counts are still moving. Only one marker
+/// carries the in-flight counts, and a round boundary (a fresh `TurnPane` while the run on screen
+/// holds the previous round's rows) is the state that splits them.
 #[test]
 fn the_yellow_arrives_when_the_call_starts_not_when_a_row_lands() {
     let mut a = app();
@@ -6340,8 +6333,8 @@ fn a_new_round_does_not_forget_the_rows_the_turn_already_produced() {
         turn_id: id.into(),
         model: "qwen3-next-80b".into(),
         ledger_head: "0000".into(),
-        // The one field that says these rounds are one turn: the shared `testing::turn_started` leaves it `None`,
-        // which is *nobody measured it*, and with `None` this test proved nothing.
+        // The one field that says these rounds are one turn: the shared `testing::turn_started`
+        // leaves it `None` - nobody measured it - and with `None` this test proves nothing.
         began_ms: Some(1_000),
     };
     a.apply(ServerFrame::Event(env_at(2, 1_000, round("r1"))));
@@ -6812,8 +6805,8 @@ fn a_hidden_run_that_is_no_fold_summary_still_says_head_event() {
     );
     assert!(seam < marker, "{frame}");
 
-    // The summary and one more hidden row with nothing drawn between them: the run is no longer the
-    // note's alone, so it is an ordinary run - counted, and a marker's clause is its door again.
+    // The summary and one more hidden row with nothing drawn between them: the run is not the
+    // note's alone, so it is an ordinary run - counted, and a marker's clause is its door.
     let mut b = a_fold();
     shell_row(
         &mut b,
@@ -7459,10 +7452,9 @@ fn conversation(a: &mut App, n: u64) {
     rows_of(a, 0, "s", n);
 }
 
-/// A fork exactly as the daemon publishes one: every carried row under the new ids, bodies and all, and
-/// THEN the statement naming the transcript that was replaced and the one replacing it. The order is the
-/// point - a head pairs the carry with the rows it replaces when the boundary is named, so a statement that
-/// arrived first would leave it holding both conversations.
+/// A fork exactly as the daemon publishes one: every carried row under the new ids, bodies and all,
+/// then the statement naming the transcript replaced and the one replacing it. The order is the
+/// point - a head pairs the carry with the rows it replaces when the boundary is named.
 fn fork(
     a: &mut App,
     seq: u64,
@@ -7552,10 +7544,9 @@ fn a_fork_of_a_forty_row_conversation_carrying_sixty_leaves_sixty_rows() {
     }
 }
 
-/// A compaction fork has the same shape and is the one that shortens: every fork publishes its rows this way, and a
-/// compaction is where getting it wrong is most visible. The rows the carry did NOT republish are kept above the
-/// seam as history - the conversation is one record, and a head that threw them away emptied the screen - and every
-/// row on the screen is drawn exactly once.
+/// A compaction fork has the same shape and is the one that shortens. The rows the carry did not
+/// republish are kept above the seam as history - the conversation is one record, and a head that
+/// threw them away emptied the screen - and every row on the screen is drawn exactly once.
 #[test]
 fn a_compaction_fork_leaves_the_carry_and_the_history_it_did_not_replace() {
     let mut a = app();

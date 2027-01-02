@@ -32,9 +32,8 @@ impl Refusal {
     }
 
     /// `status 429 · code 1308 · message ...`, the one shape the log and the warning share. A money
-    /// refusal the vendor table can translate adds what it MEANS: this line is where a diagnosis of
-    /// `余额不足` is made, and the English half is the difference between a row that names a wallet
-    /// and one that names a status.
+    /// refusal the vendor table can translate adds what it means: without that half a row names a
+    /// status code, and an empty wallet reads the same as any other refusal.
     pub(crate) fn line(&self) -> String {
         let base = match &self.code {
             Some(c) => format!(

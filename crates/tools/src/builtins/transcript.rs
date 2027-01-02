@@ -258,8 +258,8 @@ impl TranscriptTool {
             from_seq: n("from"),
             to_seq: n("to"),
             last: n("last"),
-            // On unless it is switched off: the rows worth a tool call are usually
-            // the ones the current transcript no longer has.
+            // On unless it is switched off: the rows worth a tool call are usually the ones the
+            // current transcript does not have.
             history: args
                 .get("history")
                 .and_then(|v| v.as_bool())

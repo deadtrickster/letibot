@@ -52,9 +52,8 @@ impl Default for Cell {
     }
 }
 
-/// How many rows the scrollback keeps: two thousand, against the 256 KiB a head's attach replays.
-/// A ring much longer than an attach can refill would be a history that depends on whether you
-/// looked away.
+/// How many rows the scrollback keeps, sized against what a head's attach replays. A ring much
+/// longer than an attach can refill would be a history that depends on whether you looked away.
 pub const HISTORY_ROWS: usize = 2000;
 
 /// Which mouse reports the program asked for, recorded by [`Screen::mouse`] and acted on by the
@@ -160,8 +159,7 @@ pub struct Screen {
     focus: bool,
     /// `?2033`: the program asked for surface-visibility reports (Ghostty, kitty). Recorded for the
     /// same reason as `?1004`: the head asks the outer terminal for these, so `CSI ? 999 ; Ps n`
-    /// lands in a read the pane owns too, and a program that never set the mode would be handed
-    /// the report as typed bytes.
+    /// lands in a read the pane owns, and a program that never set the mode gets typed bytes.
     visibility: bool,
 }
 

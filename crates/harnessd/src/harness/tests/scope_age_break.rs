@@ -1,9 +1,6 @@
 //! A daemon whose bounded scope is at its age asks its turns to end at their OWN round boundary
-//! (`Sessions::ask_turns_to_break_for_age` → `Registry::ask_to_break_at_the_boundary`). A turn that
-//! is working reaches one in minutes and the daemon is restarted with its rows kept; a turn nobody
-//! asked runs all of its rounds. The field shape this stands against is a package daemon whose
-//! systemd scope reached `RuntimeMaxSec` mid-round: the SIGTERM cut the turn in half, and the only
-//! thing the head was told was "daemon shutting down".
+//! (`Sessions::ask_turns_to_break_for_age` → `Registry::ask_to_break_at_the_boundary`). A turn
+//! nobody asked runs all of its rounds; a scope killed mid-round cuts the turn in half.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

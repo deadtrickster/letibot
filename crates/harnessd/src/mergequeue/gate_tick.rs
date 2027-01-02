@@ -1,7 +1,6 @@
 //! The gate's tick, in one direction: the daemon pokes a step it started, the step's own launcher
 //! watches for the pokes, and a step that stops being poked ends itself. The far side never calls
-//! back, so a machine with no egress is watched exactly as one on the same box - and nothing is
-//! written down for a daemon that comes later, because there is nothing to reap.
+//! back, so a machine with no egress is watched as one on the same box; nothing is left to reap.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,7 +18,7 @@ pub const MISSES: u32 = 4;
 const GRACE_TENTHS: u32 = 50;
 
 /// How often a running step is poked, and how many misses make it down. A value rather than two
-/// constants so a test can watch a real step for a tenth of a second instead of a real 20 s.
+/// constants so a test can watch a real step on a short tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tick {
     pub every: Duration,
@@ -84,11 +83,8 @@ pub fn poke_script(beat: &str) -> String {
 }
 
 /// The watchdog, as launcher text: a subshell started beside the step, which ends the step's whole
-/// process group when the pokes stop. `kill 0` is that group - the one the watcher was forked into,
-/// so it reaches every process the step forked whether or not the host has `setsid` (the local gate
-/// puts the launcher in a group of its own, and a `nohup` host has only the ssh session's). `$$` is
-/// the launcher's own pid and is what says the step is over: a leader that is gone is nothing to
-/// watch, and killing a group after that pid is handed out again would be somebody else's step.
+/// process group when the pokes stop. `kill 0` is that group, so it reaches every process the step
+/// forked. `$$` is the launcher's own pid: a leader that is gone leaves nothing to watch.
 pub fn watchdog_script(beat: &str, tick: &Tick) -> String {
     let beat = quote(beat);
     let (every, miss, grace) = (tick.seconds(), tick.miss, GRACE_TENTHS);

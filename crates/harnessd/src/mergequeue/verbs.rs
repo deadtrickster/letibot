@@ -171,8 +171,7 @@ pub(crate) struct Facts<'a> {
 
 /// The one verb x actor x state rule. The operator may do anything; a bridge may not approve
 /// what a bridge enqueued; an agent may restart its own rows and the queue's own (a red main's
-/// review has no author, and the project's session is who acts on it); nobody but the operator undoes
-/// the operator's park or any withdrawal.
+/// review has no author); nobody but the operator undoes a park or a withdrawal.
 pub(crate) fn may(verb: Verb, who: &str, row: &Facts) -> Result<(), String> {
     let (kind, name) = who.split_once(':').unwrap_or((who, ""));
     if kind == "operator" {
@@ -345,10 +344,8 @@ pub fn restart_by(
     match find(store, id)? {
         Found::Review(r) => {
             // A `waiting` row held back by a MODEL LIMIT, and only that one: the provider's window
-            // may have been lifted by hand or the plan changed, which is a fact about now and not
-            // about the pass. The box's own waits - a VM slot, a reviewer host's room, a tree that
-            // could not be made - are not a person's to overrule, and the next pass would park the
-            // row again for the same reason.
+            // may have been lifted by hand - a fact about now, not the pass. The box's own waits -
+            // a VM slot, a host's room, an unbuilt tree - are not a person's to overrule.
             let held = r.state == ReviewState::Waiting
                 && super::model_limit::is_a_limit_wait(&r)
                 && super::capacity::held_until(&r.failure, r.deadline_ms, now_ms());
@@ -573,10 +570,9 @@ fn withdraw_merge(
     who: &str,
     events: &dyn Fn(SessionEvent),
 ) -> Result<String, String> {
-    // `gating` is withdrawable too: *take it out of line* is the person's answer to a gate
-    // that is going nowhere, and refusing it left the pane no way out of the one state a queue
-    // gets stuck in. `landed_local` too: its commit is on the target here and the push failed, so
-    // `rm` is the way to say "I am done with this row" while the queue watches origin.
+    // `gating` is withdrawable too: taking it out of line is the person's answer to a gate going
+    // nowhere, and refusing it left the pane no way out. `landed_local` too: its commit is on the
+    // target here and the push failed, so `rm` is how a person says they are done with the row.
     if !matches!(
         m.state,
         MergeState::Queued
@@ -738,11 +734,9 @@ pub fn withdraw_by(
     let who = who.to_string();
     match find(store, id)? {
         Found::Review(r) => {
-            // An `approved` row is withdrawable when NOTHING is landing it: the row that started
-            // this was approved, its landing withdrawn, its branch force-pushed, and then every
-            // door refused - the state read *waiting to land* for ever and not even the operator
-            // could clear it. What is still landing the branch is the landing's to take out
-            // (`rm m-…`), so this names that row rather than moving both underneath it.
+            // An `approved` row is withdrawable only when NOTHING is landing it: a withdrawn
+            // landing, a force-pushed branch and every door refused would otherwise read waiting to
+            // land for ever. The landing itself is taken out with `rm m-…`.
             if r.state == ReviewState::Approved {
                 let merges = store
                     .merge_rows(Some(&r.repository))
@@ -1160,13 +1154,9 @@ pub struct AtStart {
     pub parked: Vec<(String, String)>,
 }
 
-/// What a daemon re-gates when it takes a repository's lease: a tip whose last verdict was `red`
-/// or `timed_out` is gated again at most `settings.gate_regates` times, each after a growing wait,
-/// and then it waits for a person. A `blocked` tip has no gate of its own to spend - the gate never
-/// ran - so it keeps the rule it had.
-///
-/// `now` is the caller's clock and `settings` the project's `[queue]`, so a test can walk hours of
-/// lease takes without sleeping through them.
+/// What a daemon re-gates when it takes a repository's lease: a tip last judged `red` or
+/// `timed_out` is gated again at most `settings.gate_regates` times, each after a growing wait,
+/// then waits for a person; a `blocked` tip keeps its rule. `now` and `settings` are injected.
 pub fn regate_at_start(
     store: &Store,
     repository: &str,

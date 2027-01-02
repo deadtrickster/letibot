@@ -1,7 +1,6 @@
 //! The agent a provider's model calls are made through, and the one door a test may put in it.
-//!
-//! ureq's own agent and resolver unless a fault is installed: a test that must show a turn living
-//! through a name that will not resolve installs one and clears it again, and no DNS is involved.
+//! ureq's own agent and resolver unless a fault is installed: a test showing a turn through a
+//! name that will not resolve installs one and clears it again, and no DNS is involved.
 
 use std::sync::{Arc, OnceLock, RwLock};
 

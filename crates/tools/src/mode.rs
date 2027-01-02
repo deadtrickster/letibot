@@ -365,8 +365,7 @@ impl Mode {
 
     /// Everything is admitted, nothing asks, and nothing confines: this is the operator's own
     /// shell. Only sane where the action is structural - inside a VM, or on their box with their
-    /// word for it ([`Mode::ALLOW_ALL_HERE`]) - and the `Confinement` prerequisite is what refuses
-    /// it on a bare host they have not confirmed.
+    /// word for it ([`Mode::ALLOW_ALL_HERE`]); `Confinement` refuses it on an unconfirmed host.
     pub const ALLOW_ALL: Mode = Mode {
         name: "allow-all",
         role: "coder",
@@ -386,11 +385,9 @@ impl Mode {
                   prerequisite is what refuses this point on a bare host.",
     };
 
-    /// `allow-all` on a box with no boundary, which the operator consented to: the boundary
-    /// is `OperatorConsented` and there is no confinement to require. It is not in
-    /// [`Mode::NAMED`], so only a head that asked the operator first selects it. The tools run
-    /// with no boundary at all - no bubblewrap and no fence on the file tools - which is what
-    /// the confirmation buys; the cgroup a command still gets is job tracking, not a permission.
+    /// `allow-all` on a box with no boundary, which the operator consented to: the boundary is
+    /// `OperatorConsented` and there is no confinement to require. Not in [`Mode::NAMED`], so only
+    /// a head that asked the operator first selects it; the command's cgroup is job tracking only.
     pub const ALLOW_ALL_HERE: Mode = Mode {
         name: "allow-all (this box, consented)",
         role: "coder",
@@ -493,11 +490,9 @@ impl Mode {
     pub fn admits_unasked(&self, tier: &Tier, access: Access) -> bool {
         match tier {
             Tier::Auto | Tier::MayApprove => self.disposition(access) == Disposition::Admit,
-            // Inside a structural boundary there is nobody the list protects, and a
-            // consented box took it off with the list in front of them - see [`Boundary`].
-            // Written as "not `Operator`" so a third boundary is a compile error here. The
-            // access still has to be one this point admits: a boundary is a reason nobody is
-            // asked about what the point grants, never a grant for what it asks about.
+            // Inside a structural boundary nobody the list protects is there, and a consented box
+            // took it off with the list in front of them; written as "not `Operator`" so a third
+            // boundary is a compile error. The access must still be one this point admits.
             Tier::AlwaysAsk { .. } => {
                 self.boundary != Boundary::Operator
                     && self.disposition(access) == Disposition::Admit
@@ -661,8 +656,7 @@ fn plural(n: usize, word: &str) -> String {
 
 /// What an unseen project starts at, and what a project whose row was removed goes back to: the
 /// model answers within its earned scope, so a box nobody configured still runs unattended work.
-/// A box with no oracle cannot carry it and says so by name ([`Mode::check`]) rather than falling
-/// back to `always-ask` - see `docs/boundary-and-adjudication.md` §4e.
+/// A box with no oracle cannot carry it and says so by name ([`Mode::check`]), not `always-ask`.
 pub const UNSEEN_PROJECT: Mode = Mode::AUTO;
 
 #[cfg(test)]

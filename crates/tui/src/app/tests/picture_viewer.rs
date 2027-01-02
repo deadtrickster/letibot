@@ -12,10 +12,9 @@ const PLACEHOLDER: char = '\u{10EEEE}';
 /// box is cut from the shape (`rano::term::graphics::image_cells`), and the fixture stays small.
 const SCREENSHOT: (u32, u32) = (320, 200);
 
-/// The operator's row as the daemon stores it, under `item_id`, holding `png`: their words with the
-/// chip in them, and the picture beside them as an `Image` part. The id is the caller's because the
-/// registry the renderer reads a row's picture from is one map for the whole process: two tests
-/// naming a row alike mix their pictures.
+/// The operator's row as the daemon stores it, under `item_id`, holding `png`: their words with
+/// the chip in them, and the picture beside them as an `Image` part. The id is the caller's
+/// because the renderer's picture registry is one map for the whole process.
 fn a_prompt_with_picture(item_id: &str, png: Vec<u8>) -> App {
     let mut a = app();
     a.apply(hello(
@@ -74,9 +73,9 @@ fn a_kitty_terminal_with_the_screenshot(w: usize, h: usize) -> App {
     a_kitty_terminal("viewer.0", png_header(SCREENSHOT.0, SCREENSHOT.1), w, h)
 }
 
-/// The operators own frame, 3726×812, as the bytes a fixture can afford: its IHDR and no pixels.
-/// `testing::png` stores pixels uncompressed, so the real one is 12 MB, and a picture that size is
-/// a row this head lets go - the box is cut from the header alone, which is what is under test.
+/// The operator's own frame, as the bytes a fixture can afford: its IHDR and no pixels.
+/// `testing::png` stores pixels uncompressed, so a real one is a size this head drops, and the
+/// box is cut from the header alone - which is what is under test.
 fn the_operators_screenshot() -> Vec<u8> {
     letibot_transcript::testing::png_header_only(3726, 812)
 }
@@ -555,8 +554,8 @@ fn a_pane_narrower_than_the_floor_is_the_box() {
 #[test]
 fn picture_cells_is_the_panes_box_and_not_the_thumbnails() {
     let shot = (Some(320), Some(200));
-    // 92 columns and 30 rows: the pane's width, and the 29 rows 16:10 takes at it. The thumbnail's
-    // own box at the same frame is rano's 46 - half of it - so the two are not one number.
+    // The pane's width and the rows its shape takes at it; the thumbnail's own box at the same
+    // frame is half of that, so the two are not one number.
     assert_eq!(App::picture_cells(shot, 92, 30, None), (92, 29));
     assert_eq!(App::picture_cells(shot, 92, 18, None), (57, 18));
     assert_eq!(App::picture_cells(shot, 18, 30, None), (18, 6));
@@ -566,10 +565,9 @@ fn picture_cells_is_the_panes_box_and_not_the_thumbnails() {
     assert_eq!(App::picture_cells((None, None), 92, 6, None), (20, 6));
 }
 
-/// The operator's own picture, 3726×812, in a pane wider than the eighty columns `image_box` cuts a
-/// thumbnail at: the viewer draws the PANE's box - the width it has and the rows the shape takes at
-/// it - and not the thumbnail's, which is what it drew (an 80×9 box in the corner of a 180-column
-/// pane, the size the conversation already showed the picture).
+/// The operator's own picture in a pane wider than the eighty columns `image_box` cuts a
+/// thumbnail at: the viewer draws the PANE's box - the width it has and the rows the shape takes
+/// at it - and not the thumbnail's.
 #[test]
 fn a_wide_panes_viewer_fills_it_instead_of_the_thumbnails_box() {
     let (w, h) = (180, 50);
@@ -867,9 +865,9 @@ fn free(id: u32) -> String {
         .into_owned()
 }
 
-/// Closing the viewer leaves the picture in the terminal under the row it came from. The close
-/// deleted the picture's bytes - bytes the thumbnail still drew - so the row was blank space, and
-/// opening it again placed a picture the terminal no longer held.
+/// Closing the viewer leaves the picture in the terminal under the row it came from: the close
+/// must not free bytes the thumbnail still draws, or the row is blank and reopening places a
+/// picture the terminal does not hold.
 #[test]
 fn closing_the_viewer_leaves_the_rows_picture_where_it_was() {
     let (w, h) = (100, 30);
@@ -1026,7 +1024,7 @@ fn the_leave_card_owns_the_keys_after_a_picture_was_opened_and_left() {
     assert!(!a.quit_card, "the card is still up after its own answer");
 }
 
-/// A pane and the leave card up together - a state the keys no longer build, since Enter and a
+/// A pane and the leave card up together - a state the keys do not build, since Enter and a
 /// click behind a card are the card's - and the card still takes its keys back from the pane in
 /// front: arrows, Esc, and the pane is left where it was.
 #[test]
@@ -1252,12 +1250,9 @@ fn a_picture_taller_than_the_row_table_is_placed_at_the_cursor() {
     );
 }
 
-/// `n` where the terminal has named its cell: one pixel of the glass per pixel of the picture,
-/// 1287×909 at a 16×34 cell is 81×27 cells. That is SMALLER than the pane's fit at the picture's
-/// shape, which is the point of the key - and the box the table reaches, so this one goes back to
-/// being drawn on the frame's placeholders. `n` again takes the pane's fit back: the view went from
-/// the placeholder path to the cursor one and must not remember the placement it made there as
-/// still current, or the second press says nothing and the picture stays at 81×27.
+/// `n` where the terminal has named its cell: one pixel of the glass per pixel of the picture -
+/// smaller than the pane's fit, which is the point of the key - drawn on the frame's placeholders.
+/// `n` again takes the pane's fit back, so it must not keep the cursor path's placement current.
 #[test]
 fn n_is_the_pictures_own_pixels_where_the_terminal_named_its_cell() {
     let (w, h) = (140, 48);
@@ -1293,21 +1288,19 @@ fn n_is_the_pictures_own_pixels_where_the_terminal_named_its_cell() {
     );
 }
 
-/// The arithmetic on its own numbers. The row table is not the box any more: a pane whose fit needs
-/// more rows than it has asks the pane for them, and the twice-as-tall assumption a terminal that
-/// never answered leaves in place is the one this head always made. A native box needs both the
-/// cell and the room for it - a 1:1 picture cut off is not a picture at 1:1.
+/// The arithmetic on its own numbers. The row table is not the box: a pane whose fit needs more
+/// rows than it has asks the pane for them, and a terminal that never answered leaves the
+/// twice-as-tall cell assumption in place. A native box needs both the cell and the room for it.
 #[test]
 fn the_fit_is_the_panes_rows_and_a_native_box_needs_a_cell_and_the_room() {
     let shot = (Some(1287), Some(909));
     let cell = (16, 34);
-    // 136 columns of 16 px stand 2176 px, which at 1287x909 takes 46 rows of 34 px: past the thirty
-    // the table has. A pane of 50 rows holds that; one of 40 does not, and gives the columns its
-    // own rows leave instead.
+    // The pane's columns at this cell want more rows than the table holds: the taller pane
+    // holds the native box, and the shorter one gives back the columns its own rows leave.
     assert_eq!(App::picture_cells(shot, 136, 50, Some(cell)), (136, 46));
     assert_eq!(App::picture_cells(shot, 136, 40, Some(cell)), (120, 40));
-    // The same pane with nothing reported: the cell this head assumed, which needs 49 rows and so
-    // takes the cursor path too.
+    // The same pane with nothing reported: the cell this head assumes, which needs more rows
+    // than the table holds and so takes the cursor path too.
     assert_eq!(App::picture_cells(shot, 136, 50, None), (136, 49));
     // One pixel of the glass per pixel of the picture, and no more than the pane holds.
     assert_eq!(App::native_cells(shot, 136, 50, Some(cell)), Some((81, 27)));

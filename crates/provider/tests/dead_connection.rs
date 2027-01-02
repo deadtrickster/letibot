@@ -1,11 +1,6 @@
 //! A connection that dies without closing: no FIN, no RST, so no reset ever arrives, and the door
 //! still answers its health - a router whose backend is gone looks exactly like this. On a door
-//! that puts bytes on the stream while it has no answer yet, a connection from which nothing at all
-//! arrives is a dead one, and it is told as lost: the ending a self door's turn is sent again on. A
-//! queued request takes the sharper fact - a door that RESTATES its place owes it a byte.
-//!
-//! The bound is not for every door. One that never speaks before its answer is only ever silent,
-//! and one that queues quietly waits as long as its queue says: the third and sixth tests.
+//! that puts bytes on the stream while it has no answer yet, a silent connection is dead and lost.
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
@@ -42,11 +37,11 @@ enum Act {
     Silent,
     /// The head and one progress frame, then nothing at all.
     ProgressThenSilent,
-    /// The head, then a progress frame every 400 ms, then a whole answer: a door that talks while
+    /// The head, then progress frames at intervals, then a whole answer: a door that talks while
     /// it works, which is what llama.cpp does on `return_progress`.
     Talks,
-    /// The head and TWO `: queued 1/4` comments 300 ms apart, then nothing at all: a door that
-    /// keeps its queued requests posted, losing the connection mid-wait.
+    /// The head and two `: queued 1/4` comments, then nothing at all: a door that keeps its queued
+    /// requests posted, losing the connection mid-wait.
     QueuedThenSilent,
     /// The head and ONE `: queued 1/4`, three seconds of quiet, then a whole answer: a door that
     /// queues quietly, whose wait has no bound of ours.

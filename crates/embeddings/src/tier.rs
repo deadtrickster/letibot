@@ -923,8 +923,7 @@ mod tests {
     }
 
     /// One caller's slow fill must not stop another caller's scoring. The box has one cache lock;
-    /// held across the endpoint's request it makes a fill's wait every caller's, down to the HTTP
-    /// read's 180 s.
+    /// held across the endpoint's request it makes a fill's wait every caller's.
     #[test]
     fn a_slow_fill_does_not_hold_another_callers_cached_read() {
         let url = slow_endpoint();

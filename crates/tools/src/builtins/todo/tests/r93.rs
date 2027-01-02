@@ -87,9 +87,9 @@ fn the_needs_schema_admits_the_tagged_forms() {
     assert!(any.iter().any(|a| a["type"] == "object"), "{items}");
 }
 
-/// A merge queue's row is not nagged while its review is in flight - waiting in the queue
-/// for a reviewer, or under a reviewer that is running and moving. It is asked about once the
-/// reviewer has finished (no longer running) or has been quiet past the cap.
+/// A merge queue's row is not nagged while its review is in flight - waiting in the queue for a
+/// reviewer, or under a reviewer that is running and moving. It is asked about once the reviewer
+/// has finished, or has been quiet past the cap.
 #[test]
 fn a_queue_row_is_quiet_while_its_review_is_in_flight() {
     let queued = TodoItem {

@@ -1,13 +1,6 @@
 //! One query syntax for searching conversation rows: the head's find bar, the session list's
-//! filter and the daemon's cross-session scan all read it here, so no two of them can disagree
-//! about what `"a phrase"`, `re:` or `tool:bash` means.
-//!
-//! A query is role tokens, then needles. `me:` keeps the operator's own turns, `agent:` the
-//! model's words, `tool:` the calls and their results, and `tool:NAME` one tool's. With no role
-//! token every row is searched. A `"quoted phrase"` is that text exactly, `re:PATTERN` is a
-//! regular expression, and the words left over are one substring. Case is smart: a needle with an
-//! upper-case letter is case-sensitive, a lower-case one is not - both across ASCII, so a byte
-//! offset found here is a byte offset in the row.
+//! filter and the daemon's scan all read it here. A query is role tokens (`me:`, `agent:`, `tool:`,
+//! `tool:NAME`) then needles: `"phrase"`, `re:PATTERN`, or a substring, smart-cased across ASCII.
 
 use std::borrow::Cow;
 use std::ops::Range;

@@ -35,7 +35,7 @@ fn a_coordinators_own_session_can_rule_through_its_room_tool() {
 
     // The config a `--room` daemon gets, through the function that makes it one. `model` is
     // named so `configure` neither fills the deepseek default nor asks whether a key for it
-    // resolves - this box is not being measured for its provider keys, and no turn is ever run.
+    // resolves: this box's provider keys are not the subject, and no turn is ever run.
     let workspace = dir.join("start");
     std::fs::create_dir_all(&workspace).expect("a starting workspace");
     let mut cfg = Config::for_this_box(&workspace);
@@ -79,10 +79,8 @@ fn a_coordinators_own_session_can_rule_through_its_room_tool() {
     let coord =
         Coordinator::start(&arbiter, Arc::clone(&bell), None, Lan::Fixture).expect("a coordinator");
     // And nothing of this run reaches the LAN. This test does not isolate `XDG_CONFIG_HOME`, so
-    // the operator's cookie is readable here, and a coordinator that peered announced THIS box's
-    // name from a socket that dies with the test — every peer that believed it cut its live link
-    // to the box's real coordinator (`lab1x1 is on port 34927 now (it was 34235)`, four times on
-    // 2026-12-30, from a `cargo test -p letibot-harnessd` on each box).
+    // the operator's cookie is readable here, and a coordinator that peered would announce this
+    // box's name from a socket that dies with the test and cut every peer's live link to the box.
     assert!(
         coord.server().peer().is_none(),
         "a fixture's coordinator holds the room and is not on the LAN"

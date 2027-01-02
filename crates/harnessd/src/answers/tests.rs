@@ -125,10 +125,7 @@ fn a_head_answers_a_decision_the_daemons_stdin_could_not() {
 
 /// `leticode_answer` is a SEAT's answer: the bridge attaches a `remote` head under `MCP_IDENTITY`
 /// and answers with the same `ClientFrame::Answer` an operator's head sends. One socket frame, one
-/// sink, one `settle` - so a `grant read` a seat gives is read by the same gate code a person's is,
-/// and only the attribution differs. That is the door the report's card came through, and the reason
-/// its answer landed on a session whose tree a package started (`Hub::submit`'s own rule: a
-/// program's answer to a permission is consent only there).
+/// sink, one `settle` - so a seat's `grant read` is read by the same gate code a person's is.
 #[test]
 fn a_seats_answer_and_a_persons_take_the_same_door_and_differ_only_in_who() {
     fn answered(
@@ -473,12 +470,8 @@ const ID_CHILD_TEST: &str =
     "answers::tests::a_restarted_daemon_never_asks_with_an_id_it_already_used";
 
 /// A question id is the only thing head-api remembers a card by: the `answered` set is keyed by
-/// `(session, req_id)` and lives as long as head-api, not as long as the daemon that raised the
-/// card. A restart resets the counter the id is built from, so the resumed session's first ask
-/// carries an id the dead daemon already asked with, and head-api drops the new card as one
-/// already answered - nobody is asked, and the wait hangs. Two daemon starts may therefore never
-/// hand out the same id for one session. A child of this binary is what a restart is from the
-/// inside: a second process, whose counter starts at 1 again.
+/// `(session, req_id)` and lives as long as head-api, not the daemon that raised the card. Two
+/// daemon starts may therefore never hand out the same id for one session.
 #[test]
 fn a_restarted_daemon_never_asks_with_an_id_it_already_used() {
     if let Ok(where_to) = std::env::var(ID_CHILD) {
@@ -538,9 +531,8 @@ fn a_restarted_daemon_never_asks_with_an_id_it_already_used() {
 }
 
 /// Every reader of a question id cuts it at the last `-`: `owner_of` knows this session's own by
-/// the `q-<session>-` prefix, and `a_siblings_card` reads the asker off everything in front of
-/// the number and requires digits behind it. So the id stays `q-<session>-` and one run of
-/// digits, and that run is a clock reading rather than a count that restarts at 1.
+/// the `q-<session>-` prefix, and `a_siblings_card` reads the asker off everything before the
+/// number and requires digits behind it. So the id stays `q-<session>-` and one run of digits.
 #[test]
 fn a_question_id_names_the_asker_and_ends_in_one_run_of_digits() {
     let session = "s-1798705730122890867";
@@ -781,8 +773,8 @@ fn a_question_with_no_head_refuses_by_name_and_does_not_wait() {
         "the survey's failure, reproduced: {said}"
     );
     // A wall-clock bound, kept on purpose: the fact is "did not sit out the deadline", and the
-    // only reading of that is a clock. Half the budget is slack over a refusal measured in
-    // microseconds, while a regression that waits trips it every time.
+    // only reading of that is a clock. Half the budget is slack over a refusal that returns at
+    // once, while a regression that waits trips it every time.
     assert!(
         took < budget / 2,
         "a session with nobody to ask sat out the deadline: {took:?}"

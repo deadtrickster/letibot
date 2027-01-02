@@ -1,11 +1,6 @@
-//! The compaction's `N chars written` is a door: a click on it opens the summary turn's own text
-//! and keeps it in view while it streams. See `app::summary`.
-//!
-//! The text lives in the summary turn's buffer in the daemon and becomes durable only when the fork
-//! lands, so what the head has of it is the TAIL the daemon carries on the progress event. These
-//! tests drive that event and read the rows the popup draws: a view whose rows did not grow as the
-//! record was written would be a view of the tail it opened on, which is the one thing it must not
-//! be.
+//! The compaction's `N chars written` is a door: a click opens the summary turn's text and keeps
+//! it in view while it streams. The text is durable only when the fork lands, so the head has
+//! the progress event's tail, and the popup's rows must grow as the record is written.
 
 use super::*;
 use crate::app::diff_popup::PopupBody;

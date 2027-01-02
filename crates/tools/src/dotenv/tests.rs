@@ -334,9 +334,9 @@ fn the_load_switch_turns_the_files_off() {
     );
 }
 
-/// The operator's own case: a project `.env` names a kubeconfig, and the command `kubectl` runs
-/// reads that file. Measured through the bash tool, confined where this box can make a namespace:
-/// where it cannot, the same assertion runs unconfined and says which half it measured.
+/// A project `.env` names a kubeconfig and the command `kubectl` runs reads that file, through
+/// the bash tool. Confined where this box can make a namespace; where it cannot, the check runs
+/// unconfined, and says which half it measured.
 #[test]
 fn a_kubectl_shaped_command_reads_the_config_its_env_names() {
     let dir = TempDir::new();

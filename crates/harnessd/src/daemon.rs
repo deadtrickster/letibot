@@ -336,10 +336,8 @@ impl Daemon {
         let sink: ReplySink = Arc::new(on_reply);
         sessions.serve_each_on_its_own_thread(sink.clone());
         // The worker's wait, with the clock as an input: `next_work_until` gives up at a deadline
-        // and says so, which is what lets this loop act on a PAUSE and not only on an event. Three
-        // clocks feed it and one never stands down
-        // Idle passes whose deadline was already due again when the pass ended: a clock nobody
-        // spends. Each pass opens the store, so a spun loop is a core; it is bounded and named.
+        // and says so, which lets this loop act on a PAUSE and not only on an event. An idle pass
+        // already due again is a spun clock: each pass opens the store, so it is bounded and named.
         let mut spun = 0u32;
         loop {
             let mut deadline = sessions.daemon_idle_at();
@@ -408,10 +406,9 @@ impl Daemon {
                         if ran > 0 {
                             log_info!("  todo check -> {ran} session(s)");
                         }
-                        // And the doors' caches: a session waiting past its door's TTL is held open while
-                        // the door's own numbers say a keep costs less than the re-prefill it replaces,
-                        // and folded while the prefix is still cached where they do not. The keep is no
-                        // turn; the fold is a compaction and says so on the hub.
+                        // And the doors' caches: a session waiting past its door's TTL is held open
+                        // while the door's numbers say a keep costs less than the re-prefill, and
+                        // folded otherwise. The keep is no turn; the fold is a compaction.
                         let pass = std::time::Instant::now();
                         let kept = sessions.keep_warms_due();
                         crate::instruments::worker_pass("cache", pass, kept);
@@ -458,10 +455,9 @@ impl Daemon {
                         // so `plugin_tick` starts the gate (which runs `cargo`) on a thread and returns
                         sessions.plugin_tick();
                     }
-                    // And a seat's question to the person, onto this daemon's main session: a
-                    // Claude Code seat has no head of its own, and its board is written by another
-                    // process, so this step is outside the per-session ones above and keeps its own
-                    // clock while a seat waits (`Sessions::relay_seat_asks`).
+                    // A seat's question to the person, onto the main session: a Claude Code seat has
+                    // no head, and its board is another process's, so this step keeps its own clock
+                    // while a seat waits (`Sessions::relay_seat_asks`).
                     let pass = std::time::Instant::now();
                     let asked = sessions.relay_seat_asks();
                     crate::instruments::worker_pass("seat-ask", pass, asked);
@@ -544,15 +540,9 @@ impl Daemon {
                             ),
                         }
                     }
-                    // A bounded scope near its end: restart at this idle point, jobs kept, and
-                    // the bridge reopens what it holds in a fresh scope.
-                    //
-                    // Past the forcing point this is no longer only an idle-point decision: the
-                    // turns were already asked to end at their own round boundary, so a WORKING
-                    // package reaches one and leaves under its own power rather than being
-                    // SIGTERMed mid-round by the scope's `RuntimeMaxSec`. A daemon whose round never
-                    // ends reaches no boundary and is still taken by the bound - that is the wedge
-                    // the bound exists for.
+                    // A bounded scope near its end: restart at this idle point, jobs kept, and the
+                    // bridge reopens what it holds in a fresh scope. Past the forcing point, turns
+                    // end at their own round boundary, so a working package leaves on its own.
                     sessions.ask_turns_to_break_for_age();
                     if let Some(age) = sessions.age_restart_due() {
                         let said = sessions.scope_age_said(age);

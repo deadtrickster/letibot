@@ -443,10 +443,8 @@ fn who_lists_live_seats_only_and_all_adds_the_hidden_ones() {
 }
 
 /// The default `who` is the seats a person chats with: the room's own coordinator session and a
-/// seat nobody has heard from for a day are not among them, whatever state they last reported.
-/// `all` answers every one, and a row carries `infra`, `gone` and `package` so a listing folds the
-/// same rows without re-deriving them. A seat idle five days with a file list on it read as a live
-/// worker.
+/// seat past the gone window are not among them, whatever state they last reported. `all` answers
+/// every one, and each row carries `infra`, `gone` and `package` so a listing folds them itself.
 #[test]
 fn the_default_who_is_the_seats_a_person_chats_with() {
     let dir = Scratch::new();
@@ -692,11 +690,9 @@ fn read_thread(thread: u64) -> Request {
     }
 }
 
-/// A dm thread is answered by the two people in it and nobody else. The reply names the `dm`
-/// room with no `to`, and the party is read off the root, for the operator as for a seat. A third
-/// seat cannot post into the thread with a forged `to`, by `say` or by `dm`, nor read it: the root
-/// is looked up under the reader's own visibility. And a dm to one seat cannot hang from a thread
-/// whose other party is somebody else.
+/// A dm thread is answered by the two in it and nobody else: the reply names the `dm` room with no
+/// `to`, and the party is read off the root, under the reader's own visibility, for the operator
+/// as for a seat. A third seat can neither post in with a forged `to` nor hang a dm off that root.
 #[test]
 fn a_dm_thread_is_answered_by_its_two_and_closed_to_everyone_else() {
     let dir = Scratch::new();
@@ -1009,7 +1005,7 @@ fn a_dm_across_projects_asks_the_addressee_and_needs_its_yes() {
         "the ask settles: {answered:?}"
     );
 
-    // Now it goes through, and says who it went to.
+    // With the consent given, the dm goes through and names who it went to.
     let dm = said(me.dm("2", "s-theirs", "a word in private"));
     assert_eq!(
         dm.to.as_deref(),

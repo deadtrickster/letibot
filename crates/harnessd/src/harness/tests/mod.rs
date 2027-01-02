@@ -39,11 +39,9 @@ fn at_always_ask(cfg: &mut Config) {
     cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
 }
 
-/// The fixture's own `providers.toml`: an empty file in its scratch directory, named on the
-/// config. A session with no file named resolves the OPERATOR's through `$HOME`, and a test that
-/// owns a box of its own writes `HOME` for the whole process - which moves that path under a
-/// session opened elsewhere, and its door follow then reads a file this fixture never wrote
-///.
+/// The fixture's own `providers.toml`: an empty file in its scratch directory, named on the config.
+/// A session naming none resolves the OPERATOR's through `$HOME`, which a test that writes `HOME`
+/// for the whole process moves under a session opened elsewhere.
 fn fixture_providers(dir: &std::path::Path) -> std::path::PathBuf {
     std::fs::create_dir_all(dir).expect("the fixture's directory");
     let file = dir.join("providers.toml");
@@ -55,8 +53,7 @@ fn fixture_providers(dir: &std::path::Path) -> std::path::PathBuf {
 
 /// A test's own box: its own HOME, XDG dirs, providers file and notes root, with the environment
 /// held under the one lock so a parallel test cannot move them. Every path the daemon resolves
-/// through `$HOME`, the XDG dirs or a live daemon's doors (providers, leticode, modes, roles, the
-/// store, the runtime scratch) is read from here, so the operator's box is out of reach.
+/// through `$HOME`, the XDG dirs or a live daemon's doors is read from here.
 struct OwnBox {
     /// `None` only inside `drop`: the env goes back before the tree it named is removed.
     _env: Option<letibot_testenv::EnvGuard>,
@@ -219,8 +216,8 @@ mod fallback;
 mod firings;
 // A fold that cuts a turn is followed by the round that goes on with it.
 mod fold_continues;
-// The two classes of pre-wall fold that failed on lab2x1 (2026-12): an oversized ledger after a
-// switch, and a summary turn that ended without a record.
+// The two classes of pre-wall fold: an oversized ledger after a switch, and a summary turn that
+// ended without a record.
 mod fold_failures;
 mod fold_hold;
 // The late tier rides in the first user turn, which nothing rewrites once it is sent.
@@ -231,7 +228,7 @@ mod fold_keeps_late_tier;
 mod fold_window;
 mod follow_providers;
 mod fork_carry;
-// A giant tool result (16 MB measured) neither walls the session nor makes a fold refuse.
+// A giant tool result neither walls the session nor makes a fold refuse.
 mod giant_tool_result;
 mod head_stable;
 mod import_rows;

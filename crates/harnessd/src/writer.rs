@@ -1,13 +1,6 @@
-//! One process appends to a session's transcript, and this is what says so: the
-//! daemon's half of `letibot_tokencore::store::writers`.
-//!
-//! Two daemons appending to one session leave a conversation with a hole in it: the store's
-//! trigger refuses the second writer's rows, too late to help. So a session is claimed when a
-//! harness opens it, and a claim another live process holds refuses the open by name, before a
-//! single row is written.
-//!
-//! Taken at open, not at the first append: an open is where the harm is decided
-//! and it is not a write lock (SQLite has that) nor the per-repository lease.
+//! One process appends to a session's transcript: the daemon's half of
+//! `letibot_tokencore::store::writers`. The store's trigger refuses a second writer's rows, too
+//! late, so a session is claimed at open - not a write lock (SQLite has that), nor a lease.
 
 use std::path::{Path, PathBuf};
 
@@ -80,10 +73,9 @@ pub(crate) fn held(store: &Store, session_id: &str) -> Result<Held, String> {
     )
 }
 
-/// The live process that holds `session_id`'s transcript open, by the rule [`claim`] refuses by:
-/// `None` when nobody holds it, or when the claim is one this box may take over (its pid is gone,
-/// or another box's claim is past its TTL). head-api's session list reads this, so a row that
-/// says a session is held and a wake that answers `held_elsewhere` cannot disagree.
+/// The live process holding `session_id`'s transcript open, by [`claim`]'s rule: `None` when
+/// nobody holds it, or the claim is takeable (pid gone, or another box's claim past its TTL).
+/// head-api's session list and the `held_elsewhere` wake both read this, so they cannot disagree.
 pub fn holder(store: &Store, session_id: &str) -> Result<Option<SessionWriter>, String> {
     Ok(match held(store, session_id)? {
         Held::By(holder) => Some(holder),
@@ -203,9 +195,8 @@ pub(crate) fn daemon_workspace(pid: u32) -> Option<String> {
 }
 
 /// The sentence a head is owed when a daemon started for `session_id` finds the writer row held by
-/// another live process: who holds it, the folder that process serves, and the one command that
-/// opens the session there. `None` when the row is nobody else's, so a start refused for some other
-/// reason still says the plain goodbye. The folder is the runtime record's ([`daemon_workspace`]).
+/// another live process: who holds it, its folder ([`daemon_workspace`]), and the one command that
+/// opens the session there. `None` when nobody else holds it, so other refusals still say goodbye.
 pub(crate) fn held_elsewhere(store: &Store, session_id: &str) -> Option<String> {
     let Held::By(h) = held(store, session_id).ok()? else {
         return None;

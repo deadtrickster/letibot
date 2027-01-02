@@ -370,11 +370,9 @@ fn run(weak: Weak<Head>, outbox: Arc<Outbox>, rules: Arc<Rules>) {
         let began = Instant::now();
         let deadline = began + TICK;
         let attention = head.wait(deadline);
-        // A relayed seat ask rides the hub of the session hosting its asker, so every
-        // bridge holding that session folds it: a card asked of another seat is not this
-        // channel's news, and it must not starve this seat's own cards either - when the
-        // first open card is somebody else's, the first card addressed HERE is the one
-        // this channel has to report.
+        // A relayed seat ask rides the hub of the session hosting its asker, so every bridge
+        // holding that session folds it: a card asked of another seat is not this channel's news,
+        // and must not starve this seat's own cards - the first card addressed HERE is reported.
         let attention = match attention {
             Attention::Ask(ref a) if !ask_routes_here(a, &own_seat) => head
                 .asks()
@@ -677,10 +675,8 @@ fn span(ms: u64) -> String {
 }
 
 /// Whether an open card is this seat's channel's business. A relayed seat ask carries the
-/// addressee's seat in `from` - `host/cc-<claude session>`, one of the two shapes a seat id
-/// takes (`/`, and a person's `name@box`); a subagent's, a queue's or the session's own card
-/// never does (child handles are `s-…-agent-…`, session ids `s-…`), and those are pushed as
-/// ever. A card with no `from` is the session's own: everybody holding it may answer it.
+/// addressee's seat in `from` (`host/cc-<claude session>`); a subagent's, queue's or session's
+/// own card never does, and is pushed as ever. A card with no `from` is the session's own.
 pub fn ask_routes_here(a: &Ask, own_seat: &str) -> bool {
     match a.from.as_deref() {
         // A seat-shaped `from` names ONE seat: only that seat's bridge speaks of the card.
@@ -696,9 +692,8 @@ pub fn end_words(message: &str) -> String {
 }
 
 /// Whether a turn ending with `words` over the open work (`jobs`, `rows`) is the same wait
-/// said again: [`Outbox`]'s turn keys cannot catch it - every turn has its own id - so the
-/// reading is made here, from the last pushed turn-end and whether anything else was
-/// recorded since it.
+/// said again: [`Outbox`]'s turn keys cannot catch it, since every turn has its own id, so the
+/// reading is made here from the last pushed turn-end and whether anything was recorded since.
 pub fn rewaits(
     last_end: Option<&(String, Vec<String>, usize)>,
     said_since_end: bool,
@@ -784,10 +779,9 @@ pub fn event(head: &Head, attention: &Attention) -> Option<(String, Value)> {
                 ),
             },
         ),
-        // The daemon was replaced under this session and the head sat back in the one that took it
-        // over. The session is open and drivable; the build is the news, and it is the SAME news for
-        // every session a deploy touched - which is why `said_update` gates the whole process here
-        // rather than the one head, and why the line says nothing failed.
+        // The daemon was replaced under this session and the head sat back in the one that took
+        // it over. The session is open and drivable; the build is the news, the same for every
+        // session a deploy touched - which is why `said_update` gates the process, not one head.
         Attention::Updated { build } => match build.as_deref() {
             Some(build) if said_update(build) => return None,
             Some(build) => (
@@ -823,9 +817,8 @@ pub fn event(head: &Head, attention: &Attention) -> Option<(String, Value)> {
 }
 
 /// Whether this process has already told its holder that a daemon was replaced by `build`. One
-/// deploy re-execs every package daemon, and every held head relinks, so the per-session outbox
-/// would hand a holder six lines about one install; the install is one fact and is said once. A
-/// bridge that outlives the build says it again for the next one, because the key is the build.
+/// deploy re-execs every package daemon and every held head relinks, so the per-session outbox
+/// would repeat one install; the install is one fact and is said once, keyed by the build.
 fn said_update(build: &str) -> bool {
     static SAID: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
         std::sync::OnceLock::new();

@@ -720,8 +720,8 @@ fn the_other_doors_into_the_notes_dir_are_refused_and_the_tool_still_writes() {
         std::fs::read_to_string(h.notes_project_dir().join("scored.md")).unwrap(),
         "the gate scored this one before it landed\n"
     );
-    // And the gate on that door is still the gate - a verbatim copy under a new
-    // name is the shape the floor was measured against.
+    // The gate still fires on this door: a verbatim copy under a new name is the
+    // shape the floor is set to catch.
     let r = h.call(
         "notes",
         r#"{"action":"add","name":"scored-again","text":"the gate scored this one before it landed"}"#,

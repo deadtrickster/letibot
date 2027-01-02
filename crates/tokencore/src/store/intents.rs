@@ -1,7 +1,6 @@
 //! What a person or a model asked for and the daemon has not yet carried out: one row per intent,
-//! written when it is issued and marked delivered in the SAME commit as the row its recipient reads
-//! (`Store::append_items_delivering`). A daemon that dies between the issue and the delivery leaves
-//! the row open, and the next one delivers it; one that dies inside the commit writes neither.
+//! written when issued and marked delivered in the SAME commit as the row its recipient reads. A
+//! daemon that dies between the two leaves the row open and the next one delivers it.
 
 use rusqlite::params;
 

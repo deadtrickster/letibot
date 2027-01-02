@@ -55,7 +55,7 @@ enum Ending {
     Running,
     /// Answered in prose, never handing a verdict in.
     Prose(String),
-    /// Gone - a handle the runner no longer knows.
+    /// Gone: a handle the runner does not know.
     Gone,
 }
 
@@ -112,8 +112,8 @@ impl Fixture {
         Self::with_vocab(tag, Some(crate::vocab_gguf()?))
     }
 
-    /// A fixture for a test that asks no model for a token: the byte vocabulary, so what it
-    /// measures - a board, a clock, a pass - can be measured on a box with no GGUF.
+    /// A fixture for a test that asks no model for a token: the byte vocabulary, so a board, a
+    /// clock and a pass can be tested on a box with no GGUF.
     fn unlettered(tag: &str) -> Option<Self> {
         Self::with_vocab(tag, None)
     }

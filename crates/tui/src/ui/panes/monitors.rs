@@ -17,9 +17,8 @@ fn declared_by(m: &letibot_sessionlog::protocol::MonitorEntry) -> String {
 
 impl App {
     /// The monitors pane's facts, in rano's words: the daemon's table and the cursor, and the
-    /// clock the time left is counted against. The rows a `/` filter keeps are the whole list here -
-    /// the stops, the selected row and the drawing all read this one - so a stop's index is a
-    /// position on the screen.
+    /// clock the time left is counted against. The rows a `/` filter keeps are the whole list here,
+    /// so a stop's index is a position on the screen.
     pub(crate) fn monitors_view(&self) -> MonitorsPane {
         MonitorsPane {
             monitors: self

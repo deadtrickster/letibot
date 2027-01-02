@@ -1,11 +1,6 @@
 //! Mermaid elements read from the source, with the ids letichat reads off the rendered SVG
-//! (`client/src/selection/adapters/mermaid.ts`): `node/<source id>`, flowchart edges
-//! `edge/L_<a>_<b>_<n>`, class relations `edge/id_<a>_<b>_<n>`, state transitions `edge/edge<n>`,
-//! ER relationships `edge/id_entity-<a>-<i>_entity-<b>-<j>_<n>`, sequence messages and notes by
-//! statement index `edge/i<n>` / `label/i<n>`, gantt tasks by id. Other diagram types select by
-//! source line, `line/<n>`.
-//!
-//! The numbering rules were read off mermaid 11's renders (the render service the chat uses).
+//! (`client/src/selection/adapters/mermaid.ts`): `node/<source id>`, flowchart `edge/L_a_b_n`,
+//! state `edge/edge<n>`, and by statement index `edge/i<n>`; other types select by `line/<n>`.
 
 use super::block::SelKind;
 use regex::Regex;

@@ -1,16 +1,13 @@
 //! Files that grow on their own: daemon logs, a session's own record streams, job captures and
-//! store journals.
-//!
-//! A daemon rotates its own log, because only the writer can reopen its descriptor. A session's
-//! record streams are rotated and aged out by the reap pass, because their appenders open the file
-//! per line (`docs/lifecycle.md` G4).
+//! store journals. A daemon rotates its own log because only the writer can reopen its descriptor;
+//! a session's record streams are rotated by the reap pass, their appenders opening per line.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::human_bytes;
 
-/// `[gc.logs]`: the bounds, with grok's 32 MiB and three kept as the defaults.
+/// `[gc.logs]`: the bounds, with grok's own log size and rotation count as the defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogPolicy {
     /// A daemon log, or one of a session's record streams, past this is rotated.
@@ -374,9 +371,8 @@ pub fn session_logs(
 }
 
 /// Rotate each live record stream past `max_bytes`: `letibot gc --now`'s session half. The
-/// daemon's appenders open the file per line, so a rename is safe and the next write makes a fresh
-/// one. A session about to be aged out is not rotated, and the rotated files a lowered `keep`
-/// leaves behind are the plan's `reap` list, removed by the same pass.
+/// appenders open the file per line, so a rename is safe and the next write makes a fresh one. A
+/// session about to be aged out is not rotated; files a lowered `keep` leaves are the plan's reap.
 pub fn rotate_session_logs(
     root: &Path,
     policy: &LogPolicy,
@@ -753,9 +749,8 @@ mod tests {
         m
     }
 
-    /// Plan 1.7's clock starts at the archive: a session archived past `age_days`, whose owner root
-    /// the store no longer holds open, has every record stream removed - and the room notes it
-    /// never took and its limit state stay, because those are its record and not a debug log.
+    /// A session archived past `age_days`, whose owner root the store no longer holds open, has
+    /// every record stream removed; its room notes and limit state stay, being record, not log.
     #[test]
     fn an_archived_sessions_record_streams_age_out_and_its_kept_records_do_not() {
         let d = Dir::new("age");

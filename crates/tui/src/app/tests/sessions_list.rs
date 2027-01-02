@@ -270,9 +270,7 @@ fn a_control_character_in_a_row_is_drawn_as_a_space() {
 // Every test below is a spawner whose child must land under its parent, or at its project's top.
 
 /// A daemon that has served 500 sessions, a third of them children, as one file of its list: the
-/// shape a daemon that has been up for weeks really has. The numbers this pins are in the commit
-/// message: the same placements cost tens of milliseconds by the per-step scan and a fraction of a
-/// millisecond by the index.
+/// shape a daemon that has been up for weeks really has.
 #[test]
 fn five_hundred_sessions_are_placed_in_one_pass() {
     let mut a = app();
@@ -309,10 +307,9 @@ fn five_hundred_sessions_are_placed_in_one_pass() {
         place[498].project, place[0].project,
         "a chain ten generations deep is placed under its root's project"
     );
-    // The placement is NOT what costs a frame: measured on this fixture, 500 sessions place in
-    // ~1.3 ms by the per-step scan and ~1.1 ms by the index, while DRAWING the picker once takes
-    // 22.9 s - that cost is the built-in `sessions` layer's wasm call, and it is what has to be
-    // bounded (a page per project, or a smaller input) rather than this walk.
+    // The placement is not what costs a frame: placing the sessions is fast either way, while
+    // drawing the picker once is the built-in `sessions` layer's wasm call, and that is what has to
+    // be bounded (a page per project, or a smaller input) rather than this walk.
     assert!(
         took < std::time::Duration::from_millis(50),
         "placing 500 sessions took {took:?}"

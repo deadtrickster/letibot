@@ -598,9 +598,8 @@ fn a_folded_group_says_what_is_waiting_inside_it() {
         "waiting is the Attention role here too"
     );
     assert_eq!(project.facts[1].role, Some(Role::Pending));
-    // A group of the `system` branch is a line of its own, and it carries the same rollup - a
-    // reviewer waiting on a person inside a branch nobody opened is exactly the row that used to
-    // be invisible.
+    // A group of the `system` branch is a line of its own, and it carries the same rollup: a
+    // reviewer waiting on a person inside a branch nobody opened is still a row.
     let mut gatekeeper = session("s-gatekeeper-0123456789ab", "the review queue");
     gatekeeper.system = Some("gatekeepers".into());
     let mut reviewer = session("s-gatekeeper-0123456789ab-sub-1", "review it");

@@ -1,8 +1,6 @@
-//! The daemon's GitHub seat, end to end and offline: `letibot attach github <scope>` reaching the
-//! daemon, the poll a pass makes, the `github` feed, and `/pane github/github` drawn from it.
-//!
-//! No network and no `gh`: the source is `letibot_github::fake::FakeSource` and the reviewer is the
-//! same crate's `Worker` over `FakeSessions`, so every fact here is one this test wrote.
+//! The daemon's GitHub seat, end to end and offline: `letibot attach github <scope>`, the poll a
+//! pass makes, the `github` feed, and `/pane github/github` drawn from it. The source is
+//! `letibot_github::fake::FakeSource` and the reviewer a `Worker` over `FakeSessions`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

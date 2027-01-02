@@ -535,10 +535,9 @@ fn an_admitted_call_consults_no_model_and_a_refusal_still_does() {
     assert_eq!(n.load(Ordering::SeqCst), 0, "the mode's yes was judged");
     assert_eq!(g.log[0].effect, "admit");
 
-    // 0. the breaker is the exception on purpose: the calls reaching it are near-duplicates of
-    //    rows already recorded, and an oracle round trip per iteration of a retry loop is what
-    //    the breaker exists to prevent. Only an ANSWER counts toward it - a rule's refusal is the
-    //    same refusal every time, so it opens nothing (see `authorise::tests`).
+    // The breaker is the exception on purpose: the calls reaching it are near-duplicates of rows
+    // already recorded, and an oracle round trip per iteration of a retry loop is what it exists to
+    // prevent. Only an ANSWER counts toward it - a rule's refusal is the same every time.
     let n = std::sync::Arc::new(AtomicUsize::new(0));
     let mut g = AdjudicatedGate::new(Box::new(Fixed::new("human:op", false)))
         .with_mode(crate::mode::Mode::ALWAYS_ASK)

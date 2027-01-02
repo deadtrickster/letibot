@@ -1,9 +1,6 @@
 //! One `letibot gc --now` ends what a killed daemon left, and `letibot hold` stops it.
-//!
 //! The verb is driven as a person runs it - the real binary, its own `$HOME`, store, cache and
-//! runtime dir in a fixture - because the claim is about what a process that never talks to a
-//! daemon does to a box nobody is looking after. Everything it could kill is a fixture's own: a
-//! `sleep` standing in for a job, a script named `firecracker` standing in for a VM.
+//! runtime dir in a fixture. Everything it could kill is a fixture's own: a `sleep` for a job.
 
 // The VM half of this file is Linux only.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
@@ -35,10 +32,9 @@ fn scratch(tag: &str) -> PathBuf {
 const OWNER: &str = "s-1794509750373521593";
 const REPO: &str = "/w/a-package";
 
-/// A run id of each fixture's own. The tests share `/proc`, and a pass reaps every firecracker
-/// whose `--id` names a run it has a record of, so a shared id lets one test's pass take another's VM.
-/// The pid is in it because nextest runs every test in a process of its own, and a counter in one
-/// process would hand each of them the same first number.
+/// A run id of each fixture's own: the tests share `/proc`, and a pass reaps every firecracker
+/// whose `--id` names a run it has a record of, so a shared id lets one pass take another's VM.
+/// The pid is in it because nextest gives each test its own process, resetting the counter.
 fn run_id() -> String {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(4242);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -223,9 +219,7 @@ fn wait_dead(pid: u32) -> bool {
 
 /// A daemon SIGKILLed with a job and a VM running leaves neither after one `letibot gc --now`,
 /// run by a process that never talks to a daemon. The job is found by the `process` row's
-/// `(pid, start)`, as on a box with no cgroup, and both are proved gone by `/proc` and by
-/// firecode's own records rather than by what the verb printed.
-/// Firecracker and the `/proc` it is found by are Linux only.
+/// `(pid, start)`, and both are proved gone by `/proc` and firecode's records, not by its output.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_dead_daemons_job_and_vm_are_ended_by_one_gc_now() {
@@ -369,9 +363,8 @@ fn a_hold_is_a_clock_and_an_unknown_owner_is_refused() {
 }
 
 /// The user manager's table is printed by the plan, and `gc --now` resets a failed unit named
-/// `letibot-*` while leaving one of another name alone: that unit is the record of a crash this
-/// box did not cause. The manager is a script in the fixture's own
-/// `bin/`, first on the verb's `PATH`, so nothing here reaches the real one.
+/// `letibot-*` while leaving another name alone: that unit is the record of a crash this box
+/// did not cause. The manager is a script in the fixture's `bin/`, first on the verb's `PATH`.
 #[test]
 fn the_plan_names_the_unit_table_and_only_letibots_failed_units_are_reset() {
     let f = Fixture::new("units");

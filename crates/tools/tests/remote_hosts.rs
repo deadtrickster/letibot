@@ -905,8 +905,7 @@ fn the_head_goes_out_and_the_branch_comes_back() {
 
 /// Close leaves what it did where a stop of the same session reads it: the branch home, and the
 /// sentence the settle's own sweep answered - freed or not, with the pids read at its own end.
-/// Without it a stop waits for a daemon that never settles, or sweeps while the close's marked ssh
-/// steps still run on the host.
+/// Without it a stop waits for a daemon that never settles, or sweeps while the close still runs.
 #[test]
 fn a_close_leaves_the_settle_a_stop_waits_on() {
     let mut rig = Rig::new("settle-record");
@@ -2489,9 +2488,8 @@ fn a_cancelled_command_leaves_nothing_running_on_the_far_side() {
     let _ = std::fs::remove_dir_all(&fake.dir);
 }
 
-/// A job's wait is a heartbeat and does not fill the record ring, since a status poll is one ssh call
-/// every 120 ms and one `job_wait` would evict every call a reader could act on. A failed poll is still
-/// recorded.
+/// A job's wait is a heartbeat and does not fill the record ring: a status poll is an ssh call per
+/// tick, and one `job_wait` would evict calls a reader could act on. A failed poll is recorded.
 #[test]
 fn a_jobs_polling_does_not_fill_the_record_ring() {
     let host = format!("polls-{}", std::process::id());

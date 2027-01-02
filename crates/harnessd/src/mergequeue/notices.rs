@@ -925,9 +925,8 @@ pub fn lifecycle(
     t: &letibot_tokencore::store::QueueTransition,
     prev: Option<&letibot_tokencore::store::QueueTransition>,
 ) -> Option<String> {
-    // The wait's own sentence leads with the clause and the sentence that ends it names the limit:
-    // both mean one thing to a reader, that it waited for a provider's clock. `prev` is the move
-    // before this one, so a review that starts out of a limit says the two are ONE story.
+    // The wait's sentence leads with the clause and the one that ends it names the limit; both mean
+    // it waited for a provider's clock. `prev` makes a review that starts out of a limit one story.
     let out_of_a_limit = prev.is_some_and(|p| {
         p.to_state == "waiting"
             && (super::model_limit::is_a_limit_clause(&p.why) || p.why.contains("usage limit"))
@@ -1066,8 +1065,8 @@ mod tests {
     use super::*;
     use letibot_tokencore::store::HealthState;
 
-    /// The red `main` the operator pasted, as the store holds it: `bin/firecode test` failed at 60bf819c
-    /// in firecode, its output cut at the front the way `gate::tail` cuts it and ending with the gate's
+    /// The red `main` the operator pasted, as the store holds it: `bin/firecode test` failed in
+    /// firecode, its output cut at the front the way `gate::tail` cuts it, ending with the gate's
     /// memory line.
     fn firecode_red() -> TargetHealth {
         let mut out = String::from("… [12500 byte(s) dropped from the front]\n");

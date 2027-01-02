@@ -280,13 +280,14 @@ fn an_excuse_at_low_fill_is_answered_with_the_measured_fill_and_the_turn_continu
         serde_json::from_str(log.lines().next().expect("one line")).expect("json");
     assert_eq!(row["slapped"], true, "{row}");
     assert_eq!(row["at_wall"], false, "{row}");
-    // The window as configured: it is not converted through the ratio the round measured, which
-    // lands a token off.
+    // The window as configured: it is not converted through the round's measured ratio.
     let window = row["window"].as_u64().expect("a measured window");
     assert_eq!(window, 1_000_000, "{row}");
 }
 
-/// A claim found in the reasoning is not left at the head of the next turn. The reasoning's line does not continue the turn, so on a clean ending there is nothing to correct and it would be read at an unrelated later turn's start. The claim is still measured and logged.
+/// A claim found in the reasoning is not left at the head of the next turn: the reasoning's line
+/// does not continue the turn, so on a clean ending there is nothing to correct and it would be
+/// read at an unrelated later turn's start. The claim is still measured and logged.
 #[test]
 fn a_reasoning_claim_on_a_turn_that_ends_is_not_said() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {

@@ -1,7 +1,6 @@
-//! `leticode_start` with `mode: allow-all` on a daemon that was already running applies the
-//! mode at the session's start (the seat owns the parent edge and the session has no prompt yet),
-//! `leticode_mode allow-all` then restores it with no head, and a failed mode ask leaves no
-//! refusal that can hold a stop up.
+//! `leticode_start` with `mode: allow-all` on a daemon that was already running applies the mode
+//! at the session's start (the seat owns the parent edge and the session has no prompt yet),
+//! `leticode_mode allow-all` then restores it with no head, and a failed ask holds no stop up.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -195,8 +194,7 @@ fn mode_reaches(socket: &Path, session: &str, want: &str) -> String {
     }
 }
 
-/// Wait until the brief's user row is on the session, so "changing the mode" is no longer the
-/// session's start.
+/// Wait until the brief's user row is on the session, so changing the mode is past the start.
 fn brief_landed(bridge: &Bridge, session: &str) {
     let deadline = Instant::now() + PATIENCE;
     loop {

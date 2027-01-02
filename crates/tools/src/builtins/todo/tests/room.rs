@@ -61,7 +61,7 @@ fn a_pass_that_changes_nothing_bumps_nothing() {
     assert!(b.version() > v, "an edge coming off is news");
 }
 
-/// The pass that no longer names an item retires that item's row in the same pass: the room is the
+/// A pass that does not name an item retires that item's row in the same pass: the room is the
 /// record of it, so the board is a view that must not outlive the item.
 #[test]
 fn an_item_that_is_gone_takes_its_row_with_it() {

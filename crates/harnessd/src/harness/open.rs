@@ -191,12 +191,9 @@ pub(crate) fn tool_schemas(tools_json: &[String]) -> std::collections::BTreeMap<
         .collect()
 }
 
-/// The head's tools JSON: the build's fixed built-in schema set, and then a project's own foreign
-/// tools (plugin layers and mounted MCP tools) after that stable cut, sorted by name. A seat's role and a box's flags narrow
-/// what can be CALLED, not what the head advertises; an unseated call refuses by name.
-///
-/// `room` is the `room` tool's parameter shape, from [`room_shape`]: the one entry of the fixed set
-/// a door may ask for in another shape, and the only difference a door can put in the head.
+/// The head's tools JSON: the build's fixed set, then a project's own foreign tools, sorted.
+/// A seat's role and a box's flags narrow what can be CALLED, not what the head advertises; an
+/// unseated call refuses by name. `room` is the one entry a door may ask in another shape.
 pub(crate) fn head_tools_json(
     wiring: &crate::dialect::Wiring,
     registry: &letibot_tools::Registry,
@@ -209,15 +206,9 @@ pub(crate) fn head_tools_json(
     out
 }
 
-/// Which parameter shape this session's head carries for the `room` tool: what its door says
-/// (`[provider.NAME] room_schema`, or the `[model."NAME"]` block of the fleet entry it is seated
-/// on), and `today` for every door that says nothing - which is every door until the operator writes
-/// the line, and every cloud model and Claude seat for as long as they do not.
-///
-/// The door and not the model name is what decides, because a door is the fact `providers.toml`
-/// states and a model name in code is a hardcoded exception: the shape is measured on one model, and
-/// the operator says which door that is. A session with no door (the daemon's own local route) gets
-/// `today`: nothing here reaches for the daemon's launch arguments to guess at one.
+/// Which `room` parameter shape this session's head carries: the word its door says, the fleet
+/// entry it is seated on, or `today` when neither says one. The door decides, not the model name:
+/// a door is a fact `providers.toml` states, and a model name in code is a hardcoded exception.
 pub(crate) fn room_shape(cfg: &Config) -> letibot_tools::builtins::room::RoomShape {
     let Some(pc) = cfg.provider.as_ref() else {
         return letibot_tools::builtins::room::RoomShape::Today;
@@ -226,9 +217,8 @@ pub(crate) fn room_shape(cfg: &Config) -> letibot_tools::builtins::room::RoomSha
 }
 
 /// The same question for a named entry rather than for the door the session was seated on: the
-/// `[model."NAME"]` block's word when it said one, the `[provider.NAME]` door's otherwise, `today`
-/// when neither did. This is the half a `/models` switch to a fleet entry uses, because the entry it
-/// is about to answer on is not the door the session opened with.
+/// `[model."NAME"]` block's word, the `[provider.NAME]` door's otherwise, `today` when neither
+/// said one. A `/models` switch uses this: the entry it lands on is not the door opened with.
 pub(crate) fn room_shape_for(cfg: &Config, name: &str) -> letibot_tools::builtins::room::RoomShape {
     tools_room_shape(letibot_provider::registry::room_schema(
         name,
@@ -437,9 +427,8 @@ pub(crate) fn seated_at(ms: i64) -> String {
     )
 }
 
-/// How long a turn waits for a busy store before its persist gives up. Every contention measured
-/// on this box cleared inside seven minutes, so a store still locked after this is wedged rather
-/// than busy, and saying so is the useful act.
+/// How long a turn waits for a busy store before its persist gives up: a store still locked past
+/// this is wedged rather than busy, and saying so is the useful act.
 pub(crate) const STORE_BUSY_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// Whether the store already holds this transcript row. A `SELECT` through the escape hatch, because
@@ -541,10 +530,9 @@ pub(super) fn stored_point(
     workspace: &std::path::Path,
 ) -> letibot_tools::mode::Mode {
     use letibot_tools::mode::Mode;
-    // A row marked INHERITED is the record of the point a parent handed this session, not a word of
-    // its own — so it is read as nothing HERE too, down the whole chain and not only for the session
-    // asking. Read as a ceiling, a child's stale copy narrows its own descendants after the parent it
-    // copied from has widened, which is the same symptom the open's own row guard exists to end.
+    // A row marked INHERITED records the point a parent handed this session; it is not that
+    // session's own word, so it reads as nothing HERE too, down the whole chain: read as a
+    // ceiling, a child's stale copy narrows its descendants after the parent widened past it.
     let chosen = |id: &str| {
         store.session(id).map(|(m, when)| match when {
             Some(_) if m.name == Mode::ALLOW_ALL.name => Mode::ALLOW_ALL_HERE,
@@ -878,10 +866,9 @@ impl Harness {
                 Some((m, when, _)) => Some((m, when)),
                 None => None,
             };
-            // A child's ceiling is its parent's point: live when the parent is open in this daemon,
-            // else the one its rows give. Its own row counts only when no wider than that; the
-            // seat's clamp comes later, where the seat's supplies exist.
-            // Under no ceiling the session opens at the point it was started with.
+            // A child's ceiling is its parent's point: live when the parent is open here, else the
+            // one its rows give. Its own row counts only when no wider than that; the seat's clamp
+            // comes later. Under no ceiling it opens at the point it was started with.
             let own = match &held_under {
                 Some(whose) => {
                     let ceiling = parts.trees.point_of(whose).unwrap_or_else(|| {
@@ -982,14 +969,8 @@ impl Harness {
     }
 
     /// Whether this session's commands run with NO boundary at all: the point admits everything and
-    /// nothing else bounds them - not a guest (the guest IS the boundary), and not a review-queue
-    /// seat, whose clone IS its boundary. A placed session on another host is the operator's machine
-    /// too: allow-all builds no view there either, and `SshBackend::place` is told `confine: Some(false)`.
-    ///
-    /// One computation, read by the arm that chooses the substrate and by the two stored-row
-    /// disclosures in `resolve_the_point`, so `consent_stands` cannot claim what this denies. A
-    /// reviewer that inherited its point from a session at `allow-all` here (`point_of` set)
-    /// stands as that session does.
+    /// nothing else bounds them; a guest and a review-queue clone have a boundary of their own.
+    /// One computation, read by the substrate arm and by both disclosures, so none can overclaim.
     fn commands_run_unbounded(cfg: &Config) -> bool {
         cfg.mode.admits_everything()
             && !cfg.in_a_guest()
@@ -1153,11 +1134,9 @@ impl Harness {
         }
     }
 
-    /// The machine's own backend, for the `host` tool of a seat whose commands run elsewhere. A VM
-    /// seat's commands leave this box entirely, so the one thing it cannot do for itself is change
-    /// this box - ssh keys, a shell profile - and this is that door. `None` on a host seat, where
-    /// `bash` already runs here, and on a machine whose daemon has no process host of its own: a
-    /// door with no command behind it refuses by name rather than pretending.
+    /// The machine's own backend, for the `host` tool of a seat whose commands run elsewhere: a VM
+    /// seat cannot change this box for itself - ssh keys, a shell profile - and this is that door.
+    /// `None` where `bash` already runs here, and where the daemon has no process host at all.
     fn host_seat_backend(
         cfg: &Config,
     ) -> Option<std::sync::Arc<dyn letibot_tools::backend::ExecBackend>> {
@@ -1214,10 +1193,9 @@ impl Harness {
             for (path, writable, _) in &cfg.kept_views {
                 record.record(path, *writable);
             }
-            // And the other way round: what the tree's record holds and no row this config read
-            // does. A grant answered on a sibling's card a moment ago is in the record the whole
-            // tree shares, and a child opened now would otherwise come up with a view that lacked
-            // it - the gate would call the path covered while the mount never bound it.
+            // And the other way: the tree's record holds a grant answered on a sibling's card. A
+            // child opened now would otherwise come up with a view that lacked it: the gate would
+            // call the path covered while the mount never bound it.
             for (path, writable) in record.entries() {
                 if cfg.kept_views.iter().any(|(had, _, _)| *had == path) {
                     continue;
@@ -1353,11 +1331,9 @@ impl Harness {
                     Self::say_no_boundary(hub);
                 }
             }
-            // The file tools are still this session's, so they are held to its perimeter -
-            // what `read`, `write`, `edit`, `grep` and `glob` reach is the view its commands would
-            // have had, taken from the table rather than from a substrate nothing asked to build.
-            // At a point that admits everything there is no fence either: a fence is a boundary
-            // under another name, and the operator selected a session with none.
+            // The file tools are still this session's, so they are held to its perimeter: the view
+            // its commands would have had, from the table, not a substrate nothing was asked
+            // to build. A point that admits everything gets no fence: that would be a boundary.
             if !unbounded {
                 seat = Some(Self::fence_seat(cfg)?);
             }
@@ -1487,9 +1463,8 @@ impl Harness {
         }
         let backend = backend.with_scratch_dir(&scratch);
         // Every session's commands resolve a bare `tmux` to a server of its OWN: `TMUX_TMPDIR`
-        // points into a directory of this session's, and no `TMUX` crosses, so `tmux kill-server`
-        // cannot take the operator's server. One door per exec path: the host below starts the
-        // bash tool, a job and a monitor alike.
+        // points into this session's directory and no `TMUX` crosses, so `kill-server` cannot
+        // take the operator's server. One door per exec path: bash, a job and a monitor alike.
         let backend = backend.with_tmux_env(letibot_tools::exec::tmux::own_server(
             &scratch,
             Some(&session_tmp),
@@ -1603,10 +1578,8 @@ impl Harness {
             if let Some(h) = fc.host_processes() {
                 h.set_scratch_dir(&scratch);
                 // And a tmux server of its own, from THIS box's directory: the guest is another
-                // machine, but a monitor's `command` is not - [`letibot_tools::exec::monitor::CommandCondition`]
-                // spawns it here, through this host's `command_env`, so without these pairs a VM
-                // session's `monitor command "tmux kill-server"` would reach the operator's socket.
-                // A `bash` call of the same session runs in the guest, whose own `/tmp` is nobody's.
+                // machine, but a monitor's `command` is not, so without these pairs a VM session's
+                // `monitor command "tmux kill-server"` would reach the operator's socket here.
                 h.set_tmux_env(letibot_tools::exec::tmux::own_server(
                     &scratch,
                     Some(&session_tmp),
@@ -1665,8 +1638,8 @@ impl Harness {
                 // The bound every call that is not a command carries ([`STEP_BOUND`]): a session's
                 // tools must not be able to hold the daemon on a host that has stopped answering.
                 bound: None,
-                // The bound an arranging step carries ([`PLACE_STEP_BOUND`], a minute): these run
-                // while that machine may be building, and four placements died at 20 s there.
+                // The bound an arranging step carries ([`PLACE_STEP_BOUND`], a minute): these
+                // run while that machine may be building, and a shorter bound cut them off.
                 place_bound: cfg.place_bound,
                 egress: letibot_tools::exec::seat::network_rule(
                     letibot_tools::exec::seat::Level::of(cfg.parent_session_id.as_deref()),
@@ -1690,9 +1663,8 @@ impl Harness {
                 // there gets them only under its own switch.
                 dotenv,
                 // Where a plain `sudo` on that machine asks for its password: this daemon's
-                // askpass-only door, forwarded over this very connection. A VM placement carries
-                // none - the guest is a second machine behind the host, and this socket is not
-                // there - so `SshBackend::place` drops it for one.
+                // askpass-only door, forwarded over this connection. A VM carries none: the
+                // guest is a second machine behind it, and `SshBackend::place` drops it for one.
                 askpass: Some(letibot_tools::remote::AskpassForward::new(
                     letibot_sessionlog::server::askpass_socket_path(&cfg.socket),
                     cfg.session_id.clone(),
@@ -1782,14 +1754,9 @@ impl Harness {
                 if let Ok(home) = std::env::var("HOME") {
                     env.push(("HOME".to_string(), home));
                 }
-                // The user's systemd bus. A top-level session is the operator's own,
-                // on this machine, where the bus socket is theirs and nothing masks it —
-                // and a project rule that runs its servers under `systemd-run --user` needs
-                // the address to dial. Standing pairs cross `--clearenv` into a wide bwrap
-                // seat (`carried` in the host) and reach an unconfined session directly; a
-                // child keeps neither, because a tight view's `/run` is fresh and holds no
-                // socket to point at. `user_bus_env` computes the path from the uid, so a
-                // scratch `XDG_RUNTIME_DIR` on the daemon (the gate's) is not what ships.
+                // The user's systemd bus: the operator's own on this box, where nothing masks it.
+                // A wide seat carries the pairs across `--clearenv`; a child gets neither, because
+                // a tight view's `/run` is fresh. The path is computed from the uid, not the env.
                 if cfg.parent_session_id.is_none() {
                     env.extend(
                         letibot_tools::exec::confine::user_bus_env()
@@ -1871,9 +1838,8 @@ impl Harness {
                             );
                             return;
                         }
-                        // The reason travels into the run's own state and out onto the row a
-                        // head would have drawn: `killed by the daemon stopping`. What the stop
-                        // says out loud was named before this ran - see `name_runs` above.
+                        // The reason travels into the run's own state and out onto the row a head
+                        // would have drawn: `killed by the daemon stopping`. `name_runs` says it.
                         let _ = running.end_running("the daemon stopping");
                     }),
                 );
@@ -1920,9 +1886,8 @@ impl Harness {
         let backend_confined = in_vm || backend.boundary().is_some();
 
         // The workspace layer A places a path against is where THIS backend puts the session's
-        // tree, not where the daemon's own repository is: over ssh the two differ (a fixed name in
-        // the view, another on the machine), and a gate told the wrong one asks about every write
-        // to the session's own checkout.
+        // tree, not where the daemon's repository is: over ssh the two differ, and a gate told
+        // the wrong one asks about every write to the session's own checkout.
         let mut surroundings = surroundings;
         if let Some(where_it_works) = backend.workspace_path() {
             surroundings.workspace = Some(where_it_works);
@@ -2536,10 +2501,9 @@ impl Harness {
             false => parts.tree_shadow.clone(),
         };
         Self::say_the_embedder(&hub, &cfg);
-        // Whether a stop closed this session before this open. This is the only moment the fact is
-        // readable: `record_owner` below writes the row back to `live` and keeps only its close
-        // timestamps. Carried on the harness for `restore_after_restart`, which does nothing for a
-        // session whose work a close ended - see `crate::restart::closed_by_a_stop`.
+        // Whether a stop closed this session before this open, the only moment the fact is
+        // readable: `record_owner` below writes the row back to `live`. Carried on the
+        // harness for `restore_after_restart` - see `crate::restart::closed_by_a_stop`.
         let closed_by_a_stop = match &store {
             Some(s) => crate::restart::closed_by_a_stop(s, &cfg.session_id),
             None => None,
@@ -2752,10 +2716,9 @@ impl Harness {
             // The DeepSeek fallback runs inside this tool under the same gate and call.
             external.fetch = letibot_webfetch::attach_with_solver(curl, policy, solver);
         }
-        // MCP servers from the user file, and a checkout's `.mcp.json` only where the user file
-        // trusts it; a project leticode.toml's `[mcp]` is named and not started.
-        // Attached even when empty, so a `/mcp reload` that adds a server reaches the doors. A
-        // stdio server starts through this session's boundary, where it has one.
+        // MCP servers from the user file, and a checkout's `.mcp.json` only where it trusts it;
+        // a project leticode.toml's `[mcp]` is named and not started. Attached even when empty,
+        // so `/mcp reload` reaches the doors; a stdio server starts inside the boundary.
         let mcp_spawn = mcp_spawn.unwrap_or_else(|| Arc::new(letibot_tools::exec::Literal));
         let (mcp, mcp_warnings) = crate::mcp::Live::open_with(&cfg, mcp_spawn);
         for line in mcp_warnings {
@@ -2846,9 +2809,8 @@ impl Harness {
         let point_cell: Arc<std::sync::Mutex<letibot_tools::mode::Mode>> =
             Arc::new(std::sync::Mutex::new(cfg.mode));
         // A child's ceiling: the point `resolve_the_point` found it under, followed live through
-        // the tree table for as long as that session is open in this daemon. Its parent's, unless
-        // it was given another's (`Config::point_of`, a reviewer under the one that put its branch up).
-        // A Claude Code caller (`cc-<id>`) owns the session but has no letibot point to hold it under.
+        // the tree table while that session is open. Its parent's, unless it was given another's
+        // (`Config::point_of`). A Claude Code caller (`cc-<id>`) has no point to hold it under.
         let parent_ceiling = cfg
             .point_of
             .clone()
@@ -2871,16 +2833,14 @@ impl Harness {
         // runner that holds it, `tree_watch_slot`'s reason.
         let plugin_slot: Arc<std::sync::Mutex<Option<Arc<crate::plugins::PluginHost>>>> =
             Default::default();
-        // The model this session is RUNNING on, for a child that names none of its own: the same
-        // slot shape, for the runner's `base` reason - `base` is a clone from here, and a fallback
-        // that moves the session later never reaches it. Seeded with the opening choice; the
-        // harness writes it where the fact changes (`set_provider_now`), a restored switch included.
+        // The model this session is RUNNING on, for a child that names none of its own: `base`
+        // is a clone from here, so a fallback that moves the session later never reaches it.
+        // Seeded with the opening choice; written where the fact changes (`set_provider_now`).
         let live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>> =
             Arc::new(std::sync::Mutex::new(cfg.provider.clone()));
-        // The model this session's SUBAGENTS run on, when the operator chose one: seeded from the
-        // session's own row, which is where `/models NAME --subagents` wrote it, so a restart brings
-        // the choice back with the session. `None` is *no choice* and the tree's `[subagents] model`
-        // decides, which is what every session did before there was a choice to make.
+        // The model this session's SUBAGENTS run on, when the operator chose one: seeded from
+        // the session's own row, where `/models NAME --subagents` wrote it, so a restart keeps
+        // the choice. `None` is no choice, and the tree's `[subagents] model` decides.
         let subagent_choice: Arc<std::sync::Mutex<Option<String>>> =
             Arc::new(std::sync::Mutex::new(
                 store
@@ -2893,11 +2853,9 @@ impl Harness {
         // turn - see `crates::trees`. One map, or the two would hand out different children.
         let tree_slots: crate::harness::children::TaskSlots =
             parts.tree_slots.clone().unwrap_or_default();
-        // The cap on this tree's RUNNING subagents, seeded the same way from the session's own row:
-        // `/subagents N` wrote it, so a restart brings the number back with the session. A row that
-        // says nothing means the config's `[subagents] max_running` is in force, and `fresh` - this
-        // open CREATED the tree - makes even that nothing a write: a tree's key is a pointer address,
-        // and a new tree must not inherit the cap a dead one left at the same address.
+        // The cap on this tree's RUNNING subagents, seeded the same way from its row: a restart
+        // brings `/subagents N` back. A row that says nothing leaves `[subagents] max_running`
+        // in force. A tree's key is a pointer address: `fresh` writes nothing a dead one left.
         parts.trees.admission.open_tree(
             crate::harness::admission::tree_key(&tree_slots),
             parts.tree_slots.is_none(),
@@ -2970,12 +2928,9 @@ impl Harness {
         // `agent:<session>`; a daemon with no store gets the tool that says so.
         let queue_desk: Arc<dyn letibot_tools::builtins::queue::QueueDesk> = match cfg.store_at() {
             Some(at) => Arc::new(crate::mergequeue::desk::SessionQueue::new(
-                // The queue's tables are the shared file's, and a desk reads nothing else. The
-                // connection is opened by this session's first queue verb and held to its last:
-                // it is the desk's, not the verb's. That is a CPU saving, not a write cut: this
-                // daemon has held the same file through its supervisor since start, so a verb
-                // dropping a freshly opened handle was never closing the last one
-                // (`desk::SessionQueue::held`, TODO R440).
+                // The queue's tables are the shared file's. Its connection opens at the first verb
+                // and held to the last: the desk's, not the verb's. A CPU saving, not a write cut:
+                // the supervisor holds that file, so a verb's handle is never the last one.
                 at.path("merge_queue"),
                 cfg.session_id.clone(),
                 cfg.workspace.clone(),
@@ -3031,13 +2986,9 @@ impl Harness {
                 letibot_tools::builtins::task::TaskResumeTool::new(task_runner.clone()),
             ))
             .map_err(|e| HarnessError::Setup(format!("registering task_resume: {e}")))?;
-        // The host's room, registered before `with_session_tools` so the real link is the one
-        // seated: when a coordinator exists on this box and this session is top-level, since a
-        // subagent speaks through its parent. A tag's agent is the exception.
-        //
-        // A package (a session a Claude/MCP seat started) is the second exception: it is in its
-        // project's room only, where its seat and siblings are (`docs/room.md`, *A package's
-        // room*), not the box's host room.
+        // The host's room, registered before `with_session_tools` so the real link is seated:
+        // when a coordinator exists here and this session is top-level; a subagent speaks
+        // through its parent. A tag's agent and a package are in their project's room only.
         let top_level = crate::room::is_top_level(&cfg);
         //
         // A connection that cannot be made is said once and is not fatal: a session whose room is
@@ -3045,11 +2996,9 @@ impl Harness {
         let mut room_connector: Option<crate::room::link::Connector> = None;
         let room_late = std::sync::Arc::new(crate::room::link::LateRoom::default());
         let seat = crate::room::seat::SeatCell::new(cfg.workspace.clone(), Some(hub.clone()));
-        // The tree, which the room cannot see for itself. One roster per open: the link the session
-        // may get is the only reader, and every answer it asks for is cut once per registry change.
-        // The open itself LISTS NOTHING - `seat_of` and `room_key_of` answer from the store's index,
-        // one `lookup` per hop of this session's chain - so the store's first full listing is the
-        // link's first ask for a room's members, not this line (an open scans nothing).
+        // The tree, which the room cannot see for itself. One roster per open, read only by
+        // the link this session may get, with every answer cut once per registry change. The
+        // open LISTS NOTHING: `seat_of` and `room_key_of` answer from the store's index.
         let roster = crate::room::roster::Roster::new(session_registry.clone());
         let seat_parent = if cfg.room {
             None
@@ -3060,10 +3009,9 @@ impl Harness {
                 cfg.parent_seat.as_deref(),
             )
         };
-        // Which room this session is in: the project its chain hangs from, keyed the way the rest of
-        // the tree keys a folder - a package's included, whose chain ends in the seat that started it
-        // and therefore in the project it works in. The coordinator's own sessions serve every
-        // project, so they are in the host room only.
+        // Which room this session is in: the project its chain hangs from, keyed the way the
+        // rest of the tree keys a folder. A package's chain ends in the seat that started it,
+        // so in the project it works in; a coordinator serves all of them, so the host room.
         let project = if cfg.room {
             String::new()
         } else {
@@ -3239,9 +3187,8 @@ impl Harness {
             ))
             .map_err(|e| HarnessError::Setup(format!("registering the host config: {e}")))?;
         // Letibot's own configuration, from the model's side. The config dir stays masked inside
-        // the session - a model that edits its own boundary grants itself anything - so what is
-        // registered is a door: a read the operator allows, and a proposal they answer. Registered
-        // before `with_session_tools`, which seats a stub only where none is.
+        // the session - a model that edits its own boundary grants itself anything - so this
+        // door is a read the operator allows and a proposal they answer, seated before the stub.
         registry
             .register(Box::new(letibot_tools::builtins::config::ConfigTool::new(
                 std::sync::Arc::new(crate::config_desk::SessionConfig::here()),
@@ -3340,10 +3287,9 @@ impl Harness {
                 true => registry.register(Box::new(letibot_tools::builtins::host::Host)),
                 false => Ok(()),
             })
-            // `sync_out`: the other way a VM seat reaches this box, and a narrower one - it runs
-            // no command, it carries the session's own branch into the worktree it was cut from.
-            // Seated with `in_a_guest`, the one spelling of that question, so the registry and the
-            // role table cannot disagree about who has the door.
+            // `sync_out`: the other way a VM seat reaches this box, and narrower: it runs no
+            // command, it carries the session's branch into the worktree it was cut from. Seated
+            // with `in_a_guest`, the one spelling, so registry and role table cannot disagree.
             .and_then(|_| match cfg.in_a_guest() {
                 true => registry.register(Box::new(letibot_tools::builtins::sync_out::SyncOut)),
                 false => Ok(()),
@@ -3726,11 +3672,9 @@ impl Harness {
                 exec: has_exec_tools,
                 network: has_network_tools,
             };
-            // `--mode allow-all` is the same act as `/mode allow-all` answered yes, and what that
-            // act selects is `ALLOW_ALL_HERE` - the point whose boundary is the operator's word.
-            // The test is `in_a_guest`, not whether this box can build a sandbox, or a consented
-            // `allow-all` is spelled as the VM's point and children are clamped out of it. Only
-            // the flag takes this door - a stored row has its own consent record.
+            // `--mode allow-all` is `/mode allow-all` answered yes, and selects `ALLOW_ALL_HERE`:
+            // the point whose boundary is the operator's word. Tested by `in_a_guest`, not by
+            // what this box can build, or children get clamped out of it. The flag only.
             if cfg.parent_session_id.is_none()
                 && mode_source == FLAG_SOURCE
                 && cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
@@ -3802,9 +3746,8 @@ impl Harness {
                 notes.push(said);
             }
             // And the same for the DEFAULT, which is nobody's word: a project nobody configured
-            // opens at `automode`, and a box with no oracle would otherwise never open a session at
-            // all. It falls to the nearest point it can carry and says so in one line; a stored row
-            // or a `/mode` is a person's word and still refuses.
+            // opens at `automode`, and a box with no oracle would never open a session at all. It
+            // falls to the nearest point it can carry and says so; a stored row still refuses.
             if cfg.parent_session_id.is_none()
                 && mode_source == FLAG_SOURCE
                 && cfg.mode.name == letibot_tools::mode::UNSEEN_PROJECT.name
@@ -3841,10 +3784,9 @@ impl Harness {
         // handed. Filled with the ASKED point, the cell narrowed every `--mode allow-all` child.
         *point_cell.lock().unwrap_or_else(|e| e.into_inner()) = cfg.mode;
 
-        // `--mode allow-all` is this session's until somebody narrows it, and the daemon that
-        // reopens it is given another `--mode`, so the point is kept as the session's own. Never
-        // over a row that is there, readable or not, and not for a review seat, which nobody
-        // started: its flag is the daemon's.
+        // `--mode allow-all` is this session's until somebody narrows it, so the point is kept
+        // as the session's own. Never over a row that is there, readable or not, and not for
+        // a review seat, which nobody started: its flag is the daemon's.
         if cfg.parent_session_id.is_none()
             && !is_review_seat(&cfg)
             && cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name
@@ -3861,11 +3803,9 @@ impl Harness {
             }
         }
 
-        // And a CHILD's opening point is written on its own row, with whose it is: a child's mode
-        // is its parent's live mode at spawn, consent included, and the store must be able to say
-        // what a child ran at. It is a record, not a choice, so a later open reads it as a copy
-        // of the ceiling and a parent that narrows still narrows the child.
-        // Under no ceiling the row is the session's only record, so one that is there is left alone.
+        // And a CHILD's opening point is written on its own row, with whose it is: a child's
+        // mode is its parent's live mode at spawn, consent included. A record, not a choice:
+        // a narrowing parent narrows the child, and under no ceiling an existing row is kept.
         let recorded_alone = parent_point.is_none()
             && !matches!(
                 parts
@@ -3886,10 +3826,8 @@ impl Harness {
                 _ => crate::modes::POINT_INHERITED,
             };
             // The consent's own instant, passed down rather than stamped now: a row dated to this
-            // open would quote a moment nobody answered at. A parent whose point came from a flag
-            // has no row to quote, and `stored_row` dates it to this record. A point that is the
-            // child's OWN is dated from the child's own row: quoting the parent's instant there
-            // would rewrite a word the person gave about this session.
+            // open would quote a moment nobody answered at. A point that is the child's OWN is
+            // dated from its own row; a flag's point has no row, so `stored_row` dates it here.
             let when = if cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name {
                 let whose = if from == crate::modes::POINT_OWN {
                     Some(cfg.session_id.clone())
@@ -3971,13 +3909,9 @@ impl Harness {
             }
             (adj, _) => {
                 let adj: Box<dyn Adjudicator> = match (adj, cfg.adjudicator) {
-                    // A handed adjudicator - every real child, which carries its own
-                    // `SubagentAdjudicator`. The question path is still this session's to fill: a
-                    // child's `ask_user_question` and a switch's "when" card go through
-                    // `question_head`, and empty they would go `Headless`. The tree's answers are
-                    // reused: `head_answers_slot` is seeded with the tree's root
-                    // (`parts.tree_head`), which answers a child's card, so only the question slot
-                    // is filled here.
+                    // A handed adjudicator: a real child carries its own. The question path is
+                    // this session's to fill: a card with no question slot goes `Headless`.
+                    // The tree's answers are reused, so only that slot is filled here.
                     (Some(a), _) => {
                         if let Some(answers) = head_answers_slot
                             .lock()
@@ -4056,11 +3990,9 @@ impl Harness {
                         ))
                     }
                 };
-                // The guard model, attached whenever there is one: built from `--oracle` and NOT
-                // from the mode, which is what makes `/supervise` a toggle. `None` is not a
-                // failure; a session without one runs as before and `/supervise` refuses by name.
-                // `[gatekeeper] via` decides which of the two guards answers, and with both
-                // configured the endpoint goes first and the shadow answers when it does not.
+                // The guard model, attached when there is one: built from `--oracle` and not the
+                // mode, which is what makes `/supervise` a toggle; `None` refuses it by name.
+                // `[gatekeeper] via` picks: the endpoint first, the shadow when it is absent.
                 let endpoint_guard =
                     || -> Result<Option<std::sync::Arc<dyn Adjudicator>>, HarnessError> {
                         Ok(match &cfg.oracle {
@@ -4121,18 +4053,13 @@ impl Harness {
                     // with `stable_paths` has the checkout in two places at once, and a write to
                     // either spelling is the session doing its own work.
                     .with_owned_roots(backend.workspace_aliases())
-                    // And the temp directory THIS substrate made for this session. The fence lets
-                    // the file tools write there and `Config::model_scratch` is what the model is
-                    // told to use, so a `write` into it asked about the session's own workspace
-                    //. From the backend and not from `cfg.session_scratch`, because a placed
-                    // session's scratch field is this box's path while its tools run elsewhere -
-                    // see [`letibot_tools::backend::ExecBackend::session_tmp`].
+                    // And the temp dir THIS substrate made, which the fence lets the file tools write
+                    // there. Read from the backend, not `cfg.session_scratch`: for a placed session
+                    // that field is this box's path while its tools run somewhere else entirely.
                     .with_session_tmpdir(backend.session_tmp())
-                    // And the spill directory the SAME substrate made - `<owner root>/tmp/spill`,
-                    // which the view holds read-write and the fence allows, so the session's tool
-                    // overflow and any file it puts beside it are its own work. From the
-                    // backend for the same reason: a placement that runs the tools elsewhere
-                    // answers `None` rather than naming a directory of this box's.
+                    // And the spill directory the SAME substrate made, `<owner root>/tmp/spill`. The
+                    // view holds it read-write and the fence allows it, so the session's overflow
+                    // is its own work. `None` from the backend for the same reason as above.
                     .with_session_spilldir(backend.scratch_dir())
                     // Which tools this seat actually holds: the own-job-poll refusal names the verbs
                     // that read or wait on a job, and a seat narrowed below them (a skill's
@@ -4146,13 +4073,9 @@ impl Harness {
                     // Without this the trail is `NotCollected`, which is not the same fact as an
                     // empty trail.
                     .with_trail_source(move |_call: &GateCall<'_>| trail_for_gate.trail())
-                    // The sentence this session opened with, unclipped. `rm -rf` of a path
-                    // the brief named by name was refused with *nothing in the trail asks for
-                    // this* — the trail a model is shown is the last few utterances, and the brief
-                    // left it (and arrived as a peer's line besides, which the oracle's rule cannot
-                    // cite). So the gate is given the brief and matches the PATH, exactly, at its
-                    // 4c; see `letibot_tools::briefed`. Nothing else about a call is read out of
-                    // this sentence, and a gate nobody wires admits nothing on this ground.
+                    // The opening sentence, unclipped, for the gate to match a PATH named in it at
+                    // 4c (`letibot_tools::briefed`): a model's trail is the last few
+                    // utterances, so the brief is not in it. Nothing else is read out of it.
                     .with_brief_source({
                         let t = trail.clone();
                         move || t.brief()
@@ -4198,9 +4121,8 @@ impl Harness {
                             .then(|| cfg.session_id.clone()),
                     )
                     // The door out of a VM seat: `host` runs one command on this box, and work that
-                    // needs the host is not for a VM - at allow-all the gate refuses it with the
-                    // placement it needs rather than putting it to a person. Nothing on a host seat,
-                    // where the shell is already here.
+                    // needs the host is refused with the placement it needs, not put to a person.
+                    // Nothing on a host seat, where the shell is already here.
                     .with_host_seat_tool(
                         cfg.in_a_guest()
                             .then(|| letibot_tools::builtins::host::HOST_TOOL.to_string()),
@@ -4298,10 +4220,9 @@ impl Harness {
                     point: point_cell.clone(),
                 },
             );
-            // The tree this session belongs to. A secret the person keeps is scoped by it, so a
-            // subagent shares its parent's window and a session of another tree shares nothing;
-            // the parent's own hub already knows the answer, which is what makes the walk one
-            // hop at every depth.
+            // The tree this session belongs to. A secret the person keeps is scoped by it, so
+            // a subagent shares its parent's window and a session of another tree shares
+            // nothing; the parent's own hub knows the answer, which makes the walk one hop.
             let root = match &cfg.parent_session_id {
                 Some(parent) => session_registry
                     .get(parent)
@@ -4450,10 +4371,9 @@ impl Harness {
         }
         let runtime = ToolRuntime::new(registry, backend)
             .with_spiller(spiller)
-            // The lines this session was shown, kept beside its other records: a resumed
-            // session, a restored child and a daemon reopened all come back holding them, so an
-            // `edit` after a restart is not an edit of a file nobody read. A fold needs nothing
-            // here: it replaces the conversation, and the runtime is not the conversation.
+            // The lines this session was shown, kept beside its other records: a resume, a
+            // restored child and a reopened daemon all come back holding them, so an `edit`
+            // after a restart is not an edit of a file nobody read. A fold needs no copy.
             .with_shown_journal(cfg.daemon_logs().join(letibot_tools::files::JOURNAL_FILE))
             .with_recall(recall.clone())
             .with_gate(gate)
@@ -4519,10 +4439,8 @@ impl Harness {
                 }
             }))
             // What this session's RECORD says became of a job its LIVE table no longer holds:
-            // after a restart a job the daemon never adopted is a `lost at restart` row and nothing
-            // in the process table, so `job_wait` answered `no job called …` and the model kept
-            // retrying the handle. Asked only once the live table has missed, so the one answer to
-            // *does this job run now* is still the process host's.
+            // after a restart a job never adopted is a `lost at restart` row and no process,
+            // asked only once the live table has missed, so that answer stays the host's.
             .with_job_fates({
                 let cell = run_store_cell.clone();
                 let at = cfg.store_at();
@@ -4681,12 +4599,9 @@ impl Harness {
             Some(parts.skills.as_ref()),
             declared.as_deref(),
         );
-        // And the base prompt is composed here when the session asked for it: tiers 1 and 2 in the
-        // shared prefix, tier 3 (view, scratch, workspace, notes listing, session-specific own
-        // lines) late.
-        // The seat's tool-policy block is pinned on the session's row: a resumed session
-        // speaks the bytes it was seated with - a deploy's new wording and the box's doors wait
-        // for a re-seat - while the notes still refresh from disk.
+        // And the base prompt is composed here when the session asked: tiers 1 and 2 in the
+        // shared prefix, tier 3 (view, scratch, workspace, notes, own lines) late. The
+        // seat's tool-policy block is pinned on its row, so a resume speaks those bytes.
         let mut tool_notes_to_pin: Option<String> = None;
         let skills_block = standing.skills.as_deref();
         let late_lines = match cfg.seat_overlay.clone() {
@@ -4789,10 +4704,9 @@ impl Harness {
             .and_then(|s| s.late_pin(&transcript_id).ok().flatten())
             .and_then(|json| serde_json::from_str::<late_pin::LatePin>(&json).ok());
         let was_pinned = pinned.is_some();
-        // A conversation with rows and no recorded late tier is one whose bytes this build cannot
-        // know: what it sends now is this build's composition, and the rows behind it re-prefill.
-        // The one transition the pin cannot undo — a session opened before it existed pays it on
-        // the first turn after the update that wrote it — so the watch says it, once.
+        // A conversation with rows and no recorded late tier is one whose bytes this build
+        // cannot know: what it sends now is this build's composition, and the rows behind
+        // it re-prefill. The pin cannot undo that one transition, so the watch says it.
         let late_unpinned = persisted > 0 && !was_pinned;
         let (late_system, late_told) = match pinned {
             Some(pin) => (pin.text, pin.told),
@@ -4832,11 +4746,9 @@ impl Harness {
         // The sentence is left in the registry at the END of `open`, after the stored
         // conversation has been republished - see the comment there.
 
-        // The window this session plans its compaction against, written down: otherwise the number was knowable
-        // only at the moment it was used, and a child that ran past its wall left nothing saying which wall it had.
-        // Written for a root and a child alike. After the match above, because the row it updates is created there.
-        // A session whose engine is Claude Code or Codex plans against the window its engine
-        // reports, never letibot's config window; leave the stored one as the engine last reported it.
+        // The window this session plans compaction against, written down: a child that ran
+        // past its wall left nothing saying which wall it had. Root and child alike, after
+        // the match above, which creates the row. Claude Code plans against its own engine.
         let engine_holds_its_window = matches!(
             cfg.engine,
             crate::claude_engine::Engine::Claude | crate::claude_engine::Engine::Codex
@@ -4989,9 +4901,9 @@ impl Harness {
                 ),
             });
         }
-        // A byte ledger's ids are bytes, not tokens: a row written before a measured pair existed may
-        // hold the byte count in `context_tokens`. Store the four-bytes estimate instead, so the
-        // head's context meter cannot show the ledger's bytes as the model's token count.
+        // A byte ledger's ids are bytes, not tokens: a row's `context_tokens` may hold the
+        // byte count. Store the four-bytes estimate instead, so the head's context meter
+        // cannot show the ledger's bytes as the model's token count.
         if cfg.vocab_gguf.is_none()
             && cfg.scale().is_none()
             && let Some(store) = &store
@@ -5042,10 +4954,9 @@ impl Harness {
         let door_seen = Mutex::new(Some(crate::file_stamp::Stamp::of(
             &cfg.providers_file_path(),
         )));
-        // And what that client was built from, as the file describes the door: the record behind
-        // `follow_the_client`, since a client says nothing about its key or its protocol. `None`
-        // when the file cannot be read as this door at all - then the follow re-seeds before it
-        // acts on anything but the address, which it reads off the client itself.
+        // And what that client was built from, as the file describes the door: the record
+        // behind `follow_the_client`, since a client says nothing of its key or protocol.
+        // `None` when the file cannot be read as this door: then the follow re-seeds first.
         // The files the deadlines came from, as the daemon read them; a caller that set
         // `leticode` itself is taken to have read the files as they are now.
         let leticode_seen = cfg
@@ -5262,10 +5173,9 @@ impl Harness {
             model_door: model_door.clone(),
             subagent_choice,
             tree_slots: tree_slots.clone(),
-            // The daemon's running-children allowance, for the one fact of it that is this session's
-            // rather than the config's: `/subagents` moves its tree's cap through here, and the
-            // settings row reads the number in force from here. The same `Arc` the runner admits
-            // through, so the verb and the spawn see one number.
+            // The daemon's running-children allowance, for the one fact that is this session's:
+            // `/subagents` moves its tree's cap through here, and the settings row reads it.
+            // The same `Arc` the runner admits through, so verb and spawn see one number.
             admission: parts.trees.admission.clone(),
             // Nothing has asked for a confirmation yet - and a request outlives no restart by
             // design: a card is about now, and the head that was waiting for the answer is a
@@ -5767,9 +5677,9 @@ impl Harness {
         });
     }
 
-    /// Put the restored conversation back on the session's log: a resumed harness holds the transcript and the hub does
-    /// not, so each row is announced as a live one is and both the snapshot and attached paths get it free. Not re-renders
-    /// and not re-runs, so no turn events and no timings no clock measured. `what` is the caller's words.
+    /// Put the restored conversation back on the session's log: a resumed harness holds
+    /// the transcript and the hub does not, so each row is announced as a live one is,
+    /// and both the snapshot and attached paths get it free. Not re-renders or re-runs.
     fn ancestor_tail(&self) -> Vec<(String, TranscriptItem, [u8; 32])> {
         let Some(store) = self.store.as_ref() else {
             return Vec::new();
@@ -5861,9 +5771,9 @@ impl Harness {
             );
             self.publish_citations(item_id, item);
         }
-        // The walk ending is the operation ending, so say so: a row with no matching item ends the walk below
-        // `total`, and a bar with no completing tick vanishes because a timer ran out rather than because the work
-        // finished. Published unconditionally, so it ends by fact. This is the second time this shape has been measured.
+        // The walk ending is the operation ending, so say so: a row with no matching item
+        // ends the walk below `total`, and a bar with no completing tick vanishes because
+        // a timer ran out rather than because the work finished. Published always.
         self.filling(what, "rows", total, total);
     }
 
@@ -5964,13 +5874,8 @@ pub(crate) fn render_sampling(s: &serde_json::Map<String, serde_json::Value>) ->
 }
 
 /// A provider backend from its config; a missing key is refused naming variable and file. The
-/// one place a protocol is chosen: the preset names the wire, and every client takes the same
-/// switches. `notes` keeps the provider below the session log; `effort` is `--effort`,
-/// `refusals` is where a refused answer is kept whole, `budget` is how many pictures this
-/// door's requests may carry, and `session` is the SESSION this provider serves - what a door
-/// whose `hosting = "self"` keys its cache on, and the caller's own id rather than a parent's.
-/// `class` is what that door's requests are to a router, and `waiting` is read at every request to
-/// say which of its queues they join.
+/// one place a protocol is chosen: the preset names the wire, every client the switches.
+/// `session` is the session this door serves: what a `hosting = "self"` cache keys on.
 #[allow(clippy::too_many_arguments)] // one argument per fact a provider is built from, and each is a different caller's
 pub fn build_provider(
     pc: &crate::config::ProviderConfig,
@@ -6006,9 +5911,8 @@ pub fn build_provider(
                 // carries the prefill and nothing polls an endpoint for it.
                 .with_self_hosted(pc.self_hosted(profiles))
                 // The door's own `max_concurrent`, read at every request: every completion this
-                // box posts holds one of those seats end to end, so the daemon can never hold
-                // more requests on the door than its key allows - rounds, resends, fold passes
-                // and chunk summaries alike, since every request this crate makes is built here.
+                // box posts holds one of those seats end to end, so the daemon can never hold more
+                // requests than its key allows - rounds, resends, folds and summaries alike.
                 .with_seat(&pc.name, profiles)
                 // Whether a system message after the first may go as a `system` turn: what the
                 // file says, else the protocol's default, else (on a door we host) its own
@@ -6364,11 +6268,9 @@ pub(crate) fn unarchive_on_open(
     }
 }
 
-/// A turn given to a session this daemon already holds is a door that never OPENS it, so the row is
-/// cleared here: an archive written by another process (`letibot gc`, another daemon's verb) would
-/// otherwise have the session working out of sight for as long as it keeps turning. The same rule
-/// [`unarchive_on_open`] keeps, off the store alone, so a session the CLI opens and one a head
-/// prompts agree about what being used means. Answers the note a head reads, if any.
+/// A turn given to a session this daemon already holds is a door that never OPENS it, so the
+/// row is cleared here: an archive written elsewhere would otherwise have the session working
+/// out of sight. Same rule as [`unarchive_on_open`]; answers the note a head reads, if any.
 pub(crate) fn unarchive_on_turn(store: Option<&Store>, id: &str) -> Option<String> {
     let store = store?;
     let row = match store.session(id) {
@@ -6586,10 +6488,9 @@ pub(crate) fn role_for_seat(seat: Seat, cfg: &Config) -> Role {
             .push(letibot_tools::builtins::host::HOST_TOOL.into());
         r.max_tools += 1;
     }
-    // `sync_out`: the other door out of a VM seat, and a narrower one - it runs no command on this
-    // box, it carries the session's own branch into the host worktree the copy was cut from, so a
-    // check there can judge commits the VM is still holding. Seated with the tools that MAKE
-    // commits: a seat that can neither shell nor write has nothing of its own to carry out.
+    // `sync_out`: the other door out of a VM seat, and a narrower one - it runs no command
+    // on this box, it carries the session's own branch into the host worktree the copy was
+    // cut from. Seated with the tools that MAKE commits: a seat with neither has nothing.
     if cfg.in_a_guest()
         && cfg.allow_bash
         && !matches!(seat, Seat::Runner | Seat::NotesKeeper)
@@ -6629,12 +6530,9 @@ pub(crate) fn role_for_seat(seat: Seat, cfg: &Config) -> Role {
     r
 }
 
-/// The shell, and only the shell, leaves a role that was refused one. **The job verbs stay**: they
-/// read and shape output a no-shell seat may still be shown (its own from an earlier open, a
-/// child's), and `crates/harnessd/tests/wired.rs`
-/// (`the_runner_role_does_not_seat_bash_without_its_own_flag`) holds that they belong on a runner
-/// with no `--bash` - which is also what keeps `has_exec_tools` true, so the gate is consulted
-/// instead of the session counting as unattended.
+/// The shell, and only the shell, leaves a role that was refused one. The job verbs stay: they
+/// read and shape output a no-shell seat may still be shown, and `tests/wired.rs`
+/// (`the_runner_role_does_not_seat_bash_without_its_own_flag`) holds they belong on a runner.
 pub(crate) fn strip_the_shell(r: &mut Role) {
     r.tools.retain(|t| t != "bash");
 }
@@ -6841,10 +6739,9 @@ pub(crate) fn whole_host_brief() -> String {
 }
 
 pub fn surroundings_for(cfg: &Config) -> letibot_tools::Surroundings {
-    // WHICH MACHINE the tools run on decides what a path means. In a VM the filesystem is the
-    // guest's: nothing of this box's is on it but the cargo sources a VM binds read-only, `~` is
-    // the guest's home, and the store table has nothing to say - see `Surroundings::guest`. The
-    // placement is what chose the backend, so this is read from it and from nowhere else.
+    // WHICH MACHINE the tools run on decides what a path means: in a VM the filesystem is
+    // the guest's, `~` is the guest's home, and the store table has nothing to say - see
+    // `Surroundings::guest`. The placement chose the backend, so this reads from it alone.
     let mut env = if cfg.placement.is_vm() {
         letibot_tools::Surroundings::in_a_guest(cfg.workspace.display().to_string())
     } else {
@@ -6898,12 +6795,9 @@ pub fn surroundings_for(cfg: &Config) -> letibot_tools::Surroundings {
                 pairs.push(((*name).to_string(), value));
             }
         }
-        // The user-bus pair, for the same session the spawn hands it to (the open
-        // path gates it on the same test), so the seed stays true by construction — and
-        // says nothing of a child, which is given neither. `seeded` drops the bus ADDRESS
-        // itself: `unix:path=…` carries an `=` and the one-plain-word grammar holds no such
-        // value, so the reading names the runtime dir and the address travels only in the
-        // spawn's own pairs.
+        // The user-bus pair, for the session the spawn hands it to (the open path gates it on
+        // the same test), so the seed stays true by construction; it says nothing of a child.
+        // `seeded` names the runtime dir only: an address has an `=`, which the grammar lacks.
         if cfg.parent_session_id.is_none() {
             pairs.extend(
                 letibot_tools::exec::confine::user_bus_env()
@@ -7564,10 +7458,9 @@ mod no_boundary_tests {
             .any(|g| g.path() == key.as_path())
     }
 
-    /// Lead 60, the live path: a grant answered on ONE child's card is in the view of a sibling
-    /// opened afterwards - in the record, and in the mount, which is what `ls` reads. The record
-    /// was already the tree's; the mount was built from the session's own stored rows, so a path
-    /// the gate called covered was never bound and read as absent.
+    /// The live path: a grant answered on ONE child's card is in the view of a sibling
+    /// opened afterwards - in the record, and in the mount, which is what `ls` reads. The
+    /// record was already the tree's; the mount has to be built from the tree's rows too.
     #[test]
     fn a_child_sees_a_view_grant_answered_on_its_siblings_card() {
         use letibot_tools::Gate as _;
@@ -7711,9 +7604,8 @@ mod no_boundary_tests {
     }
 
     /// The operator's row, end to end: a card whose every construct only reads offers the
-    /// DIRECTORY, and taking it puts that directory in the next open's view READ-ONLY - the row
-    /// `confined_grants` renders as `Grant::ReadOnly`, which `confine` writes as `--ro-bind-try`,
-    /// the same door a `--grant-ro` on the command line takes.
+    /// DIRECTORY, and taking it puts that directory in the next open's view READ-ONLY -
+    /// `Grant::ReadOnly`, which `confine` writes as `--ro-bind-try`, as `--grant-ro` does.
     #[test]
     fn a_read_only_card_grants_its_directory_read_only_into_the_next_opens_view() {
         use letibot_tools::Gate as _;
@@ -8221,9 +8113,8 @@ mod floor_layer_tests {
         drop(server);
     }
 
-    /// And the control: the same session, the same call, no layer - the point settles it, nobody is
-    /// asked, and the gate's own answer is what it was before this seam existed. A session whose
-    /// gate asked anyway would fail here, because its adjudicator is a head and no head is attached.
+    /// And the control: the same session, the same call, no layer - the point settles it and
+    /// nobody is asked. A gate that asked anyway would fail here: no head is attached.
     #[test]
     fn a_session_with_no_floor_layer_decides_as_it_did() {
         let (sessions, cfg, _registry) = opened("bare", false);

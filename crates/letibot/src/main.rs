@@ -338,9 +338,8 @@ fn print_verbs() {
 }
 
 /// The words the dispatcher answers that `--verbs` does not print: `store` is the operator's
-/// repair, `verbs` and `help` are the lists. They are here so the door below cannot call one of
-/// them a typo — a word the launcher's own arm routes never reaches the door, and an arm that ever
-/// grew a fall-through would otherwise bill a turn for the word it just refused to run.
+/// repair, `verbs` and `help` are the lists. They are here so the door below cannot call one a
+/// typo; an arm that ever grew a fall-through would otherwise bill a turn for the refused word.
 const EXTRA_WORDS: &[&str] = &["help", "store", "verbs"];
 
 /// Every word this binary answers as a bare first word: the role words from the table above, the
@@ -360,13 +359,9 @@ pub fn answerable_words() -> Vec<&'static str> {
     words
 }
 
-/// A first argument that could only be meant as a subcommand: a bare word of two characters or
-/// more, all of them lowercase letters, digits or `-`, beginning with a letter. Everything else is
-/// prose, and the shape is what makes the refusal safe: a prompt with a space in it (`"fix the
-/// failing test"`), a word with a capital, an accent or an apostrophe, and a flag are all still
-/// prompts. Two characters is the floor because the shortest word any part of this command answers
-/// is two letters (`fb`, `gc`), so a single letter has read as a prompt and still does. Text after
-/// `--` is never asked: it is a prompt by the person's saying so.
+/// A first argument that could only be meant as a subcommand: a bare word of two or more
+/// characters, all lowercase letters, digits or `-`, beginning with a letter (the floor is two:
+/// `fb`, `gc`). A prompt with a space, capital, accent or flag is prose; after `--` is prose too.
 pub fn looks_like_a_subcommand(word: &str) -> bool {
     let bytes = word.as_bytes();
     bytes.len() >= 2
@@ -377,9 +372,8 @@ pub fn looks_like_a_subcommand(word: &str) -> bool {
 }
 
 /// The nearest word in `vocabulary` to `word`, by edit distance, or `None` when nothing is near
-/// enough to be a typo of it: two edits for a word of four letters or more, one below that, so `fb`
-/// is never offered for `gc` and a word from another language is offered nothing. Ties go to the
-/// earliest in the list, which is sorted, so the same typo suggests the same word on every box.
+/// enough: two edits for a word of four letters or more, one below that, so `fb` is never offered
+/// for `gc`. Ties go to the earliest in the sorted list, so every box suggests the same word.
 pub fn nearest_word<'v>(word: &str, vocabulary: &[&'v str]) -> Option<&'v str> {
     let bound = if word.chars().count() >= 4 { 2 } else { 1 };
     let mut best: Option<(usize, &str)> = None;
@@ -394,8 +388,7 @@ pub fn nearest_word<'v>(word: &str, vocabulary: &[&'v str]) -> Option<&'v str> {
 
 /// Levenshtein distance, given up to `bound` edits. A row whose smallest value already exceeds the
 /// bound cannot come back down, so a word that is not close is answered in one row rather than a
-/// table: the refusal asks about one word per mistake, and this is a shell's door, not a spell
-/// checker.
+/// table: this is a shell's door, not a spell checker.
 fn edit_distance(a: &str, b: &str, bound: usize) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if a.len().abs_diff(b.len()) > bound {
@@ -416,21 +409,9 @@ fn edit_distance(a: &str, b: &str, bound: usize) -> usize {
     previous[b.len()]
 }
 
-/// `letibot-multi --check-word WORD` — the question the launcher asks before it treats a word as a
-/// prompt, so that the rule lives with the words rather than being copied into a shell. One token
-/// on stdout, and the exit code says the same thing:
-///
-/// | line 1    | exit | meaning                                                            |
-/// |-----------|------|--------------------------------------------------------------------|
-/// | `prompt`  | 0    | WORD is prose: run it                                              |
-/// | `verb`    | 0    | WORD is a verb this binary answers; a launcher with no arm says so  |
-/// | `role`    | 0    | WORD is a role this binary runs; a launcher runs no roles           |
-/// | `unknown` | 2    | WORD is command-shaped and matches none                             |
-///
-/// For `unknown` the second line is the nearest verb, or `-` when nothing is near, and the third
-/// the verbs there are, so the launcher refuses in its own words with the list it is able to run.
-/// A binary too old to answer this door prints nothing and exits 2, and the launcher takes the word
-/// as a prompt: the door can sharpen a refusal, never invent one.
+/// `letibot-multi --check-word WORD`: the question the launcher asks before it treats a word as a
+/// prompt. It prints one token and exits 0 for `prompt`, `verb` or `role`, 2 for `unknown`
+/// (naming the nearest verb and the verbs there are). A binary too old prints nothing and exits 2.
 fn check_word(args: &[String]) -> ExitCode {
     let Some(word) = args.first().map(String::as_str) else {
         eprintln!("letibot: --check-word takes one word");
@@ -589,7 +570,7 @@ fn main() -> ExitCode {
                     // The operator's repair of a move a dead import left half-written.
                     store::run(&tail())
                 } else if word == "findings" {
-                    // WP33b: one finding's repro, run in a firecode VM over one sha, and its
+                    // One finding's repro, run in a firecode VM over one sha, and its
                     // verdict appended to the findings table. Never on this host.
                     findings::run(&tail())
                 } else if word == "doctor" {
@@ -612,10 +593,9 @@ fn main() -> ExitCode {
                     line.extend(tail());
                     migrate::run(&line)
                 } else {
-                    // The same answer the launcher is given, in the binary's own words: the list, the
-                    // nearest match, and no usage page — a wall of roles is what a person reads none
-                    // of while holding a typo. The first line keeps its old shape, which tests and the
-                    // install docs both read as "this binary is not the launcher".
+                    // The same answer the launcher is given, in the binary's own words: the list,
+                    // the nearest match, and no usage page: a wall of roles is what a person reads
+                    // none of while holding a typo. The first line keeps the shape tests read.
                     eprintln!("letibot: no such role: {word}");
                     if let Some(near) = nearest_word(word, &answerable_words()) {
                         eprintln!("         did you mean `{near}`?");

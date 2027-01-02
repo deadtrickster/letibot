@@ -227,10 +227,9 @@ fn a_workflow_is_installed_once_and_then_runs_by_its_name() {
     );
 }
 
-/// `cargo build --target wasm32-unknown-unknown` names the module after the CRATE, which cannot hold
-/// a `-`: a person who built `branch-triage` and copied what cargo left has `branch_triage.wasm` in
-/// the folder. Reading only `branch-triage.wasm` makes the shipped workflow unrunnable everywhere it
-/// was built by hand.
+/// `cargo build --target wasm32-unknown-unknown` names the module after the CRATE, which cannot
+/// hold a `-`: a person who built `branch-triage` has `branch_triage.wasm` in the folder, so
+/// reading only `branch-triage.wasm` makes the shipped workflow unrunnable.
 #[test]
 fn a_module_built_under_the_underscored_name_is_found() {
     let b = Box_::new("wf-underscore");
@@ -371,10 +370,8 @@ fn script(at: &Path, body: &str) {
 }
 
 /// Three rows the way `ledger.py list --unreviewed --json` prints them: what can still be lost, a
-/// worktree whose `ref`, `newest_date` and `unlanded_by_subject` the scan writes as `null` (99 of
-/// the real ledger's rows have one, and a run that could not read a null would stop before it
-/// reviewed anything), and one the fake engine answers wrongly on purpose. `"verdict": null` is
-/// what the fake ledger greps for.
+/// worktree whose `ref`, `newest_date` and `unlanded_by_subject` are `null`, and one the fake
+/// engine answers wrongly on purpose. `"verdict": null` is what the fake ledger greps for.
 const ROWS: &str = concat!(
     "{\"id\": \"r/r:branch:lost\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"branch\", \"ref\": \"pk/lost\", \"sha\": \"aaa1111\", \"scan_class\": \"LOST RISK\", \"newest_date\": \"2026-11-02\", \"unlanded_by_subject\": 3, \"subjects\": [\"a thing nobody saved\"], \"pushed_where\": [], \"verdict\": null}\n",
     "{\"id\": \"r/r:branch:old\", \"repo\": \"r/r\", \"repo_path\": \"/nowhere\", \"kind\": \"worktree\", \"ref\": null, \"sha\": \"bbb2222\", \"scan_class\": \"STALE\", \"newest_date\": null, \"unlanded_by_subject\": null, \"subjects\": [\"an old branch\"], \"pushed_where\": [\"origin\"], \"verdict\": null}\n",
@@ -405,8 +402,7 @@ const REVIEW_SCHEMA: &str = r##"{
 
 /// The shipped reviewer against a ledger that is a script and an engine that is a script: the
 /// flags, the order, the bound of two reviewers at a time, one verdict refused for its shape, the
-/// md rewritten after every write, and a second run that asks only what is left. No model is asked
-/// anything here.
+/// md rewritten after every write, and a second run that asks only what is left.
 #[test]
 fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
     let b = Box_::new("wf-triage");
@@ -567,9 +563,8 @@ fn branch_triage_reviews_rows_against_a_fake_ledger_and_a_fake_engine() {
 }
 
 /// A watcher reads; it does not drive. The driver holds the run's lock for as long as it drives, so
-/// a `watch` that asked for that lock could only ever read a run that had already stopped — which is
-/// never the one a person is looking at, and the first real run of branch-triage (12-31) could not
-/// be watched at all.
+/// a `watch` that asked for that lock could only ever read a run that had already stopped, never
+/// the one a person is looking at.
 #[test]
 fn watch_reads_a_run_that_another_process_is_driving() {
     let b = Box_::new("wf-watch-live");
@@ -652,10 +647,8 @@ fn the_shipped_workflow_builds_for_the_modules_target() {
 }
 
 /// The contract files of an audit folder, as `new-audit.sh` scaffolds them: a stage schema and a
-/// fix schema that carry `$schema` and `title` at the root (which the host's checker does not
-/// know), a context node nobody audits, one stage answered in the wrong shape, a cluster that
-/// names no stage and one whose stage never answered. `publish.sh` and the engine both write the
-/// one log, so the last line of it says what ran last.
+/// fix schema that carry `$schema` and `title` at the root, a context node nobody audits, one
+/// stage answered in the wrong shape, a cluster naming no stage and one whose stage never answers.
 const AUDIT_STAGES: &str = r#"{
   "brief_template": "Read the spec first. Your stage-id: {id}. Scope ({repo} at {sha}): {scope}.",
   "publish": {"id": "fake-audit"},
@@ -733,9 +726,7 @@ const AUDIT_CLUSTERS: &str = r#"{
 
 /// The shipped audit workflow against a folder that is four JSON files and a `publish.sh`, and an
 /// engine that is a script: the context node is not asked, one session per audited stage at most
-/// `--max` at a time, the clusters gathered from the answers, one fix session per cluster that has
-/// suspects and a plain word for the ones that do not, `publish.sh` last, and a finished run taken
-/// up again that repeats nothing. No model is asked anything here.
+/// `--max` at a time, clusters gathered from answers, one fix session per cluster with suspects.
 #[test]
 fn pipeline_audit_runs_the_stages_the_clusters_and_the_publish_against_a_fake_engine() {
     let b = Box_::new("wf-audit");

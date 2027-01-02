@@ -1,8 +1,6 @@
 //! `letibot-migrate-split` - the migration to the split store (`docs/store-split.md`): the whole
 //! file in one offline pass, one project key at a time, or the last step that renames what is left.
-//!
-//! It refuses to run under a live writer (a `session_writer` row whose pid is running), because the
-//! pass copies the rows a daemon is holding.
+//! It refuses to run under a live writer (a running `session_writer` pid), whose rows it copies.
 
 use std::path::{Path, PathBuf};
 

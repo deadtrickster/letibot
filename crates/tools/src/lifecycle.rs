@@ -1,13 +1,6 @@
-//! Owners, holdings and the read-only plan (`docs/lifecycle.md`, package G1).
-//!
-//! Ownership is proved by a stamp on the resource itself - a cgroup directory, a run file under
-//! firecode's `runs/`, an `owner.json` in the owner root - and the store's rows are the index and
-//! the journal over those stamps, never the proof. So every fact here is read from the filesystem
-//! and the kernel: a discovery pass re-derives what an owner holds with no daemon, no session and
-//! no `ps`. That last part is why a held resource's size and liveness come from its cgroup: a seat
-//! in a sandbox cannot see host pids at all.
-//!
-//! Nothing here reaps. `plan` judges, and G2, G3 and G4 are the hands that act on the verdict.
+//! Owners, holdings and the read-only plan: ownership is proved by a stamp on the resource itself
+//! (a cgroup directory, a run file, an `owner.json`), and the store's rows are the index over
+//! those stamps, never the proof. Nothing here reaps; `plan` judges and the hands act on it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -242,9 +235,8 @@ impl Places {
 }
 
 /// The pairs a build inside an owner root needs, so its target and its temp files land there and
-/// not on the root disk (`docs/lifecycle.md` d.4). Only when the key is set: a box that never asked
-/// for a `gc.root` keeps cargo's own default, because moving a build nobody was warned about is a
-/// slower surprise than the disk filling.
+/// not on the root disk. Only when the key is set: a box that never asked for a `gc.root` keeps
+/// cargo's own default, since moving a build nobody was warned about is a slower surprise.
 pub fn owner_env(places: &Places, owner: &str) -> Vec<(String, String)> {
     let Some((target, tmp)) = owner_build_dirs(places, owner) else {
         return Vec::new();
@@ -289,9 +281,7 @@ pub fn own_view(places: &Places, owner: &str, spill: &Path, tmp: &Path) -> OwnVi
 
 /// A session's two temporary directories, both under its owner root ON DISK: `spill`, where tools
 /// leave artifacts too big for the transcript, and `tmp`, the `/tmp` a confined command is given.
-///
-/// Never the runtime directory: `$XDG_RUNTIME_DIR` is RAM, and one job's temp dirs can fill the
-/// tmpfs and break every other session's gate. The runtime dir keeps sockets and records.
+/// Never the runtime directory: `$XDG_RUNTIME_DIR` is RAM, and temp dirs there break every gate.
 pub fn session_dirs(places: &Places, owner: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     use std::os::unix::fs::DirBuilderExt;
     let spill = places.owner_root(owner).join(SPILL_REL);
@@ -308,11 +298,9 @@ pub fn session_dirs(places: &Places, owner: &str) -> std::io::Result<(PathBuf, P
     Ok((made(&spill), made(&session)))
 }
 
-/// The canonical spelling of a directory that was just made.
-///
-/// [`box_id`] reads `/etc/hostname`, which on a renamed box may be an old name kept as a link, so
-/// the scratch, the `TMPDIR` and the gate's root would be three spellings of one directory. Where
-/// the link cannot be resolved the path made stands.
+/// The canonical spelling of a directory that was just made. [`box_id`] reads `/etc/hostname`,
+/// which on a renamed box may be an old name kept as a link, so the scratch, the `TMPDIR` and the
+/// gate's root would be three spellings of one directory. Where it cannot resolve, the path stands.
 fn made(d: &Path) -> PathBuf {
     std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf())
 }
@@ -322,15 +310,12 @@ pub const SPILL_REL: &str = "tmp/spill";
 
 /// The one cache that is not rebuilt: the owner's `tmp/`, with its `tmp/spill` inside. A build
 /// target is gone and `cargo` makes it again; a screenshot, a metrics file or a triage page a
-/// package wrote into its scratch has no second copy. On 2026-12-30 a stop of a finished audit
-/// package took 194 screenshots and its metrics with the scratch, and only what the package had
-/// already published survived.
+/// package wrote into its scratch has no second copy.
 pub const SCRATCH_KIND: &str = "tmp";
 
 /// `[gc] scratch_keep`: how long a closed owner's scratch is kept before a pass removes it.
 /// Seven days is a person's working week: long enough that a finding raised on Monday still has
-/// its evidence on Friday, short enough that the box's scratch stays a rounding error next to its
-/// build targets (measured on lab2x1 on 2026-12-30: a week's roots hold ~100 MiB).
+/// its evidence on Friday, short enough that scratch stays small next to the build targets.
 pub const SCRATCH_KEEP_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// The scratch directory of one owner, whether or not it is on disk: `<owner root>/tmp`.
@@ -339,9 +324,8 @@ pub fn scratch_dir(places: &Places, owner: &str) -> PathBuf {
 }
 
 /// Until when one owner's scratch is kept, in unix ms: [`SCRATCH_KEEP_MS`] (or `[gc] scratch_keep`)
-/// past the moment its compute went. `None` while the owner's compute is standing: a live owner's
-/// scratch is in use, not kept. An owner closed with no stamp on the close is judged from `now_ms`,
-/// so a missing timestamp buys the full keep rather than spending the evidence.
+/// past the moment its compute went. `None` while the owner's compute is standing. An owner closed
+/// with no stamp is judged from `now_ms`, so a missing timestamp buys the full keep.
 pub fn scratch_kept_until(owner: &OwnerRow, keep_ms: i64, now_ms: i64) -> Option<i64> {
     if !owner.state.compute_gone() {
         return None;
@@ -371,15 +355,9 @@ pub fn kept_scratch_said(path: &Path, until_ms: i64, now_ms: i64) -> String {
     )
 }
 
-/// What a door that just closed `owner` answers about its scratch: where it is on this box, and
-/// the instant a pass may remove it. The path comes first, because the whole point of the answer is
-/// that a person can go and look. `None` when there is no scratch directory for that owner here —
-/// a session placed on another host wrote its scratch there, and that host's sweep keeps it by the
-/// same `[gc] scratch_keep`.
-///
-/// The close is what starts the keep. A stop answers while its own close may still be settling, so
-/// a row that carries no stamp is stamped with `now_ms`: the same two facts
-/// [`scratch_kept_until`] judges the plan and the pass by, not a second rule about them.
+/// What a door that just closed `owner` answers about its scratch: where it is and the instant a
+/// pass may remove it. `None` when there is no scratch here. A stop answers while its own close
+/// may still be settling, so a row with no stamp is stamped with `now_ms`.
 pub fn kept_scratch(
     store: &letibot_tokencore::store::Store,
     places: &Places,
@@ -553,17 +531,14 @@ pub const PACKAGE_IDLE_TTL_MS: i64 = 30 * 60 * 1000;
 /// A gate run's own: its work is done the moment its landing ends, so it is closed sooner.
 pub const GATE_IDLE_TTL_MS: i64 = 10 * 60 * 1000;
 /// The hard bound on a package that is not working - the backstop a missing call bound needs. It
-/// fires on an owner with no turn, no job and no armed watch; one that is working is left open and
-/// its starter was told an hour before the instant ([`PACKAGE_HARD_TTL_ALERT_LEAD_MS`]), and a
-/// standing owner ([`OwnerRow::standing`]) is not bound by it at all.
+/// fires on an owner with no turn, no job and no armed watch; a standing owner
+/// ([`OwnerRow::standing`]) is not bound by it at all.
 pub const PACKAGE_HARD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// And a gate run's.
 pub const GATE_HARD_TTL_MS: i64 = 6 * 60 * 60 * 1000;
 /// How far ahead of that bound the seat that started the package is told. The bound is a backstop,
-/// and a backstop that fires without a word is how a standing monitor died mid-work on 2026-12-29
-/// (`design/gap-followups.md`): the close was correct by the rule and useless to everyone. An hour
-/// is long enough to hold the package, promote it or land it, and the seat's own sweep runs far
-/// inside it.
+/// and one that fires without a word is a close that is correct by the rule and useless to
+/// everyone. An hour is long enough to hold the package, promote it or land it.
 pub const PACKAGE_HARD_TTL_ALERT_LEAD_MS: i64 = 60 * 60 * 1000;
 
 // --------------------------------------------------------- what a package is meant to carry
@@ -611,9 +586,8 @@ impl ItemRefusal {
 }
 
 /// Whether this package may take one more item right now. `carried` is what it already holds - the
-/// brief that opened it is item one - and `first_item_ms` is when that first item landed.
-/// A package with no recorded first item takes the item and starts its clock: this door has simply
-/// not seen one yet, which is not a reason to refuse.
+/// brief that opened it is item one - and `first_item_ms` is when that landed. A package with no
+/// recorded first item takes the item and starts its clock.
 pub fn item_refusal(
     carried: usize,
     first_item_ms: Option<i64>,
@@ -719,11 +693,9 @@ pub struct ClosingSoon {
     pub ttl_ms: i64,
 }
 
-/// Is this owner's hard bound inside the alert's lead? `None` for a standing owner, the one the
-/// bound does not apply to, and for an owner with no hard TTL (a session). An owner whose instant
-/// has already gone by is still answered: the reaper left it open because a turn, a job or a watch
-/// was running, and the starter is owed to know the bound is spent rather than learn it at the next
-/// close that does come.
+/// Is this owner's hard bound inside the alert's lead? `None` for a standing owner, and for an
+/// owner with no hard TTL (a session). An owner whose instant has already gone by is still
+/// answered: the reaper left it open because a turn, a job or a watch was running.
 pub fn closing_soon(
     live_since_ms: i64,
     hard_ttl_ms: Option<i64>,
@@ -744,9 +716,8 @@ pub fn closing_soon(
 }
 
 /// The owner row an open writes: a new one, or the row this id already has with the operator's
-/// hold, the landing and the creation kept and its state `live` again - which is what a resume of
-/// a closed owner is (`docs/lifecycle.md` d.3). The TTLs come from the kind, so a session that
-/// becomes a package cannot keep a session's never.
+/// hold, the landing and the creation kept and its state `live` again. The TTLs come from the
+/// kind, so a session that becomes a package cannot keep a session's never.
 pub fn owner_for_open(
     store: &Store,
     id: &str,
@@ -778,10 +749,9 @@ pub fn owner_for_open(
         // reopens a monitor package writes its row from scratch, and dropping this would put it
         // back under the bound that killed it.
         row.standing = was.standing;
-        // The close is a fact, and a resume does not rewrite it: a row that lost `closed_ms` on
-        // its way back to `live` would make `letibot gc --log` answer nothing about why it was
-        // shut, and the plan would count a first close that never happened. The latest close
-        // stays too: the next close re-stamps it, and the grace runs from that one.
+        // The close is a fact, and a resume does not rewrite it: a row that lost `closed_ms` would
+        // make `letibot gc --log` answer nothing about why it was shut, and the plan would count a
+        // first close that never happened. The next close re-stamps the latest one.
         row.closed_ms = was.closed_ms;
         row.closed_why = was.closed_why;
         row.last_closed_ms = was.last_closed_ms;
@@ -895,10 +865,9 @@ fn discover_with(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
     out
 }
 
-/// The engine's own answer, through the label the proxy put on: `docs/lifecycle.md` d.4's docker
-/// stamp. A container or a network is `compute` and goes at close; a volume is `work` and waits for
-/// the work grace. An engine that did not answer contributes nothing - not being able to tell is a
-/// reason to keep, never to reap (d.4 rule 8).
+/// The engine's own answer, through the label the proxy put on. A container or a network is
+/// `compute` and goes at close; a volume is `work` and waits for the work grace. An engine that
+/// did not answer contributes nothing: not being able to tell is a reason to keep, never to reap.
 fn from_docker(owner: &OwnerRow, places: &Places) -> Vec<Found> {
     let Some(engine) = &places.docker_engine else {
         return Vec::new();
@@ -931,14 +900,9 @@ pub(crate) fn discover_all_cached(store: &Store, owner: &OwnerRow, places: &Plac
     discover_all_with(store, owner, places, SizeMode::Cached)
 }
 
-/// [`discover`], plus what a row already in the store still names.
-///
-/// The scope walk starts from the DAEMON's `/proc` entry, so a dead daemon takes the evidence
-/// with it while its delegated cgroup may still hold the owner's processes; the row still names
-/// them. A WORK holding may sit outside the owner root (an adopted worktree), found by its row and
-/// checked against the disk and the repository before it is believed.
-///
-/// A `stuck` holding is carried, so the plan keeps saying it and nothing re-tries it in the dark.
+/// [`discover`], plus what a row already in the store still names. The scope walk starts from the
+/// DAEMON's `/proc` entry, so a dead daemon takes the evidence with it while its cgroup may still
+/// hold the owner's processes. A `stuck` holding is carried, so the plan keeps saying it.
 pub fn discover_all(store: &Store, owner: &OwnerRow, places: &Places) -> Vec<Found> {
     discover_all_with(store, owner, places, SizeMode::Live)
 }
@@ -1450,11 +1414,9 @@ fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
             }
         }
     }
-    // A firecode state layer: the guest's own filesystem for this owner's project. It is a cache
-    // (the tree it holds is rebuilt from the source), and firecode's own `gc --state` is what
-    // removes one: a `rm -rf` under firecode's state root is the reap-by-pattern this design
-    // refuses. Only a layer named for the owner is claimed - the project a VM is booted on is
-    // named by the session id, so that is the layer this owner provably has.
+    // A firecode state layer: the guest's own filesystem for this owner's project. It is a cache,
+    // and firecode's own `gc --state` is what removes one: a `rm -rf` under the state root is the
+    // reap-by-pattern this design refuses. Only a layer named for the owner is claimed.
     if let Some(state) = &places.settings.firecode_state {
         let layer = state.join(&owner.id);
         if layer.is_dir() {

@@ -75,10 +75,9 @@ pub(crate) enum Asked {
         /// this session's own turns do not move.
         subagents: bool,
     },
-    /// The card's CANCEL: no switch at all. Not a moment, so not a `SwitchWhen` - and not carried
-    /// in an `AskedSwitch` either, which would have to invent a moment it does not have. The turn
-    /// takes it by name ([`SwitchAsk::take_cancel`]) and acts through the one door a called-off
-    /// switch has, `Harness::call_off_the_pending_switch`.
+    /// The card's CANCEL: no switch at all. Not a moment, so not a `SwitchWhen` and not carried in
+    /// an `AskedSwitch`; the turn takes it by name ([`SwitchAsk::take_cancel`]) and acts through
+    /// the one door a called-off switch has, `Harness::call_off_the_pending_switch`.
     Cancelled {
         target: String,
         /// Who answered, so the refusal of an agent's cancel can name the seat it came from.
@@ -121,14 +120,12 @@ pub(crate) struct SwitchAsk {
     /// parent reading its child's row sees the wait rather than the model the wait will replace.
     pub(crate) registry: Arc<letibot_sessionlog::registry::Registry>,
     /// The row THIS door last published: the line it merged, with its model and moment. One key is
-    /// shared with the switch a turn pends at its boundary, so "take my row out" has to mean *if it
-    /// is still mine* - a blind drop would take the pended switch's line with it and leave the head
-    /// with nothing to draw until the next full publish.
+    /// shared with the switch a turn pends at its boundary, so taking my row out means only if it
+    /// is still mine; a blind drop would take the pended line and leave the head nothing to draw.
     wrote: Mutex<Option<letibot_sessionlog::protocol::SettingRow>>,
-    /// The row a switch PENDED at a boundary stands for, as the harness last published it: written by
-    /// `publish_settings`, which is where the harness reads its own `pending_switch`. This door
-    /// cannot see that field, and a line coming off must put the pended row back rather than leave
-    /// the key empty - the two facts are one key.
+    /// The row a switch PENDED at a boundary stands for, as the harness last published it: written
+    /// by `publish_settings`, which reads the harness's own `pending_switch`. This door cannot see
+    /// that field, so a line coming off puts the pended row back; the two facts are one key.
     pended: Mutex<Option<letibot_sessionlog::protocol::SettingRow>>,
     /// The open card's target a shortcut promoted from its turn-end default, for the sentence
     /// naming the promotion (the default is not stored until the turn reads the shortcut).
@@ -228,9 +225,8 @@ impl SwitchAsk {
     }
 
     /// The settings row the stash stands for, or `None` when nothing waits: the SAME row `/models`
-    /// publishes for a switch pended at a boundary, so the wait is one fact in one row whichever
-    /// door took the line. Read by the harness's assembly, so a republish keeps it. The row's VALUE
-    /// is the model, which is the line's second word - the same reading the turn's own door takes.
+    /// publishes for a switch pended at a boundary, so the wait is one fact in one row. The row's
+    /// VALUE is the model, the line's second word, the reading the turn's own door takes.
     pub(crate) fn pending_row(&self) -> Option<letibot_sessionlog::protocol::SettingRow> {
         match self.lock().as_ref()? {
             Asked::Line { line, when } => {
@@ -241,13 +237,9 @@ impl SwitchAsk {
         }
     }
 
-    /// Say the stash to the registry: the row goes in while a line stands, and comes out when one
-    /// that stood is gone. Every mutation of the cell ends here, so the row cannot outlive the cell
-    /// or arrive before it.
-    ///
-    /// A line and a switch pended at a boundary are two facts under ONE key, so the row that goes in
-    /// when a line comes off is not always nothing: when a switch is still pended its own row is put
-    /// back, and a row that is neither that one's nor this door's is left alone.
+    /// Say the stash to the registry: the row goes in while a line stands and comes out when one
+    /// that stood is gone; every mutation of the cell ends here. A line and a pended switch share
+    /// ONE key, so a row that is neither this door's nor that one's is left alone.
     fn sync_pending_row(&self, was_line: bool) {
         match self.pending_row() {
             Some(row) => {
@@ -311,9 +303,8 @@ impl SwitchAsk {
     }
 
     /// A card's answer written into the cell, by the asking thread. Either answer ENDS a stashed
-    /// shortcut line - the operator's act is the later fact - and the row that said that wait goes
-    /// with it, which only this door can say: the answer arrives on the question thread, where the
-    /// harness that owns the row is not.
+    /// shortcut line - the operator's act is the later fact - and its row goes with it, which only
+    /// this door can say: the answer arrives where the harness that owns the row is not.
     fn set_answer(&self, asked: Asked) {
         let was_line = matches!(*self.lock(), Some(Asked::Line { .. }));
         *self.lock() = Some(asked);
@@ -401,11 +392,9 @@ impl SwitchAsk {
         }
     }
 
-    /// A line `models NAME when` taken up while a turn is in flight: pose the question, on its
-    /// own thread. `Err` is why nothing was asked, in the words the operator reads.
-    ///
-    /// `between_turns` is the other door: no call is in flight, so the card offers two moments
-    /// instead of four, and a timeout means the switch is made at once.
+    /// A line `models NAME when` taken up while a turn is in flight: pose the question on its own
+    /// thread; `Err` is why nothing was asked. `between_turns` is the other door: no call is in
+    /// flight, so the card offers two moments instead of four, and a timeout switches at once.
     pub(crate) fn ask_when(
         self: &Arc<Self>,
         hub: &Arc<Hub>,
@@ -453,10 +442,8 @@ impl SwitchAsk {
 }
 
 /// `models NAME [when-word]` resolved: the choice and its switch name, through the one rule, and
-/// which SCOPE the line is about. A fleet model is refused the way a running turn refuses it - in the
-/// conversation's scope; for the subagents' it is a legitimate target and the last member is the name.
-/// `pub(crate)` for `HubSteering::switch_asked`'s reason: a stalled round answers a plain line at
-/// pickup, so the rule is read there too rather than left for the round that may never return.
+/// which SCOPE the line is about. A fleet model is refused in the conversation's scope; for the
+/// subagents' it is a target. `pub(crate)` so a stalled round reads the rule at pickup too.
 pub(crate) fn resolve_line(
     line: &str,
     file: Option<&std::path::Path>,
@@ -519,10 +506,9 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String, between_turns: bool
                 )
             })
     });
-    // The conversation's own size prices ITS switch. The subagents' card needs no such fact - each
-    // child's cost is that child's, and the card says so rather than borrowing this session's
-    // numbers - so the SCOPE decides the card, and a fact that no round has measured only refuses
-    // the conversation's.
+    // The conversation's own size prices ITS switch; the subagents' card needs no such fact - each
+    // child's cost is that child's - so the SCOPE decides the card, and a fact no round has
+    // measured only refuses the conversation's.
     let facts = ask.facts.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if facts.is_none() && !subagents {
         ask.clear();
@@ -550,10 +536,9 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String, between_turns: bool
         );
         return;
     };
-    // WHICH card is the SCOPE's, and not the facts': a turn notes them at its start, so `facts` is
-    // `Some` for every ask a running turn makes. Asking by `facts` posed the conversation's card
-    // (with this conversation's token count, and rows promising that THIS session finishes on the
-    // model) for a switch that moves the children and leaves this session where it is.
+    // WHICH card is the SCOPE's, not the facts': a turn notes facts at its start, so `facts` is
+    // `Some` for every ask a running turn makes, and asking by it would pose the conversation's
+    // card for a switch that moves the children and leaves this session where it is.
     let offered = offered_moments(subagents, between_turns);
     let q = match (subagents, &facts) {
         (true, _) => children_question(&target, window),
@@ -567,10 +552,9 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String, between_turns: bool
             // The cancel is asked for BEFORE the moments: it is an option of the same card, and an
             // option index that names no moment would otherwise be read as "nobody chose".
             if cancelled(&a, offered.len()) {
-                // The CHILDREN's card has no record to call off: a children's switch is never pended
-                // for a moment (`apply_queued_model` asks for it without recording one), so its cancel
-                // is the operator hearing that nothing moves - and it must not reach for this
-                // session's own pending switch, which is another question's answer entirely.
+                // The CHILDREN's card has no record to call off: that switch is never pended
+                // for a moment (`apply_queued_model` asks unrecorded), so its cancel is
+                // the operator hearing nothing moves, not a reach for the session's pending switch.
                 if subagents {
                     ask.clear();
                     hub.warn(
@@ -583,10 +567,9 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String, between_turns: bool
                     );
                     return;
                 }
-                // A model's seat may not call a switch off. This is the rule an option carrying an
-                // operator verb already has (`answers.rs::run_their_verb`), and the same predicate:
-                // cancelling is the operator's act, so an agent that answered it changes nothing and
-                // the switch keeps waiting for its moment.
+                // A model's seat may not call a switch off: the rule an option carrying an operator
+                // verb has (`answers.rs::run_their_verb`). Cancelling is the operator's act,
+                // so an agent that answered it changes nothing and the switch keeps waiting.
                 if letibot_sessionlog::is_agent_identity(&by) {
                     ask.clear();
                     hub.warn(
@@ -674,10 +657,9 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String, between_turns: bool
     hub.wake_its_own_reader();
 }
 
-/// Which moment an answer chose. An option index first, read off the moments the card offered; the
-/// row numbers are the card's, so an index means what the row it names says. Then words that name
-/// one of them. The cancel is the option after the list and is NOT a moment: [`cancelled`] reads
-/// it, before this.
+/// Which moment an answer chose: an option index read off the moments the card offered, whose row
+/// numbers are the card's, then words naming one of them. The cancel is the option after the list
+/// and is NOT a moment; [`cancelled`] reads it first.
 fn chosen(a: &QuestionAnswer, offered: &[SwitchWhen]) -> Option<SwitchWhen> {
     if let Some(i) = a.option {
         return offered.get(i).copied();
@@ -732,10 +714,9 @@ fn cancelled(a: &QuestionAnswer, cancel_at: usize) -> bool {
     words.contains("cancel") || words.contains("stay") || words.contains("no switch")
 }
 
-/// The card for a scope of CHILDREN: the moments and the cancel, each in the child's own terms. No
-/// wall or cache arithmetic is borrowed from this session - every number on it would be one
-/// conversation's, and a child that moves pays for its own - so each row says what happens to the
-/// children and when. The option numbers are the conversation card's, so one answer means one thing.
+/// The card for a scope of CHILDREN: the moments and the cancel in the child's own terms. No wall
+/// or cache arithmetic is borrowed from this session, since a child that moves pays for its own;
+/// each row says what happens to the children and when. The option numbers are the conversation's.
 pub(crate) fn children_question(target: &str, window: Option<u64>) -> Question {
     let wall = match window {
         Some(w) => format!(
@@ -852,9 +833,8 @@ pub(crate) fn the_question(target: &str, window: Option<u64>, facts: &SwitchFact
 }
 
 /// The card between turns: the two moments that exist when nothing is in flight, and the cancel.
-/// Its first row carries the number the question is really about - the next turn's request goes to a
-/// door with nothing cached for this conversation - because that is what makes the other row worth
-/// waiting for: a fold asks the smaller question instead. Neither row interrupts anything.
+/// Its first row carries the number the question is about - the next turn's request goes to a door
+/// with nothing cached - because that makes the other row worth waiting for. Neither interrupts.
 pub(crate) fn between_turns_question(
     target: &str,
     window: Option<u64>,
@@ -946,16 +926,8 @@ impl Harness {
     }
 
     /// A plain `/models NAME` taken while no turn is in flight: ask WHEN instead of switching at
-    /// once. The next turn goes to a door with nothing cached while the next fold asks a smaller
-    /// question - a choice for the person at the head.
-    ///
-    /// `from_a_person` is the caller's reading of who sent the line, because only the door knows.
-    /// A card is put to a person; a program's line (`leticode_model`, a parent's forward) names its
-    /// own moment and switches at once, or the program would be left facing its own question.
-    ///
-    /// [`BetweenTurns::Plain`] is the answer for every line the card cannot carry - a `--subagents`
-    /// scope, a choice the one rule refuses, a switch already waiting, a seat nobody is at - and
-    /// the line is answered as a plain switch.
+    /// once. `from_a_person` is the caller's reading, since only the door knows who sent the line:
+    /// a card goes to a person, a program's line switches at once. `Plain` covers the rest.
     pub(crate) fn ask_when_between_turns(&self, line: &str, from_a_person: bool) -> BetweenTurns {
         // A line that already carries a MOMENT word is not a question: the moment IS its answer.
         let parsed = crate::slash::Slash::parse(line);
@@ -1001,11 +973,9 @@ impl Harness {
         }
     }
 
-    /// The card's CANCEL, taken and acted on, before any door reads the answer as a moment. A
-    /// cancel is not a `SwitchWhen` and [`SwitchAsk::resolve`] refuses one on purpose, so a door
-    /// that reads the answer without asking for the cancel first reads it as "nothing waiting" and
-    /// the switch lives for ever. `true` means the answer WAS the cancel and it has been carried
-    /// out; anything else the cell holds is left untouched for `resolve`.
+    /// The card's CANCEL, taken and acted on, before a door reads the answer as a moment: a cancel
+    /// is not a `SwitchWhen`, so a door reading it without asking first sees "nothing waiting".
+    /// `true` means it WAS the cancel and was carried out; anything else stays for `resolve`.
     pub(crate) fn the_switch_was_cancelled(&mut self) -> bool {
         let Some((target, by)) = self.switch_ask.take_cancel() else {
             return false;
@@ -1521,10 +1491,8 @@ mod tests {
     }
 
     /// THE CARD IS THE SCOPE'S. A running turn notes its facts at the start of every turn, so every
-    /// `when` a turn asks - the only door that sends one - arrives with `facts` set. Choosing the card
-    /// by the facts posed the CONVERSATION's question (this conversation's token count, rows promising
-    /// that this session finishes on the model) for a line that moves the CHILDREN and leaves this
-    /// session where it is.
+    /// `when` a turn asks arrives with `facts` set; choosing the card by the facts would pose the
+    /// CONVERSATION's question for a line that moves the CHILDREN and leaves this session here.
     #[test]
     fn the_card_asks_whose_switch_it_is_and_never_borrows_the_other_scopes_numbers() {
         let asker = Arc::new(CardRack(std::sync::Mutex::new(Vec::new())));
@@ -1594,8 +1562,7 @@ mod tests {
         );
         assert!(mine.contains("this one finishes on glm/glm-5.4"), "{mine}");
 
-        // And the children's scope is asked even by a turn that has measured NOTHING - which is the
-        // case the old `facts`-shaped rule got right, and the only one it did.
+        // And the children's scope is asked even by a turn that has measured NOTHING.
         let unmeasured = the_card("models local --subagents when", true, None);
         assert!(
             unmeasured.contains("when should this session's subagents switch to"),

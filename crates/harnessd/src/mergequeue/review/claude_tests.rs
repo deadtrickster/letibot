@@ -58,10 +58,9 @@ impl TaskRunner for Recorder {
     }
 }
 
-/// The stub binary: a script that writes its arguments, one per line, to `argv-<pid>.txt` in the tree
-/// it was started in - so two runs on one review are two records - and then does what its body
-/// says. `write_exec` installs it whole, so a reader never sees a half-written script and a fork of a
-/// sibling test never finds it open for writing (`ETXTBSY`).
+/// The stub binary: a script that writes its arguments, one per line, to `argv-<pid>.txt` in the
+/// tree it was started in, then does what its body says. `write_exec` installs it whole, so a
+/// reader never sees a half-written script and a sibling test never finds it open (`ETXTBSY`).
 fn stub(dir: &TempDir, name: &str, body: &str) -> PathBuf {
     let path = dir.0.join(name);
     let script =
@@ -641,10 +640,8 @@ fn a_run_without_structured_output_is_a_failed_review() {
 }
 
 /// A run that dies on its own USAGE LIMIT is not an attempt: the CLI names the instant in its own
-/// words (`Claude AI usage limit reached|<epoch>`) and `read_stdout` copies them onto the row, so the
-/// review waits to that instant, under a clause of its own (the lift check reads a SESSION's row and
-/// a process has none - `limit_tests::a_claude_wait_holds_until_the_instant_its_run_named` is where
-/// that is pinned).
+/// words (`Claude AI usage limit reached|<epoch>`) and `read_stdout` copies them onto the row, so
+/// the review waits to that instant under a clause of its own - a process has no session row.
 #[test]
 fn a_run_that_dies_on_its_own_usage_limit_waits_to_the_reset_it_named() {
     use crate::mergequeue::model_limit;
@@ -682,9 +679,8 @@ fn a_run_that_dies_on_its_own_usage_limit_waits_to_the_reset_it_named() {
         reset_s * 1000
     );
     // The obstacle the clause exists for: the lift check reads the reviewer's SESSION row, and a
-    // Claude reviewer is a process with none - see
-    // `limit_tests::a_claude_wait_holds_until_the_instant_its_run_named`, where the queue's own pass
-    // is what tries to strip it. Here the pool's own facts: the clause, the hold, no attempt.
+    // Claude reviewer is a process with none - here the pool's own facts: the clause, the hold, no
+    // attempt.
     assert!(
         row.deadline_ms.is_some(),
         "the row carries the hold the lift check will consult"
@@ -930,8 +926,8 @@ fn the_runs_table_holds_a_process_until_it_is_dead() {
         "nothing has been judged while it works"
     );
     // Nobody polls it now: it is stopped with SIGINT, and stays in the table until it is gone. A
-    // real clock, because the escalation to `SIGKILL` is measured against the grace, and a `SIGINT`
-    // the stub's shell swallowed must still be escalated within this loop.
+    // real clock, because escalation to `SIGKILL` runs against the grace, and a `SIGINT` the stub's
+    // shell swallowed must still be escalated within this loop.
     let stopped = now_ms();
     runs.keep(&[], stopped);
     assert!(runs.owns(&handle), "not forgotten before it is dead");

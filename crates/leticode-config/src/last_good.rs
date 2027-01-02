@@ -1,21 +1,6 @@
-//! The last copy of a `leticode.toml` level that parsed cleanly.
-//!
-//! A parse error must not cost every caller the whole level: one typo in a file a newer build
-//! wrote would take providers, seat defaults and models with it. A clean parse is kept both
-//! in memory (the running process never drops what it already had) and on disk under
-//! `<data dir>/config-good/`: `user.toml` for the fixed user path and `project-<sha16>.toml` for a
-//! project file (one per source path, so two checkouts cannot evict each other), each beside a
-//! `.json` sidecar naming the source path, its mtime, the sha256 of its bytes and when the copy
-//! was captured. A failure uses the in-memory copy, else the on-disk one; only a level with no
-//! good copy at all runs on defaults.
-//!
-//! Every fallback is loud and said once per distinct error: a warning naming the file, the line,
-//! the key and what was kept. The user's own file is never opened for writing - the good copy is
-//! this box's cache, under its data directory.
-//!
-//! That cache is the config, keys included, so the copy, its sidecar and their directory are
-//! created 0600 and 0700 rather than at the umask, and a copy an older build left group- or
-//! world-readable is tightened by the next load and said once.
+//! The last copy of a `leticode.toml` level that parsed cleanly, kept in memory and on disk
+//! under `<data dir>/config-good/`, so a parse error does not cost every caller the whole level.
+//! Every fallback is loud and said once; the copies are 0600/0700 because they hold keys.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -142,10 +127,8 @@ fn with_mode_warning(mut loaded: Loaded, hardened: Option<String>) -> Loaded {
 }
 
 /// The copies, their sidecar and the directory holding them are the operator's config, keys
-/// included. A build that wrote them with `std::fs::write` left them at the umask's 0664 and the
-/// directory at 0775, readable and editable by any other account on the box. Take those bits off
-/// what is there and say once, in one line, what was changed. `None` when everything already was
-/// private, which is every load after the first and every load on a box that wrote its own copies.
+/// included, so take the group and other bits off what is there and say once what changed. `None`
+/// when everything was already private.
 fn harden(level: Level, key: &Path) -> Option<String> {
     let (copy, meta) = paths_for(level, key)?;
     let dir = copy.parent()?;
@@ -278,8 +261,7 @@ fn remember(key: PathBuf, good: Good) {
 
 /// The good-copy directory: `$LETIBOT_CONFIG_GOOD_DIR` when a test names one, else
 /// `<data dir>/config-good`. A debug process is kept out of the operator's own
-/// `~/.local/share/letibot`, as a test must never write the cache into the box's home; a test
-/// with its own `$XDG_DATA_HOME` or a release daemon writes normally.
+/// `~/.local/share/letibot`; a test with its own `$XDG_DATA_HOME` or a release daemon writes.
 fn good_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(GOOD_DIR_ENV).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir));

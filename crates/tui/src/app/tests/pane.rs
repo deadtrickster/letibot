@@ -319,8 +319,7 @@ fn a_pane_that_asked_for_focus_events_is_sent_them() {
 
 /// The head asks the outer terminal for its surface reports (mode 2033: Ghostty's occlusion,
 /// kitty's), so `ESC [ ? 999 ; 1 n` and `; 2 n` land on the raw stream of every read. A pane's
-/// program that never asked for them must not receive them as typed input: at a `bash` prompt
-/// they would draw as text where the cursor was, exactly as a focus report does.
+/// program that never asked for them must not receive them as typed input at a prompt.
 #[test]
 fn a_pane_that_never_asked_for_surface_reports_is_sent_none() {
     let mut a = app();
@@ -368,8 +367,7 @@ fn a_pane_that_never_asked_for_surface_reports_is_sent_none() {
 
 /// A program that asked for surface reports — a nested head, a terminal-multiplexer running in
 /// the pane — gets exactly the bytes the outer terminal sent, and stops getting them the moment it
-/// turns the mode back off. The head has read the same report as news about its own window either
-/// way (`App::terminal_reports`): whose the bytes are is a separate question.
+/// turns the mode back off; the head reads the report as news about its own window either way.
 #[test]
 fn a_pane_that_asked_for_surface_reports_is_sent_them() {
     let mut a = app();

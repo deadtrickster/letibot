@@ -1,9 +1,6 @@
-//! A session on Claude Code is ONE seat in the rooms: a DM to its session id and a DM to the room
-//! name its Claude Code had are both delivered by letibot as turns, and the answer the model writes
-//! through the plugin's `room_dm` (the bridge inside `claude -p`) is authored by the session itself.
-//!
-//! `claude` is a fake on PATH that speaks stream-json and calls the real `letibot-mcp` over stdio
-//! when a line asks it to; nothing reaches a model.
+//! A session on Claude Code is ONE seat in the rooms: a DM to its session id and a DM to its
+//! room name are both delivered as turns, and the answer written through the plugin's `room_dm`
+//! is authored by the session itself. `claude` is a fake on PATH; nothing reaches a model.
 
 #[path = "support/world.rs"]
 mod world;

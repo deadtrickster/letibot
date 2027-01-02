@@ -164,9 +164,9 @@ fn a_task_that_ends_between_turns_wakes_the_session_with_a_turn() {
     drop(own);
 }
 
-/// The 2026-12-28 shape: the process was closed while its background check still ran, so no
-/// notification ever came, and the session sat idle for hours. The ending of the task with the
-/// process is news the model never hears from Claude Code, so the wake says it.
+/// The process was closed while its background check still ran, so no notification ever came and
+/// the session sat idle. The ending of the task with the process is news the model never hears from
+/// Claude Code, so the wake says it.
 #[test]
 fn a_task_that_ends_with_the_process_wakes_the_session_with_a_turn() {
     let (own, bin, cfg) = a_seat("task-wake-gone");

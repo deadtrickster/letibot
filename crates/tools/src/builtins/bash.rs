@@ -360,10 +360,9 @@ fn memory_arg(p: &MemoryPolicy) -> String {
     )
 }
 
-/// The sentence the description ends with: the default in force and who set it, and the one class
-/// of command that is REFUSED under the built-in default instead of measured afterwards, with the
-/// two ways out. A model reads this before its first call, and a build killed at 64 MiB is the
-/// defect it exists to prevent.
+/// The sentence the description ends with: the default in force and who set it, and the class of
+/// command REFUSED under the built-in default instead of measured afterwards, with the two ways
+/// out. A model reads this before its first call; a build killed at its cap is what it prevents.
 fn default_sentence(p: &MemoryPolicy) -> String {
     format!(
         " **A call that names no `memory` runs under {}** ({}). When that default is the built-in \
@@ -421,9 +420,8 @@ fn memory_note(job: &crate::exec::jobs::Job, said: &mut Option<String>) -> Optio
 
 impl Bash {
     /// The cap this call runs under, or the result that says why it did not start. `machine` is the
-    /// BACKEND's, read by the caller once so the build refusal and the decision see one reading: a
-    /// placement's cap is decided from its host's memory and never from this box's, and
-    /// [`decide_memory`] is where that rule is.
+    /// BACKEND's, read once so refusal and decision see one reading: a placement's cap comes from
+    /// its host's memory, never from this box's ([`decide_memory`]).
     fn memory_for(
         &self,
         ctx: &InvokeCtx<'_>,
@@ -438,10 +436,8 @@ impl Bash {
 }
 
 /// The refusal a build meets under the BUILT-IN cap, or `None` when the cap in force is anybody's
-/// but the built-in default. A compile or a link outgrows 64 MiB and a job killed at its cap leaves
-/// what it was writing partial or gone, so this class is refused before anything starts instead of
-/// measured afterwards. Three facts and no more: the cap in force, why this command is in the class,
-/// and the two ways out.
+/// but the built-in default: a compile or link outgrows it, and a job killed at its cap leaves what
+/// it was writing partial or gone. Three facts: the cap, why it is in the class, the two ways out.
 fn refuse_a_build_under_the_default(
     policy: &MemoryPolicy,
     command: &str,
@@ -603,9 +599,8 @@ fn deadline_killed(body: &str, label: &str, secs: f32, search: bool) -> String {
 }
 
 /// What a job killed at its memory cap says: the numbers it died at, what its death may have
-/// broken, and the ask that sizes the next run. The damage half is not decoration - a linker
-/// deletes the file it was producing, so a killed build's output may not be there at all, and a
-/// model that assumed "the run failed" would read the tree as though nothing had changed.
+/// broken, and the ask that sizes the next run. A linker deletes the file it was producing, so a
+/// killed build's output may not be there at all, though the tree looks unchanged.
 fn killed_at_cap_body(body: &str, label: &str, command: &str, clause: &str, next: &str) -> String {
     format!(
         "{body}\n\n[the kernel killed `{label}` when it reached its memory cap — {clause}]\n  \
@@ -1170,8 +1165,8 @@ impl Tool for Bash {
             // not a footnote: a note that argues with the line beneath it is worse than none,
             // because a model believes the line it has seen before.
             let redirected = crate::builtins::output_redirect_path(command);
-            // Where the whole of it is, said at the one moment the caller learns the handle: a reader
-            // told only about the 8 MiB window loses a long build's first half. Not when the command
+            // Where the whole of it is, said when the caller learns the handle: a reader
+            // told only about the window loses a long build's first half. Not when the command
             // redirects its own stdout, since that job's window and file are empty by construction.
             let kept = match (
                 &redirected,
@@ -1272,9 +1267,9 @@ impl Tool for Bash {
             ..self.foreground
         };
         let foreground = wait_with_progress(ctx, host, &id, timeout, policy, on_stop);
-        // The run is over, so whatever card was up for it comes down: after the wait and before every
-        // branch below, because a state, a promotion and a deadline all mean this tool is no longer
-        // waiting, and a card that outlived its command would be a person answering nothing.
+        // The run is over, so whatever card was up for it comes down: after the wait and before
+        // every branch below, because a state, a promotion and a deadline all mean this tool is no
+        // longer waiting, and a card that outlived its command would be a person answering nothing.
         if answerable.is_some() {
             ctx.operator_run(OperatorRun::Ended { job: &id.0 });
         }
@@ -1554,8 +1549,7 @@ impl Tool for Bash {
         }
 
         // A host's placement root is the reaper's space, and a session that makes a tree there by
-        // hand has to hear it now: measured, three such trees lost `build` dirs holding 35G of
-        // objects and nothing had said the root was not scratch.
+        // hand has to hear it now, because nothing else says the root is not scratch.
         let mut touched: Vec<std::path::PathBuf> = Vec::new();
         if let Some(dir) = args.get("cwd").and_then(|v| v.as_str()) {
             touched.push(std::path::PathBuf::from(crate::remote::expand_root(dir)));
@@ -1688,10 +1682,7 @@ fn stop_run(
 
 /// The rest of Ctrl+C on the operator's own run, when a head asked for it
 /// ([`ExecBackend::run_interrupt_requested`]): the interrupt character has already gone down the
-/// run's terminal from the thread that read the frame, which is the half that reaches a `! sudo`'s
-/// root processes. This is the other half - SIGINT to whatever is in the cgroup, [`OPERATOR_GRACE`]
-/// for it to go, and the SIGKILL - and the record of how the run ended, for the row. `None` when
-/// nobody asked, or when the ask named another job: one that is gone, and nobody's to take.
+/// terminal. This half is SIGINT to the cgroup, [`OPERATOR_GRACE`], then SIGKILL, and the ending.
 fn operator_stop(
     ctx: &InvokeCtx<'_>,
     host: &dyn ProcessHost,
@@ -1837,9 +1828,8 @@ struct Told {
     /// since then: the capture trails the pipe, so the beat a block is first seen on can hold
     /// nothing of what the program already wrote, or half a line of it.
     seen: Option<(u64, Option<String>)>,
-    /// Whether the daemon has already said this run is slow. Once per run: the
-    /// condition does not un-cross, and a line every 500 ms for one fact is the
-    /// liveness signal this loop refuses to be.
+    /// Whether the daemon has already said this run is slow. Once per run: the condition does not
+    /// un-cross, and a line per tick for one fact is the liveness signal this loop refuses to be.
     slow: bool,
     /// Whether the daemon has already said it cannot tell whether this run is waiting. Once
     /// per run: it is a disclosure about a condition, and the condition does not change while
@@ -2025,9 +2015,8 @@ fn ask_if_waiting(
         // The signal was read, and it says no: every process of the run was looked at and none is
         // reading our pipe. Nothing to say.
         crate::exec::ask::Waiting::No => return,
-        // The signal could not be read, which is not the card's kind of fact: it is the absence of a
-        // reading, a fact about permissions rather than about the clock, and exactly as true at a
-        // 100 ms write interval. One sentence, once per run, naming which of the two facts it is.
+        // The signal could not be read, which is not the card's kind of fact: it is an absence of
+        // a reading, a fact about permissions rather than the clock. One sentence, once per run.
         crate::exec::ask::Waiting::Unreadable => {
             if !told.unreadable {
                 told.unreadable = true;

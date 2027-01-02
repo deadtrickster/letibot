@@ -1,15 +1,6 @@
-//! The provider notice: what the daemon says about its own trouble, in the chat's text.
-//!
-//! The lines are the TUI's, read off the one model both heads share
-//! ([`letibot_sessionlog::notice`]): a waiting row, a limit line and a retry row stand and lift
-//! on the same events, in the same order, for a chat and for a screen. A chat has no status line,
-//! so each event rides the completion's stream as one fenced block of its own, and the line that
-//! still stands is what `GET /v1/sessions/{model}/status` answers with. A notice never ends the
-//! stream and never enters the model's context: it is said to the person reading the chat, and
-//! the turn goes on underneath it.
-//!
-//! The sentences are the log's: [`letibot_sessionlog::warning::limit_words`] is the one spelling
-//! the TUI draws its own lines from, so the two heads say one thing about one event.
+//! The provider notice: what the daemon says about its own trouble, in the chat's text. The lines
+//! are the TUI's, read off the one model both heads share ([`letibot_sessionlog::notice`]), so a
+//! chat and a screen stand them on the same events. A notice never enters the model's context.
 
 use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::event::SessionEvent;
@@ -22,11 +13,8 @@ use serde_json::{Value, json};
 /// The fence a notice travels in. A client that does not know it still sees a json code block.
 pub use letibot_wire::fence::NOTICE as NOTICE_FENCE;
 
-/// The three registers a chip is drawn in. This is the CHAT's, not the log's:
-/// [`letibot_sessionlog::warning::Class`] says how a row is drawn in the conversation's margin,
-/// where a handled wait is dim housekeeping; a chat head has no other channel for the fact, so a
-/// standing line is a `warn`, a note the log files is `info` unless it is a failure, and only a
-/// failure is an `error`.
+/// The three registers a chip is drawn in. This is the chat's, not the log's: a standing line is a
+/// `warn`, a note the log files is `info` unless it is a failure, and only a failure is an `error`.
 const INFO: &str = "info";
 const WARN: &str = "warn";
 const ERROR: &str = "error";
@@ -124,11 +112,9 @@ impl Notice {
         self.effect
     }
 
-    /// The notice as the wire's object. `since_ms` is how long ago the event happened: for a
-    /// stream delta the transport lag, for the status route how long it has been unresolved.
-    /// `id` is the notice's own identity ([`notice_id`]): a client dismisses it by that and keeps
-    /// it dismissed until a new event gives a new one. `model_id` is the session the notice is
-    /// about, for the action's route.
+    /// The notice as the wire's object. `since_ms` is how long ago the event happened, `id` the
+    /// notice's own identity ([`notice_id`]), which a client dismisses it by until a new event
+    /// gives a new one, and `model_id` the session the notice is about.
     pub fn body(&self, since_ms: u64, id: &str, model_id: &str) -> Value {
         letibot_wire::contract::Notice {
             version: super::NOTICE_FENCE_VERSION,
@@ -175,10 +161,9 @@ pub fn notice_block(notice: &Notice, since_ms: u64, id: &str, model_id: &str) ->
     )
 }
 
-/// The completion's own ending when the turn it asked for has not answered by the
-/// first-token deadline. `taken` is false when the prompt's own row never appeared, so the turn
-/// it asked for did not start; `activity` is what the daemon last said the session waits on, so
-/// the notice names the card, job or limit that holds it.
+/// The completion's own ending when the turn it asked for has not answered by the first-token
+/// deadline. `taken` is false when the prompt's own row never appeared, so the turn did not start;
+/// `activity` is what the daemon last said the session waits on.
 pub fn no_reply_notice(patience: std::time::Duration, taken: bool, activity: &Activity) -> Notice {
     let waited = waited_words(patience);
     let what = if taken {
@@ -228,9 +213,9 @@ fn waited_words(patience: std::time::Duration) -> String {
     }
 }
 
-/// The session was stopped when the chat spoke, and this completion woke it. `info`: nothing
-/// is wrong. The wait is `since_ms` of the block rather than a number in the sentence - a resume is
-/// a measured thing, and a sentence with a measurement in it cannot be a contract a client replays.
+/// The session was stopped when the chat spoke, and this completion woke it. `info`: nothing is
+/// wrong. The wait is `since_ms` of the block rather than a number in the sentence, so a client can
+/// replay the sentence.
 pub fn woken_notice() -> Notice {
     Notice {
         level: INFO,

@@ -1,9 +1,6 @@
 //! The seat's side of a known-issue pointer: a tool refusal whose code the operator's
-//! `known-issues.toml` names says which row, on a line of its own, and an edit to that file reaches
-//! the NEXT refusal — no bridge restart.
-//!
-//! One test per binary: the file's path is taken once per process, so the fixture's config dir has
-//! to be in place before the first refusal looks.
+//! `known-issues.toml` names says which row, and an edit to that file reaches the NEXT refusal
+//! with no bridge restart. One test per binary: the path is taken once per process.
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};

@@ -26,11 +26,8 @@ use super::git;
 pub const GATE_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
 /// The run's own bound on its SETUP - the scratch, the step's cgroup, the io budget, the spawn -
-/// measured apart from [`GATE_DEADLINE`] (R748). A loaded box can take seconds on a `systemd`
-/// scope that a healthy box takes milliseconds, and that belongs to the setup's bound: letting it
-/// eat the steps' budget made a gate time out before its first step's first line. Ten minutes:
-/// no honest setup takes that long, and one that hangs is ended rather than holding the
-/// repository's one gate slot for ever.
+/// apart from [`GATE_DEADLINE`]: a loaded box's slow `systemd` scope belongs to setup and must
+/// not eat the steps' budget. One that hangs ends rather than holding the gate slot for ever.
 pub const GATE_SETUP_DEADLINE: Duration = Duration::from_secs(10 * 60);
 
 /// The box's gate lock: `LETIBOT_GATE_LOCK`, else `/build/gate.lock` on a box that has `/build` -
@@ -405,9 +402,8 @@ pub fn watch(worktree: &Path, repository: &str) {
 }
 
 /// The gate's thread has taken the run up: the box's lock is held and the setup begins. The
-/// worker measures the setup's own bound ([`GATE_SETUP_DEADLINE`]) from here - the wait for the
-/// lock is the box's and nobody's deadline - and the steps' budget is armed later still, at the
-/// first step's own spawn ([`GateControl::arm_at_step`]).
+/// worker measures the setup's own bound ([`GATE_SETUP_DEADLINE`]) from here; the steps' budget
+/// is armed later still, at the first step's spawn ([`GateControl::arm_at_step`]).
 pub fn watch_begun(worktree: &Path) {
     let mut all = watched();
     if let Some(w) = all.iter_mut().find(|w| w.worktree == worktree) {
@@ -1095,8 +1091,7 @@ pub struct GateRun {
 pub struct GateControl<'a> {
     /// The instant this run must be finished by. The control is made with `now + budget`, and
     /// the runner re-arms it when the first step's command starts ([`Self::arm_at_step`]): the
-    /// budget is the STEPS', and the setup before them - scratch, cgroup, io budget, spawn - is
-    /// bounded by its own cap and eats none of it (R748).
+    /// budget is the STEPS', and the setup before them is bounded by its own cap.
     deadline: Cell<Instant>,
     /// When the first step's command started, in Unix ms, 0 before it: the deadline is armed once.
     /// Shared with the queue's worker, so both clocks run from the one instant.
@@ -1198,9 +1193,8 @@ pub trait GateRunner: Send + Sync {
         None
     }
     /// The disk this runner's gate is under - `[queue] gate_cache_days` and `gate_min_free`, read
-    /// with the runner's own answer because the two are one question: *where does this gate build,
-    /// and how much room must be there*. A fixture's runner answers [`Policy::default`], which is
-    /// no floor at all, so a test never depends on how full the box it runs on is.
+    /// with the runner's own answer because the two are one question: where does this gate build,
+    /// and how much room must be there. A fixture's runner answers [`Policy::default`], no floor.
     fn gate_policy(&self) -> super::gate_cache::Policy {
         super::gate_cache::Policy::default()
     }
@@ -1943,9 +1937,8 @@ fn run_step(
     no_core_dumps(&mut cmd);
     lower_priority(&mut cmd);
     // A deliberate `oom_score_adj`, in both arms: a step in a capped scope that inherited `-1000`
-    // cannot be killed at that cap, so the cap turns into an OOM loop that writes the box's kernel
-    // log until its disk is full. A step left in the daemon's own cgroup gets the same
-    // number: the work dies before the daemon, whatever the scope did.
+    // cannot be killed at that cap, so the cap becomes an OOM loop that fills the kernel log. A
+    // step left in the daemon's own cgroup gets the same number: the work dies before the daemon.
     raise_oom_score(&mut cmd);
     let child = cmd
         .current_dir(worktree)
@@ -1967,11 +1960,9 @@ fn run_step(
         }
     };
     let pgid = child.id() as i32;
-    // R748: the command is running NOW, and both clocks of the run start here: arming the control
-    // is also what the worker measures the same budget from. Everything before this line - the
-    // scratch, the cgroup, the io budget, the spawn - is the gate's setup, and the setup has its
-    // own bound ([`GATE_SETUP_DEADLINE`]) so that a loaded box's slow scope cannot time a step out
-    // before its first line.
+    // The command is running NOW, and both clocks of the run start here: arming the control is
+    // also what the worker measures the same budget from. Everything before this line is the
+    // gate's setup, bounded by [`GATE_SETUP_DEADLINE`], not by the steps' budget.
     if at.0 == 1 {
         ctl.arm_at_step();
     }
@@ -2494,9 +2485,9 @@ fn same_test(a: &str, b: &str) -> bool {
         || b.strip_prefix(a).is_some_and(|r| r.starts_with(" - "))
 }
 
-/// `thread 'worker::a_test' (472254183) panicked at crates/…:12:5:` → `worker::a_test`.
-/// libtest runs a test on a thread named after it, which is what ties a panic printed in
-/// the run to its test. The name ends at the closing quote, not at the end of the head
+/// `thread 'worker::a_test' (<tid>) panicked at crates/…:12:5:` → `worker::a_test`.
+/// libtest runs a test on a thread named after it, which ties a panic printed in the run to its
+/// test. The name ends at the closing quote, not at the end of the head.
 fn panic_thread(s: &str) -> Option<&str> {
     let at = s.find("panicked at")?;
     let rest = s[..at].trim().strip_prefix("thread '")?;
@@ -2668,7 +2659,7 @@ fn exhausted_lines(text: &str) -> Vec<String> {
     out
 }
 
-/// `        FAIL [   0.005s] (1/4) letibot-harnessd tests::a_test` → the binary's id and the test's
+/// `        FAIL [  <time>] (1/4) letibot-harnessd tests::a_test` → the binary's id and the test's
 /// name. nextest prints one of these per failing test, and again under its summary; `(N/M)` is the
 /// run's own counter and belongs to neither.
 fn nextest_fail(s: &str) -> Option<(String, String)> {
@@ -2687,7 +2678,7 @@ fn nextest_fail(s: &str) -> Option<(String, String)> {
     Some((binary.to_string(), test.trim().to_string()))
 }
 
-/// `     Summary [   0.008s] 4 tests run: 2 passed, 2 failed, 0 skipped` → how many tests ran, how
+/// `     Summary [  <time>] 4 tests run: 2 passed, 2 failed, 0 skipped` → how many tests ran, how
 /// many passed, how many failed. One line for the whole step, where libtest writes one
 /// `test result:` per test binary.
 fn nextest_summary(s: &str) -> Option<(usize, u64, u64)> {
@@ -2922,7 +2913,7 @@ pub fn excerpt(text: &str, cap: usize) -> String {
 
 /// Where a gate's steps build: `<worktree>/target`, absolute - or, when `[queue]
 /// gate_cache_root` names a build disk, `<root>/<the tree's own name>` there instead, because the
-/// root disk a landing tree sits on is often not the one a 200 GB cache may fill.
+/// root disk a landing tree sits on may not be the one a build cache should fill.
 pub fn gate_target_dir(worktree: &Path) -> PathBuf {
     if let Some(cache) = super::gate_cache::target_for(worktree) {
         return std::path::absolute(&cache).unwrap_or(cache);

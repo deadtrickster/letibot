@@ -79,10 +79,9 @@ impl App {
         out
     }
 
-    /// The links on a finished frame, drawn and recorded (OSC 8): URLs, then `path:line`, then the words
-    /// rano recognises. Unknown words go to the `link_` layers in ONE call per frame, cached by word, and
-    /// the frame is read back after, since a link is a target only where drawn. The last pass is
-    /// `RanoLinks`: the file links become `rano://` and every opener carries its `id=`.
+    /// The links on a finished frame (OSC 8): URLs, then `path:line`, then the words rano
+    /// recognises; unknown ones go to the `link_` layers once per frame, cached by word, and
+    /// read back after; last, `RanoLinks` turns file links into `rano://` with an `id=`.
     fn draw_links(&mut self, out: &mut [String]) {
         if !self.features.links {
             self.link_targets.clear();
@@ -146,9 +145,8 @@ impl App {
             }
         }
         // Then the frame's links get the URL the READER's machine can answer: a `file://` path
-        // becomes `rano://HOST/PATH[:LINE]`, and every opener carries the `id=` that makes the rows
-        // one link was wrapped over a single link. Last of the passes that write a URL, and before
-        // the hit map, so a click answers with the URL the glass carries. `app::ranolinks`.
+        // becomes `rano://HOST/PATH[:LINE]`, every opener with the `id=` that makes wrapped rows
+        // one link. Last pass that writes a URL, before the hit map. `app::ranolinks`.
         for l in out.iter_mut() {
             if let Some(linked) = self.rano_links.rewrite_row(l) {
                 *l = linked;
@@ -367,28 +365,23 @@ impl App {
         // row that came and went would take a line from the transcript and move the reader's page. An editor
         // chip shares this edge for the same reason.
         let completions = self.completions_legend(w).or_else(|| self.context_legend());
-        // The thumbnails of the composer's image chips: placeholder blocks that hang above the
-        // box's top edge, filled by the terminal from the bytes the chips went in with. Counted
-        // with the chrome that is never given up, since a chip whose thumbnail vanished while
-        // the operator looks at it reads as a lost picture.
+        // The thumbnails of the composer's image chips: placeholder blocks hanging above the
+        // box's top edge, filled by the terminal from the chips' own bytes. Counted with the chrome
+        // never given up: a thumbnail gone while the chip shows reads as a lost picture.
         let chip_strip = self.chip_strip(w);
 
-        // The session header, pinned above everything: one row, and both surveyed heads spend their first on
-        // it. It costs a row of transcript and answers which session this is and how big it has grown, which is
-        // the question a reader has after a switch. Decided here, before the ladder and before the backstop,
-        // because both of them budget the frame and the header is one of its rows: told the terminal is `h`
-        // rows when one of them is the header's, the ladder kept one row too many and the frame's tail - the
-        // composer - was what the final truncate took.
+        // The session header, pinned above everything: one row that answers which session this is
+        // and how big it has grown. Set before the ladder and the backstop, since both budget the
+        // frame and the header is one of its rows; told `h` without it, the ladder over-kept.
         let (header, header_path) = if h >= HEADER_MIN_ROWS && !self.session_id.is_empty() {
             let (row, path) = self.header_row(w);
             (Some(row), path)
         } else {
             (None, None)
         };
-        // The rows the chrome may have: the terminal's, less the header's, less the one row the
-        // body always keeps. The ladder is told one row more than the backstop allows because its
-        // stop is strict: it breaks when its layout is SHORTER than the height given, leaving
-        // exactly that row to the body.
+        // The rows the chrome may have: the terminal's, less the header's, less the one the body
+        // always keeps. The ladder is told one row more: its stop is strict, breaking when its
+        // layout is SHORTER than the height given, leaving exactly that row to the body.
         let rows_below_header = h - usize::from(header.is_some());
         let chrome_rows = rows_below_header.saturating_sub(1).max(1);
 
@@ -427,10 +420,9 @@ impl App {
             alarmed: self.alarmed(),
         });
 
-        // The ladder gives up the box before it gives up the card's content, and for the three asks
-        // whose answer is typed into the composer that is backwards: the box is the only thing on the
-        // frame that says where the keys go, because the field's own text is dots or nothing until it
-        // is typed. Buy the box back with rows of the card, which has a seam to say what it lost.
+        // The ladder gives up the box before the card's content, and for the three asks answered
+        // in the composer that is backwards: the box is what says where the keys go, since the
+        // field's own text is dots or nothing. Buy the box back with rows of the card.
         let (boxed, content_rows) = if boxed || !self.is_answer_field() {
             (boxed, content_rows)
         } else {
@@ -532,12 +524,9 @@ impl App {
         // The setting card's click facts are recorded below, once the frame's final shape is
         // known (`mode_hits`).
         let pre_chrome = chrome.len();
-        // Backstop. The ladder above cannot always win - `h` can be 2 - and a head
-        // that returns more lines than the terminal has scrolls its own composer
-        // off the bottom. The budget is `chrome_rows`, the same one the ladder was given; draining
-        // to the terminal's `h` left the frame `h + 2` long, and the `truncate(h)` at the end then
-        // cut the frame's tail - the composer's bottom edge, its input row, the hint bar - which is
-        // the one thing the composer must never be.
+        // Backstop. The ladder above cannot always win - `h` can be 2 - and a head returning more
+        // lines than the terminal has scrolls its composer off the bottom. The budget is
+        // `chrome_rows`, so the final `truncate(h)` never cuts the composer's bottom edge or hint.
         if chrome.len() > chrome_rows {
             chrome.drain(..chrome.len() - chrome_rows);
         }
@@ -731,11 +720,9 @@ impl App {
                 }
             }
         }
-        // The compaction's `N chars written`, on that same row: the door onto the summary turn's own
-        // text. Its cells are read off the drawn row for the shortcuts' reason, and from the very
-        // string the progress's `counts` handed the fit ladder, so the rectangle cannot drift from
-        // what was drawn. A row the frame cut has no target: a click on words nobody can see land
-        // opens nothing.
+        // The compaction's `N chars written`, on that same row: the door onto the summary turn's
+        // own text. Its cells are read off the drawn row, from the string the progress's `counts`
+        // gave the fit ladder, so the rectangle cannot drift; a cut row has no target.
         if let Some(row) = notice_at
             .and_then(|at| at.checked_sub(drained))
             .map(|at| body_rows + at)
@@ -754,11 +741,9 @@ impl App {
                 stops: Vec::new(),
             });
         }
-        // The `waiting on: …` words as a door onto the monitors view, on that same
-        // row and for the same reason the shortcuts above are: the cells are read off the drawn
-        // row, so a row the frame cut has no target and a click on words nobody can see lands
-        // nowhere. Searched for as the whole drawn text, so it survives a locale - the word
-        // `monitor` is English, and the row is not always.
+        // The `waiting on: …` words open the monitors view, on that row: the cells are read
+        // off the drawn row, so a cut row has no target. Searched for as the whole drawn text, so
+        // it survives a locale - `monitor` is English, and the row is not always.
         if let Some(row) = notice_at
             .and_then(|at| at.checked_sub(drained))
             .map(|at| body_rows + at)
@@ -978,8 +963,7 @@ fn box_top_label(line: &rano::render::Line, needle: &str) -> Option<(usize, usiz
 
 /// rano's top edge with a word inlaid at the left, where `BoxTop::line` leaves none. The edge is
 /// [`open`][fill][right legend…][`close`] already laid out, so the word takes its cells from the
-/// fill exactly as `box_edge` would have given them: the right legend keeps its column, and the
-/// click target read off the line after this is read in its final place.
+/// fill as `box_edge` would: the right legend keeps its column and a click read after lands right.
 fn left_legend(mut line: rano::render::Line, legend: &str, role: Role) -> rano::render::Line {
     if line.spans.len() < 3 {
         return line;
@@ -1004,10 +988,9 @@ fn left_legend(mut line: rano::render::Line, legend: &str, role: Role) -> rano::
 }
 
 impl App {
-    /// Where the waiting words sit in a drawn status line, in the line's own columns. The answer is
-    /// cached against the line's text ([`App::waiting_hit`]): an unchanged frame takes the cached
-    /// span and allocates nothing, where recomputing `waiting_words` and rescanning the row every
-    /// frame is exactly what `frame_allocations` measures and refuses.
+    /// Where the waiting words sit in a drawn status line, in the line's own columns. The
+    /// answer is cached against the line's text ([`App::waiting_hit`]): an unchanged frame takes
+    /// the span and allocates nothing; recomputing is what `frame_allocations` refuses.
     pub(crate) fn waiting_hit_span(&mut self, line: &str) -> Option<(usize, usize)> {
         if self.waiting_hit.0 == line {
             return self.waiting_hit.1;
@@ -1076,9 +1059,8 @@ impl App {
     }
 
     /// What the composer's top edge names, and in which register. While the rooms view has the
-    /// keyboard, WHERE A LINE GOES - loud once the line has words, since that Enter posts to a
-    /// room. While a decision card is up, that the box under the card is the prompt, not the card's
-    /// reply box. Otherwise nothing.
+    /// keyboard, WHERE A LINE GOES - loud once the line has words, since Enter posts to a room.
+    /// While a decision card is up, that the box is the prompt, not the card's reply box.
     pub(crate) fn composer_edge_legend(&self) -> Option<(String, Role)> {
         if self.focused_surface() == Some(Surface::Rooms)
             && let Some(to) = self.rooms.posting_to()
@@ -1509,9 +1491,8 @@ impl App {
     }
 }
 
-/// The bottom edge's right-hand markers as a line: the alarm, `holding`, the rung, and the queue's standings.
-/// The standings are last and are the one piece here that is not about this head: they are drawn from the
-/// daemon's own states and never from a count this head keeps.
+/// The bottom edge's right markers as a line: the alarm, `holding`, the rung, then the queue's
+/// standings - drawn from the daemon's own states, never a count this head keeps.
 /// The edge's chips that are this head's state: the alarm with what moved, and remote control.
 struct Chips {
     alarm: Option<String>,

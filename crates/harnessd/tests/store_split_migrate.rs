@@ -1,7 +1,6 @@
 //! The offline migration to the split store, on a fixture store with two projects that hold rows,
-//! a child working in its parent's worktree, and a project whose session wrote nothing.
-//!
-//! Every path is under `$TMPDIR`: the pass renames the file it splits, so it only sees a test's.
+//! a child working in its parent's worktree, and a project whose session wrote nothing. Every path
+//! is under `$TMPDIR`, since the pass renames the file it splits.
 
 use std::path::{Path, PathBuf};
 

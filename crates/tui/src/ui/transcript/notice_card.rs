@@ -80,13 +80,9 @@ pub(crate) fn session_notice(text: &str) -> Card {
     crate::app::Cards::readers_only().lines(&[text]).remove(0)
 }
 
-/// A room message whose card's one line cannot hold it (`cols` columns), drawn as the chat it is:
-/// the row naming who said it and where, then the message's own lines under it. The room files a
-/// post it cannot carry, so a body that reached this row is one a reader can read HERE, not cut at
-/// its first clause.
-///
-/// `None` when the card fits - the row a short message still draws - and for a filed post, whose
-/// body IS the pointer and whose card names the read.
+/// A room message too long for its card's line (`cols` columns), drawn as the chat it is:
+/// the row naming who said it and where, then the message's own lines under it. `None` when the
+/// card fits, and for a filed post whose body IS the pointer.
 pub(crate) fn room_rows(text: &str, cols: usize, card: &Card) -> Option<Vec<CardLine>> {
     use letibot_plugin::card::readers;
     if readers::record_of(text).is_some() || visible_width(&card.line) <= cols {
@@ -122,16 +118,9 @@ pub(crate) fn parent_said(text: &str) -> Option<(String, &str)> {
     Some((format!("parent {id}"), said))
 }
 
-/// A parent's message to this child, drawn as the prose it is: the row naming who spoke, then what
-/// they said wrapped under it. A child's spawn brief arrives on this edge and runs to thousands of
-/// characters, and the card cut it at its first clause - the whole instruction a click away in the
-/// one session whose business it is. The room's rule (`room_rows`), on the parent's edge.
-///
-/// Only a row that mixes the parent's message with another notice reaches here: a row that is
-/// nothing but that message is drawn as the prompt it was written as, by `session_row`.
-///
-/// `None` when the card's line fits `cols`: the one row a short message still draws, which is what
-/// every other notice is measured by.
+/// A parent's message to this child, as the prose it is: the row naming who spoke, then what
+/// they said wrapped under it. A child's spawn brief arrives here whole; the card cut it at its
+/// first clause. `None` when the card's line fits `cols`; a row of only it is a prompt.
 pub(crate) fn parent_rows(text: &str, cols: usize, card: &Card) -> Option<Vec<CardLine>> {
     if visible_width(&card.line) <= cols {
         return None;
@@ -275,7 +264,7 @@ pub(crate) fn warning_notice(code: &str, detail: &str, mark: &str, role: Role) -
 
 /// A compaction's own sentence, read. `compaction_said` writes it and this is the only reader, so
 /// the shape is a contract with two ends: the size in the daemon's unit, then what was kept and
-/// what was dropped. Only the size is guaranteed, because logs written before this carry it alone.
+/// what was dropped. Only the size is guaranteed; an older log carries it alone.
 struct Compaction {
     before: u64,
     after: u64,

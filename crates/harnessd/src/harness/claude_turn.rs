@@ -153,9 +153,8 @@ fn observe_spend(session: &str, total_usd: f64) -> (u64, u64) {
 const POLL: Duration = Duration::from_millis(100);
 /// How long a wake waits for Claude Code to begin a turn of its own before it says there was none.
 const WAKE_PATIENCE: Duration = Duration::from_secs(3);
-/// How long a wake waits for Claude Code's own turn for a notification it wrote itself. Measured at
-/// 1-5 s (2026-12-28): a notice of ours sent inside that window tells the model the same ending a
-/// second time.
+/// How long a wake waits for Claude Code's own turn for a notification it wrote itself: a notice
+/// of ours sent while that turn is still opening tells the model the same ending a second time.
 const NOTIFICATION_PATIENCE: Duration = Duration::from_secs(10);
 /// How long after a `result` Claude Code may take to say it is idle or to run on. Past it, a
 /// background agent keeps it from idle, and the turn does not wait for that.
@@ -596,10 +595,9 @@ impl Harness {
     /// The wake under this engine: Claude Code spoke while no turn was open (a background agent
     /// finished, a monitor fired, a wakeup came due), so its turn is drawn as one of ours.
     pub(crate) fn claude_wake(&mut self) -> Result<Option<Reply>, HarnessError> {
-        // What Claude Code says of its own accord first: a turn it opens for a notification is its
-        // own telling, and the clear at that turn's end records that its model has heard it. Its
-        // own process gets the wait a notification takes; an ending from a process that is gone is
-        // in no conversation of Claude Code's, so nothing is waited for.
+        // Claude Code's own telling comes first: a turn it opens for a notification is its model
+        // hearing it, and that turn's end clears the owed endings. Only its own process gets the
+        // notification wait; an ending from a process that is gone is in no conversation here.
         let owed = self.claude_tasks.untold();
         let live = self.claude_live_process();
         let patience = if owed.iter().any(|r| Some(r.process()) == live) {
@@ -1026,8 +1024,8 @@ impl Harness {
             }
         };
         drop(cards);
-        // A turn of this process means Claude Code's own conversation holds what its stream said:
-        // the endings it filed are no longer owed. One from a process that is gone still is.
+        // A turn of this process means Claude Code's own conversation holds what its stream said,
+        // so the endings it filed are told. One from a process that is gone is not.
         if opened {
             self.claude_tasks.clear_untold(proc.process);
         }
@@ -1472,9 +1470,8 @@ fn dropped_by_the_api(f: &Finish) -> bool {
 }
 
 /// `Some(reset)` when a turn ended on Claude Code's usage limit, with the reset when the CLI said
-/// one. Read off the stream's structure first - the limit seen on the way (`api_retry`,
-/// `rate_limit_event`) or the result's own error class (`api_error`) - and off the words only for
-/// an older CLI. `None` for any other ending.
+/// one. The stream's structure decides first - `api_retry`, `rate_limit_event`, or the result's own
+/// `api_error` class - and the words only for a CLI that names the limit in neither.
 fn limit_of(f: &Finish, now_ms: u64) -> Option<Option<u64>> {
     if let Some(limit) = &f.limit {
         return Some(limit.reset_ms.or_else(|| words_reset(f, now_ms)));

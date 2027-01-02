@@ -1,25 +1,13 @@
-//! A door's published time-of-day pricing: which hours of the day cost more, by how much, and when
-//! the window turns. Data and never a rule - the record is the provider's own, [dated](`Pricing::fetched`),
-//! and a door with no record is [`Price::Flat`] rather than a guessed default.
+//! A door's published time-of-day pricing: which hours cost more, by how much, and when the window
+//! turns. Data, never a rule: `data/pricing-windows.json` is the record, and taking it again is a
+//! person transcribing the provider's page - a script guessing the hours from markup would be a
+//! rule of this tree. A record with a missing date, unknown zone or malformed range is refused
+//! ([`Door::Refused`]), never drawn as flat: flat is a fact about the price, a refusal about the
+//! file.
 //!
-//! `data/pricing-windows.json` is the record. Taking it again is a person reading the page named in
-//! a door's `source` and transcribing the sentence the record keeps in `says`: the hours are prose on
-//! the provider's page, and a script that guessed them from markup would be a rule of this tree.
-//! The `fetched_at` date is the day the page was read, and `crates/provider/src/pricing.rs`'s tests
-//! pin that the vendored record still carries one.
-//!
-//! A record is refused, not trusted, when its fetched date is missing or unreadable, when its zone
-//! is not one this tree reads, when a range is malformed or crosses midnight, or when it names no
-//! hours at all. A refused door says so ([`Door::Refused`]); it is not drawn as `flat`, because
-//! `flat` is a fact about the price and a refusal is a fact about the file.
-//!
-//! **One meter, one record, however many doors it is reached by.** `deepseek` and
-//! `deepseek-anthropic` are the same models at the same price over two protocols; the record names
-//! the second in `also` rather than transcribing the page twice, so two doors cannot drift apart.
-//!
-//! **These windows are the DOOR's, never a plan's.** How much of a plan is spent and when it resets
-//! are [`crate::usage_poll`]'s, read from the plan's own answer at runtime; nothing here names a
-//! plan, a share or a reset, and nothing in this tree may write one down.
+//! One meter, one record however many doors reach it: a second protocol door to the same models is
+//! named in `also`, so two doors cannot drift apart. These windows are the DOOR's, never a plan's -
+//! plan spend and reset are [`crate::usage_poll`]'s, and nothing in this tree may write one down.
 
 use std::collections::BTreeMap;
 
@@ -207,7 +195,7 @@ pub fn parse(text: &str) -> BTreeMap<String, Door> {
     out
 }
 
-/// The ISO weekday of a day count: 1970-01-01 was a Thursday, which is 4.
+/// The ISO weekday of a day count: day 0 was a Thursday, which is 4.
 fn weekday_of(day: i64) -> u8 {
     (day + 3).rem_euclid(7) as u8 + 1
 }
@@ -232,9 +220,7 @@ impl Pricing {
 
     /// What an instant costs, and when that answer next changes. Every edge is a candidate - a
     /// range's start or end on an expensive day, and every midnight - and `until` is the nearest
-    /// candidate after `now_ms` at which the ANSWER is different. A midnight the answer survives
-    /// is not a turn: a Thursday evening is off-peak until Friday's first hour, not until Friday's
-    /// midnight.
+    /// candidate after `now_ms` at which the answer differs; a midnight it survives is no turn.
     pub fn at(&self, now_ms: u64) -> Price {
         let minutes = (now_ms / 60_000) as i64;
         let peak = self.peak_at(minutes);
@@ -322,10 +308,9 @@ pub fn notice(price: Price, now_ms: u64, offset_s: i64) -> Option<String> {
     }
 }
 
-/// The register a state is drawn in, as a level a head reads the way `models.limits` reads its
-/// own: `1` is the expensive window (the head paints it as a warning), `2` a record that could not
-/// be trusted, `0` a discounted window, and `3` a door whose price does not move with the hour
-/// (`flat`, which a card says once rather than beside every model).
+/// The register a state is drawn in, as a level a head reads the way `models.limits` reads its own:
+/// `1` is the expensive window (a warning), `2` a record that could not be trusted, `0` a
+/// discounted window, and `3` a door whose price does not move with the hour (`flat`).
 pub fn level(price: Price) -> usize {
     match price {
         Price::Peak { .. } => 1,
@@ -338,9 +323,9 @@ pub fn level(price: Price) -> usize {
 mod tests {
     use super::*;
 
-    /// 2026-12-03T00:00:00Z, a Thursday.
+    /// A Thursday at midnight.
     const THURSDAY: u64 = 1_796_256_000_000;
-    /// 2026-12-05T00:00:00Z, a Saturday.
+    /// A Saturday at midnight.
     const SATURDAY: u64 = 1_796_428_800_000;
     const H: u64 = 3_600_000;
 
@@ -525,10 +510,9 @@ mod tests {
         assert_eq!(words(p.at(at), at, 0), "off-peak -70% until 01:00");
     }
 
-    /// The window that outlives a day is the one that taught this lesson: deepseek's weekend off-peak
-    /// runs Fri 10:00 to Mon 01:00, and the clock names the weekday while the end is over a day away
-    /// and only the hour once it is nearer - so the SAME state renders two ways while it stands. A
-    /// session told by those words would be told `off-peak started` twice.
+    /// A window that outlives a day renders two ways while it stands: deepseek's weekend off-peak
+    /// runs Fri 10:00 to Mon 01:00, and the clock names the weekday while the end is over a day
+    /// away and only the hour once nearer. A session told by those words hears `started` twice.
     #[test]
     fn a_window_that_outlives_a_day_renders_two_ways_without_turning() {
         let p = priced();

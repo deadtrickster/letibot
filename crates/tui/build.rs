@@ -1,10 +1,6 @@
 //! Bakes the rpath to `libllama` into this crate's binaries, as `crates/acp/build.rs` does.
-//! `tests/permission_card.rs` starts a real registry through `letibot-harnessd`, and under
-//! `cargo test --workspace --features local` feature unification links `libllama` into that test
-//! even though this crate asks for no default features.
-//!
-//! Without it dyld aborts that test: SIP strips `DYLD_*` at `/usr/bin/env` and `/bin/sh`, and
-//! the library's directory is not one of dyld's defaults.
+//! `tests/permission_card.rs` links `libllama` through `letibot-harnessd` by feature unification,
+//! and without it dyld aborts it: SIP strips `DYLD_*`, and the library is not a dyld default.
 
 include!("../llama/build-support.rs");
 

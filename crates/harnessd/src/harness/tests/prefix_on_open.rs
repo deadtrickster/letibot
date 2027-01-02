@@ -167,9 +167,9 @@ fn blob(tokens: &[u32]) -> Vec<u8> {
     tokens.iter().flat_map(|t| t.to_le_bytes()).collect()
 }
 
-/// An empty transcript the older build seated is re-seated onto this daemon's prompt, and a row appended afterwards
-/// rebuilds: before this, the append landed at the daemon's prefix length inside a transcript whose prefix was the older
-/// one, and no resume could rebuild it again.
+/// An empty transcript the older build seated is re-seated onto this daemon's prompt, and a row
+/// appended afterwards rebuilds: an append must land at the prefix length of the prefix the
+/// transcript names, or no resume can rebuild it.
 #[test]
 fn an_empty_transcript_is_reseated_onto_the_prompt_this_daemon_composes() {
     let dir = Scratch::new("prefix-reseat");
@@ -270,8 +270,8 @@ fn an_empty_transcript_on_this_prompt_is_not_reseated_or_reported() {
     );
 }
 
-/// A transcript whose rows chain from a prefix it no longer names is forked onto that prefix,
-/// the old transcript untouched - the repair for a store already in the state the defect left.
+/// A transcript whose rows chain from a prefix it no longer names is forked onto that prefix, the
+/// old transcript untouched - the repair for a store already in that state.
 #[test]
 fn a_transcript_that_does_not_rebuild_is_forked_onto_the_prefix_its_rows_chain_from() {
     let dir = Scratch::new("prefix-repair");

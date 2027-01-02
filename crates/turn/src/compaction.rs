@@ -3,8 +3,8 @@
 //! [`CompactionOutcome`] carries the measured reuse.
 
 //! The log is the truth; the KV cache is a per-slot, evictable optimisation. A local miss costs
-//! minutes and a cloud miss cents, and a cloud provider takes messages, so `plan_overrun` branches on
-//! the backend. Building the new base is not here: it needs the store, which this module lacks.
+//! minutes and a cloud miss cents, and a cloud provider takes messages, so `plan_overrun` branches
+//! on the backend. Building the new base is not here: it needs the store, which this module lacks.
 
 use letibot_dialect::StablePrefix;
 use letibot_transcript::{Speaker, SystemOrigin, TranscriptItem, UserPart};
@@ -68,7 +68,7 @@ pub const UNFINISHED_REASONING_NOTICE: &str = "\
 Your reply ended inside reasoning with no output. Write the summary now.";
 
 /// What is appended when the summary turn proposed tool calls instead of a record: the one more
-/// chance a fold gets before the caller's refusal, spent on an explicit word rather than on the same
+/// chance a fold gets before the caller's refusal, spent on an explicit word rather than the same
 /// ask again.
 pub const TOOL_CALLS_NOT_A_RECORD: &str = "\
 Your reply proposed tool call(s) instead of the record. A summary is a record, not an action: \
@@ -79,12 +79,13 @@ answer with the record and nothing else. Do not call tools.";
 /// the record takes 15% of the room.
 pub const SUMMARY_FIDELITY_PER_MILLE: u64 = 150;
 
-/// How much of the record's room its pins may take, in per-mille: a quarter, so the record still has
+/// How much of the record's room its pins may take, in per-mille: a quarter, so the record has
 /// room to say what it did while `AGENTS.md` is carried verbatim (`pinned_tokens`).
 pub const PINNED_PER_MILLE: u64 = 250;
 
-/// The most a record may be, whatever the window: a record is the state of the work, and a window of
-/// a million tokens at [`SUMMARY_FIDELITY_PER_MILLE`] asked for a history of every command instead.
+/// The most a record may be, whatever the window: a record is the state of the work, and a
+/// window of a million tokens at [`SUMMARY_FIDELITY_PER_MILLE`] asked for a history of every
+/// command instead.
 pub const MAX_SUMMARY_TOKENS: u64 = 12_000;
 
 /// The least a budget may be, so a small window still buys a record that can enumerate something.
@@ -101,17 +102,13 @@ pub const ASK_ROOM: u64 = 2_000;
 pub const CHARS_PER_TOKEN: u64 = 4;
 
 /// How long a summary turn may go without a progress event before the next one is published
-/// whatever its stride: a stream that writes a few characters a second published every 32 deltas
-/// left a head's spinner and clock standing still for twelve seconds (lead 61), which reads as a
-/// freeze.
+/// whatever its stride: a stream that writes a few characters a second never reaches a stride,
+/// and a head whose spinner and clock stand still reads as a freeze.
 pub const PROGRESS_EVERY_MS: u64 = 2_000;
 
 /// The characters of the summary carried on [`TurnEvent::CompactionProgress`] - the END of what the
-/// half has written, which is what a reader who asks *written where* wants to see. 2,000 is about
-/// twenty-five wrapped rows at a terminal's width, three screenfuls of the popup that draws it, and
-/// it is a bounded fraction of a record: `MAX_SUMMARY_TOKENS` at [`CHARS_PER_TOKEN`] is 48,000
-/// characters, so the tail is at most a twenty-fourth of one - against a copy of the whole buffer
-/// in every attached head's retained log, per publish, for text nobody reads faster than it arrives.
+/// half has written, which is what a reader who asks where the record has got to wants to see.
+/// Bounded rather than whole: this event goes to every attached head on every publish.
 pub const SUMMARY_TAIL_CHARS: usize = 2_000;
 
 /// The room a summary gets, in LEDGER tokens, and which bound chose it. A struct rather than one
@@ -377,7 +374,7 @@ impl Template {
             .collect()
     }
 
-    /// The headings this template keeps, which is what a `compact_` layer is handed to choose among.
+    /// The headings this template keeps: what a `compact_` layer is handed to choose among.
     pub fn headings() -> Vec<String> {
         SECTIONS.iter().map(|s| s.heading.to_string()).collect()
     }
@@ -441,9 +438,8 @@ pub fn summary_instruction(budget: &SummaryBudget) -> String {
 mod the_record_has_a_size {
     use super::*;
 
-    /// A real session, in ledger units: a 1,440,006-token window, a
-    /// 9,103-token prompt, a headroom of a sixteenth of it, and 1,352,917 tokens resident when the
-    /// compaction fired. The record it produced was 2,250 tokens.
+    /// The shape a real compaction fired under, in ledger units: window, prompt, headroom and what
+    /// was resident then. The record this budget allows is what the tests below are sized against.
     fn the_measured_session() -> SummaryBudget {
         summary_budget(1_440_006, 9_103, 90_000, 1_352_917)
     }
@@ -463,9 +459,9 @@ mod the_record_has_a_size {
         );
     }
 
-    /// The template is data now (`SECTIONS`, `RULES`, the three leads): this is the instruction as it
-    /// was written out longhand, and the renderer must still produce it byte for byte. A prompt that
-    /// moved is every session's compaction changed.
+    /// The template is data now (`SECTIONS`, `RULES`, the three leads): this is the instruction as
+    /// it was written out longhand, and the renderer must still produce it byte for byte. A prompt
+    /// that moved is every session's compaction changed.
     #[test]
     fn the_template_as_data_renders_what_the_longhand_did() {
         fn longhand(budget: &SummaryBudget) -> String {
@@ -590,8 +586,8 @@ Answer with the record and nothing else.",
         assert_eq!(b.pinned(), b.tokens / 4);
     }
 
-    /// The measured record was a fraction of what it was allowed, and at the wall the bound is the
-    /// turn's own free room rather than the ratio - a 200k generation does not fit in 87k.
+    /// The record a session actually wrote is a fraction of what its budget allowed, and the bound
+    /// that chose it is named: at the wall it is the turn's own free room, not the ratio.
     #[test]
     fn the_record_that_was_produced_is_a_fraction_of_what_it_was_allowed() {
         let b = the_measured_session();
@@ -689,8 +685,8 @@ Answer with the record and nothing else.",
         }
     }
 
-    /// The instruction carries the number, and it does not carry the word that did the damage:
-    /// *"write a compact factual record"* is what produced 2,250 tokens for 3,590 rows.
+    /// The instruction states the budget and does not carry the phrasing that makes a model write
+    /// a record far shorter than the room it was given.
     #[test]
     fn the_instruction_states_the_budget_and_asks_for_every_line() {
         let b = the_measured_session();
@@ -710,7 +706,7 @@ Answer with the record and nothing else.",
         );
         assert!(text.contains("One line per thing"));
         assert!(text.contains("Never write \"various\""));
-        // The ask is a string literal with line continuations, which is exactly where a newline goes
+        // The ask is a string literal with line continuations, which is where a newline goes
         // missing: every heading starts a LINE, and no continuation backslash survives into it.
         assert!(
             text.contains("\n## Relevant Files\n"),
@@ -767,8 +763,7 @@ Answer with the record and nothing else.",
 
 /// What a length-finished summary turn spent before it wrote, in the tokens the turn measured:
 /// everything it generated, less the share its own text accounts for at [`CHARS_PER_TOKEN`]. An
-/// estimate, said as one wherever it is printed, because the wire reports one number for the
-/// thinking and the record together.
+/// estimate, said as one, because the wire reports one number for the thought and the record.
 pub fn reasoning_spent(generated: u64, wrote_chars: usize) -> u64 {
     generated.saturating_sub(wrote_chars as u64 / CHARS_PER_TOKEN)
 }
@@ -781,8 +776,7 @@ record now.";
 
 /// A length-finished attempt, as the ladder and the refusal read it: the turn's id, the tokens it
 /// generated, the characters of record it wrote, and the words this KIND of cut owes the model.
-/// `None` for anything that is not a finish on the length limit - an endpoint's refusal is the retry
-/// ladder's, not this one's.
+/// `None` for anything not finished on the length limit: an endpoint's refusal is the ladder's.
 struct Cut {
     turn_id: String,
     generated: u64,
@@ -934,7 +928,7 @@ impl Answerer<'_> {
 /// Run the compaction turn: append the instruction as a system update and take the turn that
 /// answers it. A fold that fails leaves the transcript where it found it. `ask` sizes the
 /// record: the budget and the measured tail. `None` is the overrun path and the tests.
-#[allow(clippy::too_many_arguments)] // the ask is the caller's fact and does not belong to the engine
+#[allow(clippy::too_many_arguments)] // the ask is the caller's fact, not the engine's
 pub fn run_compaction(
     engine: &mut TurnEngine,
     session: &mut Session,
@@ -1018,7 +1012,7 @@ fn undo_failed_fold(session: &mut Session, mark: usize) -> bool {
 }
 
 /// Take back a summary turn the caller REFUSED - it proposed tool calls, so it is not a record -
-/// and the witness that turn left, which names a prompt the ledger no longer holds. A refusal is
+/// and the witness that turn left, which names a prompt the ledger does not hold. A refusal is
 /// not a failure the turn crate can see, so this is the caller's call, once, for both its doors.
 pub fn undo_refused_summary(session: &mut Session, mark: usize, witness: Option<PrefixWitness>) {
     if undo_failed_fold(session, mark) {
@@ -1050,8 +1044,8 @@ fn compact_turn(
         .append_items(engine, &[instruction], sink)
         .map_err(TurnFailure::from)?;
 
-    // A user item, not a system update: this is the harness talking to the model
-    // mid-compaction, and a system message at the end of a request is the shape a provider
+    // A salvage notice is a user item, not a system update: it is the harness talking to the model
+    // mid-compaction, and a user row is the one a later turn is sure to read.
     let mut reasked = false;
     // A reply that ended normally with no text is asked once more, as a cut one is.
     let mut empty_asked = false;
@@ -1059,19 +1053,17 @@ fn compact_turn(
     // the cached prefix can read "write the record" as work, and refusing that answer loses the
     // whole generation and the fold. The second such answer is the caller's refusal.
     let mut calls_asked = false;
-    // The summary turn's own ladder. A record the length limit cut is retried ONCE, with a cap that
-    // also pays for the thinking the first attempt spent, and then refused with the numbers: looping
-    // to the session's salvage cap spent four attempts on one record and failed the fold anyway
-    // (measured: "4 consecutive length salvages; the cap is spent"). The session's own streak is not
-    // this turn's and neither grows nor is spent by it.
+    // The summary turn's own ladder: a cut record is retried ONCE, with a cap that also pays for
+    // the thinking the first attempt spent, and then refused with the numbers. Looping to the
+    // session's salvage cap spends that cap on one record and fails the fold anyway.
     let mut cap = summary_output_tokens(ask.map(|a| &a.budget));
     let first_cap = cap;
     let mut retried = false;
     // The first cut's own measurement, because the attempt that spends the budget's last salvage
     // carries no figures at all - and a refusal that says "0 tokens" is not a diagnosis.
     let mut spent: Option<(u64, usize)> = None;
-    // Where the turn's own rows begin: the instruction is this fold's and stays, everything after it
-    // is an attempt's and is taken back when the attempt is cut.
+    // Where the turn's own rows begin: the instruction is this fold's and stays; everything
+    // after it is an attempt's, and is taken back when the attempt is cut.
     let mut from = session.items.len();
     // A whole record that was sent back for its gaps, and where its rows end. The second ask can
     // only improve on it: an answer that is not a record leaves this one standing.
@@ -1147,8 +1139,8 @@ fn compact_turn(
                             )?;
                             continue;
                         }
-                        // A record that proposed calls is not a record either: asked once more, with
-                        // the attempt's rows taken back so the retry carries none of them.
+                        // A record that proposed calls is not a record either: asked once more,
+                        // with the attempt's rows taken back so the retry carries none of them.
                         if record.tool_calls > 0 && !calls_asked && held.is_none() {
                             calls_asked = true;
                             undo_failed_fold(session, from);
@@ -1161,8 +1153,9 @@ fn compact_turn(
                             }
                             _ => None,
                         };
-                        // Asked once. A record that dropped most of what the conversation held is sent back with the
-                        // gap named; if the second answer is thin too, that is the answer.
+                        // Asked once. A record that dropped most of what the conversation held is
+                        // sent back with the gap named; if the second answer is thin too, that is
+                        // the answer.
                         if !reasked
                             && let Some(f) = &fidelity
                             && let Some(gap) = f.ask_again()
@@ -1177,15 +1170,15 @@ fn compact_turn(
                         }
                         break Ok((ok, record, fidelity));
                     }
-                    // An endpoint that failed is the retry policy's, not the salvage's: safe here for the
-                    // same reason the summary path is.
+                    // An endpoint that failed is the retry policy's, not the salvage's: safe
+                    // here for the same reason the summary path is.
                     Err(TurnFailure::Http(e)) => match ladder.failed(&e) {
                         // The wait is the policy's own, bounded by its longest step; the
                         // alternative is a summary turn nobody tried twice.
                         Some(wait) => std::thread::sleep(wait),
                         None => return Err(TurnFailure::Http(e)),
                     },
-                    // A guard trip commits nothing, so the log is the only place its thought is read.
+                    // A guard trip commits nothing, so the log is where its thought is read.
                     Err(TurnFailure::Guard { turn_id, trip }) => {
                         if !thought.is_empty() {
                             eprintln!("letibot: {}", guard_said(trip.code, &thought, &template));
@@ -1313,9 +1306,8 @@ fn thought_of(items: &[TranscriptItem]) -> String {
 }
 
 /// The last complete record in a thought: every heading of `sections`, in order, from the first to
-/// the end of the last one's list, with at least `least` of them written. A draft a later one
-/// replaced, a bare outline, the instruction quoted back and the deliberation around the record
-/// are not it.
+/// the end of the last one's list, with at least `least` written. A draft a later one replaced, a
+/// bare outline, the instruction quoted back and the deliberation around it are not a record.
 pub(crate) fn record_in_thought(
     thought: &str,
     sections: &[Section],
@@ -1606,7 +1598,7 @@ mod harvesting_a_summary {
         assert!(h.summary.contains("complete"));
     }
 
-    /// The measured case: the model ran out of room mid-expression.
+    /// The case this exists for: the model ran out of room mid-expression.
     #[test]
     fn a_summary_that_ran_out_of_room_is_marked_cut() {
         let h = harvest(&[assistant(
@@ -1670,22 +1662,12 @@ pub enum OverrunPlan {
 
 /// What a summary turn may spend on THINKING before it writes a word, in the door's own tokens,
 /// when the door cannot be told not to think or ignores the word it was told. The record's budget
-/// cannot buy this: a thinking door spends its cap on the thought first and the record is what is
-/// left of it, which is how a fold came back 8,251 characters into a 48,000-character allowance.
-/// Eight thousand is a stated allowance rather than a measurement - the wire reports one number for
-/// the thought and the record together - and it is the size of the room those cut folds stopped in:
-/// a 262,144-token window with 249,413 resident left about 12,700 tokens for both.
+/// cannot buy this: a thinking door spends its cap on the thought and the record is what is left.
 pub const SUMMARY_REASONING_TOKENS: u64 = 8_000;
 
-/// The `max_tokens` a summary turn is SENT, in the door's own tokens: the record it was asked for
-/// plus [`SUMMARY_REASONING_TOKENS`], so `reasoning + record` fits inside one cap instead of
-/// `reasoning` eating the record's. Stated here and nowhere else: a budget in one place is the
-/// only kind a caller cannot forget to send.
-///
-/// `None` is the overrun halves, whose record is sized by [`WRITE_ROOM`] rather than by a
-/// [`SummaryBudget`]. The record's budget is in the LEDGER's unit, which over-counts the door's
-/// for a model whose tokens are not bytes, so sending it as the cap errs toward room - the
-/// direction that costs a longer generation and never a cut record.
+/// The `max_tokens` a summary turn is SENT: the record it was asked for, in the ledger's unit (so
+/// the cap errs toward room), plus [`SUMMARY_REASONING_TOKENS`] so the thinking cannot eat the
+/// record's. `None` is the overrun halves, whose record [`WRITE_ROOM`] sizes. Stated once, here.
 pub fn summary_output_tokens(budget: Option<&SummaryBudget>) -> u32 {
     let record = budget.map_or(WRITE_ROOM, |b| b.tokens);
     record
@@ -1718,32 +1700,24 @@ pub fn tail_budget(window: u64) -> u64 {
 
 /// How much of its window a LOCAL model's verbatim tail takes, in per-mille. The record's own share
 /// ([`SUMMARY_FIDELITY_PER_MILLE`]) on purpose: one number for the two things a fold leaves behind.
-/// Fifteen per cent of a 262,144-token window is 39,322 tokens, which is two or three exchanges of a
-/// coding session - enough that the model does not re-read its files to find where it was.
+/// Two or three exchanges of a coding session - enough that the model need not re-read its files.
 pub const LOCAL_TAIL_PER_MILLE: u64 = 150;
 
 /// How much of its window a SELF-HOSTED door's verbatim tail takes, in per-mille, when neither the
-/// door nor the session names a share. Smaller than the own server's, and the reason is what a fold
-/// costs on each door kind: both bases are cold (the record's new bytes sit directly after the
-/// system prefix, so a positional prefix cache can reuse the prefix and nothing behind the record),
-/// so the tail is bought with PREFILL SECONDS on hardware the operator runs. Forty per mille still
-/// holds the two or three exchanges that tell the model where it was.
+/// door nor the session names a share. Smaller than the own server's because a tail there is bought
+/// with PREFILL SECONDS: the base is cold, the record's bytes sitting straight after the prefix.
 pub const SELF_HOSTED_TAIL_PER_MILLE: u64 = 40;
 
-/// A LOCAL model's verbatim tail: [`LOCAL_TAIL_PER_MILLE`] of its window, less what the prefix, a
-/// record ([`MAX_SUMMARY_TOKENS`]) and a turn's room take - `headroom`, and never less than
-/// [`WRITE_ROOM`], so the next summary can be written in place. `None` when there is no window to size
-/// a tail to, or when that leaves under [`MIN_TAIL_TOKENS`]: such a window carries the record alone.
-/// No clamp above: the window is the server's `n_ctx`, whose cache is allocated whole whatever the
-/// base holds, so the tail costs no VRAM - only the room the session has to work in before the next fold.
+/// A LOCAL model's verbatim tail: [`LOCAL_TAIL_PER_MILLE`] of its window, less the prefix, a record
+/// and `headroom`, floored at [`WRITE_ROOM`] so the next summary fits in place; `None` under
+/// [`MIN_TAIL_TOKENS`]. No clamp above: the cache is allocated whole, so it costs room, not VRAM.
 pub fn local_tail_budget(window: Option<u64>, prefix_tokens: u64, headroom: u64) -> Option<u64> {
     tail_budget_with_share(window, prefix_tokens, headroom, LOCAL_TAIL_PER_MILLE)
 }
 
 /// [`local_tail_budget`] with the share named: a door the operator runs may be told, per door and
 /// per session, how much of its window the tail is worth (`[compaction] tail_share`,
-/// `[provider.<name>] tail_share`). The arithmetic is one: the share, less what the prefix, a
-/// record and a turn's room take, and nothing at all under [`MIN_TAIL_TOKENS`].
+/// `[provider.<name>] tail_share`). Same arithmetic, and nothing at all under [`MIN_TAIL_TOKENS`].
 pub fn tail_budget_with_share(
     window: Option<u64>,
     prefix_tokens: u64,
@@ -1827,10 +1801,8 @@ pub struct TailSplit {
     pub dropped: usize,
 }
 
-/// The verbatim tail a compaction carries, under the budget its rule gave it - [`tail_budget`] for a
-/// remote model, [`local_tail_budget`] for a local one - and only for a model on the far side of a
-/// bill was it ever sized by opencode's clamp. A zero budget carries nothing.
-/// The arithmetic is testable without a window and a backend.
+/// The verbatim tail a compaction carries, under the budget its rule gave it: [`tail_budget`] for
+/// a remote model, [`local_tail_budget`] for a local one. A zero budget carries nothing.
 pub fn plan_tail(items: &[TranscriptItem], item_tokens: &[u64], budget: u64) -> TailPlan {
     let n = items.len().min(item_tokens.len());
     if n == 0 || budget == 0 {
@@ -2016,8 +1988,8 @@ fn heading_name(line: &str) -> Option<String> {
 }
 
 /// Why a compaction's tail is what it is, for a report's `tail.because`: one way to be non-empty
-/// and four to be empty, and a reader acts differently on each. `local_model` is gone: a local
-/// model carries a tail since [`local_tail_budget`], and when its window allows none the reason says so.
+/// and four to be empty, and a reader acts differently on each. A local model carries a tail since
+/// [`local_tail_budget`]; when its window allows none, the reason says which of the two it was.
 pub const TAIL_BECAUSE: [&str; 5] = [
     "budget",
     "window_too_small",
@@ -2169,21 +2141,16 @@ impl RollingPlan {
 
 /// The `max_tokens` a rolling pass is sent: the record it may write - no larger than the one the
 /// next pass is given room to carry in ([`CARRY_ROOM`]) - plus the thinking allowance every summary
-/// turn's cap carries. A pass whose record outgrew [`CARRY_ROOM`] would be handed to the next pass
-/// in a room that cannot hold it, and the room below would be a bound on the wrong number.
+/// turn's cap carries. A record above [`CARRY_ROOM`] reaches the next pass uncarryable.
 pub fn rolling_output_tokens() -> u32 {
     CARRY_ROOM
         .saturating_add(SUMMARY_REASONING_TOKENS)
         .min(u64::from(u32::MAX)) as u32
 }
 
-/// The token room one pass may spend on its slice, with the ledger counted one for one as the door
-/// counts it ([`RollingDoor::slice_room`] is the same arithmetic in the door's own units): the
-/// window, less the prompt, less [`pass_reserve`] - the record carried in, the ask that goes after
-/// the slice, and the `max_tokens` the pass's own record is written in. All four are sent in one
-/// request, and a door refuses one whose prompt and cap together outgrow its window while a local
-/// server cuts the record short at `n_ctx`. `None` when the prompt leaves no room for a slice at
-/// all, which is a fold no plan can make.
+/// The token room one pass may spend on its slice, the ledger counted one for one as the door
+/// counts it ([`RollingDoor::slice_room`] is the same arithmetic in the door's units): window, less
+/// prompt, less [`pass_reserve`]; a door refuses a request whose prompt and cap outgrow the window.
 pub fn rolling_room(window: u64, prefix_tokens: u64) -> Option<u64> {
     window
         .checked_sub(prefix_tokens)?
@@ -2193,8 +2160,7 @@ pub fn rolling_room(window: u64, prefix_tokens: u64) -> Option<u64> {
 
 /// Where a fold may cut the history: `0`, `items.len()`, and every position [`whole_calls_from`]
 /// leaves alone. A call, the results it asked for and the reasoning that led to it are one message
-/// to a model; a provider repairs a seam through them by dropping the orphan result, so a body that
-/// opens a pass is a body neither pass reads. A pass therefore begins and ends at a seam.
+/// to a model, and a provider repairs a seam through them by dropping the orphan result.
 pub fn fold_seams(items: &[TranscriptItem]) -> Vec<usize> {
     let mut seams = vec![0usize];
     for at in 1..items.len() {
@@ -2210,9 +2176,7 @@ pub fn fold_seams(items: &[TranscriptItem]) -> Vec<usize> {
 
 /// The plan for a history that must be read in passes, made once from a window in the ledger's
 /// units: every item, oldest first, each pass sized by [`rolling_room`] and cut only at a
-/// [`fold_seams`] seam. A caller that knows the DOOR's window rather than the ledger's plans each
-/// pass as it goes ([`fold_rolling`]), so the estimate the fold opens with is corrected by the
-/// first count the door itself gives.
+/// [`fold_seams`] seam. A caller that knows the DOOR's window plans each pass as it goes.
 pub fn plan_rolling(
     items: &[TranscriptItem],
     item_tokens: &[u64],
@@ -2310,8 +2274,8 @@ mod the_tail_and_the_template {
     }
 
     /// Every compaction carries a tail, sized by who answers: a remote model's quarter clamped to
-    /// opencode's bounds, a local model's share of its own window - fifteen per cent of a 262,144-token
-    /// window, unclamped above, because the window is the `n_ctx` whose cache is already allocated.
+    /// opencode's bounds, a local model's share of its own window, unclamped above because that
+    /// window is the `n_ctx` whose KV cache is already allocated.
     #[test]
     fn both_kinds_of_compaction_carry_a_tail_under_their_own_rule() {
         let items = three_exchanges();
@@ -2336,8 +2300,7 @@ mod the_tail_and_the_template {
     }
 
     /// A door the operator runs carries a smaller tail than the daemon's own server, and a named
-    /// share is honoured whole: the two numbers the operator's measured fold is about - 15% of a
-    /// 262,144-token window put 39,322 tokens of tail through a COLD prefill of 25 s.
+    /// share is honoured whole rather than quietly trimmed to what this code would prefer.
     #[test]
     fn a_self_hosted_doors_tail_is_the_share_it_is_given() {
         let w = 262_144u64;
@@ -2351,16 +2314,16 @@ mod the_tail_and_the_template {
             named < own,
             "a door the operator runs carries less: {named} against {own} tokens"
         );
-        // And a share the window cannot hold still answers `None` rather than an invented floor: the
+        // A share the window cannot hold still answers `None` rather than an invented floor: the
         // record alone is the base then, which is the same answer `local_tail_budget` gives.
         assert_eq!(tail_budget_with_share(Some(32_768), 6_880, 2_048, 40), None);
         // A share of nothing is a window with no tail at all, and not a panic.
         assert_eq!(tail_budget_with_share(None, 6_880, 16_384, 40), None);
     }
 
-    /// What 15 per cent of a 262,144-token window is, and what it costs: 39,321 tokens of base the
-    /// session works on top of, in KV the window already holds (`qwen4exp` is 27 KiB a token at f16,
-    /// 6.75 GiB for the window, allocated whole whatever the base holds) - room between folds, not VRAM.
+    /// The local tail is the stated share of the window, and the base a fold leaves - prefix, a
+    /// record at the cap, the tail - still leaves most of the window to work in. That room is KV
+    /// the window holds already, allocated whole whatever the base holds: room, not VRAM.
     #[test]
     fn the_local_tail_is_a_share_of_the_window_and_the_room_it_leaves_is_stated() {
         let w = 262_144u64;
@@ -2381,28 +2344,28 @@ mod the_tail_and_the_template {
         );
     }
 
-    /// A window that cannot hold the prefix, a record, the tail and a turn's room carries the record
+    /// A window that cannot hold prefix, record, tail and a turn's room carries the record
     /// alone - and says which of the two it was: a window too small, or none reported at all.
     #[test]
     fn a_window_too_small_or_unknown_carries_no_local_tail_and_says_which() {
         assert_eq!(local_tail_budget(None, 6_880, 16_384), None);
         assert_eq!(local_no_tail_because(None), "no_window");
-        // 32k: fifteen per cent is 4,915, but the record's 12k and the write room leave 2496 under nothing.
+        // 32k: the record's cap and WRITE_ROOM leave nothing for a tail.
         assert_eq!(
             local_tail_budget(Some(32_768), 6_880, 2_048),
             None,
             "prefix + record + WRITE_ROOM alone is 35,264"
         );
         assert_eq!(local_no_tail_because(Some(32_768)), "window_too_small");
-        // The same window with the record's cap not binding is still refused: WRITE_ROOM is reserved.
-        // And a window that only just clears the floor gets exactly the floor, never a tail under it.
+        // The same window with the cap not binding is still refused: WRITE_ROOM is reserved.
+        // A window that only just clears the floor gets exactly the floor, never a tail under it.
         let just = 6_880 + MAX_SUMMARY_TOKENS + WRITE_ROOM + MIN_TAIL_TOKENS;
         assert_eq!(
             local_tail_budget(Some(just), 6_880, 2_048),
             Some(MIN_TAIL_TOKENS)
         );
         assert_eq!(local_tail_budget(Some(just - 1), 6_880, 2_048), None);
-        // A headroom past WRITE_ROOM is reserved in full: a million-token window keeps 62,500 for a turn.
+        // A headroom past WRITE_ROOM is reserved in full, whatever the window.
         assert_eq!(
             local_tail_budget(Some(1_048_576), 6_880, 62_500),
             Some(1_048_576 * 150 / 1_000)
@@ -2771,8 +2734,8 @@ mod overrun_planning {
         );
     }
 
-    /// And the case overrun exists for stays an overrun: 1754 tokens of room, the
-    /// one that produced a record cut off mid-expression.
+    /// The case overrun exists for stays an overrun: the room a summary turn is left with there is
+    /// smaller than the record it must write, so an in-place summary cannot finish.
     #[test]
     fn the_case_that_truncated_a_summary_is_still_an_overrun() {
         let resident = 260_390u64;
@@ -2784,8 +2747,8 @@ mod overrun_planning {
         ));
     }
 
-    /// The measured case: arrives at ~260k of a 262k window, so the in-place
-    /// summary has 1754 tokens to write in and cannot.
+    /// A conversation that arrives over the budget cannot summarise in place: the room left is
+    /// smaller than the record it would have written.
     #[test]
     fn a_conversation_that_arrived_over_the_budget_is_cut() {
         let items: Vec<u64> = std::iter::repeat_n(1_000, 255).collect();
@@ -2833,8 +2796,7 @@ mod overrun_planning {
         );
     }
 
-    /// The cut is the SMALLEST one that works: one item further along and the old
-    /// half would no longer fit.
+    /// The cut is the SMALLEST one that works: one item further and the old half does not fit.
     #[test]
     fn the_cut_is_the_smallest_tail_that_makes_the_rest_fit() {
         let items: Vec<u64> = std::iter::repeat_n(1_000, 255).collect();
@@ -2885,8 +2847,7 @@ mod overrun_planning {
 
     /// One pass is ONE request: the prompt, the cap it may write and the record it carries must all
     /// fit the window the pass is sent in. The room alone is not enough - a door refuses a request
-    /// whose prompt and `max_tokens` together outgrow its window, and a local server cuts the record
-    /// short at `n_ctx` - so the arithmetic a plan is made of has to spend all four terms.
+    /// whose prompt and `max_tokens` together outgrow its window - so a plan spends all four terms.
     #[test]
     fn a_pass_leaves_the_room_its_own_record_is_written_in() {
         let history = exchanges(1_000);
@@ -2972,9 +2933,8 @@ pub struct RollingDoor {
 }
 
 /// How much of the window one pass holds back, in door tokens: the ask after the slice, the cap the
-/// record is written in, and room for the record carried in - its worst case, or a two and a half
-/// per cent margin between the ledger's count and the door's, whichever is larger. A record larger
-/// than that is subtracted as what it is ([`RollingDoor::slice_room`]).
+/// record is written in, and room for the record carried in - its worst case, or the margin between
+/// the ledger's count and the door's, whichever is larger (see [`RollingDoor::slice_room`]).
 pub fn pass_reserve(window: u64) -> u64 {
     ASK_ROOM + u64::from(rolling_output_tokens()) + CARRY_ROOM.max(window / 40)
 }
@@ -3038,7 +2998,7 @@ pub struct RollingFold<'a> {
     pub halves: u64,
     /// The plan's rows, which the eviction may not touch.
     pub rows: &'a [String],
-    /// R732: the most bytes one item of a pass may carry into its prompt; anything over it stands as
+    /// The most bytes one item of a pass may carry into its prompt; anything over it stands as
     /// a stub naming where its body is.
     pub ceiling: usize,
 }
@@ -3059,8 +3019,8 @@ pub enum RollingSay {
 }
 
 /// How many times one rolling fold may plan a pass again because the door refused it. Every refusal
-/// is answered by a smaller plan made from the door's own count, so a door still refusing the fourth
-/// is not going to read the fold, and a door naming no numbers is not asked until the daemon gives up.
+/// is answered by a smaller plan from the door's own count: a door still refusing the fourth
+/// is not going to read the fold; a door naming no numbers is not asked again.
 pub const MAX_PASS_REPLANS: u32 = 3;
 
 /// Why a rolling fold stopped before its last pass.
@@ -3096,13 +3056,9 @@ pub enum RollingFailure {
     Other(TurnFailure),
 }
 
-/// Summarise an over-budget conversation in as many passes as its door needs, oldest first: each
-/// pass is sent the record the one before it wrote, in front of its own slice, so every item is read
-/// once and none is skipped. A failing pass leaves the history whole; nothing forks till it answers.
-/// The plan is made one pass at a time against the door's own count: a refused pass is planned again
-/// from where it stood under the door's numbers and the passes before it are kept; one that cannot be
-/// made smaller, or a door still refusing past [`MAX_PASS_REPLANS`], ends the fold with the numbers.
-/// An endpoint that failed for a reason that is not length is the ladder's, as the in-place one's is.
+/// Summarise an over-budget conversation in as many passes as its door needs, oldest first, each
+/// pass sent the record before it wrote so every item is read once. A failing pass leaves the
+/// history whole; a pass the door refuses is replanned, up to [`MAX_PASS_REPLANS`].
 #[allow(clippy::too_many_arguments)] // the fold's inputs are the caller's facts, one per line above
 pub fn fold_rolling(
     engine: &mut TurnEngine,
@@ -3188,9 +3144,9 @@ pub fn fold_rolling(
         );
         match one {
             Ok(one) => {
-                // The record this pass wrote is what the next one is handed. Text is the record: the
-                // units a pass evicted are the fork's, and they are put under their ids once, by the
-                // caller, when the whole fold has landed.
+                // The record this pass wrote is what the next one is handed. Text is the
+                // record: the units a pass evicted are the fork's, and they are put under their
+                // ids once, by the caller, when the whole fold has landed.
                 if let Some((l, d)) = one.door_count {
                     say(RollingSay::Measured {
                         pass: done + 1,
@@ -3211,8 +3167,8 @@ pub fn fold_rolling(
             }
             Err(TurnFailure::Http(e)) => {
                 let Some(refusal) = ContextLengthRefusal::of(&e) else {
-                    // An endpoint that failed is the retry policy's, not the fold's: the pass is asked
-                    // again as it stands, or the fold ends with what the door said.
+                    // An endpoint that failed is the retry policy's, not the fold's: the pass
+                    // is asked again as it stands, or the fold ends with what the door said.
                     return match ladder.failed(&e) {
                         Some(wait) => {
                             std::thread::sleep(wait);
@@ -3227,7 +3183,7 @@ pub fn fold_rolling(
                 if let Some(limit) = refusal.limit {
                     door.window = door.window.min(limit);
                 } else {
-                    // A refusal naming nothing is still a refusal: half the window, never the same ask.
+                    // A refusal naming nothing is still a refusal: half the window.
                     door.window = (door.window / 2).max(1);
                 }
                 if let Some(prompt) = refusal.prompt_tokens().filter(|p| *p > 0) {
@@ -3243,7 +3199,7 @@ pub fn fold_rolling(
                     replans,
                 });
                 // A pass of one exchange has no smaller plan, so it is asked again only where the
-                // door's numbers made it a smaller request; the same request is the one just refused.
+                // door's numbers made it smaller; the same request is the one just refused.
                 let same =
                     single && planned(&door).is_ok_and(|again| !smaller_request(ask, again, items));
                 if replans > MAX_PASS_REPLANS || same {
@@ -3280,7 +3236,7 @@ struct PassAsk {
 
 /// The pass from `at` as the door stands: the room it leaves and the groups that fit it, and for
 /// one exchange larger than the room a ceiling of a share of the room each ([`pass_ceiling`]).
-#[allow(clippy::too_many_arguments)] // the door's numbers, the history and the clip's unit are each its own fact
+#[allow(clippy::too_many_arguments)] // the door's numbers and the clip's unit are the caller's
 fn a_pass(
     door: &RollingDoor,
     seams: &[usize],
@@ -3317,9 +3273,8 @@ fn a_pass(
 }
 
 /// The most bytes one item of a pass may carry: the fold's own `ceiling`, unless the pass is one
-/// exchange larger than its `room` - then a share of the room each, so a group of ten parallel reads
-/// cannot make a prompt the door is known to refuse. The room is in ledger units and the ceiling in
-/// bytes ([`bytes_a_ledger_unit`]), and never under a body's floor.
+/// exchange larger than its `room` - then a share of the room each, so a group of parallel reads
+/// cannot make a prompt the door is known to refuse. `room` is ledger units, `ceiling` bytes.
 fn pass_ceiling(
     single: bool,
     slice: u64,
@@ -3489,10 +3444,9 @@ impl<'a> CompactionSink<'a> {
         }
     }
 
-    /// The half's prompt in the MODEL's tokens, by the source order: what the provider reported for
-    /// this half's round once it has, else the ledger count through the pair the session measured.
-    /// `None` when neither is known — a metered session with no measurement standing — and a head
-    /// then names the ledger's unit rather than spending the model's name on the wrong count.
+    /// The half's prompt in the MODEL's tokens: what the provider reported for this half's round
+    /// once it has, else the ledger count through the pair the session measured. `None` when
+    /// neither is known, and a head then names the ledger's unit rather than the model's.
     fn model_prompt(&self) -> Option<crate::events::PromptSize> {
         use crate::events::PromptSize;
         if let Some(n) = self.reported {
@@ -3555,10 +3509,9 @@ impl EventSink for CompactionSink<'_> {
                     trim_tail(&mut self.tail);
                 }
                 self.deltas += 1;
-                // Strided, because a tick per chunk is a flood and the flood is what breaks the
-                // indicator: a messages transport has no token count, so characters are the unit.
-                // And at least every `PROGRESS_EVERY_MS`: a slow stream reaches a stride of 32
-                // deltas in twelve seconds, which is a head drawing a frozen clock.
+                // Strided, because a tick per chunk is a flood: a messages transport has no token
+                // count, so characters are the unit. And at least every `PROGRESS_EVERY_MS`, since
+                // a slow stream never reaches a stride and a head would draw a frozen clock.
                 let due = (self.now)().saturating_sub(self.published_ms) >= PROGRESS_EVERY_MS;
                 if self.deltas == 1 || self.deltas.is_multiple_of(32) || due {
                     self.publish();
@@ -3572,9 +3525,9 @@ impl EventSink for CompactionSink<'_> {
 }
 
 /// One summary turn over one slice, in a throwaway session, with `carried` in front of it: the
-/// record the pass before wrote, or empty for the first. The slice is sent verbatim; `evict::reduce`
-/// only names the bodies the fork drops, for the map `recall` reads.
-#[allow(clippy::too_many_arguments)] // the slice and its place among the passes are the caller's facts
+/// record the pass before wrote, or empty for the first. The slice is sent verbatim;
+/// `evict::reduce` only names the bodies the fork drops, for the map `recall` reads.
+#[allow(clippy::too_many_arguments)] // the slice and its place are the caller's facts
 fn summarise_one(
     engine: &mut TurnEngine,
     prefix: &StablePrefix,
@@ -3657,8 +3610,8 @@ fn summarise_one(
     // of it: the fold keeps the conversation's own switch, as `compact_turn` does.
     let reshapes = matches!(answerer, Answerer::Provider { backend, .. } if backend.thinking_off_reshapes_the_prompt());
     // The session's salvage cap, fresh per pass: a pass's streak is its own, and the session's is
-    // neither grown nor spent by the fold. A door that thinks through its cap twice is asked a third
-    // time, as the session's own turns are.
+    // neither grown nor spent by the fold. A door that thinks through its cap twice is asked a
+    // third time, as the session's own turns are.
     let was_salvage = engine.salvage;
     engine.salvage = SalvageBudget::new(was_salvage.cap);
     // The prompt as the ledger last counted it before the door answered, for the pair a rolling
@@ -3745,9 +3698,8 @@ pub fn fold_tail_room(window: u64, prefix_tokens: u64, headroom: u64) -> u64 {
 }
 
 /// The most BYTES one item of a fold's slice may carry: a quarter of the folding door's window, in
-/// bytes (the byte ledger counts one byte a token, so a real vocabulary's item is smaller still). An
-/// item over it is clipped to a stub before the fold prompt is built, so a fold can always be planned
-/// however big a body an old store holds.
+/// bytes - the byte ledger counts one byte a token, so a real vocabulary's item is smaller. An
+/// item over it is a stub, so a fold can be planned however big a body an old store holds.
 pub fn fold_item_ceiling(window: u64) -> usize {
     ((window / 4).min(usize::MAX as u64) as usize).max(crate::evict::BODY_FLOOR)
 }
@@ -3772,9 +3724,8 @@ pub fn plan_fold(
 }
 
 /// The halfway split of a fold that is asked for even though the history fits: a compaction asked
-/// for by the operator, or a fold forced by an item an old store holds over the ceiling. Both halves
-/// still have to be workable - the first summarisable, the second with room for the record in front
-/// of it and a turn after it.
+/// for by the operator, or one forced by an item an old store holds over the ceiling. Both halves
+/// have to be workable: the first summarisable, the second with room for its record and a turn.
 pub fn plan_fold_split(item_tokens: &[u64], prefix_tokens: u64, window: u64) -> Option<usize> {
     let total: u64 = item_tokens.iter().sum();
     let half = total / 2;
@@ -3988,7 +3939,7 @@ mod compaction_sink {
             let mut s = sink(&mut rec, 900_000);
             s.now = test_clock;
             s.published_ms = 0;
-            // Ten deltas, 400 ms apart, is 4 s of a turn and not one stride of 32.
+            // Ten deltas 400 ms apart is under one stride of 32, so only the time bound can fire.
             for i in 0..10 {
                 s.emit(TurnEvent::Delta {
                     turn_id: "scratch#1".into(),
@@ -4247,7 +4198,7 @@ mod compaction_sink {
                 turn_id: "scratch#1".into(),
                 progress: frame,
             });
-            // Writing: the first delta publishes at once, and carries the frame the reading ended on.
+            // Writing: the first delta publishes at once, carrying the frame reading ended on.
             s.emit(TurnEvent::Delta {
                 turn_id: "scratch#1".into(),
                 target: DeltaTarget::Text,
@@ -4274,14 +4225,12 @@ mod compaction_sink {
     }
 
     /// The size that rides the line is the MODEL's count of the fold's prompt, and the daemon says
-    /// HOW it knows: the session's measured `(ledger, model)` pair gives an `Estimated` while the
-    /// round is still reading, and the provider's own usage replaces it with a `Reported` the moment
-    /// it lands. A ledger count sent as a bare `tok` is what read `727,552 tok prompt` for a
-    /// 228,000-token fold, on a door whose two counts are 3.2x apart.
+    /// HOW it knows: the measured `(ledger, model)` pair gives an `Estimated` while the round is
+    /// still reading, and the provider's own usage replaces it with a `Reported` when it lands.
     #[test]
     fn the_folds_size_is_the_models_count_and_the_estimate_says_so() {
         use crate::events::PromptSize;
-        // A session whose last round measured 100,000 model tokens to 300,000 ledger ones.
+        // The `(ledger, model)` pair the session measured on this door, in that order.
         let measured = (300_000u64, 100_000u64);
         let mut rec = Recorder::default();
         {
@@ -4471,8 +4420,7 @@ mod fold_room {
 
     /// A door's room is counted in the door's tokens and handed back in the ledger's: a byte ledger
     /// against a four-bytes-a-token door has four times the room in bytes, less the prefix and the
-    /// record carried in - and the reserve, cap and ask are door tokens, never ledger bytes read as
-    /// tokens (the under-reserve that made a pass on a byte ledger ~15k door tokens over).
+    /// record carried in. Reserve, cap and ask are door tokens, never ledger bytes read as tokens.
     #[test]
     fn a_doors_room_is_in_its_own_tokens_and_the_ledgers() {
         let door = RollingDoor {
@@ -4648,10 +4596,9 @@ mod keeping_calls_whole {
         row(r#"{"type":"reasoning","text":"next","field":{"signed":{"signature":"s"}}}"#)
     }
 
-    /// A tool call and the results it asked for are one message to a model, and a provider repairs a
-    /// seam through them by dropping the orphan result: a result body that opens a pass is a body
-    /// NEITHER pass reads. The plan cuts at the seams `whole_calls_from` leaves alone, so every pass
-    /// begins and ends at one.
+    /// A tool call and the results it asked for are one message to a model, and a provider repairs
+    /// a seam through them by dropping the orphan result: a body that opens a pass is a body
+    /// NEITHER pass reads. The plan cuts at the seams `whole_calls_from` leaves alone.
     #[test]
     fn no_pass_opens_on_a_result_whose_call_is_behind_it() {
         const W: u64 = 262_144;

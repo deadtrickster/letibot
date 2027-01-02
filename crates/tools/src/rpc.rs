@@ -460,12 +460,8 @@ pub fn run_bounded_env(
 }
 
 /// [`run_bounded_env`] that also ends when `stop` says so: the process group is killed and
-/// [`Ended::TimedOut`] is answered.
-///
-/// A stop reads as the deadline because the two endings are the same act - kill what the client
-/// started and return nothing - and the caller that plugged the stop in already knows which
-/// happened, so it does not have to be told twice. Used by a placement: a boot nobody wants any
-/// more must not keep a VM coming up for five minutes.
+/// [`Ended::TimedOut`] is answered, because a stop is the same act as the deadline and the caller
+/// knows which happened. Used by a placement: a boot nobody wants must not keep coming up.
 pub fn run_bounded_env_until(
     program: &Path,
     args: &[String],
@@ -561,7 +557,7 @@ fn run_with_input(
                 let _ = child.wait();
                 break None;
             }
-            // The caller no longer wants the answer, and the poll is already here: the same act as
+            // The caller does not want the answer, and the poll is already here: the same act as
             // the deadline, so a boot nobody is waiting for takes the same exit.
             Ok(None) if stop.is_some_and(|asked| asked()) => {
                 kill_group(pid);
@@ -632,8 +628,7 @@ fn drain<R: std::io::Read + Send + 'static>(
 
 /// Run a command the CALLER built, to completion or killed at the deadline or when `stop` says so.
 /// The caller keeps the argv, which is what a copy's excludes and a client's flags are, and the
-/// endings are [`Ended`]'s: a stop reads as [`Ended::TimedOut`] for the reason
-/// [`run_bounded_env_until`] gives.
+/// endings are [`Ended`]'s: a stop reads as [`Ended::TimedOut`], as [`run_bounded_env_until`] says.
 pub fn run_command_until(
     mut cmd: std::process::Command,
     within: Duration,
@@ -767,8 +762,8 @@ mod tests {
         }
         assert!(matches!(standing(&host), Standing::Open { .. }));
 
-        // Move the clock: the breaker's own record is brought forward by hand, because a
-        // test that slept out a 30 s cooldown would be a test nobody runs.
+        // Move the clock: the breaker's own record is brought forward by hand, because a test
+        // that slept out the cooldown would be a test nobody runs.
         {
             let mut map = health_lock();
             let h = map.get_mut(&host).expect("it is there");
@@ -874,8 +869,8 @@ mod tests {
         assert!(said.contains("slowest"), "{said}");
     }
 
-    /// The bounded runner kills the group, not just the child: a `sh -c 'sleep 30'` under a
-    /// 300 ms clock comes back as `TimedOut` when it is due, not when the sleep ends.
+    /// The bounded runner kills the group, not just the child: a `sh -c 'sleep 30'` under a short
+    /// clock comes back as `TimedOut` when it is due, not when the sleep ends.
     #[test]
     fn the_bounded_runner_ends_at_its_clock() {
         let began = Instant::now();

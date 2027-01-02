@@ -527,8 +527,8 @@ fn the_shell_path_leaves_plain_and_slash_lines_alone_and_vice_versa() {
 }
 
 /// A slash reply is drawn as the kind the daemon typed it: `slash_listing` opens the pane however
-/// short it is, and `slash` stays a note however long. `/job ID` can hand back 16 KiB of a
-/// command's output, which must not land in the scrollback.
+/// short it is, and `slash` stays a note however long, so long output never lands in the
+/// scrollback.
 #[test]
 fn a_slash_reply_renders_as_its_typed_row() {
     let mut a = App::new(plain_cfg(80));
@@ -694,9 +694,8 @@ fn remote_control_travels_to_the_daemon_and_is_offered() {
     assert_eq!(a.input(), "/remote-control");
 }
 
-/// And the whole-word rule holds: `/models` is no longer swallowed by the
-/// `mode` arm, which took it as `/mode` with the argument `ls`. Bare it opens
-/// the picker; with a name it goes to the daemon.
+/// And the whole-word rule holds: `/models` is not swallowed by the `mode` arm. Bare it opens the
+/// picker; with a name it goes to the daemon.
 #[test]
 fn slash_models_reaches_the_daemon() {
     let mut a = app();

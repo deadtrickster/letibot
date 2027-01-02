@@ -1,9 +1,6 @@
 //! What a `say`'s kind does to the wake path: an `fyi`, an `announce`, a `decision` and a `blocker`
-//! are notes to the room they are said in and an ADDRESS to the reader they name, and an ordinary
-//! line keeps waking as before. The `announce` case is the reported one: a session whose own room is
-//! elsewhere met a host-room announcement with a turn of its own, for a line that asked it nothing.
-//! The `blocker` case is the other one (#9239, #9265): a blocker said to a room of idle packages
-//! woke every seat in it, each spending a turn to say the block was not its.
+//! are notes to the room they are said in and an ADDRESS to the reader they name; a plain line
+//! wakes its room. A blocker said to idle packages does not wake every seat.
 
 use super::*;
 
@@ -165,10 +162,9 @@ fn an_fyi_and_a_blocker_ring_only_the_reader_they_name() {
     assert!(noted.cheap, "an fyi woke a full turn: {noted:?}");
     rung.lock().unwrap().clear();
 
-    // A `blocker` that names nobody is a NOTE for a session that is not waiting on it: the person's
-    // connection and the poster's lead are rung, and an idle package of the room takes the line with
-    // its next turn instead of spending one on it. It goes to the project room: `host` takes only
-    // what names somebody, and a blocker names the state of the box rather than a reader.
+    // A `blocker` that names nobody is a NOTE for a session not waiting on it. The person's
+    // connection and the poster's lead are rung, and an idle package takes the line with its next
+    // turn. It goes to the project room: `host` takes only what names somebody.
     other
         .call(
             "say",
@@ -369,11 +365,8 @@ fn an_ordinary_line_still_wakes_the_room_it_is_said_in() {
 }
 
 /// A PACKAGE is one piece of work in a room of siblings, and a line said to the room is not said to
-/// it. One digest of sibling traffic (#10065, #10067, #10068, #10071) spent a whole turn in each of
-/// four packages, every one of them saying "not mine", because a package's seat has no work of its
-/// own to judge a passing line against and the judge's `None` rang it. A package is now rung by what
-/// NAMES it, or by what points at its OWN rows: everything else is a note it reads with the next
-/// turn it opens for a reason of its own.
+/// it: its seat has no work of its own to judge a passing line against, so it is rung only by what
+/// NAMES it or points at its OWN rows, and everything else is a note read at its next turn.
 #[test]
 fn a_package_is_rung_only_by_what_names_it_or_points_at_its_own_rows() {
     let scratch = Scratch::new("package");
@@ -451,8 +444,7 @@ fn a_package_is_rung_only_by_what_names_it_or_points_at_its_own_rows() {
     wake::ack_through(me_id, noted.ack);
     rung.lock().unwrap().clear();
 
-    // 3. The line that @-mentions the package is an address, and the bell rings for it: the rule
-    //    this fix keeps.
+    // 3. A line that @-mentions the package is an address, so the bell rings for it.
     sibling
         .call(
             "say",

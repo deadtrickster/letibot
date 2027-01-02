@@ -57,10 +57,8 @@ pub mod kind {
     /// after / delta tokens.
     pub const SWAP: &str = "swap";
     /// One model endpoint's outage, once its ladder is over: `name` = the host, `outcome` =
-    /// `answered` / `gave_up` / `moved` - the last is the session going to another door while this
-    /// one was still being retried, which is not this host's failure to answer - n1 = the failed
-    /// attempts, `dur_ms` = how long it was out. The line that counts a retry is withdrawn from the
-    /// screen, so this is where the count lives.
+    /// `answered` / `gave_up` / `moved` (the session moved on, not this host's failure), n1 = the
+    /// failed attempts, `dur_ms` = how long it was out. The retry count lives here, not on screen.
     /// A delta-turn door's request: hit, resend_full, or full and why.
     pub const DELTA_TURN: &str = "delta.turn";
     /// A request a door held in its own queue. `name` = the door; `outcome` = answered / stalled /
@@ -110,13 +108,9 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// This image's start, in nanoseconds since the epoch, read once per process. What an id counts
-/// from when it has to stay unique for longer than the process that minted it: head-api files the
-/// cards it has answered by `(session, req_id)` and outlives the daemon that raised them, so an id
-/// built off a counter that restarts at 1 reads as one already answered and the person is never
-/// asked. A later daemon reads a later start, so its numbers begin above the earlier one's; a
-/// re-exec is a new image and reads its own. The two families that count from here are the gate's
-/// `adj-` request ids and a question's `q-` ids.
+/// This image's start, in nanoseconds since the epoch, read once per process. Ids that must stay
+/// unique past the process count from here: a counter that restarts at 1 would read as a card
+/// already answered. A later daemon or re-exec reads its own, above the earlier one's.
 pub fn start_ns() -> u64 {
     static START_NS: OnceLock<u64> = OnceLock::new();
     *START_NS.get_or_init(|| {
@@ -415,8 +409,8 @@ pub struct Emitter {
     dropped: AtomicU64,
 }
 
-/// The size: 8,192 rows is two minutes of a busy daemon's ~60 rows a turn - a writer that
-/// has fallen that far behind is not coming back by waiting, and the count says so.
+/// The channel's bound: a writer that has fallen this far behind is not coming back by waiting,
+/// and the drop count says so.
 pub const CHANNEL: usize = 8192;
 
 impl Emitter {

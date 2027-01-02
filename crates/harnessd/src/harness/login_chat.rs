@@ -1,11 +1,6 @@
-//! `/login chat` and `/logout chat`: link a LibreChat account to `letibot-mcp head-api` by the
-//! device code LibreChat shows, and revoke a linked label.
-//!
-//! The head API owns the pairing state and the token file; this daemon is the operator's hand. It
-//! finds the server through `head-api.json` in the data directory (the address and the operator
-//! secret the server wrote there at start) and asks its operator routes to look up, approve, deny,
-//! list or revoke. The token itself never passes through here: the server mints it, writes the
-//! `<label> <token> <date>` line and hands it to LibreChat on the pair's one poll.
+//! `/login chat` and `/logout chat`: pair a LibreChat account to `letibot-mcp head-api` by the
+//! code, and revoke a label. The head API owns the pairing and the token file and is found through
+//! `head-api.json` in the data directory; the token itself never passes through this daemon.
 
 use serde_json::Value;
 

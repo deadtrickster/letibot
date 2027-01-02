@@ -401,10 +401,9 @@ fn a_blocked_page_still_reaches_the_deepseek_fallback() {
 
 #[test]
 fn the_fetch_budget_is_the_one_a_patient_shell_would_get() {
-    // 30s total, with no connect budget of its own, was shorter than the shell the operator
-    // reaches for: the shell tries every address the name resolves to and spends its 30s on the
-    // body alone. Raising the total and giving the connect its own number is what makes the
-    // fetch as patient as the person using it.
+    // The fetch must be at least as patient as the shell the operator reaches for: the shell
+    // tries every address the name resolves to and spends its budget on the body alone, so the
+    // total is longer and the connect has its own number.
     assert_eq!(TIMEOUT, Duration::from_secs(60));
     assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(10));
     assert!(

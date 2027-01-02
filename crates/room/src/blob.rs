@@ -12,8 +12,8 @@ use crate::room::Refused;
 /// line of JSON, and a second encoder is exactly the fact that gets written subtly wrong twice.
 pub use letibot_transcript::media::{decode_base64, encode_base64};
 
-/// The largest one blob may be. A message's four attachments are therefore 32 MiB at the very
-/// most, which bounds what one picture can cost the coordinator's disk and its heap.
+/// The largest one blob may be, and with it what one message's attachments can cost the
+/// coordinator's disk and heap.
 pub const MAX_BLOB: usize = 8 * 1024 * 1024;
 /// The bytes one `put_blob` or `get_blob` part carries. Four of these are a frame's payload, so a
 /// part plus its base64 and JSON stays under the server's 1 MiB line.

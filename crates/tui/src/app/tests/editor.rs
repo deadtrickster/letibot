@@ -1228,7 +1228,7 @@ fn ctrl_e_on_an_empty_prompt_opens_the_editor_asking_for_a_file() {
     a.route(vec![ctrl(']')]);
     assert!(!a.editor_focused());
     assert!(a.edit_pane.is_some());
-    // ctrl-e on the empty prompt now puts the pane away: the conversation is back, the pane kept.
+    // ctrl-e on the empty prompt puts the pane away: the conversation is back, the pane kept.
     a.key(Key::CtrlE);
     assert!(a.edit_pane.is_some(), "put away, not closed");
     assert!(!a.editor_drawn() && !a.editor_focused());
@@ -2399,9 +2399,9 @@ fn a_replys_cited_lines_are_marks_in_the_pane() {
     assert_eq!(cite.anchor, vec!["line 10", "line 11"]);
     assert!(!a.edit_pane.as_ref().unwrap().ed.mark_stale(&cite.id));
 
-    // The anchor is what says whether a mark still fits: text typed where the cited lines were is
-    // a citation about lines that no longer say that, and rano drops it - while a hunk, which is
-    // work, is kept and goes stale rather than silently about other lines.
+    // The anchor says whether a mark still fits: text typed where the cited lines were makes the
+    // citation about lines that do not say that, and rano drops it - while a hunk is kept and goes
+    // stale rather than silently about other lines.
     {
         let p = a.edit_pane.as_mut().unwrap();
         p.ed.buffers[p.ed.cur].cursor.row = 9;
@@ -2423,10 +2423,8 @@ fn a_replys_cited_lines_are_marks_in_the_pane() {
 }
 
 /// The operator's shape from the live session: an edit card, a folded `▸ N tool calls, … thinking
-/// lines` group, then a write card packed straight under it (no blank between two activity rows).
-/// The group's rows are nobody's, and the lower card's rows are ITS rows: a click on the write card
-/// opens the write card, not the diff of the card above - which is what a block reaching back
-/// across the group did.
+/// lines` group, then a write card packed straight under it. The group's rows are nobody's and the
+/// lower card's rows are its rows: a click on the write card opens the write card.
 #[test]
 fn a_click_on_a_card_below_a_folded_group_opens_that_card() {
     const WRITE: &str = "/build/orafuzz/fix/workspace.conf";

@@ -1,7 +1,6 @@
-//! A daemon that leaves because its bounded scope is at its age says SO in the goodbye every head
-//! is owed - "package age bound", with the scope's age and its bound - instead of the bare
-//! "daemon shutting down" that made a reopened package indistinguishable from a crashed one.
-//! The fixture sets process env: one test per binary.
+//! A daemon that leaves because its bounded scope is at its age says so in the goodbye every head
+//! is owed - "package age bound", with the scope's age and its bound - not the bare "daemon
+//! shutting down" that makes a reopened package look crashed.
 
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};

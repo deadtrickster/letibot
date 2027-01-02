@@ -148,9 +148,8 @@ pub fn scan_in(
 }
 
 /// Who holds a session open when the daemon serving its folder does not answer with it: the box
-/// the claim names, the folder of the daemon its pid belongs to when a runtime record places it,
-/// the pid, and when the claim was taken. A wake of this session answers `409 held_elsewhere`, so
-/// a list carries the fact before the tap.
+/// the claim names, the holder daemon's folder when a runtime record places its pid, the pid, and
+/// when the claim was taken. A wake answers `409 held_elsewhere`, so a list carries it in advance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// The claim's `host`: the box the holder runs on, `box` on the wire.
@@ -189,7 +188,7 @@ pub struct HeadRow {
     pub open_cards: usize,
     /// How many of `open_cards` are board questions relayed onto the session from another seat's
     /// or session's board (`seat-ask:`, `relay-ask:`): the dock lists and answers them here, but
-    /// they never block THIS session, so `state` does not count them (2026-12-26, additive).
+    /// they never block THIS session, so `state` does not count them.
     pub board_cards: usize,
     /// Another live process holds the session and its own daemon does not answer with it: the
     /// reason a wake would be `409 held_elsewhere`. `None` for every row a wake can act on.
@@ -216,13 +215,9 @@ impl HeadRow {
     }
 }
 
-/// A session's asks by whose they are: `(own, board)`. Own are the cards the session raised
-/// (`adj-…`, `q-…`, a value ask) and its own board's rows waiting on the operator; board are the
-/// questions relayed onto it from another seat's or session's board (`seat-ask:`, `relay-ask:`),
-/// which the dock lists and answers here but which never block THIS session. A child's card is
-/// neither: a chat never sees it. The daemon names the asker in `Pending::session` - the asking
-/// seat's id on a relayed card, the session's own on its own - which is what tells the two apart
-/// where an id prefix cannot (the session's own board rows are keyed `relay-ask:` too).
+/// A session's asks by whose they are: `(own, board)`. Own are cards the session raised and its
+/// own board's operator rows; board are questions relayed onto it, which never block THIS session.
+/// `Pending::session` names the asker: an id prefix cannot tell the two apart.
 pub fn asks_of(b: &SessionBrief) -> (usize, usize) {
     b.pending.iter().fold((0, 0), |(own, board), p| {
         if p.session == b.session_id {
@@ -238,8 +233,6 @@ pub fn asks_of(b: &SessionBrief) -> (usize, usize) {
 /// The state a reader draws a session in: `asking` while its own card or its own board's operator
 /// row waits, `running` while a turn runs, else `idle`. One reading for the session list, the
 /// status route, the picker and the fleet (`head_api::status_route`, `browser::sessions::list`).
-/// Until 2026-12-26 every card in `pending` counted, so a question relayed from a Claude Code
-/// seat's board made the main session look blocked on another seat's question.
 pub fn state_of(b: &SessionBrief) -> &'static str {
     let (own, _) = asks_of(b);
     if b.waits_on_operator > 0 || own > 0 {
@@ -422,9 +415,8 @@ pub fn recent_folders(store_path: &Path) -> Result<Vec<String>, String> {
 }
 
 /// What the daemon at `socket` says it holds: the seatless read when the daemon answers it, and
-/// the `Hello` of one attach to `session` when it does not. The ask runs on its own thread so a
-/// daemon that accepts and never answers costs this scan `timeout` and not its life. The thread is
-/// abandoned; it ends when the daemon closes the socket.
+/// the `Hello` of one attach to `session` when it does not. The ask runs on its own thread, so a
+/// daemon that never answers costs this scan `timeout` and not its life; the thread is abandoned.
 pub(crate) fn briefs(
     socket: &Path,
     session: &str,
@@ -441,9 +433,8 @@ pub(crate) fn briefs_and_protocol(
     timeout: Duration,
 ) -> Result<(Vec<SessionBrief>, u32), String> {
     // The seatless read first: a listing of the box is not a head arriving in somebody's session.
-    // A daemon older than the frame cannot parse it, and says so however it can - a hung-up socket,
-    // a `Bye`, an answer of its own; it is then asked the old way for [`OLD_DAEMON_PROBE`], so a
-    // burst of page loads does not knock on it once apiece.
+    // A daemon older than the frame cannot parse it, and says so however it can (a hung-up socket,
+    // a `Bye`, an answer); it is then asked the old way for [`OLD_DAEMON_PROBE`], once apiece.
     if !read_the_old_way(socket) {
         // The thread the ask runs on outlives this call when the daemon never answers, so what it
         // reads the socket and the session by travels as owned values.
@@ -490,11 +481,8 @@ fn note_old_daemon(socket: &Path) {
 }
 
 /// What one daemon holds, asked with one frame and no seat: nothing is registered as a head, so
-/// the session's head count and idle clock do not move, no snapshot is built, and no
-/// `operator.action attach` is recorded. `Ok(None)` is what an older daemon leaves behind: it
-/// cannot parse the frame, and says so by hanging up, by a `Bye`, or by answering with something it
-/// has instead. A refusal from one that can parse it is the same `Ok(None)`, which the attach then
-/// repeats in the words a caller already knows.
+/// the head count and idle clock do not move and no `operator.action attach` recorded. `Ok(None)`
+/// is an older daemon that cannot parse the frame, or a refusal the attach repeats to the caller.
 fn seatless_briefs(
     socket: &Path,
     timeout: Duration,
@@ -646,10 +634,9 @@ pub(crate) fn prompt_once(
     timeout: Duration,
     delivery: PromptDelivery,
 ) -> Result<u64, String> {
-    // Recorded before anything is sent: a timed-out call may still be in flight, so a second
-    // submit of the same words is refused rather than run twice. A daemon's refusal is an
-    // answer, and forgetting the id then lets a corrected prompt through. The lane is part of
-    // the identity: `do this now` and `do this after the turn` are two prompts, not one.
+    // Recorded before sending: a timed-out call may still be in flight, so a second submit of
+    // the same words is refused rather than run twice; a daemon's refusal is an answer and forgets
+    // the id. The lane is part of the identity: now and after the turn are two prompts.
     let id = prompt_id(session, from, text, delivery);
     remember(&id)?;
     let where_to = session.to_string();

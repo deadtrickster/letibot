@@ -14,7 +14,7 @@ use std::path::Path;
 use letibot_sessionlog::Citation;
 use letibot_transcript::citation;
 
-/// What a citation's label says when the file on disk no longer has the lines it cited.
+/// What a citation's label says when the file on disk has changed from the lines it cited.
 pub(crate) const DRIFTED: &str = "changed since the reply";
 
 /// `text` with every cited fence filled, or `text` itself when it cites nothing. Each empty
@@ -82,7 +82,7 @@ fn block(fence: &str, c: &Citation, workspace: &str) -> String {
     s
 }
 
-/// Whether the file on this machine no longer has the lines cited - `false` when it cannot
+/// Whether the file on this machine has changed from the lines cited - `false` when it cannot
 /// be read here at all (a remote daemon, a VM's copy): no comparison is not a difference.
 pub(crate) fn drifted(c: &Citation, workspace: &str) -> bool {
     if c.lines.is_empty() || workspace.is_empty() && !Path::new(&c.path).is_absolute() {
@@ -202,7 +202,7 @@ mod tests {
         );
     }
 
-    /// The file on disk is compared, and a citation it no longer matches is marked.
+    /// The file on disk is compared, and a citation that does not match it is marked.
     #[test]
     fn a_citation_the_file_no_longer_matches_is_marked() {
         let dir = std::env::temp_dir().join(format!("letibot-drift-{}", std::process::id()));

@@ -56,8 +56,7 @@ fn the_rsync_invocation_carries_the_key_the_deletes_and_the_two_exclusions() {
     // The source has a trailing slash - *the contents of this directory*, not the directory.
     assert_eq!(argv[6], "/tmp/landing/letibot-abc123/");
     // The destination is the host's own root, absolute, and NOT quoted: rsync protects its remote
-    // arguments itself (`protect_args`), and quoting as well measured as a literal `\'…\'` on the
-    // far side.
+    // arguments itself (`protect_args`), and quoting as well becomes a literal `\'…\'` far side.
     assert_eq!(
         argv[7],
         "tester@lab.invalid:/home/dead/letibot-remote/gate/letibot-abc123/tree"
@@ -980,9 +979,9 @@ fn a_call_that_ran_out_of_the_clock_is_slow_and_one_that_never_started_is_gone()
     assert!(gone.unreached, "nothing will ever answer: {}", gone.why);
 }
 
-/// The sentence a deadline carries names the bound the last poll was given - the last poll before a
-/// gate's deadline is bounded by what is left of it, and a verdict that says *not answered within 30 s*
-/// about a poll that was given four is a sentence about the wrong clock.
+/// The sentence a deadline carries names the bound the last poll was given: the last poll before a
+/// gate's deadline is bounded by what is left of it, so a verdict must not name a bound that poll
+/// never had.
 #[test]
 fn the_deadline_sentence_names_the_bound_the_last_poll_was_given() {
     let quiet = said_with_misses("the tail".into(), 0, "never", POLL_BOUND);

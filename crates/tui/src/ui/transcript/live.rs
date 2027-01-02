@@ -119,15 +119,9 @@ pub(crate) fn push_turn_pane<'a>(
             })
             .collect();
         if !live_calls.is_empty() {
-            // The cards keep the frame's gap above them and one blank under them, whatever
-            // follows. The frame derives its ONE margin row (the blank above the status row) from
-            // the pane's last line being blank, so a card group that gave up its air landed IN the
-            // margin - a row no conversation is ever drawn in, and not the row the landed tool row
-            // takes. With the blank under them, the cards stand where the rows they become will.
-            //
-            // Where these cards land in the body, so each row of one can be a click target (see
-            // `App::call_rows`). The pane pushes whole `Seg`s and the window is taken off their
-            // concatenation, so the only honest line number is the one counted here.
+            // The cards keep one blank under them: the frame derives its margin row from the
+            // pane's last line being blank, so a card group that gave up its air landed inside
+            // the margin. Where they land, so each row can be a click target.
             let before: usize = segs.iter().map(Seg::len).sum();
             let mut owned: Vec<String> = Vec::new();
             for c in live_calls.iter().copied() {
@@ -163,13 +157,9 @@ pub(crate) fn push_turn_pane<'a>(
             // only when the turn ends, so the screen grows by a line at the moment the reader looks.
             segs.push(Seg::Owned(vec![String::new()]));
         }
-        // The rung's own count of the work in flight is NOT drawn here: it is the frame's foot
-        // marker, drawn by `window::body_window` in the row the reply ends with - the same row the
-        // walk's own marker for a run of hidden rows is drawn in. See [`count_at_the_foot`].
-        // The call the model is writing right now is NOT a row here: its markup grows by the
-        // token, so a row for it moved every row above it and then went away at the proposal.
-        // The status row says it instead ([`crate::ui::transcript::call::writing_call_words`]), and
-        // the markup itself is still reachable through `ctrl-x` below.
+        // The rung's count of the work in flight is the frame's foot marker, drawn by
+        // `window::body_window` ([`count_at_the_foot`]), not a row here. The call being written now
+        // is not a row either - the status row says it; the markup is reachable through `ctrl-x`.
         if raw && !raw_call.is_empty() {
             segs.push(Seg::Owned(raw_call_lines(cfg, raw_call)));
         }
@@ -201,23 +191,16 @@ fn card_head(mut lines: Vec<String>, width: usize) -> Vec<String> {
     lines
 }
 
-/// Draw the run's count in a row the frame has, ABOVE the pane's text - where the thinking happened -
-/// in this order: the row `App::marker_row` reserved for it (`own_row`), under the frame's blank
-/// under the history; the frame's own air; the last line of the history, for a count that hugs the
-/// sentence it continues; and, for a frame with nothing above it at all, a line of its own. One door
-/// for the walk's and the pane's markers, so a count appearing or changing never moves the lines
-/// above.
-///
-/// The history is COPIED into the seg: `hist_lines` is the walk's cache, and an edit would be baked
-/// into the next frame.
+/// Draw the run's count in a row the frame has, ABOVE the pane's text: the row `App::marker_row`
+/// reserved (`own_row`), the frame's own air, the last line of the history, or its own line.
+/// The history is COPIED into the seg: `hist_lines` is the walk's cache; an edit would stick.
 pub(crate) fn count_at_the_foot(
     segs: &mut Vec<Seg<'_>>,
     painted: String,
     width: usize,
     ind: usize,
     // Is this marker's row the FRAME's own (`App::marker_row`)? Then the counts stand in a row of
-    // their own, under the air the reply ends with - never glued to a line above them, and never in
-    // a join, which puts them wherever that line happened to stop (measured: column 80 of 160).
+    // their own, under the air the reply ends with - never glued to a line above them or in a join.
     own_row: bool,
 ) {
     // The air the reply ends with: the last line of the last seg that HAS one. A trailing empty seg is
@@ -247,10 +230,8 @@ pub(crate) fn count_at_the_foot(
         return;
     }
     // And the frame's own air, under the history: the one-line blank the frame keeps between the
-    // history and the pane, which is in its buffer whether or not anything was reserved for the marker
-    // (`the frame always pushes it`), and which is where a marker with no row of its own lands - at the
-    // blank row's LEFT EDGE, which is the left edge of the prose. Unconditional: the base took it too,
-    // and gating it on the reservation is what made a prose-less round's first call cost a line.
+    // history and the pane, where a marker with no row of its own lands - at the blank row's LEFT
+    // EDGE, the left edge of the prose.
     if let Some(i) = last
         && let Seg::Borrowed(air) = &segs[i]
         && air.last().is_some_and(|l| l.trim().is_empty())

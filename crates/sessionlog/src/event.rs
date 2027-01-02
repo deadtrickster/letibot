@@ -47,23 +47,16 @@ pub struct PromptProgress {
     pub cache: u64,
     pub processed: u64,
     pub time_ms: u64,
-    /// The daemon's own arithmetic, not the server's counters: a self-hosted door that answers
-    /// neither `return_progress` nor a progress endpoint leaves a round with nothing on screen, so
-    /// the daemon draws the bar it can - the prompt it is sending against the prefill speed this
-    /// door has already shown - and says so. `processed` advances at that speed, which is how a
-    /// head recovers the rate without another number on the wire. Absent is a measured frame; an
-    /// older head reads an estimated one as a measured bar it cannot tell apart. Additive, no
-    /// `PROTOCOL_VERSION` bump.
+    /// The daemon's own arithmetic when a door reports no progress: the prompt sent against the
+    /// prefill speed that door has shown, so `processed` advances and a head recovers the rate.
+    /// Absent is a measured frame; an older head reads an estimated one as a measured bar.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub estimated: bool,
 }
 
-/// A fold's prompt in the MODEL's own tokens, and how the daemon came by the number: the wire twin
-/// of `letibot_turn::PromptSize`, a copy for `FinishReason`'s reason. `Reported` is what the
-/// provider counted for the half's round; `Estimated` is the ledger's count through the pair the
-/// session's last round measured. A head's `~` rests on the daemon's own statement, because a
-/// `CompactionProgress`'s `prompt_tokens` is the BOX's count — several times the size on a door
-/// that renders through another tokenizer — and a bare `tok` on it is the other unit's name.
+/// A fold's prompt in the MODEL's own tokens: the wire twin of `letibot_turn::PromptSize`.
+/// `Reported` is what the provider counted; `Estimated` is the ledger's count through the pair the
+/// session measured. A head's `~` rests on it: `prompt_tokens` is the BOX's tokenizer's count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptSize {
@@ -187,11 +180,8 @@ pub struct TodoEntry {
     #[serde(default)]
     pub needs: Vec<TodoNeed>,
     /// How much the row matters: [`TODO_PRIORITY_URGENT`] is the top, [`TODO_PRIORITY_LOW`] the
-    /// bottom, and `None` is the ordinary row - what every board held before the word existed, so
-    /// a head that reads one and a head that reads the other draw the same row. A head ORDERS by
-    /// it; nothing here acts on it, which is why no value in the range is a stop. Unset is left out
-    /// of the bytes rather than written `null`, so a plain board is the same JSON every head, every
-    /// fixture and every staging mock already reads.
+    /// bottom, `None` the ordinary row. A head ORDERS by it and nothing acts on it; unset is left
+    /// out of the bytes rather than written `null`, so a plain board keeps the JSON heads read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     /// The SEAT that raised this row on a board which is not its own - a handle like `cc@rano`.
@@ -640,9 +630,8 @@ pub struct Usage {
     /// Code's `total_cost_usd`); the header's meter still sums `cost_micros_usd` (this turn).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifetime_cost_micros_usd: Option<u64>,
-    /// The slot the turn ran on and the load it ran under. Defaulted and skipped when absent, so a
-    /// frame written before the field still decodes, and absence says nothing was measured rather
-    /// than slot 0.
+    /// The slot the turn ran on and the load it ran under. Absent says nothing was measured rather
+    /// than slot 0, and is skipped on the wire.
     #[serde(default, skip_serializing_if = "Served::is_absent")]
     pub served: Served,
 }
@@ -1138,9 +1127,8 @@ pub struct CompactionReport {
     /// heading it did not find is absent - see [`CompactionSection`].
     pub sections: Vec<CompactionSection>,
     pub tail: CompactionTail,
-    /// What the record kept, level by level, when the daemon measured it: absent on an
-    /// overrun compaction and on any record written before the gate existed. `#[serde(default)]`
-    /// so a row stored by an older daemon still reads.
+    /// What the record kept, level by level, when the daemon measured it: absent on an overrun
+    /// compaction, and `#[serde(default)]` so a row stored without it still reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fidelity: Option<CompactionFidelity>,
     /// The room the record was given, and which bound chose it. Absent for the same reason.
@@ -1274,8 +1262,8 @@ pub struct Citation {
     /// past its end. `None` when every cited line was read.
     #[serde(default)]
     pub error: Option<String>,
-    /// A bare range is `Cite`; a head built before this field existed draws the lines, which is
-    /// what a note and a suggestion need too, so the default is the kind that was there.
+    /// A bare range is `Cite`; the default draws the lines, which is what a note and a suggestion
+    /// need too.
     #[serde(default)]
     pub kind: CitationKind,
     /// A `note`'s sentence or a `suggest`'s replacement text: what the fence held. Empty for a
@@ -1471,9 +1459,8 @@ pub enum SessionEvent {
         /// older); a newer head ends the turn on `TurnEnded`, which an older daemon never sends.
         #[serde(default = "an_ending")]
         ends_turn: bool,
-        /// The verdict, without which a head cannot tell a slot that did not hold the
-        /// history from a prompt of ours that diverged: zero reuse is one number for both. `None`
-        /// from a daemon older than the field, which measured nothing a head can read.
+        /// The verdict, without which a head cannot tell a slot that did not hold the history from
+        /// a prompt of ours that diverged: zero reuse is one number for both. `None` is unmeasured.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefix_check: Option<PrefixCheck>,
         /// The dialect's `template_sha` as it was for this turn, so a model update reads as a
@@ -1590,9 +1577,8 @@ pub enum SessionEvent {
     /// with the pane it is showing.
     ScreenRequested { req_id: String },
     /// A program inside a session's command wants a secret: `sudo`'s password, an `ssh`
-    /// passphrase, a `git` password, or anything a command asked for by name
-    /// (`letibot-secret`). The head shows what will use it and what it came from, takes the value
-    /// masked, and answers down the same connection.
+    /// passphrase, a `git` password, or anything asked for by name (`letibot-secret`). The head
+    /// shows what will use it, takes the value masked, and answers down the same connection.
     SecretRequested {
         req_id: String,
         prompt: String,
@@ -1860,9 +1846,8 @@ pub enum SessionEvent {
         /// where it reports only text. Named, because one name for both would be a lie about one.
         unit: String,
         /// The END of what the half has written, bounded by the daemon to
-        /// `letibot_turn::compaction::SUMMARY_TAIL_CHARS` (2,000 characters): the answer to *written
-        /// where*, which was a number with nowhere to look. Defaulted, so a head older than the
-        /// field still parses the frame and drops it - a view of nothing, and the counter as before.
+        /// `letibot_turn::compaction::SUMMARY_TAIL_CHARS`: the answer to *written where*.
+        /// Defaulted, so a head that does not know the field still parses the frame.
         #[serde(default)]
         tail: String,
         /// The server's last prefill frame for the half, in the SERVER's tokens: `processed` is a
@@ -1870,11 +1855,9 @@ pub enum SessionEvent {
         /// `None` where the transport reports no prefill or a daemon predates the field.
         #[serde(default)]
         progress: Option<PromptProgress>,
-        /// The half's prompt in the MODEL's tokens — the fold's real size: what the provider
-        /// reported for the round once it did, else the ledger's `prompt_tokens` through the pair
-        /// the session measured. `None` where neither is known, and a head then shows
-        /// `prompt_tokens` with its unit NAMED rather than as a bare `tok`, which is the other
-        /// unit's name. Additive and `serde(default)`, so an older head parses the event.
+        /// The half's prompt in the MODEL's tokens: what the provider reported for the round,
+        /// else the ledger's `prompt_tokens` through the pair the session measured. `None` where
+        /// neither is known; a head then names the unit of `prompt_tokens`, not a bare `tok`.
         #[serde(default)]
         model_prompt: Option<PromptSize>,
     },
@@ -1917,10 +1900,9 @@ pub enum SessionEvent {
         /// of which entries mean *this session moves on its own* and which one means *a person must*.
         activity: crate::activity::Activity,
     },
-    /// The model not answering, as ONE live line. The value is the line's whole content, so a head
-    /// rewrites it rather than adding one, and `gone` is how it ends. Ephemeral, and re-said to every
-    /// head after its snapshot (`Inner::retry_now`) so a head attaching mid-series is not sent a line
-    /// it will never see end.
+    /// The model not answering, as ONE live line: the value is the line's whole content, so a head
+    /// rewrites it rather than adding one, and `gone` is how it ends. Ephemeral, and re-said after
+    /// every snapshot (`Inner::retry_now`) so a head attaching mid-series sees a line that can end.
     ModelRetry {
         /// The endpoint the call went to, as the daemon spells a host - what is being retried.
         host: String,
@@ -1946,14 +1928,9 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next_ms: Option<u64>,
     },
-    /// The prompt is OUT on a door and nothing has come back yet, as the facts a reader watching a
-    /// silent screen needs. One per SEND: a round that retries publishes a second with `attempt`
-    /// moved and the deadline it is given next, so a head rewrites its line rather than adding one.
-    /// It is over the moment anything proves the door answered - a delta, a prefill frame, or the
-    /// round's end - and the head takes it down on that, so this event has no ending of its own and
-    /// needs no turn id: the daemon publishes one only from inside a round it is sending, and the
-    /// head draws it on the turn it is watching. Without it a long cold prefill reads as minutes of
-    /// `Responding` with nothing to tell it from a hang.
+    /// The prompt is OUT on a door and nothing has come back yet: one per SEND, so a retry
+    /// publishes a second with `attempt` moved and a head rewrites its line. Over the moment
+    /// anything proves the door answered, and without it a cold prefill reads as a hang.
     FirstByte {
         /// The model this attempt goes to, in `/models`' spelling.
         model: String,
@@ -1974,18 +1951,9 @@ pub enum SessionEvent {
         /// own - the local one, whose silence is its own prefill and not a hang.
         deadline_ms: Option<u64>,
     },
-    /// The door said where this request stands in its own queue: how many requests it is holding
-    /// for a slot. Said while a round waits for one, and only while the door says it - a door with
-    /// no queue of its own publishes none of these.
-    ///
-    /// It is [`FirstByte`]'s enrichment, not a second wait row: the clock on the row is that
-    /// event's, and this says WHY the wait is one. A self-hosted door with too few slots answers a
-    /// second request by holding it, and nothing on the wire said so - a screen reading
-    /// `waiting for sushi/qwen · 45s` could not tell a queue from a hang. The daemon's prefill
-    /// watch publishes it from
-    /// the endpoint it reads the prefill bar from, and a `queued` of `0` takes the clause down.
-    ///
-    /// Ephemeral, like the wait it enriches: a queue count from a minute ago is a lie about now.
+    /// The door's own queue for a slot, said while a round waits: it enriches [`FirstByte`] rather
+    /// than adding a wait row, since a self-hosted door holding a second request otherwise reads
+    /// as a hang. `0` clears the clause, and the count is ephemeral because a stale one lies.
     DoorQueue {
         /// The door that answered, as the daemon spells a host - the spelling [`FirstByte`]'s
         /// `host` carries.
@@ -2190,10 +2158,8 @@ mod tests {
     }
 
     /// A fold's progress carries the server's prefill frame beside the ledger's count, and the
-    /// model's count of the same prompt beside both — and WHICH it is survives the wire, because a
-    /// head's `~` rests on it. A frame from a daemon older than either field still parses: the head
-    /// then has no total to divide by and no size to name, which is the reading the defaults exist
-    /// for.
+    /// model's count of the same prompt beside both, with WHICH one it is surviving the wire.
+    /// A frame without either field parses with no total to divide by and no size to name.
     #[test]
     fn a_fold_progress_carries_the_servers_frame_and_reads_without_it() {
         let frame = PromptProgress {
@@ -2787,8 +2753,8 @@ mod tests {
         assert_eq!(u.f_sim(), Some(0.9));
     }
 
-    /// A frame written before `served` existed decodes with the field absent, which says nothing was
-    /// measured rather than slot 0, and a frame that measured nothing does not spend bytes on it.
+    /// A frame with `served` absent decodes as nothing measured rather than slot 0, and a frame
+    /// that measured nothing does not spend bytes on it.
     #[test]
     fn a_usage_without_a_slot_decodes_and_is_not_written_back() {
         let old = r#"{"prompt_tokens":100,"cached_tokens":90,"predicted_tokens":5}"#;

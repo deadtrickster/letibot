@@ -1,11 +1,6 @@
-//! `leticode_mode` and `leticode_model` aimed at a CHILD the bridge can see.
-//!
-//! The operator's report: the subagent was idle and open in a head, and neither tool could move it.
-//! The model tool never reached the daemon at all, because `set_model` asked for a session THIS
-//! bridge started, and a child is started by its parent's turn. The daemon is real and in-process,
-//! the child is a real `task` child and the tools are the real ones - a unit test of the command
-//! mapping cannot see whether the head's wait is answered by a CHILD, which is what nothing had
-//! ever proven.
+//! `leticode_mode` and `leticode_model` aimed at a CHILD the bridge can see. The model tool never
+//! reached the daemon, because `set_model` asked for a session THIS bridge started and a child is
+//! started by its parent's turn. A real daemon and a real `task` child drive the real tools.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -474,9 +469,8 @@ fn the_mode_and_model_tools_move_a_child_the_bridge_can_see() {
         "a mode aimed at a child moved its parent too"
     );
 
-    // 2. `leticode_model`. At base this never reached the daemon for a child at all, because it
-    // asked for a session this bridge had started; now it goes through the child's own door, and
-    // the head's wait is answered by the sentence the child's serve loop publishes.
+    // 2. `leticode_model`. It goes through the child's own door, not a session this bridge started,
+    // and the head's wait is answered by the sentence the child's serve loop publishes.
     let switched = bridge
         .set_model(&child, "glm/glm-4.6", None)
         .expect("the model tool reaches a child the bridge can see");

@@ -1,12 +1,6 @@
 //! A room post long enough for the room to file it as a record reaches the session as its first
-//! line and a pointer:
-//!
-//!   #221 [dm] from cc@etcd-a36 (external) to dm
-//!   > Tranche, in order of value: … [record #221, 1645 bytes: room read #221]
-//!
-//! The row is what the model was sent, and the model reads the rest with `room_read`. The details
-//! popup resolves that pointer instead: it asks the daemon for the message in this session's own
-//! name and shows it whole. See `app::diff_popup`.
+//! line - `#221 [dm] from cc@etcd-a36 (external) to dm` over a one-line pointer - and the model
+//! reads the rest with `room_read`; the details popup resolves the pointer and shows it whole.
 
 use super::redcard::rows_with;
 use super::*;

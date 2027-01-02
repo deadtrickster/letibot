@@ -1080,10 +1080,8 @@ impl App {
             ""
         };
         if words[0] == "flowy" {
-            // The fabric's token is typed into the SAME masked card a provider's key is: it was the
-            // one secret with no card, refused with a flag instead, which left a person holding a
-            // token with nowhere to put it. What the operator typed beside the flag - the seat, the
-            // address - rides into the card's line, so nothing has to be typed twice.
+            // The fabric's token goes in the SAME masked card a provider's key does; the seat and
+            // address typed beside the flag ride in the card's line, so nothing is typed twice.
             let mut kept: Vec<&str> = Vec::new();
             for (i, w) in words.iter().enumerate().skip(2) {
                 // The flag itself, and its value when it is a separate word.
@@ -1627,12 +1625,9 @@ impl App {
     }
 }
 
-/// Every slash verb, and the catalog id of its one-line help.
-///
-/// The NAME is not translated - a command is a command in every language, and a translated one is a
-/// verb nobody can type - so only the sentence after it comes from the catalog, in
-/// `crates/tui/messages/`. A verb's id is `verb.<name>`, with the space in `/reseat summarise`
-/// spelled `-`.
+/// Every slash verb and the catalog id of its one-line help. The NAME is never translated -
+/// a command is a command in any language - so only the sentence after it comes from
+/// the catalog, in `crates/tui/messages/`. A verb's id is `verb.<name>`, a space spelled `-`.
 pub(crate) const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("new", "verb.new"),
     ("sessions", "verb.sessions"),

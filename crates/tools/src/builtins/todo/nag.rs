@@ -387,8 +387,8 @@ impl TodoNagClock {
     }
 
     /// The session's pause, as of this arming - set by the owner before every [`Self::rearm`]
-    /// and [`Self::operator_added`], from the harness (`Harness::nag_hold`), so the clock
-    /// cannot hold a pause the session no longer has. It arms nothing by itself
+    /// and [`Self::operator_added`], from the harness (`Harness::nag_hold`), so the clock cannot
+    /// hold a pause the session does not have. It arms nothing by itself.
     pub fn hold(&mut self, hold: NagHold) {
         self.hold = hold;
     }
@@ -451,10 +451,9 @@ impl TodoNagClock {
         let floor = self.window;
         let askable = the_plan_as_checked(todos, children, jobs);
         let text = unfinished_plan(&askable, todos, children, jobs);
-        // A PARKED plan is said once and then left alone: the person's answer is what wakes the
-        // session, so a ladder repeating "parked" is a reminder about a question already in front
-        // of them. Its TEXT is the identity here, a seat's clock too, whose key moves with its
-        // packages' jobs and would otherwise say the same parked line again for nothing.
+        // A parked plan is said once and then left alone: the person's answer wakes the session,
+        // so a ladder repeating "parked" is a reminder about a question already in front of them.
+        // Its text is the identity, so a seat's moving key cannot repeat it for nothing.
         if super::parked_on_the_operator(todos, children, jobs).is_some() {
             let fresh = now + floor;
             let news = self.should_arm(&askable, text.as_deref());
@@ -467,10 +466,9 @@ impl TodoNagClock {
             self.arm_census(now);
             return;
         }
-        // EVERY ROW WAITS ON SOMETHING THAT CANNOT BE MOVED HERE. The clock is then the re-ask
-        // schedule, not the ladder: an `external` wait is asked about at each doubling instant, a
-        // waited-on process on its poll, and otherwise nothing until a wait resolves. The ladder's
-        // identity is a sentence, and one carrying a child's age is news every minute.
+        // Every row waits on something not movable here: the clock is then the re-ask schedule,
+        // not the ladder - an `external` wait at each doubling instant, a waited-on process on its
+        // poll, else nothing until a wait resolves. A sentence with an age is news every minute.
         if super::plan_is_all_waits(todos, children, jobs) {
             self.armed_for = None;
             self.due = when_an_external_wait_is_reasked(todos, jobs)
@@ -664,12 +662,9 @@ impl TodoNagClock {
         self.record(key, now);
     }
 
-    /// Whether `rows` is the plan this clock ALREADY said, at a ladder step it has not reached: a
-    /// seat's pass that finds one delivers nothing. The plan key holds no ages, while the notice is
-    /// full of them and the seat's clock is armed at the re-ask instant of every wait on its board,
-    /// so one unchanged plan came back nine times in nine minutes over fourteen rows that had not
-    /// moved (measured live, 12-31). Only the ladder says an unchanged plan, and it doubles per
-    /// DELIVERY - which is why a pass held here must not reach [`Self::said_plan`].
+    /// Whether `rows` is the plan this clock already said, at a ladder step it has not reached: a
+    /// seat's pass that finds one delivers nothing. The plan key holds no ages while the notice is
+    /// full of them; only the ladder says an unchanged plan, so a held pass skips `said_plan`.
     pub fn said_this_plan_already(&self, rows: &[TodoItem], now: Instant) -> bool {
         let key = the_plan_as_a_key(rows);
         self.nagged.as_deref() == Some(key.as_str())

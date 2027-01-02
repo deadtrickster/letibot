@@ -43,9 +43,9 @@ const TO_THE_PARENT: &str = "understood, reporting now";
 /// vocabulary, a composed prompt, a store) is the slowest thing any wait here covers.
 const PATIENCE: Duration = Duration::from_secs(120);
 
-/// The bound a test GIVES a drain when the question is whether the drain spends it. The claim
-/// below is *it returned without waiting*, so the reference is the bound and not a clock: only a
-/// drain that waits can reach 60 s.
+/// The bound a test gives a drain when the question is whether the drain spends it. The claim is
+/// that it returned without waiting, so the reference is the bound and not a clock: only a drain
+/// that waits can reach it.
 const GRACE: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------------------
@@ -73,10 +73,9 @@ fn config(session_id: &str, endpoint: Endpoint, store: &Path) -> Config {
     // without these, a search key on the developer's laptop decides what is seated.
     cfg.web_search = None;
     cfg.permission = Vec::new();
-    // No outage ladder: this file's rounds are CUT on purpose - the stub closes the
-    // socket mid-chunk to stand in a turn that dies - and a cut connection is a retryable HTTP
-    // failure, so the round was re-taken after each of `Config::for_this_box`'s minute rungs and
-    // the 120 s wait for the carried row expired inside the ladder.
+    // No outage ladder: this file's rounds are cut on purpose (the stub closes the socket
+    // mid-chunk to stand in a turn that dies), and a cut connection is a retryable HTTP failure,
+    // so the daemon's minute-long rungs would park the round past the test's wait.
     cfg.endpoint_waits = Vec::new();
     cfg.vocab_gguf = support::vocab::gguf();
     cfg
@@ -620,9 +619,8 @@ impl TempDir {
     }
 
     /// The path as `read` takes it: relative to the session root, which is `/tmp`. Stripped rather
-    /// than named, because the scratch root is not always `/tmp` itself: a `$TMPDIR` longer than
-    /// `SHORT_ROOT` puts it under `/tmp/lbt-<pid>`, a link into the real one, and the file the tool
-    /// is asked for is reached through that link.
+    /// than named, because a `$TMPDIR` longer than `SHORT_ROOT` puts the scratch root under
+    /// `/tmp/lbt-<pid>`, a link into the real one the file is reached through.
     fn relative(&self) -> String {
         self.path
             .strip_prefix("/tmp")
@@ -1646,12 +1644,9 @@ fn wait_for_the_state_in_the_store(hub: &Hub, path: &Path, handle: &str, state: 
     }
 }
 
-/// A child woken by a message is WORKING, and the two halves of that fact agree: the parent's hub
-/// gets the `running` row a head's count reads (`SubagentState::is_finished`), and the store's
-/// `subagent_run` reads `running` for the length of the turn, not the ending of the turn before.
-///
-/// The model is HELD at the stub, which is what stands the test inside the turn: a row read after
-/// the turn says nothing about the moment that matters.
+/// A child woken by a message is working, and the two halves agree: the parent's hub gets the
+/// `running` row a head's count reads, and the store's `subagent_run` reads `running` for the
+/// length of the turn. The model is held at the stub, which stands the test inside the turn.
 #[test]
 fn a_child_woken_between_turns_says_it_is_running() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {

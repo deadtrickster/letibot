@@ -1,9 +1,6 @@
-//! A self-hosted server's transient trouble costs a wait, not a turn: a request it closed mid-way
-//! (`PeerClosed`, an SSE `error` event, a stream cut short) waits for the server and goes out
-//! again, a `NoSlot` waits for a seat, and a real `400` is still a refusal. A model chosen while a
-//! turn runs is where a limit on the old door moves the session, never a `[fallback]` name.
-//!
-//! Fake doors on loopback and a providers file per test; the operator's file is never read.
+//! A self-hosted server's transient trouble costs a wait, not a turn: a request closed mid-way
+//! waits for the server and goes out again, a `NoSlot` waits for a seat, and a real `400` is still
+//! a refusal. Fake doors on loopback, and the operator's providers file is never read.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};

@@ -1,9 +1,6 @@
-//! A point that moves re-decides what a command's network is. The boundary's argv is built at
-//! probe time, so a session narrowed to `read-only` kept the host's network and one moved to
-//! `writes-allowed` kept the empty namespace: the decision has to be measured again, not recorded.
-//!
-//! The helper here is a shim and the scope tree is plain directories, so what is proved is the
-//! plumbing - the request is rebuilt and the boundary replaced - rather than the kernel's.
+//! A point that moves re-decides a command's network: the boundary's argv is built at probe time,
+//! so the decision must be measured again, not recorded. The helper is a shim and the scope tree
+//! plain directories, so this proves the plumbing, not the kernel's confinement.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -157,9 +154,8 @@ impl Rig {
     }
 
     /// The backend over a host whose confinement was measured with `egress`, and that host. The
-    /// helper stays in force meanwhile: the move below probes again, and a probe made with the
-    /// real `bwrap` on a box that cannot make a namespace would fail for a reason that is the
-    /// box's rather than this seam's.
+    /// helper stays in force so the move's second probe does not fail on a box that cannot make a
+    /// namespace - that failure would be the box's, not this seam's.
     fn seat(&self, egress: Egress) -> (HostBackend, std::sync::Arc<HostProcesses>, Armed) {
         let guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: no thread is started in this file, and `Armed` restores the variable.

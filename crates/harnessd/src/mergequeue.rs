@@ -88,14 +88,9 @@ pub fn newest_landing<'a>(merges: &'a [MergeRow], review_id: &str) -> Option<&'a
         .max_by_key(|m| m.created_ms)
 }
 
-/// An `approved` review row that nothing is landing and that did NOT land: the state that reads
-/// *waiting to land* with nothing doing it. It is a person's to clear
-/// (`mergequeue::verbs::withdraw_by`), and one a status must print, or nobody can see it.
-///
-/// `approved` is terminal for the review queue: a row keeps it forever as the record of the
-/// verdict, and `serve::landed` touches only the landing. So the landing's ending is the whole
-/// test: a last landing of `landed` (or `landed_local`, parked for a person to push) is a finished
-/// success, not a row to report forever.
+/// An `approved` review row that nothing is landing and that did NOT land: it reads "waiting to
+/// land" with nothing doing it, a person's to clear (`mergequeue::verbs::withdraw_by`). `approved`
+/// is terminal, and `serve::landed` touches only the landing, so a landed row is a success.
 pub fn stranded(r: &ReviewRow, merges: &[MergeRow]) -> bool {
     if r.state != letibot_tokencore::store::ReviewState::Approved
         || landing_in_line(merges, &r.id).is_some()
@@ -1160,14 +1155,9 @@ pub fn serves(workspace: &Path, repo: &Path) -> bool {
         .any(|mine| Path::new(mine) == key)
 }
 
-/// The hubs a repository's queue alert goes to: the sessions this registry holds whose
-/// workspace is INSIDE `repository` - the checkout, a folder under it, or one of its worktrees -
-/// and the review queue's own session, whose board IS the queue. Never every hub - a red `main` is
-/// news to those and noise everywhere else.
-///
-/// Inside, not identified with: a folder that holds a repository is identified with it for
-/// peering, notes and branches, but a session seated above the tree is not in it. This asks git
-/// where the session stands (`repository_key` answers only inside a checkout).
+/// The hubs a repository's queue alert goes to: the sessions this registry holds whose workspace
+/// is INSIDE `repository` - the checkout, a folder under it, or one of its worktrees - and the
+/// review queue's own session. Never every hub, and never a session seated above the tree.
 pub fn hubs_of_repository(
     registry: &letibot_sessionlog::registry::Registry,
     store: Option<&Store>,

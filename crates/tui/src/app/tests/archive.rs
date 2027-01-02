@@ -195,9 +195,8 @@ fn an_archive_survives_the_head_quitting_and_opening_again() {
     );
 }
 
-/// The second and third Done-when, on the layer this binary carries: the toggle shows the row, and
-/// Enter on it resumes it - and once the daemon has opened it, the row is back in the tree and out of
-/// the archived group.
+/// On the layer this binary carries: the toggle shows the row, and Enter resumes it - and once the
+/// daemon has opened it, the row is back in the tree and out of the archived group.
 #[test]
 fn the_archived_group_shows_the_row_and_enter_resumes_it() {
     let mut a = a_head(vec![in_tree("s-habr", "the habr article", false)]);

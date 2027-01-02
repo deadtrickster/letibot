@@ -107,10 +107,9 @@ pub(crate) enum Act {
     Alt,
     /// Read a subagent's output without leaving.
     Peek,
-    /// The subagents pane's `M`: go into that child and put the model card in front of it.
-    /// The card is aimed at the session the head is seated in, so this is the switch and then the
-    /// card - not a card drawn from over here, which would list the parent's models. Capital
-    /// because `m` is the rooms view's DM key and one letter means one act everywhere.
+    /// The subagents pane's `M`: go into that child and put the model card in front of it, since
+    /// a card is aimed at the session the head is seated in. Capital because `m` is the rooms
+    /// view's DM key and one letter means one act everywhere.
     Model,
     /// The subagents pane's `O`: open a CLOSED child's session from the store. Enter looks and
     /// never opens; this asks for the opening.
@@ -234,9 +233,9 @@ impl Act {
     }
 }
 
-/// The head's own keys, in the order the bar ranks them: the key, and what pressing it does. This is
-/// the table `key_dispatch` is judged by - a row whose key no longer does what its words say is a bar
-/// that names a dead key - and the conversation's half of the hint bar is read from it.
+/// The head's own keys, in the order the bar ranks them: the key, and what pressing it does.
+/// This is the table `key_dispatch` is judged by - a row whose key does not do what its words
+/// say is a bar that names a dead key - and the conversation's half of the hint bar reads it.
 pub(crate) const OWN: &[(Key, &str)] = &[
     (Key::CtrlF, "find"),
     (Key::CtrlN, "clears notes"),

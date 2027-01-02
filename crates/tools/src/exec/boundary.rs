@@ -155,11 +155,9 @@ pub fn env_shape_refusal(name: &str) -> Option<&'static str> {
     None
 }
 
-/// The pairs a PLACEMENT's commands may be given, and what was left out: the table's own shape
-/// rule asked again at the door, because these cross to another machine's shell and a caller that
-/// never read the table can hand them over too. A secret's NAME is not refused here - a value a
-/// file or a command gave may legitimately be called `GH_TOKEN` - so keeping its value off every
-/// argv is the caller's job; a literal that carried one was refused when the table was read.
+/// The pairs a PLACEMENT's commands may be given, and what was left out: the table's shape rule,
+/// asked again at the door because these cross to another machine's shell. A secret's NAME is not
+/// refused here, so keeping its value off every argv is the caller's job.
 pub fn env_for_a_placement(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<String>) {
     let mut kept = Vec::new();
     let mut refused = Vec::new();
@@ -514,7 +512,7 @@ pub fn apply(mut seat: SeatView, r: &Resolved) -> SeatView {
     seat.firecode_only = r.firecode_only.clone();
     seat.masked.sort();
     seat.masked.dedup();
-    // Extended, not replaced: a perimeter's own `hide` entries were applied before this call by the
+    // Extended, not replaced: a perimeter's own `hide` entries are already in here, applied by the
     // same function, and the table each came from is what a file tool's refusal names.
     seat.hidden.extend(
         r.hide

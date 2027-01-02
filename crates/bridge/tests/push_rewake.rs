@@ -1,8 +1,6 @@
-//! A turn that only RE-ARMS a wait is not news again. The report: a held child sent three
-//! turn-ends in a row with the same words - *"still waiting on j113"* - because every check woke
-//! a turn that ended exactly where the last one had, and each end is keyed by its own turn id,
-//! so nothing repeated them. The holder still reads every turn; the CHANNEL says the same
-//! sentence once while the state behind it is unchanged.
+//! A turn that only RE-ARMS a wait is not news again. A held child sends turn-ends with the same
+//! words, and each end is keyed by its own turn id, so nothing repeats them: the holder still reads
+//! every turn, and the CHANNEL says the same sentence once while the state behind it is unchanged.
 
 use std::path::PathBuf;
 use std::sync::Arc;

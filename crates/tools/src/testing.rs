@@ -259,9 +259,8 @@ pub fn allow_all() -> Box<dyn crate::runtime::Gate> {
 }
 
 /// The gate that refuses every gated call, with a workspace in its surroundings, so a refusal's
-/// payload can be asserted on: the test reads what the model would read. It stands at
-/// `always-ask`, so that "every gated call" includes the ones automode would admit as the
-/// session's own work - an owned write is gated at this point and refused.
+/// payload can be asserted on. It stands at `always-ask`, so "every gated call" includes the ones
+/// automode would admit as the session's own work.
 pub fn deny_all() -> Box<dyn crate::runtime::Gate> {
     use crate::adjudicate::{AdjudicatedGate, AdjudicationDecision, AskAdjudicator};
     let surroundings = crate::intent::Surroundings::from_env("/home/dead/Projects/letibot");
@@ -371,8 +370,8 @@ fn runner_harness_writing(
 }
 
 /// The runner's tool set over a backend that cannot start a process, for the properties `bash`
-/// decides from the command text alone. It has no host, so those are measured everywhere, and a
-/// call that reaches the backend gets its refusal rather than a missing cgroup.
+/// decides from the command text alone. It has no host, so those hold everywhere, and a call that
+/// reaches the backend gets its refusal rather than a missing cgroup.
 pub fn text_only_runner_harness() -> Harness {
     let dir = TempDir::new();
     fixture_tree(dir.path());
@@ -544,12 +543,8 @@ pub fn confined_harness_with_gate(
 }
 
 /// A session whose commands really RUN (a plain process-group tree, which needs no cgroup) while
-/// the view the runtime reasons about is one a real boundary measured. On a box whose `bwrap`
-/// cannot make a namespace there is no measured boundary to test against, and what such a test can
-/// still measure is everything the runtime decides ABOUT the view: which places a command could
-/// write, what a grant does to it, and which of a call's findings become a card. `wrap` returns no
-/// argv, so the boundary is described and not enforced - and a test over it must not read its
-/// success as proof that the boundary holds.
+/// the view the runtime reasons about is one a real boundary measured. `wrap` returns no argv, so
+/// the boundary is described and not enforced, and a test over it must not read success as proof.
 pub fn carrying_view_harness(
     gate: Box<dyn crate::runtime::Gate>,
     view: impl FnOnce(&std::path::Path) -> crate::exec::confine::ViewSpec,
@@ -991,7 +986,7 @@ impl crate::builtins::changelog::ChangelogScope for TestChangelogScope {
 
 /// The platform a fixture's `host_config` runs on: two settings, one that needs root and one that
 /// does not, and every apply recorded. A fixture rather than the real arm because the tool's whole
-/// point is that it changes the machine, and `applied` is what a refusal is measured against.
+/// point is that it changes the machine, and `applied` is what a refusal is checked against.
 pub struct FixturePlatform {
     knob: std::sync::Mutex<String>,
     rooted: std::sync::Mutex<String>,
@@ -1226,8 +1221,7 @@ impl Retrieval for Scripted {
 }
 
 /// A fixture's `git` with none of this box's configuration. The one spelling lives in
-/// `letibot-testenv`, which every crate's tests already reach; this is the name the fixture code
-/// here and in `tests/` of the crates above was written against.
+/// `letibot-testenv`; this is the name the fixture code here and in `tests/` was written against.
 /// Covers commands a TEST runs; code under test inherits the daemon's env, see [`repo_config`].
 pub fn git(dir: &std::path::Path) -> std::process::Command {
     letibot_testenv::git_in(dir)
@@ -1240,17 +1234,9 @@ pub fn repo_config(repo: &std::path::Path) {
     letibot_testenv::repo_config(repo)
 }
 
-/// A session id no other fixture holds, in this process or another. Its last eight characters are
-/// `01abcdef`, the short id a suite keeps as `SHORT` and asserts on in owner-home paths and branch
-/// names, so a fixture that spells those does not change.
-///
-/// A fixture that places on the box it runs on (the fake `ssh` is a local script) must not share
-/// one id with another fixture: `lifecycle::remote::live_check` reads every `/proc/*/environ` for
-/// the session's mark before a sweep, so a shared id reads another fixture's still-running marked
-/// command - a sibling test in the same binary, or another run of the same suite - as a process of
-/// this session, and the close refuses to free anything. That is a red `nothing was freed on
-/// <host>: a process of this session (pid N) still runs there` with the pid belonging to nobody
-/// who is being asked about.
+/// A session id no other fixture holds, in this process or another; its last eight characters are
+/// `01abcdef`, the short id a suite keeps as `SHORT`. A fixture placing on this box must not share
+/// an id, because `live_check` reads every `/proc/*/environ` for the session's mark.
 pub fn session_id() -> String {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1307,9 +1293,8 @@ pub fn wait_within(limit: std::time::Duration, cond: impl FnMut() -> bool) -> bo
 }
 
 /// A backend that answers [`ExecBackend::host_label`] with a host name: a session placed on
-/// another machine. Nothing runs and no file is read - every operation refuses - so a
-/// tool that reaches for this machine instead of the placement says so by running it, and the
-/// refusal it owes is the only answer it can get.
+/// another machine. Nothing runs and no file is read, so a tool that reaches for this machine
+/// instead of the placement says so by running it, and the refusal is the only answer it can get.
 pub struct PlacedHost {
     /// The name [`ExecBackend::host_label`] answers, as `SshBackend` spells one.
     pub host: String,
@@ -1352,11 +1337,9 @@ impl crate::backend::ExecBackend for PlacedHost {
     }
 }
 
-/// A placed machine that ANSWERS: a canned `ps` table and the pids `kill` succeeds on.
-/// Both doors a placed session's process tools go through - the backend's `run` and the
-/// monitor poller's [`crate::exec::ProcessHost::probe`] - dispatch into the same table, so a
-/// test says once what the machine's processes are and every tool answers from there. A
-/// successful `kill` removes the row, as a real machine's table does once the process is dead.
+/// A placed machine that ANSWERS: a canned `ps` table and the pids `kill` succeeds on. Both doors
+/// a placed session's process tools go through dispatch into the same table, so a test says once
+/// what the machine's processes are. A successful `kill` removes the row.
 pub struct PlacedMachine {
     /// The machine's process table, in the columns `ps -eo user=,pid=,ppid=,state=,etimes=,pcpu=,rss=,args=`
     /// prints: `user pid ppid state etimes pcpu rss args…`. The user column is the machine's
@@ -1379,10 +1362,9 @@ impl PlacedMachine {
         }
     }
 
-    /// One command's answer, as the machine would give it: (stdout, exit). The commands are
-    /// the ones [`crate::exec::placed`] sends - `sh -c` for the table, `ps -p … -o …`,
-    /// `kill -N pid` - and a command that is none of those gets a shell's 127, so a test whose
-    /// tool started sending something else fails loudly instead of quietly.
+    /// One command's answer, as the machine would give it: (stdout, exit). The commands are the
+    /// ones [`crate::exec::placed`] sends, and a command that is none of those gets a shell's 127,
+    /// so a test whose tool started sending something else fails loudly instead of quietly.
     pub fn step(&self, argv: &[String]) -> (String, i32) {
         match argv.first().map(|s| s.as_str()) {
             Some("kill") => {
@@ -1505,10 +1487,9 @@ impl PlacedMachine {
     }
 }
 
-/// A placement that ANSWERS: [`ExecBackend::host_label`] names the machine, `run` goes
-/// to a [`PlacedMachine`], and `processes_arc` hands out the process host the monitor polls
-/// through - the shape a placed session's `ps`, `pkill` and `monitor` tests need. `processes`
-/// is `None` for the tools that never reach a process host, and the monitor tests fill it in.
+/// A placement that ANSWERS: [`ExecBackend::host_label`] names the machine, `run` goes to a
+/// [`PlacedMachine`], and `processes_arc` hands out the process host the monitor polls through.
+/// `processes` is `None` for the tools that never reach a process host.
 pub struct PlacedRemote {
     /// The name [`crate::backend::ExecBackend::host_label`] answers, as `SshBackend` spells one.
     pub host: String,
@@ -1614,8 +1595,7 @@ mod git_fixture {
 
 /// Write an executable stub and return only once it can be exec'd: a file written then exec'd
 /// races every fork, since a child holds the write descriptor until its own exec. The probe runs
-/// the stub with no arguments, so a no-argument run must be harmless and quick; a stub whose bare
-/// run leaves a mark or blocks takes [`write_exec`] and runs through [`spawn_exec`].
+/// the stub with no arguments, so a no-argument run must be harmless and quick.
 #[cfg(unix)]
 pub fn write_stub(path: &std::path::Path, body: &str) {
     write_exec(path, body.as_bytes());
@@ -1639,10 +1619,8 @@ pub fn write_stub(path: &std::path::Path, body: &str) {
 }
 
 /// Write an executable file so its name never exists half written: the bytes go to a unique name
-/// beside the target, written by a child of this process, are chmod'd, and only then is the name
-/// renamed into place. `fs::write` + `set_permissions` holds the real name open for writing for
-/// the whole write, and every fork of the process keeps that descriptor until its own exec:
-/// exec'ing the name in that window is `ETXTBSY`, and reading it is a truncated script.
+/// beside the target, written by a child of this process, are chmod'd, and only then renamed into
+/// place. `fs::write` + `set_permissions` holds the real name open, so exec'ing it is `ETXTBSY`.
 #[cfg(unix)]
 pub fn write_exec(path: &std::path::Path, body: &[u8]) {
     install_exec(path, body, 0o755);
@@ -1662,15 +1640,9 @@ pub fn copy_exec(path: &std::path::Path, src: &std::path::Path) {
     install_exec(path, &body, mode);
 }
 
-/// The one place a fixture's executable is written and renamed into place.
-///
-/// The bytes go in through a child of this process, never through a descriptor this process holds:
-/// a test binary forks constantly, and every fork keeps an open write descriptor until its own
-/// exec, which a loaded box can put off for a long time. The name would then answer `ETXTBSY` to
-/// every exec of it until that child was scheduled - the hole a temp name and a rename cannot
-/// close, since the temp name's inode is the one the rename publishes. A child that writes the
-/// file and exits leaves no descriptor on that inode in anyone, and the rename is what makes the
-/// name exist, so a reader never sees half a script either.
+/// The one place a fixture's executable is written and renamed into place. The bytes go in through
+/// a child of this process, never through a descriptor this process holds: a test binary forks
+/// constantly, and every fork keeps an open write descriptor until its own exec.
 #[cfg(unix)]
 fn install_exec(path: &std::path::Path, body: &[u8], mode: u32) {
     use std::io::Write;
@@ -1744,8 +1716,8 @@ const STUB_BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 const EXEC_BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The retry every `ETXTBSY` guard shares: `run` again while the kernel answers that the file is
-/// busy, the wait doubling from 2 ms to 50 ms until `deadline`. Any other error comes back at once.
-/// A run refused this way never forked, so the retry starts nothing twice.
+/// busy, the wait doubling until `deadline`. Any other error comes back at once. A run refused
+/// this way never forked, so the retry starts nothing twice.
 #[cfg(unix)]
 fn retry_busy<T>(
     mut run: impl FnMut() -> std::io::Result<T>,
@@ -1785,9 +1757,8 @@ pub fn spawn_exec(cmd: &mut std::process::Command) -> std::io::Result<std::proce
 }
 
 /// [`spawn_exec`] for a process a test starts through a function that builds the command and spawns
-/// it inside itself — `Proc::start` is one. The file the fixture wrote is the same file, so the same
-/// fork can be holding its descriptor when that start runs, and the same wait applies: a caller
-/// outside this crate cannot reach [`spawn_exec`] without owning the [`std::process::Command`].
+/// it inside itself — `Proc::start` is one. The same fork can be holding the file's descriptor when
+/// that start runs, and a caller outside this crate cannot reach [`spawn_exec`] without the `Command`.
 #[cfg(unix)]
 pub fn start_exec<T>(start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     retry_busy(start, std::time::Instant::now() + EXEC_BUSY_BUDGET)
@@ -1823,9 +1794,8 @@ exec python3 "$(dirname "$0")/lbt_stub.py" --socket "$sock"
 #[cfg(unix)]
 pub const STUB_PROBE: &str = "LETIBOT_STUB_PROBE";
 
-/// The race [`write_exec`] and [`spawn_exec`] close, forced to happen, so the fix is measured rather
-/// than waited for: the real failure is one run in three hundred under load. Linux only, since
-/// `ETXTBSY` is its own.
+/// The race [`write_exec`] and [`spawn_exec`] close, forced to happen, so the fix is exercised
+/// rather than waited for. Linux only, since `ETXTBSY` is its own.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -1838,8 +1808,7 @@ mod tests {
 
     /// The race, in the shape the fix has to survive: a name whose inode a process holds open for
     /// writing is `ETXTBSY` to `execve`, and the window a plain write leaves is every fork inside
-    /// it. Installing a fresh inode closes the name for good, and the descriptor one fork already
-    /// carries is waited out by the spawn. Linux only, since `ETXTBSY` is its own.
+    /// it. Installing a fresh inode closes the name for good. Linux only, since `ETXTBSY` is its own.
     #[test]
     fn a_stub_a_forked_child_holds_is_replaced_whole_and_runs_at_once() {
         let dir = std::env::temp_dir().join(format!("letibot-write-stub-{}", std::process::id()));
@@ -1984,10 +1953,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The helper hammered, at the volume a loaded test run reaches: 200 write-and-exec rounds over
+    /// The helper hammered, at the volume a loaded test run reaches: many write-and-exec rounds over
     /// eight threads, with a ninth forking children without pause because an inherited descriptor
-    /// is the whole cause. A round fails if the name was busy and not waited out, or if the script
-    /// ran short — a truncated one leaves the shell's own exit, not the stub's `7`.
+    /// is the whole cause. A round fails if the name was busy and not waited out.
     #[test]
     fn two_hundred_write_and_exec_rounds_over_eight_threads_all_run_whole() {
         use std::sync::atomic::{AtomicBool, Ordering};

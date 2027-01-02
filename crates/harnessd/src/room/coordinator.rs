@@ -182,11 +182,9 @@ pub struct Coordinator {
 }
 
 impl Coordinator {
-    /// Take the lease, bind the socket, and start the tie-breaker's watch. `bell` is the
-    /// daemon's - `registry.bell.ring_wake` - and it is what turns *there is a question* into a
-    /// turn of the coordinator's own session. `warn` is the daemon's other door, `registry`'s, and
-    /// it is how a box cut off its LAN reaches a session rather than only the room's chat pane.
-    /// `lan` is whether this coordinator owns the box's place on the LAN: only `cli::run`'s does.
+    /// Take the lease, bind the socket, and start the tie-breaker's watch. `bell` is
+    /// `registry.bell.ring_wake`, turning a question into a turn of the coordinator's own session;
+    /// `warn` reaches a session a box cut off its LAN; `lan` says if this one owns the LAN.
     pub fn start(
         session: &str,
         bell: Arc<dyn Fn(&str) + Send + Sync>,
@@ -242,10 +240,9 @@ impl Coordinator {
         // a box without one is a coordinator that goes on being exactly what it was, and a fixture
         // is not on the LAN whatever the cookie says. Both answer `None` without a word.
         super::peering::start(&server, warn, lan);
-        // Who owns which box's hardware and long-running services. The one fact about a machine the
-        // live roster cannot answer — the seat that owns a box's GPUs usually runs on another box —
-        // and the room reads no config of its own, so the file that already describes the boxes
-        // hands it in here: this box from `[local]`, every other from its `[host.X]` table.
+        // Who owns which box's hardware and long-running services. The live roster cannot know it —
+        // the seat that owns a box's GPUs usually runs elsewhere — and the room reads no config, so
+        // the boxes file hands it in: this box from `[local]`, every other from `[host.X]`.
         let hosts = letibot_tools::remote::Hosts::load();
         let here = server.seat_host();
         server.with_box_owners(hosts.owners(&here).into_iter().map(|row| {

@@ -575,7 +575,7 @@ fn a_bridge_holds_a_session_over_the_gate_and_wakes_a_caller() {
     assert!(where_.contains("on `lab2x1`"), "{started}");
     assert!(where_.contains("stay here"), "{started}");
 
-    // `running` while the fake holds its first answer back for 400 ms.
+    // `running` while the fake holds its first answer back.
     let running = until(&bridge, &session, "the first turn to start", |v| {
         state_is(v, "running")
     });
@@ -980,9 +980,9 @@ fn a_bridge_holds_a_session_over_the_gate_and_wakes_a_caller() {
         "a failure names why: {failed}"
     );
 
-    // --- a session whose DAEMON never started is exit 20, at once --
-    // Published 300 ms in from another thread because the subject is what a head does with it
-    // WHILE waiting: `wait` attaches fresh per call, and a fresh attach is handed no backlog.
+    // A session whose DAEMON never started is exit 20 at once, published from another thread
+    // because the subject is what a head does with it WHILE waiting: `wait` attaches fresh per
+    // call, and a fresh attach is handed no backlog.
     let boot = world
         .registry
         .get(&session)
@@ -1053,7 +1053,7 @@ fn a_bridge_holds_a_session_over_the_gate_and_wakes_a_caller() {
         Instant::now() + Duration::from_secs(10),
     );
     publisher.join().expect("the publisher thread");
-    // No wall clock: `20` is the daemon's own verdict, and a wait that sat out its 10 s deadline
+    // No wall clock: `20` is the daemon's own verdict, and a wait that sat out its deadline
     // answers `30` instead. Turning that into a speed claim is a claim about the box.
     assert_eq!(
         code, 20,

@@ -264,49 +264,30 @@ pub trait MessagesBackend: Send + Sync {
         false
     }
 
-    /// Whether asking this door not to think changes the prompt it renders, not only the answer:
-    /// a chat-template kwarg is read by the template, which may put different words at the head
-    /// of the system block. A wrapper must forward it: the summary turn reads it to keep the
-    /// conversation's prompt byte for byte, or a prefix cache reuses nothing.
+    /// Whether asking this door not to think changes the prompt it renders, not only the answer: a
+    /// chat-template kwarg is read by the template. A wrapper must forward it: the summary turn
+    /// reads it to keep the conversation's prompt byte for byte, or a prefix cache reuses nothing.
     fn thinking_off_reshapes_the_prompt(&self) -> bool {
         false
     }
 
-    /// The body a round on this door WOULD post, built by the same function the real round calls —
-    /// not a copy of it. R412 puts these exact bytes to a server's prompt-cache probe
-    /// (`POST <base>/v1/cache/probe`), and a probe asked with a hand-made body is a question about
-    /// bytes nobody intends to send: the answer would be about a different prefix from the one the
-    /// router hashes and the cache holds. `None` is a door with no builder to ask — a backend whose
-    /// request we do not shape, or one whose cache is not ours to query — and the caller then says
-    /// "nobody can say" instead of guessing from a body it invented.
-    ///
-    /// The probe's own endpoint refuses a prompt that carries MEDIA (a picture's count depends on its
-    /// own preprocessing), so a door whose round body may carry a picture names it in the body it
-    /// answers here, in the place the picture would be. The body is then the round's own up to its
-    /// first picture — and that is the limit of what the answer means: the picture is where these
-    /// bytes part company with the request they describe (R470).
+    /// The body a round on this door WOULD post, built by the same function the real round calls;
+    /// a probe sends these exact bytes. `None` is a door with no builder to ask; the caller says
+    /// "nobody can say". A picture-carrying body names it where the picture would be.
     fn probe_body(&self, _req: &TurnRequest<'_>) -> Option<String> {
         None
     }
 
     /// How long this door is given for its first byte, as the deadline in force right now. `None`
-    /// for a backend with no first-byte knob of its own — every door that makes the tokens here,
-    /// where there is no silence to outwait. The daemon reads it to say, in the sentence about a
-    /// round that never answered, how long it actually waited: a deadline that was widened three
-    /// rounds ago is not the one the configuration names.
+    /// for a backend with no first-byte knob of its own, where there is no silence to outwait. The
+    /// daemon reads it to say how long a round that never answered actually waited.
     fn first_byte_deadline(&self) -> Option<Duration> {
         None
     }
 
-    /// Give this door a longer first-byte deadline, in place, and answer with the one now in
-    /// force, or `None` when there is no knob. `at_most` is the ceiling the caller sets — the
-    /// answer budget, the deadline a round that HAS started answering is given — and a backend
-    /// clamps itself to it, as it already clamps the first-byte deadline to the answer deadline.
-    ///
-    /// The caller is sending the SAME request again because the door said NOTHING, and a server
-    /// still working through a long prompt answers LATER, not inside the same silence again: the
-    /// work is already half done on its side. A retry held at the deadline that just expired is a
-    /// retry designed to expire, so the widening is the part of the retry that can succeed.
+    /// Give this door a longer first-byte deadline in place and answer with the one in force,
+    /// or `None` when there is no knob. `at_most` is the caller's ceiling (the answer budget); the
+    /// backend clamps to it. A retry is for one that said NOTHING: it answers later, not sooner.
     fn widen_first_byte(&mut self, _at_most: Duration) -> Option<Duration> {
         None
     }

@@ -212,9 +212,7 @@ fn a_silent_session_is_reported_with_the_wait_and_the_cause() {
 
 /// A daemon that records every line it is sent and answers nothing: what the `when` word costs on
 /// the wire. BOTH moments must be spelled, `turn-end` included - a bare `models <name>` asked of a
-/// running turn is read as `now`, which cancels the call in flight and asks again on the new model,
-/// and that is exactly what the tool's default promises not to do. (Measured on the base build: the
-/// reply to a bare mid-turn line was "the call in flight on … is cancelled and asked again on …".)
+/// running turn is read as `now`, which cancels the call in flight and asks again on the new model.
 #[test]
 fn a_model_switch_spells_its_moment_on_the_line() {
     use std::io::{BufRead, BufReader, Write};
@@ -1132,7 +1130,7 @@ fn a_child_already_running_is_read_from_the_snapshot() {
         answer: answer.map(str::to_string),
         slug: id.into(),
     };
-    // One reviewer in flight and one that finished before this head existed.
+    // One reviewer in flight and one that finished before this head attached.
     hub.publish(published("sub-running", "running", None));
     hub.publish(published("sub-old", "done", Some("accepted")));
     let snap = hub
@@ -1478,10 +1476,8 @@ fn a_quiet_reading_ends_a_wait_whether_or_not_it_read_its_job_list() {
     );
 
     // The same reading on a connection that has not fetched its job list: a daemon this build
-    // cannot ask (a fake one, an answer still out). The list is the SEAT's mirror of the session's
-    // jobs; this decision reads the daemon's activity, which already names every job and child the
-    // session waits on, so an unfetched list is not a reading that owes something. `head_reap`'s
-    // fake daemon answers no `ListJobs`, and its turn ends must still arrive.
+    // cannot ask (a fake one, an answer still out). This reads the daemon's activity, which
+    // already names every job and child the session waits on, so an unfetched list owes nothing.
     let blind = State::of("s-wait").blind_to_jobs();
     assert!(
         blind.quiet_ends_a_wait(false, 0),
@@ -1497,9 +1493,8 @@ fn a_quiet_reading_ends_a_wait_whether_or_not_it_read_its_job_list() {
 }
 
 /// What an ARMED wait is owed: the turn the settlement WAKES, not the moment the thing it was
-/// armed on goes away. The fold may state the quiet first - a loaded box delivers the frames in
-/// one batch, a seed replaces the whole reading at once - and answering there hands back the turn
-/// that STARTED the job, which is the one answer this wait exists to withhold.
+/// armed on goes away. The fold may state the quiet first, since a loaded box delivers the frames
+/// in one batch and a seed replaces the reading at once; answering there hands back the old turn.
 #[test]
 fn an_armed_wait_ends_on_a_turn_boundary_and_not_on_the_job_clearing() {
     let mut reading = State::of("s-wait");
@@ -1744,9 +1739,9 @@ fn a_card_from_a_sibling_session_is_known_by_its_id() {
     assert!(!a_siblings_card("", "adj-s-1-0001", false));
 }
 
-/// A question id's number is the asking daemon's start instant, so it is far longer than the
-/// `0001` an id used to end with. The asker is still everything before the last `-`: a longer
-/// number does not turn this session's own card into a sibling's, or a sibling's into nobody's.
+/// A question id's number is the asking daemon's start instant, far longer than a four-digit
+/// counter. The asker is still everything before the last `-`: a longer number does not turn this
+/// session's own card into a sibling's, or a sibling's into nobody's.
 #[test]
 fn a_siblings_card_is_read_from_a_question_id_whose_number_is_a_start_instant() {
     let me = "s-1798285433757357037";

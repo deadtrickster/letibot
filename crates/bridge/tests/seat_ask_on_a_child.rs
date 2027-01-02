@@ -1,8 +1,6 @@
-//! A seat's own operator question is not an ask on the child its row waits for. The daemon
-//! is real and in-process, started as the bridge starts a seat's child (`--parent-seat`), over a
-//! store that already holds the seat's board: the daemon's first idle pass is the one that relayed
-//! it. A `wait` on the child then answered exit 10 with the seat's question, addressed back to the
-//! seat - a card the seat could answer for the operator.
+//! A seat's own operator question is not an ask on the child its row waits for. A real in-process
+//! daemon, started as the bridge starts a seat's child (`--parent-seat`), has the seat's board in
+//! its store: its first idle pass relays the question, and a `wait` on the child must not take it.
 
 #[path = "support/world.rs"]
 mod world;

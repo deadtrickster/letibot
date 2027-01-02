@@ -199,8 +199,7 @@ pub fn turn_finished(turn_id: &str) -> SessionEvent {
             predicted_tokens: 42,
             cost_micros_usd: None,
             lifetime_cost_micros_usd: None,
-            // Nothing measured: a fixture is not served by a slot, and the checked-in acceptance
-            // fixture is this event byte for byte.
+            // Nothing measured: a fixture is not served by a slot that could compare anything.
             served: Served::default(),
         },
         timings: Timings {
@@ -209,8 +208,7 @@ pub fn turn_finished(turn_id: &str) -> SessionEvent {
             wall_ms: 950,
         },
         ends_turn: true,
-        // Nothing measured, for the reason `served` above says: no slot served this fixture, so
-        // nothing compared its prompt against a previous one.
+        // Nothing measured: no slot served this fixture, so nothing compared its prompt.
         prefix_check: None,
         dialect_template_sha: String::new(),
     }
@@ -667,11 +665,9 @@ fn short_alias_at(temp: std::path::PathBuf, link: &str) -> std::path::PathBuf {
     }
 }
 
-/// A scratch name under [`scratch_root`] that no other call in this process can mint:
-/// `<prefix>-<pid>-<clock ns>-<counter>`. The counter is the guarantee: two tests released
-/// together can read the same nanosecond, and two fixtures sharing a name share a session store.
-/// A later run can reuse the pid, so a caller wanting an empty directory clears the name first.
-/// Nothing is created here, because a caller may want a socket or a file, not a dir.
+/// A scratch name under [`scratch_root`] no other call in this process can mint:
+/// `<prefix>-<pid>-<clock ns>-<counter>`. The counter is the guarantee: tests released together
+/// read the same nanosecond, and sharing a name means sharing a session store. Nothing is made.
 pub fn scratch(prefix: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -706,20 +702,9 @@ pub fn socket_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     link.join(name)
 }
 
-/// The directory a fixture hands `$LETIBOT_ROOM_SHORT_DIR`, so its daemon's room files stay inside
-/// `scratch`.
-///
-/// `letibot_room::room_dir` keeps a room's socket, lease and chat state in `$XDG_DATA_HOME/letibot`
-/// while `room-<host key>.sock` fits `sun_path`, and falls back to `$LETIBOT_ROOM_SHORT_DIR` when it
-/// does not. A fixture's scratch is exactly that deep case once the host name is long, and the
-/// fallback default is the shared `/tmp/letibot-<uid>` - outside the scratch, so the `Drop` that
-/// removes the scratch never reaps those files and they outlive the test on a check box.
-///
-/// The room's own directory is made under `scratch` and reached through a short symlink, the way
-/// [`socket_path`] reaches a deep dir: the path the coordinator binds is short, the files go with
-/// the scratch. The link is named `<prefix><pid>-<n>`, so [`sweep_dead_links`] takes it when this
-/// process is gone and a fixture killed mid-run leaves no more than an empty directory behind,
-/// which its scratch's `Drop` has already taken.
+/// The directory a fixture hands `$LETIBOT_ROOM_SHORT_DIR`: its room files must stay in scratch,
+/// and a deep scratch plus a long host name is the case where `room_dir` falls back to shared
+/// `/tmp`, which the scratch's `Drop` never reaps. Reached by a short symlink into scratch.
 pub fn room_short_root(scratch: &std::path::Path) -> std::path::PathBuf {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let dir = scratch.join("room");

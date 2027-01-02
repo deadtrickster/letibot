@@ -388,11 +388,9 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         refused.contains(&format!("leticode --session {alone}")),
         "and names the session: {refused}"
     );
-    // Asking the SAME thing again is refused as fast as the first time. The daemon's
-    // sentence is the same bytes both times, so a bridge that recognised a refusal by its words
-    // read the second one as the refusal it was already holding and waited out the whole
-    // patience - which is how `leticode_mode allow-all` held a Claude Code session's stdio loop
-    // for 120 s.
+    // Asking the SAME thing again is refused as fast as the first time: the daemon's sentence is
+    // the same bytes both times, so a bridge that recognised a refusal by its words would read the
+    // second as one it already holds and wait out the whole patience.
     let began = Instant::now();
     let again = bridge
         .set_mode_within(&alone, "allow-all", Duration::from_secs(5))
@@ -560,10 +558,9 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         "read-only"
     );
 
-    // --- a head's `/mode` still records the project ---------------------------
-    // The other door, and the only one the operator types into: what it writes is what every
-    // later session in this checkout opens on. That is the difference between it and a seat's
-    // call, and it must survive the seat's call learning to move one session alone.
+    // A head's `/mode` records the project, unlike a seat's call: the operator types into this
+    // door, and what it writes is what every later session in this checkout opens on, so it must
+    // survive the seat's call learning to move one session alone.
     let (mut typing, _hello, reader) = HeadClient::attach(
         &world.socket,
         &plain,

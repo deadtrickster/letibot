@@ -1,7 +1,6 @@
 //! A session that was closed or archived ended BY DESIGN, and the holder is told it ended - not
-//! that its daemon failed. `failed:` is the line that sends an orchestrator off to investigate a
-//! dead session and a package that was shut down on purpose is not one. The daemon's own `Bye` says
-//! which ending it is (`protocol::bye`); this is what a head does with the session-ending kinds.
+//! that its daemon failed. `failed:` sends an orchestrator off to investigate a dead session, and
+//! a package shut down on purpose is not one. The daemon's own `Bye` says which ending it is.
 
 use std::path::PathBuf;
 use std::sync::Arc;

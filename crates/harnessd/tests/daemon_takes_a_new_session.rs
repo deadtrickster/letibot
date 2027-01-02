@@ -1,18 +1,6 @@
-//! The folder whose package closed is served again, over the real daemon.
-//!
-//! The rule this measures changed on 2026-12-29: the daemon that closed its LAST session leaves
-//! (`crates/harnessd/tests/stop_ends_the_daemon.rs`), because a daemon that stays up on the build
-//! it started with is a daemon the next `leticode_start` joins instead of the one since installed.
-//! So the promise belongs to the FOLDER and not to the process: the close ends that daemon, and the
-//! next start on the same socket and store opens the next package and runs it.
-//!
-//! What this test used to assert - ONE daemon closing its only session and then minting the next one
-//! over a bare attach - is the behaviour that fix removes. A control seat is what a daemon that was
-//! ALREADY up and holds none answers with (the bridge's `create_after_close.rs`, a queue daemon that
-//! is never the one that leaves); a package daemon that has closed its last session is gone, and a
-//! start that starts the daemon takes the session the daemon opens from its own command line
-//! (`start_on`'s `d.started` branch), it does not mint one. The leave cannot race a start: it is
-//! armed by a `close`, and a daemon that has not opened its first session has closed none.
+//! The folder whose package closed is served again, over the real daemon. The promise belongs to
+//! the FOLDER, not the process: a daemon that closed its last session leaves, and the next start
+//! on the same socket and store opens the next package and runs it.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -269,11 +257,9 @@ fn a_folder_whose_package_closed_takes_the_next_one_and_runs_it() {
         "the daemon must say why it left: {said}"
     );
 
-    // The folder takes the next package: a daemon on the same socket and the same store, which is
-    // what `leticode_start` starts once the old one has left. It opens the session its command line
-    // names - `--session` is how a package's id is known before the session exists - so there is no
-    // control seat here, and the assertion is that the folder is servable again, not that one
-    // process served both packages.
+    // The folder takes the next package: a daemon on the same socket and store, which is what
+    // `leticode_start` starts once the old one left. It opens the session its command line names
+    // (`--session`), so the assertion is that the folder is servable again, not one process both.
     let second = start(&home, NEXT);
     let (mut head, hello, _reader) = HeadClient::attach(&socket, NEXT, 0, "tui", "dead", caps())
         .expect("a head holds the next package");

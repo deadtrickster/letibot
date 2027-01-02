@@ -16,10 +16,9 @@ pub(crate) struct OperatorAsk {
     pub(crate) options: Vec<String>,
 }
 
-/// A question card the person put away with Esc: still pending, nothing sent. Esc is not an answer of any kind,
-/// and it keeps the decision, the words typed in its box and the highlight, so alt-a puts it back. `session_id` is
-/// where it was asked, so a switch never brings it back over the wrong conversation. `in_field`: whether its
-/// reply box held words when it went, so alt-a puts it back in the box, to them.
+/// A question card put away with Esc: still pending, nothing sent; Esc is not an answer.
+/// It keeps the decision, the box's words (`in_field`) and the highlight, so alt-a puts it back;
+/// `session_id` is where it was asked, so a switch never brings it back over another conversation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AwayCard {
     pub(crate) session_id: String,
@@ -110,8 +109,9 @@ impl App {
             None => asks.into_iter().next(),
         };
         let Some(ask) = ask else {
-            // A board already read says `nothing` and not `still being read`: the settings row may still quote a
-            // question the row no longer carries, and telling the person to press alt-a again repeats a stale sentence.
+            // A board already read says `nothing`, not `still being read`: the settings row may
+            // still quote a question the row does not carry, and telling the person to press
+            // alt-a again repeats a stale sentence.
             let unread = self.asks_setting.is_some() && !self.board_read_here();
             self.say(if unread {
                 "the board is still being read — alt-a again in a moment"
@@ -253,10 +253,9 @@ impl App {
         }
     }
 
-    /// Esc on a card: put it away and answer nothing, since it is neither an abstention nor a denial, and
-    /// the resident line keeps saying so. The words in its reply box go with it: they were an answer
-    /// on its way, and alt-a brings both back. Only reached while the composer has the keys - with
-    /// the card's own, Esc is the way back down to the prompt.
+    /// Esc on a card: put it away and answer nothing - neither an abstention nor a denial, and
+    /// the resident line keeps saying so. The words in its reply box go with it, and alt-a brings
+    /// both back. Reached only while the composer has the keys.
     pub(crate) fn put_question_away(&mut self) {
         let Some(d) = self.open.first() else {
             return;
@@ -327,9 +326,9 @@ impl App {
         }
     }
 
-    /// The board moved, so a todo card whose row no longer asks is closed and one put away is forgotten: another head
-    /// answered the row or the model completed it, and answering a card nobody was waiting on sent an answer for a
-    /// question that was gone.
+    /// The board moved, so a todo card whose row does not ask is closed and one put away is
+    /// forgotten: another head answered the row or the model completed it, and answering a card
+    /// nobody waits on would send an answer for a question that is gone.
     pub(crate) fn prune_todo_asks(&mut self) {
         let asks = self.operator_asks();
         let live = |req_id: &str, question: &str| {
@@ -410,10 +409,9 @@ impl App {
         }
     }
 
-    /// The daemon refused an answer this head sent - its card goes back in front, the
-    /// marked row as it was. `false` when `request` was not an answer of ours. A refusal that
-    /// says the decision is no longer open puts nothing back: it was settled elsewhere, or its
-    /// deadline passed (the daemon's expired sentence begins with the same words).
+    /// The daemon refused an answer this head sent - its card goes back in front, the marked row
+    /// as it was; `false` when `request` was not an answer of ours. A refusal that says the decision
+    /// is not open puts nothing back: it was settled elsewhere, or its deadline passed.
     pub(crate) fn answer_refused(&mut self, request: &str, reason: &str) -> bool {
         let Some(i) = self
             .answering
@@ -427,10 +425,9 @@ impl App {
             self.open.insert(0, a.decision.clone());
             self.sel_for = a.decision.req_id.clone();
             self.sel = a.sel;
-            // The card comes back as it left, its words already spent and its box empty: it has the
-            // keys again only if nothing new is in the composer - a line typed while the answer was
-            // away is the operator's (`App::card_focus`). `sync_front` does not ask, since the id is
-            // preset.
+            // The card comes back as it left, its words spent and its box empty: it has the keys
+            // again only if the composer has nothing new - a line typed while the answer was away
+            // is the operator's (`App::card_focus`). `sync_front` does not ask; the id is preset.
             self.card_field = Editor::new();
             self.card_focus = self.editor.text().is_empty() && decision_rows(&a.decision) > 0;
             self.card_in_field = false;
@@ -510,10 +507,9 @@ impl App {
             if !front.is_empty() && (self.todo_draft.is_some() || self.key_ask.is_some()) {
                 self.say("a decision is waiting behind this card — enter or esc it, then answer");
             }
-            // The line in the composer is the operator's, always: a card answers from its own rows
-            // and its own box, never from it. A card with rows that comes up over an empty
-            // composer has the keys from the start - Enter answers its marked row - and one that
-            // comes up over a line, or has no rows, waits for ↑, `tab` or a click.
+            // The composer's line is the operator's, always: a card answers from its own rows and
+            // its own box. A card with rows over an empty composer has the keys from the start - Enter
+            // answers its marked row; one over a line or no rows waits for ↑, `tab` or a click.
             if !front.is_empty() {
                 let rows = decision_rows(&self.open[0]);
                 self.card_focus = self.editor.text().is_empty() && rows > 0;
@@ -528,8 +524,7 @@ impl App {
         }
         // An unfocused card takes the keys when the composer's line GOES - sent, queued, cleared,
         // backspaced away - not whenever the composer is empty: a `tab` away over an empty line
-        // leaves the composer the operator's, to type into. Only a card with rows takes them this
-        // way; one with only a reply box is entered deliberately.
+        // leaves the composer the operator's. Only a card with rows takes them this way.
         let empty = self.editor.text().is_empty();
         if !front.is_empty()
             && !self.card_focus
@@ -751,9 +746,8 @@ impl App {
             Ok(b) => b,
             Err(e) => {
                 // Not marked - see the docstring: the file may still be written. The sentence says
-                // what the failure MEANS and what to do about it; the io error's own words are the
-                // detail behind it rather than the message ("No such file or directory (os error 2)"
-                // is not a thing a person acts on).
+                // what the failure MEANS and what to do; the io error's own words are the detail
+                // behind it, not the message.
                 let (what, what_to_do) = match e.kind() {
                     std::io::ErrorKind::NotFound => (
                         "there is no such file",
@@ -975,8 +969,8 @@ impl App {
         }
     }
 
-    /// Re-read `TODO.md` when it has changed since the last read, and not otherwise: called on open and before every
-    /// draw. A failed `stat` reads again, so the pane's *no TODO.md* line is said either way.
+    /// Re-read `TODO.md` when it has changed since the last read, and not otherwise: called on open
+    /// and before every draw. A failed `stat` reads again, so the pane's `no TODO.md` line is said.
     pub(crate) fn refresh_repo_todos(&mut self) {
         // Resolved, like the read it guards: the mtime watch and the parse must look at the same file, or a nested
         // layout re-reads on every draw. Both ask `todos_path`.
@@ -1060,8 +1054,8 @@ impl App {
                 Some(slug) => format!("{h} · {slug}"),
                 None => h.clone(),
             },
-            // A child by its name when it has one - `…14688401 · fix-login`, the handle first
-            // as a job's is (`j97 · pg-timing`) - and by its role when it has none, as before.
+            // A child by its name when it has one - the handle first, as a job's is
+            // (`j97 · pg-timing`) - and by its role when it has none.
             WaitOn::Child(id) => {
                 let short = letibot_sessionlog::registry::short_id(id);
                 let row = self.subagents.iter().find(|s| s.session_id == *id);
@@ -1085,7 +1079,7 @@ impl App {
     }
 
     /// A job's slug, as the head knows it: the daemon's job table first, then a completion
-    /// notice on the conversation for a job the table no longer lists. `None` for a job nobody
+    /// notice on the conversation for a job the table does not list. `None` for a job nobody
     /// named and for one the head has never heard of - nothing is invented from the command.
     pub(crate) fn job_slug(&self, handle: &str) -> Option<String> {
         match self.jobs.iter().find(|j| j.id == handle) {

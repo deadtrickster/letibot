@@ -622,8 +622,7 @@ const DEPTH_MAX: u32 = 24;
 
 /// The folder's schema, as a shape this host checks. The file is the contract and stays the only
 /// copy of it: this drops the documentation keys the host refuses, then walks every node a check
-/// reaches, so a keyword the host does not enforce stops the run before a session is spent rather
-/// than after every answer it could not have accepted.
+/// reaches, so an unenforced keyword stops the run before a session is spent.
 fn answer_shape(text: &str, file: &str) -> Result<Value, Error> {
     let value: Value = serde_json::from_str(text.trim())
         .map_err(|e| Error::Own(format!("{file} is not the JSON I read it as: {e}")))?;

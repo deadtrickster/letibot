@@ -3,8 +3,8 @@ use letibot_transcript::{SystemOrigin, ToolCall};
 
 const ROOT: &str = "/home/u/.cache/letibot/gc/box/s-1798116904262715545/wt/peer-seat-facts";
 
-/// Cut from `s-1798116904262715545#t0`: the items that carry the branch, the commit, the jobs,
-/// the refusals and the edits, with long bodies shortened.
+/// The items that carry the branch, the commit, the jobs, the refusals and the edits,
+/// with long bodies shortened.
 fn fixture() -> Vec<TranscriptItem> {
     serde_json::from_str(include_str!("../../tests/fixtures/peer-seat-facts-t0.json"))
         .expect("the fixture parses as transcript items")

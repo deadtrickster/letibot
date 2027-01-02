@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS recall_unit (
 CREATE INDEX IF NOT EXISTS recall_unit_by_session ON recall_unit (session, at_ms);
 "#;
 
-/// One unit of the conversation the prompt no longer carries.
+/// One unit of the conversation the prompt does not carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecallUnit {
     pub unit: String,

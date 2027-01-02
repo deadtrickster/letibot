@@ -296,10 +296,9 @@ fn schema_read(plan: &Plan) -> Command {
     ledger(plan, &["schema", "--json"])
 }
 
-/// The review shape out of that document, as a schema this host checks: a `$ref` into its own
-/// `$defs`, which the host resolves. `reviewed_by` and `reviewed_at` stop being required, because
-/// those two are the ledger's to write — `set --by` names who decided, and its own clock says when.
-/// A reviewer that answers them anyway is not the record.
+/// The review shape, as a schema this host checks: a `$ref` into its own `$defs`, which the host
+/// resolves. `reviewed_by` and `reviewed_at` stop being required, because the ledger writes them
+/// with `set --by` and its own clock; a reviewer that answers them anyway is not the record.
 fn review_shape(text: &str) -> Result<Value, Error> {
     let doc: Value = serde_json::from_str(text.trim()).map_err(|e| {
         Error::Own(format!(
@@ -410,11 +409,8 @@ fn brief(row: &Row, repo: &str) -> String {
 }
 
 /// One row, as far as this workflow reads it. The rest is the ledger's and goes back untouched.
-///
-/// Three of these the ledger writes as `null` for some kinds of row — a worktree has no ref and no
-/// newest date, a stash no subject count — and `#[serde(default)]` alone does not cover a null that
-/// is there. It reads as the empty value: the null is the scan's honest answer, and the row is still
-/// a row that wants a review.
+/// Some fields the ledger writes as `null` (a worktree has no ref, a stash no subject count), and
+/// `#[serde(default)]` does not cover a null that is there, so it reads as the empty value.
 #[derive(Debug, Deserialize)]
 struct Row {
     id: String,

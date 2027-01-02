@@ -1,12 +1,6 @@
-//! A running daemon changes its own log level over the socket, live: `warn` prints the periodic
-//! memwatch reading not at all, `/log-level debug` makes the NEXT one print, and `/log-level warn`
-//! makes the one after it stop. The switch is the daemon's process acting on itself - no restart,
-//! no session opened, no second daemon - which is the whole claim this test is for.
-//!
-//! The observable is the daemon's own stderr (its log): memwatch's per-minute line is the `debug`
-//! class, so it is absent at the default `warn`, appears within a tick or two of switching to
-//! `debug`, and goes quiet again on switching back. `LETIBOT_MEMWATCH_SECS=1` makes a tick one
-//! second so the test waits seconds, not minutes.
+//! A running daemon changes its own log level over the socket, live: memwatch's per-minute line
+//! is absent at the default `warn`, prints within a tick or two of `/log-level debug`, and stops
+//! again on `/log-level warn`. `LETIBOT_MEMWATCH_SECS=1` makes a tick one second.
 
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -97,10 +91,8 @@ fn start(home: &Path) -> Daemon {
 }
 
 /// Attach as a head would (a bare attach, which lands on the daemon's own session) and hand back
-/// the pair that speaks the wire. The socket is bound before the session is opened, so a connect
-/// can be reset while the daemon is still starting: retry until it seats us, within the test's
-/// patience. The read timeout is the test's patience: a daemon that stops answering ends the
-/// test rather than hanging it.
+/// the wire pair. The socket is bound before the session opens, so a connect can be reset while
+/// the daemon starts: retry within the test's patience, which is also the read timeout.
 fn attach(socket: &Path) -> (FrameWriter<UnixStream>, FrameReader<UnixStream>) {
     let deadline = Instant::now() + PATIENCE;
     loop {
@@ -251,9 +243,8 @@ fn a_running_daemon_moves_its_log_level_live_and_the_log_follows() {
     let (mut writer, mut reader) = attach(&socket);
 
     // The default is `warn`, and `warn` is quiet: wait for a tick to be recorded (the metrics
-    // sample) and memwatch's reading - the line that took a box's log to 20 MB - is not there.
-    // This is the baseline the switch is measured against, so a daemon that printed it at the
-    // default would fail here, not below.
+    // sample) and check memwatch's reading is not there. This is the baseline the switch is
+    // measured against, so a daemon that printed it at the default would fail here, not below.
     let metrics = home.join("metrics.db");
     wait_for("memwatch's first tick at `warn`", || {
         mem_samples(&metrics) >= 1

@@ -9,11 +9,9 @@ use crate::is_gatekeeper_session;
 /// than in the bridge because two crates must agree on it.
 pub const MCP_IDENTITY: &str = "letibot-mcp";
 
-/// The identity the browser bridge attaches under. A program holding a head, like
-/// [`MCP_IDENTITY`], and one whose words are still the person's - the question a browser page asks
-/// goes to the model in their name - so it is NOT an [`is_agent_identity`]. What a program may never
-/// do is decide for a person: `letibot_harnessd`'s `waiting::a_persons_head` is the one test of that,
-/// and no head attached under this name is a person's.
+/// The identity the browser bridge attaches under: a program holding a head, like
+/// [`MCP_IDENTITY`], whose words are still the person's, so it is NOT an [`is_agent_identity`].
+/// No head attached under this name is a person's: it may never decide for one.
 pub const BROWSER_IDENTITY: &str = "letibot-browser";
 
 /// An identity that is a program and not a person's head: the bridge, a daemon-submitted agent
@@ -220,12 +218,8 @@ pub fn is_shadow(row: &GroupRow<'_>) -> bool {
 }
 
 /// Is this row one of the harness's own agents rather than anything a person or a session opened?
-/// A shadow's record, the review queue's session and its reviewers, the notes keeper.
-///
-/// Every one of them hangs off a parent edge, so a reader that asks *is this a child of mine?*
-/// takes them all unless it asks this first: that is what puts a shadow in a subagents pane and
-/// in a session list beside the conversation it watches. Every mark is a word the store holds, so
-/// a child whose seat is `explore` or `coder` is never one of these.
+/// A shadow's record, the review queue's session and its reviewers, the notes keeper. Every one
+/// hangs off a parent edge, so a children list asks this first; the marks are store words.
 pub fn is_daemon_helper(row: &GroupRow<'_>) -> bool {
     is_shadow(row) || is_queue_work(row) || is_keeper(row)
 }
@@ -254,10 +248,8 @@ impl crate::registry::SessionBrief {
     }
 
     /// A session `parent` spawned: the parent edge, and NOT one of the harness's own agents.
-    ///
-    /// The one test every children list reads - the subagents pane, `task_result`'s list, the
-    /// bridge's holds - so a shadow is nobody's child and a `task` child is somebody's, whatever
-    /// seat its spawn gave it.
+    /// The one test every children list reads, so a shadow is nobody's child and a `task` child is
+    /// somebody's, whatever seat its spawn gave it.
     pub fn is_child_of(&self, parent: &str) -> bool {
         !self.is_daemon_helper() && self.parent_session_id.as_deref() == Some(parent)
     }

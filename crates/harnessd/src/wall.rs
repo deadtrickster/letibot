@@ -68,9 +68,8 @@ impl Fold {
     }
 }
 
-/// The release margin, in headrooms. A stuck session is re-armed when a measured count
-/// is under `window − RELEASE_HEADROOMS × headroom` - at 1,000,000 with the sixteenth
-/// reserve, under 875,000.
+/// The release margin, in headrooms: a stuck session re-arms when a measured count is
+/// under `window − RELEASE_HEADROOMS × headroom`.
 pub const RELEASE_HEADROOMS: u64 = 2;
 
 /// The wall, in the units a measurement is in - the window as configured and its
@@ -195,10 +194,9 @@ impl WallControl {
         }
     }
 
-    /// A fold landed on `transcript`. Returns whether the session was `Stuck`
-    /// before it - a fold the operator asked for (`/compact`) restarts the ladder, and
-    /// the stuck pair on the store row has to go with it. `kept` is what the base carries most
-    /// of, which the estimate's next reader needs.
+    /// A fold landed on `transcript`; returns whether the session was `Stuck` before it, so a
+    /// `/compact` restarts the ladder and clears the store row's stuck pair. `kept` is what the
+    /// base carries most of, which the estimate's next reader needs.
     pub fn folded(
         &mut self,
         fold: Fold,
@@ -473,12 +471,8 @@ mod tests {
     }
 
     /// A fold whose estimate said it fitted and whose measurement said otherwise hands the reader
-    /// the estimate AND what the base carries most of - and hands it over once, because the state it
-    /// leaves is `Escalating` and nothing measures that word again.
-    ///
-    /// The distinction this pins: `Escalated` is also what a fold that never claimed to fit
-    /// produces, and there the estimate is not news. Only the fold that promised room it did not
-    /// have has an estimate worth saying.
+    /// the estimate and what the base carries most of, once: it leaves `Escalating`, which nothing
+    /// measures again. Only a fold that promised room it lacked has an estimate worth saying.
     #[test]
     fn a_fold_that_promised_room_and_did_not_says_so_once_with_what_the_base_carries() {
         let mut c = WallControl::default();

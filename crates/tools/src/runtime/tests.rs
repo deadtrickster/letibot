@@ -377,10 +377,9 @@ impl crate::backend::ExecBackend for ViewHeld {
     }
 }
 
-/// THE REPORT'S DEFECT, as the model read it: the answer to the card left a note saying the session's
-/// own workspace was now READ-ONLY, and every later write in it was `EROFS`. A grant adds reach or it
-/// adds nothing - so a path the view already holds at a write is not bound at all, and the note says
-/// the view did not move.
+/// A grant adds reach or it adds nothing: a path the view already holds at a write is not bound at
+/// all, and the note says the view did not move. A read-only bind over a writable path would turn
+/// every later write in the workspace into `EROFS`.
 #[test]
 fn a_read_grant_for_a_path_the_view_already_holds_binds_nothing_and_says_so() {
     let bound = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -425,10 +424,8 @@ fn a_read_grant_for_a_path_the_view_already_holds_binds_nothing_and_says_so() {
 }
 
 /// The WIDE seat is the operator's own machine, and it is masked: `~/.config/letibot` is an empty
-/// tmpfs in every seat, and a granted identity file inside it shows through because
-/// `config_dir::readable` builds the hole from the grant list. So "already writable" is the wrong
-/// question there - everything is - and this door must bind the grant rather than tell the model
-/// the path was already in the view.
+/// tmpfs, and a granted identity file shows through because `config_dir::readable` builds the hole
+/// from the grant list. So "already writable" is the wrong question there.
 #[test]
 fn a_wide_views_read_grant_that_lands_in_a_mask_hole_is_bound() {
     let bound = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

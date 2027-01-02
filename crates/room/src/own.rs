@@ -50,7 +50,7 @@ pub struct Claim {
     pub hand: Option<Hand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<Ended>,
-    /// The operator was told its owner stopped; cleared when the owner is back.
+    /// Set once the operator has been told its owner stopped; cleared when the owner is back.
     #[serde(default)]
     pub flagged: bool,
 }
@@ -66,7 +66,7 @@ impl Claim {
             .saturating_sub(now)
     }
 
-    /// `crates/room/** 52m left`, with a pending handover when there is one.
+    /// The claim as one line: the scope, how much of its lease is left, and a pending handover.
     pub fn line(&self, now: u64) -> String {
         let mut s = format!("{} {} left", self.scope, duration(self.left_ms(now)));
         if let Some(h) = &self.hand {

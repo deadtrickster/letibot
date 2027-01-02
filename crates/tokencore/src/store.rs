@@ -208,9 +208,9 @@ pub const MEASURED_SQL: &str = "consulted = 1";
 /// have done. `granted` and `revoked` only - `upheld` is the operator agreeing, and
 /// counting it here made the number mean "ruled on" while wearing the name of "differ".
 pub const DISAGREEMENT_SQL: &str = "operator_kind IN ('granted', 'revoked')";
-/// A model decided the call itself, which is neither of the two above and had no
-/// name before this: `automode` lets the oracle's own verdict admit, and at `/supervised`
-/// the oracle only advises while a person decides.
+/// A model decided the call itself, which is neither of the two above: `automode` lets the
+/// oracle's own verdict admit, and at `/supervised` the oracle only advises while a person
+/// decides.
 pub const MODEL_DECIDED_SQL: &str = "verdict_by LIKE 'model%'";
 
 /// What the corpus holds, for the disclosure and `/gate corpus`. The split that matters is
@@ -317,11 +317,9 @@ CREATE INDEX IF NOT EXISTS transcript_by_session ON transcript (session_id, crea
 CREATE INDEX IF NOT EXISTS session_by_parent ON session (parent_session_id);
 ";
 
-/// The NAME rule, in the file rather than in a read before a write (v62): one live main session of
-/// one folder to a name. The predicate is the rule's scope exactly - a child (`parent_session_id`)
-/// and an archived row are not names the store must keep unique, and a row nobody has named has
-/// no name to clash with. A batch of its own rather than a line on [`SESSION_INDEXES_SQL`], because
-/// an arm that runs an older batch must not be read as the one that made this.
+/// The NAME rule, in the file rather than in a read before a write: one live main session of one
+/// folder to a name. A child, an archived row and a row nobody named are outside its scope. Its own
+/// batch, so an arm that runs an older batch is not read as the one that made this.
 pub const NAME_INDEX_SQL: &str = "
 CREATE UNIQUE INDEX IF NOT EXISTS session_live_name
     ON session (workspace_canon, name_slug)
@@ -1264,9 +1262,8 @@ pub enum MergeGateOutcome {
 pub const TODO_ROW_MAX_BYTES: usize = 4 * 1024;
 
 /// The other half of the pair above: a board is a plan, and more rows than this is a runaway
-/// write rather than a plan anybody reads. Bounds the OPEN rows - pending and in_progress - a
-/// board holds; completed rows never leave the board, so a cap over every row would wedge a
-/// busy session out with no move that clears it.
+/// write. Bounds the OPEN rows (pending and in_progress); completed rows never leave the board,
+/// so a cap over every row would wedge a busy session out with no move that clears it.
 pub const TODO_ROWS_MAX: usize = 256;
 
 /// The separator between a row's title and its detail. The board has no second field and needs
@@ -1326,18 +1323,13 @@ pub struct TodoItem {
     #[serde(default)]
     pub needs: Vec<TodoNeed>,
     /// How much the row matters: [`TODO_PRIORITY_URGENT`] is the top, [`TODO_PRIORITY_LOW`] the
-    /// bottom, and `None` is the ordinary row. `serde(default)` for the same reason `by` is: the
-    /// list is one JSON blob per board, so a row written before this key exists needs no migration.
-    /// It reads back as the plain row it always was, and a board written by a build that knows the
-    /// key survives a downgrade with the word kept in the blob and unread. Unset is skipped on the
-    /// way out, so a board of ordinary rows is the same blob, byte for byte, as the one every build
-    /// before this wrote and read.
+    /// bottom, `None` the ordinary row. `serde(default)` because the board is one JSON blob, and
+    /// unset is skipped on the way out, so an ordinary board's blob is unchanged byte for byte.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     /// The SEAT that raised this row on a board which is not its own (`cc@rano`). `by` says
-    /// operator, model, queue or a peer, which on a shared seat board does not say WHICH seat
-    /// asked for the work; this is that word, and `None` - left out of the blob - is the board's
-    /// own author.
+    /// operator, model, queue or a peer, which does not say WHICH seat asked; `None` - left out
+    /// of the blob - is the board's own author.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raised_by: Option<String>,
 }
@@ -1401,15 +1393,13 @@ pub enum TodoNeed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since_ms: Option<u64>,
     },
-    /// Another BOARD's row: an external seat's (`cc@<folder>`) or another session's of this project,
-    /// by that board's name and the row's exact words. The wait sweep frees it the moment the row is
-    /// completed, and also when it is struck off or no longer on that board - a board is replaced
-    /// whole, so a row that is gone is a row somebody dropped.
+    /// Another BOARD's row: an external seat's (`cc@<folder>`) or another session's of this
+    /// project, by that board's name and the row's exact words. Freed when the row completes or
+    /// is struck off: a board is replaced whole, so a row that is gone is a row somebody dropped.
     Todo { seat: String, content: String },
     /// A row of the MERGE QUEUE, by the id `queue enqueue` answered (`m-…`): this row cannot start
-    /// until that branch has landed. Landed - including a landing found on origin after a failed
-    /// push - COMPLETES this todo and says so once; a row that ended without landing (failed,
-    /// timed out, conflict, withdrawn) frees the wait and leaves the todo open, with the reason.
+    /// until that branch has landed. Landed - including on origin after a failed push - completes
+    /// it; a row that ended without landing frees the wait and leaves the todo open.
     Queue { id: String },
     /// An [`TodoNeed::Operator`] edge that was answered: always met, the reply kept on the row.
     /// `ask` is the room's id when a peer replied, which a settle matches on; `default` so edges
@@ -1472,7 +1462,7 @@ pub enum TodoBy {
     Model,
     /// The operator wrote it in the pane. It is the same list, the same statuses and the same
     /// tool - the model can mark the operator's item done, and the nag in `harness.rs` picks it up
-    /// like any other, because it reads the board and the board no longer cares who wrote a row.
+    /// like any other, because it reads the board and the board does not care who wrote a row.
     Operator,
     /// A PARENT session wrote it on a CHILD's board: the author is `Parent <full parent session
     /// id>`, built by [`TodoBy::parent_of`] and never taken from a tool call, because the daemon
@@ -1791,15 +1781,10 @@ pub(crate) fn sessions_sql(filter: &str) -> String {
     )
 }
 
-/// One session's four history columns - current transcript, row count, last activity and last
-/// item - read from the file that holds its transcript, by the session id. A set fills them from
-/// each row's OWN project file, so a resume and `--continue` see the rows the index cannot.
-///
-/// Written as a batch because a listing of a daemon's whole store is one call with one id per
-/// session: the per-row spelling was one prepared statement and one round trip per session, all of
-/// them inside one retry and holding the store's single connection - the lock every other thread in
-/// the daemon queues on. [`HISTORY_BATCH`] ids per statement, and `at` is the caller's index into
-/// its own rows, so nothing searches for an id afterwards.
+/// One session's four history columns (transcript, row count, last activity, last item) by id,
+/// from the file holding its transcript; a set fills each from its OWN project file. Batched
+/// ([`HISTORY_BATCH`] ids per statement) so a listing takes the connection once, not per session;
+/// each row carries `at`, the caller's index into its own rows, so no id is searched for after.
 pub(crate) fn history_batch_sql(n: usize) -> String {
     let mut values = String::new();
     for i in 0..n.max(1) {
@@ -1844,10 +1829,9 @@ type HistoryRead = (usize, Option<String>, i64, Option<i64>, Option<String>);
 /// covering a store of hundreds of sessions in a handful of statements.
 pub(crate) const HISTORY_BATCH: usize = 256;
 
-/// The session list for a split set: same columns and order, with the four transcript columns
+/// The session list for a split set: same columns and order, the four transcript columns
 /// `NULL`/`0` because the index cannot read a project file, and `project` last - the key of the
-/// file [`history_batch_sql`] fills them from. Appended like every column before it, because the row is
-/// read BY POSITION.
+/// file [`history_batch_sql`] fills them from. Appended last, because the row is read BY POSITION.
 pub(crate) fn sessions_index_sql(filter: &str) -> String {
     format!(
         "SELECT s.id, s.title, s.model_id, s.dialect_sha, s.workspace_root, s.owner,
@@ -2080,9 +2064,8 @@ impl Store {
     }
 
     /// [`Store::open_set`] for a caller that must not create anything: a listing, or a question
-    /// about a session. A file that is not there is not opened, and a data directory with no
-    /// `shared.db` is refused by [`split::refuse_unsplit`]. Not `refuse_the_default_store`: this
-    /// door creates no row, and a listing of the operator's own store is a thing to ask for.
+    /// about a session. A missing file is not opened, and a data dir with no `shared.db` is refused
+    /// by [`split::refuse_unsplit`]; a listing of the operator's own store is a thing to ask.
     pub fn open_set_existing(dir: &Path, key: &str) -> Result<Self> {
         split::open_handle(dir, key, false)
     }
@@ -3158,7 +3141,7 @@ impl Store {
         }
         if from < 54 {
             // v54: an owner's last return to live, which the hard TTL runs from. NULL reads as the
-            // creation, which is what every earlier build measured from.
+            // creation.
             if self.probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'owner'")?
                 && !self.probe(
                     "SELECT 1 FROM pragma_table_info('owner') WHERE name = 'live_since_ms'",
@@ -3201,8 +3184,8 @@ impl Store {
             self.batch_for(file, transfer::IMPORT_PENDING_SQL)?;
         }
         if from < 58 {
-            // v58: an owner's latest close, which the work grace runs from. NULL reads as the
-            // first close, which is what every earlier build measured from.
+            // v58: an owner's latest close, which the work grace runs from. NULL reads as the first
+            // close.
             if self.probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'owner'")?
                 && !self.probe(
                     "SELECT 1 FROM pragma_table_info('owner') WHERE name = 'last_closed_ms'",
@@ -3239,11 +3222,8 @@ impl Store {
         }
         if from < 62 {
             // v62: a NAME is unique among the live main sessions of one folder - the canonical
-            // folder this row was written in and the key its title is filed under - and the file
-            // is what enforces it (`session_live_name`). Two columns the rule is keyed on, filled
-            // for every row already here, then the index. A store that already held two sessions
-            // of one folder under one name keeps the oldest and dashes the rest: the one that has
-            // been in use longest is the one a person means.
+            // folder and the title's key - enforced by the file's `session_live_name` index.
+            // Two sessions already sharing a name keep the oldest and dash the rest.
             if self.name_rule_ready()? {
                 if !self.probe(
                     "SELECT 1 FROM pragma_table_info('session') WHERE name = 'workspace_canon'",
@@ -3283,11 +3263,8 @@ impl Store {
         }
         if from < 65 {
             // v65: the seat that started a session. Additive: a NULLed column and its index, and
-            // true - no earlier session was written by a bridge that could say whose it was, so
-            // every row already here reads as *nobody said*, which is a hold no seat re-derives.
-            // Guarded by the TABLE and not by the name rule: a fixture's hand-written `session`
-            // table has no name columns and still takes this one, and the index must not be built
-            // on a column the arm did not add.
+            // true - every row already here reads as *nobody said*. Guarded by the TABLE, not the
+            // name rule: a fixture's hand-written `session` table takes this arm too.
             let table = self
                 .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
             if table {
@@ -3302,10 +3279,8 @@ impl Store {
         }
         if from < 66 {
             // v66: the instant a PERSON confirmed `allow-all` for a session, kept when the point
-            // later drops. Additive: a NULLed column, and true - no earlier row ever held a
-            // confirm apart from the point in force, so every row already here reads as *no confirm
-            // on record*, which is the hold it already was. Guarded by the TABLE and not by the v27
-            // arm that makes it: a fixture's hand-written `session_mode` table takes this one too.
+            // later drops. Additive: a NULLed column; every row already here reads as *no confirm
+            // on record*. Guarded by the TABLE, not the arm that makes it.
             let table = self.probe(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_mode'",
             )?;
@@ -3321,10 +3296,8 @@ impl Store {
         }
         if from < 67 {
             // v67: the cap `/subagents N` set on this session's running subagents. Additive: a
-            // NULLed column, and every row already here reads as *no override*, which is exactly
-            // what every session that never set one is. Guarded by the TABLE and not by the arm
-            // that makes it, because a fixture's hand-written `session` table takes this one too -
-            // the same reason the v64 and v65 arms ask rather than assume.
+            // NULLed column; every row already here reads as *no override*. Guarded by the TABLE,
+            // not the arm that makes it: a fixture's hand-written `session` takes this arm too.
             let table = self
                 .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
             let have = self
@@ -3336,11 +3309,8 @@ impl Store {
         }
         if from < 68 {
             // v68: whose the point on a session's row is - `own` for one a person or a seat chose,
-            // `inherited` for a record of the point a child was handed. Additive: a NULLed column,
-            // and every row already here reads as a CHOICE, which is what every row was before a
-            // child could record what it ran at. Guarded by the TABLE, not by the v27 arm that
-            // makes it, for the reason the v66 arm is: a fixture's hand-written `session_mode`
-            // table takes this one too.
+            // `inherited` for a record of the point a child was handed. Additive: a NULLed column;
+            // every row already here reads as a CHOICE. Guarded by the TABLE, as v66 is.
             let table = self.probe(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_mode'",
             )?;
@@ -3354,12 +3324,8 @@ impl Store {
         }
         if from < 69 {
             // v69: WHO stopped a child, for a row whose state is `killed`. Additive: a NULLed
-            // column, and every `killed` row already here reads as a person's stop, which is what
-            // it was - before this column the only door that wrote `killed` was a person's or a
-            // parent's `job_kill`. A stop the DAEMON made for its own reasons (the idle close, a
-            // shutdown, a VM reaped) is recorded with its cause and is not final: `task_resume`
-            // brings that child back. Guarded by the TABLE, as the v67 and v68 arms are, so a
-            // fixture's hand-written `subagent_run` table takes this one too.
+            // column; every `killed` row already here reads as a person's stop. A stop the DAEMON
+            // made (idle close, shutdown, VM reap) is not final: `task_resume` brings it back.
             let table = self.probe(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'subagent_run'",
             )?;
@@ -3372,13 +3338,9 @@ impl Store {
             }
         }
         if from < 70 {
-            // v70: the merge base a verdict was ASKED to diff from. Additive: a NULLed column, and
-            // every verdict already here is read as "judged the diff the row named then", which is
-            // what it judged. A review row's `base_sha` is written once at enqueue and never
-            // refreshed, so a branch whose target moved under it carries a base that is not its
-            // own; a reviewer now names the base it was given, and the row keeps it beside the
-            // verdict. Guarded by the TABLE, as the v67 to v69 arms are, so a fixture's
-            // hand-written `review_queue` takes this one too.
+            // v70: the merge base a verdict was ASKED to diff from. Additive: a NULLed column;
+            // every verdict already here reads as "judged the diff the row named then". A review
+            // row's `base_sha` is never refreshed, so the base the reviewer got is kept beside it.
             let table = self.probe(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_queue'",
             )?;
@@ -3469,9 +3431,8 @@ impl Store {
         }
         if from < 77 {
             // v77: a switch onto Claude Code the conversation has not been carried over for.
-            // Additive: a NULLed column, and every row already here reads as *nothing owed*, which is
-            // what every session that never switched onto the engine is. Guarded by the TABLE, as the
-            // v65 and v67 arms are, so a fixture's hand-written `session` table takes this one too.
+            // Additive: a NULLed column; every row already here reads as *nothing owed*. Guarded by
+            // the TABLE, as v65 and v67 are, so a fixture's hand-written `session` takes this too.
             let table = self
                 .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
             let have = self.probe(
@@ -3540,9 +3501,9 @@ impl Store {
         }
         if from < 84 {
             // v84: findings and their evidence: the three axes (our status, the upstream filing,
-            // the run verdicts) as rows, keyed by the `docs/review` front-matter id. Additive:
-            // new tables, box-wide like the v82 packages', so the v48 arm's rule keeps them out
-            // of a set's project file.
+            // the run verdicts) as rows, keyed by the `docs/review` front-matter id. Additive: new
+            // tables, box-wide like the v82 packages', so the v48 rule keeps them out of a project
+            // file.
             if split::holds_for(file, "finding")
                 && self.probe(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'",
@@ -3682,9 +3643,7 @@ impl Store {
 
     /// Every live row must carry the key its name is filed under, no two live rows of one folder
     /// may carry the same one, and the file must hold the index that says so. A build older than
-    /// v62 writes rows WITHOUT a key and reads a store without the index, so the migration alone
-    /// cannot keep a mixed box clean - this is the same repair, cheap when the file already says
-    /// what it should.
+    /// v62 writes rows WITHOUT a key, so this repair runs too, cheap when the file already agrees.
     fn repair_name_keys(&self) -> Result<()> {
         if !self.name_rule_ready()?
             || !self.probe("SELECT 1 FROM pragma_table_info('session') WHERE name = 'name_slug'")?
@@ -3816,11 +3775,9 @@ impl Store {
         })
     }
 
-    /// Insert a session's row. A name another live main session of the folder holds is DASHED, never
-    /// refused: a package, shadow, reviewer, restore or test writes through here and none of them may
-    /// fail to open. Only a person's typed name is refused (`rename_unique`, a head's NewSession, the
-    /// daemon's start), and the file's index is the race guard, so the dash retries on its refusal.
-    /// The title is written as given, byte for byte: the key is the slug, which trims for itself.
+    /// Insert a session's row. A name another live main session of the folder holds is DASHED,
+    /// never refused: a package, shadow, reviewer, restore or test writes through here and none
+    /// may fail to open. The file's index is the race guard, so the dash retries on its refusal.
     pub fn put_session(&self, rec: &SessionRecord) -> Result<()> {
         let base = rec.title.as_deref().filter(|t| !t.trim().is_empty());
         let mut title = base.map(str::to_string);
@@ -4269,10 +4226,9 @@ impl Store {
         )
     }
 
-    /// [`Store::append_items_with_context`], landing what rides beside the rows: the pending intents
-    /// whose delivery these rows ARE - each `(seq, id)` in `marks` closes intent `id` as row `seq` is
-    /// stored, at `mark_ms`, one file for both tables so there is never a row without its mark nor a
-    /// mark without its row - and each row's own `created_at`. See [`Landing`].
+    /// [`Store::append_items_with_context`], landing what rides beside the rows: the pending
+    /// intents whose delivery these rows ARE - each `(seq, id)` in `marks` closes intent `id` at
+    /// `mark_ms`, one file for both tables, so no row lacks its mark and no mark lacks its row.
     pub fn append_items_delivering<'a, I>(
         &self,
         transcript_id: &str,
@@ -4608,9 +4564,7 @@ impl Store {
 
     /// The session's current transcript and the ordinal its rows start at: how many rows the
     /// session wrote in the transcripts this one replaces. A fork restarts `seq` at 0, so an
-    /// ordinal handed to a reader that keeps it across reads — the cursor a chat replays by —
-    /// falls below the whole new transcript at the next compaction and it reads nothing after
-    /// that. The base is what lets such an ordinal keep growing with the session.
+    /// ordinal a reader keeps across a compaction is offset by this base.
     pub fn current_transcript_mark(&self, session_id: &str) -> Result<Option<(String, u32)>> {
         let Some(id) = self
             .at("transcript")
@@ -4730,8 +4684,7 @@ impl Store {
             } else if path.is_file() {
                 // Read-only: a listing is not a writer, and another project's file is another
                 // daemon's. `open_reader` cannot fail on a damaged file - sqlite reads the header
-                // at the first query - so the fill is where it is caught, and its rows stay as
-                // the index has them: one unreadable project must not answer nothing for the rest.
+                // at the first query - so the fill catches it; rows stay as the index has them.
                 if let Ok(reader) = Store::open_reader(&path) {
                     let _ = history_into(&reader.conn(), rows, &idxs);
                 }
@@ -4801,14 +4754,8 @@ impl Store {
     }
 
     /// Which project file this session's history is in, as the INDEX records it: the id's own
-    /// answer, so a caller never has to hash a folder to find one. `None` for an id this store
-    /// does not hold, for a row written before the column, and for a row that names nothing -
-    /// all of which a reader treats as *nothing recorded* rather than as an error.
-    ///
-    /// A hash of `workspace_root` is NOT this key for a session that has moved once
-    /// ([`Store::import_session`] rewrites the workspace and keeps the key) or whose daemon was
-    /// opened in another folder, and the file that hash names answers *no such session* rather
-    /// than *wrong file*.
+    /// answer, so a caller never hashes a folder. `None` for an id this store does not hold, a row
+    /// written before the column, or a row naming nothing; `workspace_root`'s hash is NOT this key.
     pub fn session_project(&self, id: &str) -> Result<Option<String>> {
         let conn = self.conn();
         let has: i64 = conn.query_row(
@@ -4831,9 +4778,8 @@ impl Store {
     }
 
     /// Name a session, or clear its name with an empty string. `session` carries no append-only
-    /// trigger and is not part of the chain: a title is metadata about a conversation, and
-    /// changing it changes no prompt byte. The name's key is written in the SAME statement, so the
-    /// file's unique index sees the new name at once and nothing can rename itself into a gap.
+    /// trigger: a title is metadata, and changing it changes no prompt byte. The name's key is
+    /// written in the SAME statement, so the file's unique index sees the new name at once.
     pub fn set_title(&self, id: &str, title: &str) -> Result<()> {
         let title = title.trim();
         let named = (!title.is_empty()).then_some(title);
@@ -4855,12 +4801,8 @@ impl Store {
     }
 
     /// [`Store::set_title`] for a name a person typed: refused when another live session of the
-    /// same folder already answers to it, by title (case-insensitive) or by [`slug_of`], because
-    /// `-r NAME` and `@NAME` must pick one. A name that reads as an id is refused too - an address
-    /// and a name must not be two spellings of one answer.
-    ///
-    /// The refusal is the FILE's (`session_live_name`), so two renames at once cannot both win;
-    /// the sentence is read back after it fires, which is why it can name the holder.
+    /// same folder answers to it, by title (case-insensitive) or [`slug_of`], or when it reads as
+    /// an id. The refusal is the FILE's (`session_live_name`), so two renames cannot both win.
     pub fn rename_unique(&self, id: &str, title: &str) -> Result<()> {
         if title.trim().is_empty() {
             return self.set_title(id, "");
@@ -4880,8 +4822,7 @@ impl Store {
 
     /// Give an unnamed session `base` as its name, with `-2`, `-3`... appended until the file takes
     /// it. `None` when the session already has a name, so a default never overwrites what a person
-    /// typed - including one typed between the read and the write, which is why the write itself
-    /// is spelled `title IS NULL`: the loser of that race reports `None` rather than overwriting.
+    /// typed; the write is spelled `title IS NULL` so the loser of that race reports `None`.
     pub fn name_default(&self, id: &str, base: &str) -> Result<Option<String>> {
         let base = base.trim();
         if base.is_empty() {
@@ -4917,9 +4858,8 @@ impl Store {
     }
 
     /// The conversations of `workspace` that a typed `name` means exactly: the same title
-    /// (case-insensitive) or the same [`slug_of`], among the LIVE ones - an archived session is
-    /// not in the list and must not answer a name a live session has taken over. Subagents are not
-    /// addressed by name. [`Store::meaning`] is the whole answer, with what else a name could mean.
+    /// (case-insensitive) or the same [`slug_of`], among the LIVE ones - an archived session must
+    /// not answer a name a live session has taken over. Subagents are not addressed by name.
     pub fn named_in(&self, workspace: &str, name: &str) -> Result<Vec<StoredSession>> {
         let canon = names::canonical_folder(workspace);
         Ok(self
@@ -4937,13 +4877,10 @@ impl Store {
     }
 
     /// Put a session out of sight, or bring it back - the one write [`Archived`] filters on. The
-    /// row and its transcripts stay, so `session(id)` and `--session ID` still reach it; archiving
-    /// twice keeps the FIRST clock, because a second archive is not a second act.
-    ///
-    /// Coming back is the interesting half: an archived session FREES its name, so a row that comes
-    /// back to a name a live session has taken in the meantime is renamed by the counter rule, and
-    /// the name it came back as is `Some`. A silent rename would be worse than the refusal, which
-    /// is why this does not answer `()`.
+    /// row and its transcripts stay, so `session(id)` still reaches it; archiving twice keeps the
+    /// FIRST clock. Coming back FREES its name: a clash renames by the counter rule, and the name
+    /// it came back as is `Some` - a silent rename would be worse than the refusal, which is why
+    /// this does not answer `()`.
     pub fn set_archived(
         &self,
         id: &str,
@@ -5035,10 +4972,9 @@ impl Store {
         Ok(out)
     }
 
-    /// The last activity of each named session, read from the file that holds its transcript:
-    /// the last row of its newest transcript, falling back to nothing (the caller uses the
-    /// session's own start). One statement per chunk, so a legacy sweep asks its candidates in
-    /// one call per project file rather than one per session.
+    /// The last activity of each named session, read from the file that holds its transcript: the
+    /// last row of its newest transcript, or nothing (the caller uses the session's own start). One
+    /// statement per chunk, so a sweep asks one call per project file, not one per session.
     pub fn session_last_activity_many(&self, ids: &[String]) -> Result<HashMap<String, i64>> {
         let mut out = HashMap::new();
         if ids.is_empty() {
@@ -5280,9 +5216,8 @@ impl Store {
     }
 
     /// The switch onto Claude Code whose conversation the engine has not been shown, as the unix ms
-    /// it was made, or `None` when nothing is owed. Read rather than remembered for the reason
-    /// [`Store::provider_choice`] is: it is the fact a restart must not lose, and the answer to
-    /// "has Claude Code seen this conversation yet" has to come from the row.
+    /// it was made, or `None` when nothing is owed. Read rather than remembered, as
+    /// [`Store::provider_choice`] is: a restart must not lose whether the engine has seen this.
     pub fn claude_carry_at(&self, id: &str) -> Result<Option<i64>> {
         Ok(self
             .conn()
@@ -5491,9 +5426,8 @@ impl Store {
     }
 
     /// The cap the operator set on this session's RUNNING subagents (`/subagents N`), or `None` for
-    /// a session that never set one - and then the tree's `[subagents] max_running` is in force,
-    /// which is what it always was. A non-positive row reads as no override: the number can be
-    /// moved but never switched off, and a hand-written 0 must not read as a cap of nothing.
+    /// a session that never set one - then the tree's `[subagents] max_running` is in force. A
+    /// non-positive row reads as no override: the number can be moved but never switched off.
     pub fn subagent_cap(&self, id: &str) -> Result<Option<usize>> {
         Ok(self
             .conn()
@@ -5509,10 +5443,8 @@ impl Store {
     }
 
     /// Record the cap on this session's running subagents, or clear it with `None` - which puts the
-    /// tree's `[subagents] max_running` back in force. Beside [`Store::set_subagent_model`] and for
-    /// its reason: the number is the session's, so a daemon that dies does not take the operator's
-    /// decision with it. Zero is refused rather than stored: the cap can be moved but not switched
-    /// off, which is the config's rule for `[subagents] max_running` too.
+    /// tree's `[subagents] max_running` back in force. The number is the session's, so a daemon
+    /// that dies does not take the operator's decision with it; zero is refused, not stored.
     pub fn set_subagent_cap(&self, id: &str, cap: Option<usize>) -> Result<()> {
         let cap = match cap {
             Some(0) => {
@@ -5842,9 +5774,8 @@ impl Store {
     }
 
     /// Remove a session that holds no row the MODEL was ever sent. A session with one cannot be
-    /// deleted, and that is not an omission: `transcript_item` refuses a delete by trigger, so the
-    /// rows this would orphan cannot go. A session holding only the operator's own offers is not
-    /// one nothing may be removed from - no model ever read those - so its rows go with it.
+    /// deleted: `transcript_item` refuses a delete by trigger, so the rows this would orphan cannot
+    /// go. A session holding only the operator's own offers has no model-read row, so its rows go.
     pub fn delete_empty_session(&self, id: &str) -> Result<()> {
         if self.session(id)?.is_none() {
             return Err(StoreError::NotFound(format!("session {id}")));
@@ -5857,11 +5788,9 @@ impl Store {
                  instead."
             )));
         }
-        // `transcript.session_id` is a foreign key with `foreign_keys` on. One IMMEDIATE transaction
-        // per file since none spans a split set: history first, so a session row never points at
-        // a transcript that is gone. The rows left are the offers, and the append-only trigger is
-        // dropped and put back from `sqlite_master` inside this transaction - the carve's rule: a
-        // DELETE the log refuses is one that has to be made deliberately, under the write lock.
+        // `transcript.session_id` is a foreign key with `foreign_keys` on. One IMMEDIATE
+        // transaction per file, history first so no session row points at a gone transcript.
+        // The trigger is dropped and put back from `sqlite_master` here, under the write lock.
         self.write_tx_at("transcript", |tx| {
             let triggers = triggers_on(tx, &["transcript_item"])?;
             for (name, _) in &triggers {
@@ -6070,9 +5999,8 @@ impl Store {
     }
 
     /// Shapes this operator approved for the session, under this workspace: the warm start for
-    /// the shape cache. Bounded to the newest [`WARM_SHAPES_MAX`] within [`WARM_SHAPES_DAYS`], so
-    /// an approval does not stand forever, and to what was approved since the project's point
-    /// last moved, so the narrowing that revoked a shape revokes it across a restart too.
+    /// the shape cache. Bounded to the newest [`WARM_SHAPES_MAX`] within [`WARM_SHAPES_DAYS`], and
+    /// to what was approved since the project's point last moved: a revocation survives a restart.
     pub fn approved_shapes(&self, workspace_root: &str) -> Result<Vec<(String, String)>> {
         let mut since = now_ms().saturating_sub(WARM_SHAPES_DAYS * 24 * 3600 * 1000);
         // The point's own row is where a move is written, so its instant is the last time the
@@ -6925,8 +6853,8 @@ mod corpus_tests {
         );
     }
 
-    /// Who decided and what it was measured against are independent counts. Reporting one number
-    /// for both made a session at `always-ask` read as "412 decisions, 0 ruled on".
+    /// Who decided and what it was measured against are independent counts: one number for both
+    /// reads a session at `always-ask` as many decisions and none ruled on.
     #[test]
     fn counts_separate_who_decided_from_what_was_measured() {
         let s = store();

@@ -66,8 +66,8 @@ fn a_result_without_its_body(bytes: u64) -> App {
     a
 }
 
-/// A 9 KiB result arrives bodyless, and the row draws its own header while it waits: one line
-/// naming the call and what is still coming, never zero lines - and once, not twice.
+/// A result that arrives bodyless draws its own header while it waits: one line naming the call
+/// and what is still coming, never zero lines and never twice.
 #[test]
 fn a_result_row_without_its_body_draws_its_header_and_what_is_coming() {
     let mut a = a_result_without_its_body(9 * 1024);

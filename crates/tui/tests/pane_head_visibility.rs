@@ -1,12 +1,6 @@
 //! A head parked on a `!term` pane still says whether a person can see it.
-//!
-//! While a pane owns the keyboard the read goes to the program as bytes, and the decoded `Key`s —
-//! the head's own reading of the SAME read — are dropped. Dropping them dropped the terminal's
-//! reports about ITSELF with them: `ClientFrame::HeadVisibility` is what decides which of the
-//! daemon's queues this session's next model request joins (`interactive` while a person is
-//! waiting, `batch` otherwise), so a head nobody is looking at kept the priority of one somebody
-//! was. These drive the driver's own loop against a daemon drawn on the wire and assert on the
-//! frames it read.
+//! `ClientFrame::HeadVisibility` decides which of the daemon's queues the next model request joins
+//! (`interactive` while a person waits, `batch` otherwise). These drive the driver's own loop.
 
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -199,14 +193,9 @@ fn quiet(frames: &Receiver<ClientFrame>) {
     let _ = clear(frames);
 }
 
-/// Wait until the head and the daemon have met.
-///
-/// The `Hello` is taken the way `head::run` takes it: off the reader, ahead of the loop, and said
-/// back with `seated_by`. That is not ceremony. `HeadClient::start_attach` leaves the peer version
-/// at 0, and a client that believes the daemon speaks 0 sends nothing the version gate holds - the
-/// visibility report among them - so the fixture answers it on the head's own first-attach path.
-/// The drain now takes the same seating from any `Hello` it reads, which is the reconnect's path,
-/// and `tests/reconnect.rs` is what holds that one.
+/// Wait until the head and the daemon have met. The `Hello` is taken the way `head::run` takes it:
+/// off the reader, ahead of the loop, and said back with `seated_by`. A client that believes the
+/// daemon speaks version 0 sends nothing the version gate holds, so the fixture answers it here.
 fn attach(link: &mut Link, a: &mut App, frames: &Receiver<ClientFrame>) {
     let hello = link
         .frames()

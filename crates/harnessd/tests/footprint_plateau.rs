@@ -476,8 +476,7 @@ fn the_heap_plateaus_at_what_the_sessions_hold() {
 // ---------------------------------------------------------------------------
 
 /// The full experiment, at its own scale, behind `--ignored`, with `R66_SESSIONS`
-/// `R66_TURNS`, `R66_TURN_BYTES` and `R66_WINDOW` set; the defaults are 50 sessions × 200
-/// turns × 1 MiB, which is 10 GiB of rows and wants a raised memory cap.
+/// `R66_TURNS`, `R66_TURN_BYTES` and `R66_WINDOW` set; the defaults want a raised memory cap.
 #[test]
 #[ignore = "the brief's own scale: 50 sessions × 200 turns × 1 MiB — run it by hand, see the note"]
 fn the_full_probe() {

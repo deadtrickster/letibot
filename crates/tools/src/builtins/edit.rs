@@ -302,9 +302,8 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
     let mut first_at: Option<usize> = None;
     let disk_lines = display_lines(&file.lf).len();
     // Which line of the file on disk each line of `text` came from, `0` for text a step of this
-    // batch wrote. A refusal must name the disk: the `read offset=` it tells the model to call is
-    // aimed at the file, not at this buffer. Line 161 of the text step 1 left is line 160 of the
-    // file, and a hint at 161 shows the wrong line.
+    // batch wrote. A refusal must name the disk, not this buffer: the `read offset=` it tells the
+    // model to call is aimed at the file.
     let mut disk_of: Vec<usize> = (1..=disk_lines).collect();
     // The shown-lines gate over a batch's steps: each step is checked against the text as the steps
     // before it left it, on a checkout of the ledger that is thrown away unless the whole batch

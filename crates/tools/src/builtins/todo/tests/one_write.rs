@@ -44,10 +44,9 @@ fn ok(inv: &Invocation) -> bool {
     inv.outcome == ToolOutcome::Ok
 }
 
-/// The call the operator reported: a row marked in progress AND the wait it is in progress for, in
-/// one call. A reader must never see the status without the edge - which is what the ONE version
-/// bump proves, since the version is the only thing the harness writes and announces on. Three
-/// writes would be three.
+/// A row marked in progress and the wait it is in progress for, in one call. A reader must never
+/// see the status without the edge, which the one version bump proves, since the version is the
+/// only thing the harness writes and announces on.
 #[test]
 fn a_row_marked_in_progress_and_its_wait_are_one_write() {
     let board = Arc::new(TodoBoard::new(Vec::new()));
@@ -259,9 +258,9 @@ fn a_resolved_edge_closes_its_row_in_the_same_write() {
     assert_eq!(closed, vec!["queue m-9 closed `push once it lands`"]);
 }
 
-/// A large board is not printed back on every call: the reply names the row the call moved
-/// and counts the board, and a quote that matches nothing names the nearest rows rather than all
-/// of them. A board of 188 rows cost 30 000 characters per call when every row was repeated.
+/// A large board is not printed back on every call: the reply names the row the call moved and
+/// counts the board, and a quote that matches nothing names the nearest rows rather than all of
+/// them.
 #[test]
 fn a_large_board_is_counted_not_repeated() {
     let rows: Vec<TodoItem> = (0..60)

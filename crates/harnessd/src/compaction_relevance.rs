@@ -13,9 +13,8 @@ use letibot_transcript::{TranscriptItem, UserPart};
 /// a wrong offer costs a line, and a wrong keep costs the room a summary would have used.
 pub const FLOOR: f64 = 0.35;
 
-/// How many characters of one item are scored. A turn's own text is what it decided; the 200 KB a
-/// tool printed is the same 200 KB in every round, and embedding it again is the cost without the
-/// signal.
+/// How many characters of one item are scored. A turn's own text is what it decided; what a
+/// tool printed is the same every round: embedding all of it is the cost without the signal.
 pub const ITEM_CHARS: usize = 2_000;
 
 /// The plan as one text: the rows the session is working from, which is what an old turn is scored
@@ -28,14 +27,9 @@ pub fn query(plan: &[TodoItem]) -> String {
         .join("\n")
 }
 
-/// One score per item, blended, from the second tier - and `None` when there is no tier or no plan,
-/// which is every case in which the age-based plan stands.
-///
-/// `upto` is where the caller's plan already decides the verbatim region begins. [`keep`] only ever
-/// moves that boundary EARLIER, so a score at or past it is never read. What is left is one forward
-/// pass per summarisable item, and that is the whole of the CPU a compaction spends before its
-/// provider call: neither the newest verbatim tail nor a row with no prose is scored. The returned
-/// vector is still `items.len()` long, with zero past `upto`, so no caller can tell the shapes apart.
+/// One score per item, blended, from the second tier - and `None` when there is no tier or no
+/// plan, which is every case in which the age-based plan stands. [`keep`] only moves the
+/// boundary EARLIER: the vector stays `items.len()` long, zero past `upto`, one shape for all.
 pub fn scores(
     items: &[TranscriptItem],
     plan: &[TodoItem],
@@ -161,11 +155,8 @@ pub fn text_of(item: &TranscriptItem) -> String {
 }
 
 /// The corpus keys, which are the item indices: a score comes back as the item it belongs to.
-///
-/// An item with no prose is left out. Its terms are none, its vector is the same vector for every
-/// such row - a segment mark or an offer can only be ranked as relevant by accident - and it costs a
-/// forward pass each. In a tool-heavy history those rows are a large share of the items and none of
-/// them can ever be a keep.
+/// An item with no prose is left out: its vector is the same for every such row, so it can only
+/// be ranked relevant by accident, and each one costs a forward pass it cannot win.
 pub fn keys(items: &[TranscriptItem]) -> Vec<(PathBuf, String)> {
     items
         .iter()

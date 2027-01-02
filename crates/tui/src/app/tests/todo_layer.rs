@@ -302,8 +302,7 @@ fn a_layer_that_passes_leaves_the_line_to_the_head() {
     let seen = Seen::default();
     let tmp = tempdir("pass");
     // No built-ins, and a layer that traps, so the line reaches the head's own reading - the
-    // fallback arm - with a failure in hand. With `project_layer` the built-in answered `buy milk`
-    // itself and this test measured nothing of the arm it names.
+    // fallback arm - with a failure in hand rather than a built-in answering `buy milk` itself.
     let stack = project_layer_without_builtins(&tmp, &seen);
     let mut a = a_head_with(stack);
 

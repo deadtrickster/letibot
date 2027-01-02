@@ -33,8 +33,8 @@ fn loadavg_is_read_as_the_larger_of_one_and_five_minutes() {
     assert_eq!(LoadSample::parse("1 2 3", 0).unwrap().cores, 1);
 }
 
-/// Measured on lab2x1: preparation grows past 4 per core (a boot at load 202 spent 598 s before
-/// the VMM started), so the deadline is the base under the knee and proportional past it.
+/// Preparation grows past 4 per core, so the deadline is the base under the knee and
+/// proportional past it.
 #[test]
 fn the_up_deadline_is_the_base_until_four_per_core_then_grows_with_load() {
     assert_eq!(up_deadline(None), BASE_UP);

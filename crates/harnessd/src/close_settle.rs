@@ -1,12 +1,7 @@
-//! What a closed session leaves that the worker cannot reach: its VM, and the owner row that says
-//! its compute is gone.
-//!
-//! A close is answered on the connection's thread, but the firecode backend that owns the guest
-//! belongs to the worker, which may be inside that guest's tool call for minutes. This settles the
-//! VM without waiting for the worker, through the backend's own `down`, so the copy-out still happens.
-//!
-//! The owner's row is the other half (`docs/lifecycle.md` d.3): `closed` is a state nothing goes
-//! back from on its own, so a closed session's leftovers are not live and hold no daemon up.
+//! What a closed session leaves that the worker cannot reach: its VM, and the owner row that
+//! says its compute is gone. The close is answered on the connection's thread while the backend
+//! that owns the guest belongs to the worker, so this settles it by `down` without waiting - and
+//! the copy-out still happens.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -106,10 +101,8 @@ fn owner_closed(at: Option<&StoreAt>, session: &str) -> Option<&'static str> {
 }
 
 /// Where the close left the session's evidence, said for the record and journaled as a `keep`.
-/// The scratch is kept `[gc] scratch_keep` and then a pass removes it; before this a stop took it
-/// with the session, which is how a finished audit lost 194 screenshots on 2026-12-30. `None`
-/// when this box holds no scratch for that session — a session placed on another host wrote its
-/// scratch there, and that host's sweep keeps it by the same rule.
+/// The scratch is kept for `[gc] scratch_keep` and then a pass removes it; `None` when this box
+/// holds none for that session — a session placed on another host has its scratch kept there.
 fn scratch_kept(at: Option<&StoreAt>, session: &str) -> Option<String> {
     let now = letibot_tools::lifecycle::now_ms();
     let (dir, until) = letibot_tools::lifecycle::kept_scratch_here(session, now)?;

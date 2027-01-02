@@ -279,9 +279,8 @@ fn instructions(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// What ONE refused compaction attempt leaves behind: nothing. Forty of them on a 2 MiB conversation
-/// leave the transcript where each attempt found it, because a fold that fails rolls back its own
-/// instruction, and the cost per attempt does not move with the conversation's size.
+/// What one refused compaction attempt leaves behind: nothing. A fold that fails rolls back its
+/// own instruction, and the cost per attempt does not move with the conversation's size.
 #[test]
 fn a_refused_compaction_leaves_the_transcript_where_it_found_it() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -619,8 +618,8 @@ fn a_compaction_that_lands_gives_the_conversation_back_and_a_failed_one_does_not
         after.items,
         before.items
     );
-    // The newest exchange is carried WHOLE, its 64 KiB row included: a row larger than the whole
-    // tail allowance (15,000 tokens of this 8M window) is carried anyway.
+    // The newest exchange is carried whole, its 64 KiB row included: a row larger than the whole
+    // tail allowance is carried anyway.
     let carried: Vec<String> = h.items()[1..]
         .iter()
         .map(|i| words(i).to_string())

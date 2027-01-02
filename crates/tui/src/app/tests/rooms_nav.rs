@@ -415,7 +415,7 @@ fn the_picture_cache_drops_the_least_recently_drawn() {
     for i in 0..PICTURES {
         assert!(a.room_picture(&format!("b{i}")).is_some(), "b{i} is held");
     }
-    // The first is drawn again, so it is no longer the one drawn longest ago.
+    // The first is drawn again, so it is not the one drawn longest ago.
     a.room_picture("b0");
     reply_as(&mut a, "blob:x", blob_part("fresh", &bytes(8), true, 0));
     assert!(a.room_picture("fresh").is_some());

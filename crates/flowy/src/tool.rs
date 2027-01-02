@@ -1,7 +1,6 @@
 //! `flowy` - the one tool the model drives the connector with, taking an `action`.
 //! Declaring, renewing and retiring the listener belong to the daemon. Polling is absent: a message
-//! arrives as a firing, and a blocking tool would hold the turn. RETIRED: no session is offered it
-//! (`letibot_tools::retired`).
+//! arrives as a firing, and a blocking tool would hold the turn. Retired: no session is offered it.
 
 use std::sync::Arc;
 

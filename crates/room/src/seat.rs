@@ -22,10 +22,8 @@ pub const STATUS_TTL_MAX_MS: u64 = 4 * 60 * 60 * 1000;
 pub const RECENT_FILES: usize = 3;
 
 /// How long since anything happened on a seat before it stops being one anybody is working with.
-/// The default listing of who is around leaves such a seat out: a seat rate-limited or failing
-/// five days ago kept its sentence and read as a worker stuck on a red thing. `all` still answers
-/// it and a DM still reaches it, so this is a fold and not a forgetting. One bound for every
-/// listing: the room's `who`, a head's roster column and `GET /v1/seats` fold on this number.
+/// The default listing of who is around leaves such a seat out; `all` still answers it and a DM
+/// still reaches it, so this is a fold and not a forgetting. One bound for every listing.
 pub const GONE_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// The outcome of the seat's last model call.
@@ -150,8 +148,7 @@ pub struct SeatFacts {
     pub edits: Vec<Edit>,
     /// How long these facts stand on a seat that is still connected. `None` is [`SEAT_STALE_MS`];
     /// a shorter ask is not honoured, since the floor is the point of the check. A Claude Code
-    /// bridge has no daemon ticking every second: it folds its facts into a slow poll, so it says
-    /// how often it reports and a live bridge is not read as a sensor that went dark.
+    /// bridge has no daemon ticking every second, so it says how often it reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_after_ms: Option<u64>,
 }
@@ -292,11 +289,8 @@ pub struct SeatView {
 
 impl SeatView {
     /// The last instant presence knows anything happened on this seat, or `None` when it has never
-    /// measured one. The state carries that instant for every state that has one, which is also how
-    /// the age crosses to another box: an `idle_since_ms` and a failed call's `at_ms` are wall-clock
-    /// instants, not ages, so the far box's clock never has to agree with this one. A rate limit
-    /// counts at its `until_ms`, which is ahead of now: a seat still limited is one presence has
-    /// heard from.
+    /// measured one. `idle_since_ms` and a failed call's `at_ms` are wall-clock instants, not ages,
+    /// so another box's clock need not agree with this one; a rate limit counts at its `until_ms`.
     pub fn last_activity_ms(&self) -> Option<u64> {
         let at = match &self.state {
             SeatState::InTurn { since_ms } => Some(*since_ms),
@@ -560,8 +554,8 @@ mod tests {
 
     #[test]
     fn a_bridge_that_reports_slowly_is_unknown_only_past_its_own_window() {
-        // A Claude Code bridge folds its facts into a 30 s poll. Facts 29 s old are a live bridge,
-        // not a sensor that went dark; the bare 15 s floor is what read them as one before.
+        // A Claude Code bridge folds its facts into a slow poll: a fact just inside its own window
+        // is a live bridge, not a sensor that went dark.
         let f = SeatFacts {
             stale_after_ms: Some(90_000),
             ..SeatFacts::default()

@@ -1401,7 +1401,7 @@ fn the_wheel_and_page_keys_scroll_the_queue_pane() {
 }
 
 /// The bar names the verbs in the words a person uses - generated from the `QUEUE` table, so a
-/// key cannot be advertised with a word the pane no longer uses (`rm` is `withdraw` now).
+/// key cannot be advertised with a word the pane does not use.
 #[test]
 fn the_hint_line_names_the_person_verbs() {
     let mut a = layer(app());

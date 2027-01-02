@@ -486,10 +486,9 @@ fn a_wait_too_long_for_the_doors_rates_is_left_to_lapse() {
     assert_eq!(rec.bodies().len(), 1, "the pass sends no keep for this gap");
 }
 
-/// And that is the gap the fold is for. With the conversation over the bound it is folded NOW, while
-/// the door still holds the prefix, so the wake reads a record instead of the whole conversation cold.
-/// It is the ordinary fold (`/compact`'s), reported as every fold is, and the hub says why it ran.
-/// Under the bound nothing happens: the wake's cold read is then the smaller of the two costs.
+/// And that is the gap the fold is for: with the conversation over the bound it is folded NOW, while
+/// the door still holds the prefix, so the wake reads a record instead of the whole conversation
+/// cold. It is the ordinary fold, reported as every fold is, and the hub says why it ran.
 #[test]
 fn a_gap_the_keeps_cannot_pay_for_is_folded_while_the_prefix_is_cached() {
     let dir = Scratch::new("cold-wake-fold");

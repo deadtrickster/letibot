@@ -3,18 +3,12 @@
 //! Off by default for a door we pay, and on at the server's own number for a door we host.
 
 /// The most pictures one request to a `hosting = "self"` door carries, unless its entry says a
-/// different number with `max_images`.
-///
-/// This one is not a guess of ours: a door the operator hosts is a llama.cpp server, and one of
-/// those refuses the WHOLE request over its `--vision-max-images` (50, as every such server here is
-/// started) instead of dropping what does not fit. A session that reads many screenshots would
-/// otherwise end every turn on that refusal, so the cap is known before the door has to say it.
+/// different number with `max_images`. A llama.cpp server refuses the whole request over its
+/// `--vision-max-images` instead of dropping what does not fit, so the cap is known in advance.
 pub const SELF_HOSTED_IMAGES: usize = 50;
 
-/// The most pictures, and the most decoded picture bytes, that one request may carry. `None` is no
-/// cap at all, which is a metered door's: a byte cap is the operator's word (`[provider]
-/// max_image_bytes`), a count cap that word or [`SELF_HOSTED_IMAGES`]. A number learned from a
-/// refusal narrows this at the call site and is never folded back in here.
+/// The most pictures and decoded picture bytes one request may carry; `None` is no cap, a metered
+/// door's. A number learned from a refusal narrows this at the call site, never folded back in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Budget {
     pub images: Option<usize>,
@@ -34,9 +28,8 @@ impl Budget {
     }
 
     /// The same budget for ONE more try after a provider's generic parameter error, which names no
-    /// field and so says only "something here". Half of what the refused request actually carried,
-    /// because that is the one number the refusal is about: a count that halves to none is the
-    /// smallest ask that can still be answered, and a request carrying no picture at all.
+    /// field and says only "something here": half of what the refused request carried, so a count
+    /// that halves to none is the smallest ask that can still be answered.
     pub fn half_of(&self, carried: usize) -> Budget {
         Budget {
             images: Some(carried / 2),
@@ -87,9 +80,8 @@ impl Budget {
     }
 
     /// The reason a dropped picture's placeholder carries: the cap and the policy, never THIS
-    /// request's counts. Every dropped picture says the same words turn after turn, so a new picture
-    /// moves the prompt prefix only where it flips from sent to stub, not across every stub already
-    /// in the transcript. Deterministic, like every other reason a picture is not sent.
+    /// request's counts, so the prompt prefix moves only where a picture flips from sent to stub.
+    /// Deterministic, like every other reason a picture is not sent.
     pub fn said(&self) -> String {
         format!(
             "dropped from context ({} per request, newest first); re-read it if needed",
@@ -114,12 +106,8 @@ impl Budget {
 }
 
 /// The pictures one request to one door may carry, from the three places that can say it.
-///
-/// `stated` is the door's own `max_images` in providers.toml: a fact about that server, which the
-/// operator's `[provider] max_images` may only make more cautious - a request over the door's count
-/// is refused, not served. Where nothing is said and the door is one the operator hosts, the cap is
-/// [`SELF_HOSTED_IMAGES`], and a number the operator wrote stands over that guess: theirs is the
-/// word about their own hardware, and it is read per `preset/model`, finer than a door.
+/// `stated` is the door's own `max_images`; the operator's `[provider] max_images` may only make
+/// it more cautious, and stands over [`SELF_HOSTED_IMAGES`] on a door the operator hosts.
 pub fn picture_budget(operator: Budget, stated: Option<u32>, self_hosted: bool) -> Budget {
     match (stated, operator.images) {
         (Some(cap), _) => operator.tightened(Some(cap)),

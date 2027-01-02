@@ -203,9 +203,8 @@ pub fn apparatus_probe_for(env: &BTreeMap<String, String>) -> String {
 }
 
 /// The tools a gate's steps name, once each, in the order first named: `cargo`, and the binary a
-/// subcommand hands its work to on the `PATH` - `cargo nextest` runs `cargo-nextest`, `cargo
-/// clippy` runs `cargo-clippy`, `cargo fmt` runs `rustfmt`. A word is read without the shell's
-/// punctuation and by its last path segment, so `'cargo` and `~/.cargo/bin/cargo` both name it.
+/// subcommand hands its work to on the `PATH` (`cargo nextest` -> `cargo-nextest`). A word is read
+/// without shell punctuation and by its last path segment, so `~/.cargo/bin/cargo` names `cargo`.
 pub fn tools_of(steps: &[String]) -> Vec<String> {
     fn bare(word: &str) -> &str {
         let word = word.trim_matches(|c: char| {
@@ -616,8 +615,7 @@ struct Remote {
     /// because a cold gate on a host is a whole dependency tree compiled from nothing.
     cold: bool,
     /// Free KiB on the filesystem the gate's directory is on, as the host answered at open: a first
-    /// gate writes tens of gigabytes, and a machine with 6 GiB left is where a link fails with `Bus
-    /// error`.
+    /// gate writes a great deal, and a nearly full disk is where a link fails with `Bus error`.
     free_kb: Option<u64>,
     /// The tick this gate's steps are poked on - the default here, a short one in a test.
     tick: Tick,
@@ -682,19 +680,17 @@ impl Remote {
         let dir = format!("{}/gate/{}", root.trim_end_matches('/'), dir_name(worktree));
         let src = format!("{dir}/src.git");
         let tree = format!("{dir}/tree");
-        // Where this gate builds: `[queue] gate_cache_root` on THAT machine when it names one -
-        // the placement's own `target/` is on whatever disk the host's root landed on, and on a
-        // box whose root is small that is the 223 GB nobody removed.
+        // Where this gate builds: `[queue] gate_cache_root` on THAT machine when it names one,
+        // else the placement's own `target/` on whatever disk the host's root landed on.
         let policy = super::gate_cache::policy();
         let target = match policy.root_there() {
             Some(cache) => format!("{}/{}", cache.trim_end_matches('/'), dir_name(worktree)),
             None => format!("{dir}/target"),
         };
         let run = format!("{dir}/run");
-        // The stale caches on this host first, in a call of its own: a 223 GB `rm -rf` is minutes
-        // and must not spend the setup call's bound less the gate never starts. A sweep that could
-        // not answer is said and not fatal - a gate refused because a `find` timed out would be a
-        // worse fault than the disk this exists for.
+        // The stale caches on this host first, in a call of its own: removing one is minutes of
+        // work and must not spend the setup call's bound. A sweep that cannot answer is said, not
+        // fatal - a gate refused because a `find` timed out would be worse than a full disk.
         if policy.days > 0 {
             let gate_root = format!("{}/gate", root.trim_end_matches('/'));
             let sweep = super::gate_cache::remote_sweep(&gate_root, policy.days);
@@ -735,9 +731,9 @@ impl Remote {
         };
         let cold = field("cache=").as_deref() != Some("warm");
         let free_kb = field("free=").and_then(|kb| kb.parse::<u64>().ok());
-        // The floor, on the filesystem this host's target is on: a gate that has to build 200 GB
-        // of artifacts into 4 GiB free fails minutes later with a linker `Bus error`, and its row
-        // would call that a fault in the branch.
+        // The floor, on the filesystem this host's target is on: a gate that builds into too little
+        // free space fails later with a linker `Bus error`, and its row would call that a fault in
+        // the branch.
         if let Some(kb) = free_kb
             && kb.saturating_mul(1024) < policy.min_free
         {
@@ -1367,10 +1363,9 @@ impl Remote {
         ) {
             return StepEnd::Infra(why);
         }
-        // R748: the command is running on the host now, and both clocks of the run start here -
-        // the budget is armed once, at the first step's launch, and the worker measures it from
-        // the same instant. The transfer of the tree and the launcher before this line are the
-        // setup, bounded by their own cap.
+        // The command is running on the host now, and both clocks of the run start here: the budget
+        // is armed once, at the first step's launch, and the worker measures it from the same
+        // instant. The transfer before this line is setup, bounded by its own cap.
         if at.0 == 1 {
             ctl.arm_at_step();
         }
@@ -1463,11 +1458,9 @@ impl Remote {
         }
     }
 
-    /// How the step is, and whatever it has written since `offset` - one round trip, so a
-    /// step's progress and its state cannot disagree about which moment they describe. The round
-    /// trip IS the poke: the far side bumps the beat before it answers, so a daemon that stops
-    /// asking is a daemon the step's own watchdog ends. `within` is [`POLL_BOUND`] or what is left
-    /// of the gate, whichever is less
+    /// How the step is and what it wrote since `offset`, in one round trip, so progress and state
+    /// cannot disagree. The trip IS the poke: the far side bumps the beat before answering, so a
+    /// daemon that stops asking is one the watchdog ends. `within` is `POLL_BOUND` or what's left.
     fn poll(&self, n: usize, offset: u64, within: Duration) -> Result<Poll, Missed> {
         let tag = self.tag(n);
         let script = poll_script(&tag, &self.files(n), offset);
@@ -1549,8 +1542,8 @@ impl Missed {
     }
 }
 
-/// Where a first gate's time went - the three phases before the first step, measured, plus what the
-/// host's own build cache was: a cold cache is a whole dependency tree compiled inside the steps.
+/// Where a first gate's time went - the three phases before the first step, plus what the host's
+/// own build cache was: a cold cache is a whole dependency tree compiled inside the steps.
 #[derive(Default)]
 struct Cost {
     repo_ms: Option<u64>,
@@ -1645,10 +1638,8 @@ fn ended(code: i32, tail: String) -> StepEnd {
 // ---------------------------------------------------------------------------------------------
 
 /// The launcher - one file per step, sent over the connection's stdin and never spliced into an
-/// argv, so the step's text needs no quoting. `( … )` is a subshell, not `{ … }`. `ulimit -Sc 0`
-/// covers the step and everything it forks: a step the gate kills for size dumps no core. The last
-/// thing it starts is the watchdog ([`gate_tick::watchdog_script`]), so a step whose daemon stops
-/// poking it - a crash, a `SIGKILL`, a box that went to sleep - ends itself.
+/// argv, so the step's text needs no quoting. `ulimit -Sc 0` covers the step and everything it
+/// forks. The last thing it starts is the watchdog, so a step whose daemon stops poking it ends.
 pub fn launcher_script(
     step: &str,
     tree: &str,
@@ -1706,10 +1697,9 @@ pub fn launcher_script_for_env(
         ..
     } = files;
     let watchdog = gate_tick::watchdog_script(beat, tick);
-    // A step that needs a cgroup of its own gets one from systemd, not from this daemon: a
-    // transient delegated scope is the one shape that is the step's alone. The weights are the
-    // scope's, so a gate shares the box instead of taking it. The subshell stays a subshell and
-    // the step stays the project's own text, quoted once
+    // A step that needs a cgroup of its own gets one from systemd, not this daemon: a transient
+    // delegated scope is the one shape that is the step's alone, with its weights, so a gate shares
+    // the box instead of taking it. The step stays the project's own text, quoted once.
     let run = if own_scope {
         format!(
             "exec systemd-run --user --scope -p Delegate=yes -p CPUWeight={GATE_CPU_WEIGHT} \
@@ -1720,10 +1710,8 @@ pub fn launcher_script_for_env(
         step.to_string()
     };
     // The apparatus, exported by the launcher and computed on the host: the three paths
-    // `scripts/gate-env.sh` threads for the local gate, by the same rule - the caller's value if
-    // it named one, else the box's file under the real HOME, only when it is there. `gate-env.sh`
-    // itself cannot wrap the step: its `exec env -i "$@"` cannot exec a shell builtin, and it
-    // copies the config into a scratch the run dir will not take.
+    // `scripts/gate-env.sh` threads for the local gate (caller's value, else the box's file under
+    // real HOME if there). It cannot wrap the step: `exec env -i "$@"` cannot exec a builtin.
     let apparatus = "real=${HOME:-/nonexistent}; \\
          for a in \\
            LETIBOT_VOCAB_GGUF=\"$real/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf\" \\
@@ -1732,12 +1720,9 @@ pub fn launcher_script_for_env(
            n=${a%%=*}; v=${a#*=}; cur=${!n:-}; [ -z \"$cur\" ] || v=$cur; \\
            [ -e \"$v\" ] && export \"$n=$v\"; done; \\
          unset real a n v cur";
-    // The step's runtime dir, as `scripts/gate-env.sh` gives a local step: its own short directory,
-    // with the host's user manager socket linked in, so the manager is reachable and the
-    // operator's own sockets in the real runtime dir are not. No session bus - it carries the keyring.
-    // TMPDIR is kept short (else `/tmp`) because tests derive AF_UNIX socket names from it and
-    // the login shell's can be long enough to push the daemon's `-peer.sock` past `sun_path` (the
-    // same reason rcheck gives bridge tests `/tmp`).
+    // The step's runtime dir: its own short directory, with the host's user manager socket linked
+    // in and no session bus. TMPDIR stays short because tests derive AF_UNIX socket names from it,
+    // and a long login-shell TMPDIR can push the daemon's `-peer.sock` past `sun_path`.
     let runtime = "export TMPDIR=\"${TMPDIR:-/tmp}\"; \
          [ \"${#TMPDIR}\" -le 7 ] || export TMPDIR=/tmp; \
          rt=$(mktemp -d \"$TMPDIR/g.XXXXXX\") || exit 96; \
@@ -1750,10 +1735,9 @@ pub fn launcher_script_for_env(
          export XDG_RUNTIME_DIR=\"$rt\"; \
          unset DBUS_SESSION_BUS_ADDRESS; \
          unset real_run";
-    // A step in a transient user scope: its bash moves itself into a leaf of the scope and enables
-    // the scope root's controllers there, so `host_tree` can root a memory-capable tree beside the
-    // leaf even when cargo, nextest and the tests share it. BASH_ENV is read once, by the `bash -c`
-    // inside the scope, and that shell unsets it before the step runs.
+    // A step in a transient user scope: its bash moves into a leaf and enables the scope root's
+    // controllers there, so `host_tree` can root a memory tree beside it even when cargo, nextest
+    // and tests share it. BASH_ENV is read once by that `bash -c`, which unsets it.
     let leaf = if own_scope {
         "cat > \"$rt/scope-leaf\" <<'LEAF'\n\
 line=$(cat /proc/self/cgroup 2>/dev/null) || line=\n\
@@ -1796,9 +1780,8 @@ export BASH_ENV=\"$rt/scope-leaf\"; "
 }
 
 /// Start it and go - detached, `setsid` where the host has it (so its pid is its process group and
-/// [`kill_script`] reaches everything it forked), all three streams on `/dev/null` so the ssh call
-/// returns rather than waiting for the step. `nice` is on the launcher, so the step and everything
-/// it forks inherit the priority without the project's own text being rewritten.
+/// [`kill_script`] reaches everything it forked), all streams on `/dev/null` so the ssh call
+/// returns. `nice` is on the launcher, so the step and everything it forks inherit the priority.
 pub fn launch_script(script: &str, exit: &str) -> String {
     format!(
         "rm -f '{exit}'; \
@@ -1808,10 +1791,9 @@ pub fn launch_script(script: &str, exit: &str) -> String {
     )
 }
 
-/// How the step is, and what it has written since `offset` - the marker first, so a login
-/// shell's own chatter is skipped, and the bytes after it are the step's, untouched. The poke is
-/// the FIRST thing it does, because the round trip that fetches the output is also the one that
-/// says the daemon is still here.
+/// How the step is, and what it wrote since `offset` - the marker first, so a login shell's chatter
+/// is skipped and the bytes after it are the step's. The poke is the first thing it does, because
+/// the round trip that fetches output is also the one that says the daemon is still here.
 pub fn poll_script(tag: &str, files: &Files, offset: u64) -> String {
     let Files {
         pid,

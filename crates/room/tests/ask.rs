@@ -1036,9 +1036,8 @@ fn flood(s: &Seated, room: &str, n: usize, to: Option<&str>) {
     }
 }
 
-/// The ring is 500 lines and 256 KiB per room; the ask row is kept past it because it is the whole
-/// of *A waits on B*. An answer to a question that has left the room's history still has to land -
-/// it was refused `unknown_thread`, which left the ask open for ever.
+/// The ask row outlives the room's ring: it is the whole of the record that A waits on B, so an
+/// answer to a question the ring has dropped still has to land.
 #[test]
 fn an_answer_settles_the_ask_whose_question_left_the_ring() {
     let dir = Scratch::new();
@@ -1051,7 +1050,7 @@ fn an_answer_settles_the_ask_whose_question_left_the_ring() {
 
     flood(&b, &room, past_the_ring(), None);
     // A thread is answered out of the ring, not the log: the question is gone from what the room
-    // can hang a line on, which is the refusal that used to end an answer's route.
+    // can hang a line on, so a plain reply to it is refused `unknown_thread`.
     assert!(
         matches!(
             refused(b.reply_in("probe", &room, ask.seq, "still there?")),

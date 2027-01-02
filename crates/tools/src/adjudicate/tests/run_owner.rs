@@ -1,10 +1,6 @@
 //! The gate's half of the run record: a destroy or a signal aimed at a run ANOTHER session started
 //! is refused with its owner named, whatever the asking model calls it and whatever the point is.
-//!
-//! On 2026-12-30 a package asked the `host` door twice to `kill -9` and `rm -rf` a sibling seat's
-//! `rcheck-iso` run on lab1x2, once labelling it "own run". The matching itself is tested in
-//! `runowner::tests`; here it is the door: which doors are read, which point cannot override it,
-//! and what a seat with no record sees.
+//! The matching itself is tested in `runowner::tests`; here it is the door and its overrides.
 
 use super::*;
 use crate::builtins::host::HOST_TOOL;
@@ -220,7 +216,7 @@ fn a_signal_at_a_recorded_pid_is_refused() {
 }
 
 /// No record, no refusal: a box that has never started a check run, or a session whose ledger is
-/// empty, decides as it did the day before this rule existed.
+/// empty, is decided without the run-owner rule.
 #[test]
 fn with_no_record_the_door_behaves_as_it_did() {
     let args = json!({ "command": destroy_at(LAB1X2) });

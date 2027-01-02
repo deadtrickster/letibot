@@ -619,10 +619,9 @@ fn the_cursor_scrolls_itself_into_view() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The arrows belong to the decision once it has the keys, and `↑` is how it gets them over a
-/// half-typed line: the line is untouched, and Enter in the composer still sends it as the prompt it
-/// is. The rung's own words are typed in the card's box: on a grant of one call they are
-/// refused and kept; on the refusal they are its reason.
+/// The arrows belong to the decision once it has the keys: `↑` moves them over a half-typed line
+/// without touching it, and Enter still sends it as the prompt. The rung's words are typed in the
+/// card's box: refused and kept on a grant of one call, and its reason on the refusal.
 #[test]
 fn enter_on_an_ask_is_the_prompts_and_the_rungs_words_come_from_the_box() {
     let mut a = app();
@@ -1801,9 +1800,8 @@ fn the_fork_line_keeps_its_width_as_the_cat_and_the_count_change() {
     );
 }
 
-/// A replaced item vector cannot invert the count: a high-water mark of rows lacking a body reported
-/// `peak - pending`, and after a larger carry was replaced by a smaller one the line said `97 of 4 rows`.
-/// The count is now how many have arrived out of how many there are, off one walk of `items`.
+/// A replaced item vector cannot invert the count: the count is how many rows have arrived out of
+/// how many there are, off one walk of `items`, so a smaller carry cannot outrun a high-water mark.
 #[test]
 fn a_replaced_item_vector_cannot_invert_the_count() {
     let mut a = app();
@@ -3262,11 +3260,9 @@ fn a_carry_whose_bodies_are_still_coming_holds_the_window_and_then_the_row() {
         a.notice
     );
 
-    // The bodies, the way the daemon publishes them - every one but the reader's, and the
-    // ones below it first, so the buffer grows under the held window before the row that
-    // names it has anything to match. Which row is the reader's is read off the words the
-    // fixture carried, not assumed: the window's foot is a content line and the number moved
-    // when the separator under it stopped being one.
+    // The bodies, as the daemon publishes them: every one but the reader's, and the ones below it
+    // first, so the buffer grows under the held window before the row that names it matches. The
+    // reader's row is read off the fixture's words, not assumed.
     let mine = (0..60u64)
         .find(|i| format!("row {i} says a thing") == was)
         .expect("the reader's row is one the carry carries");
@@ -3385,7 +3381,7 @@ fn a_fork_re_bases_the_window_on_the_transcript_it_left() {
         vec![brief("s", "one", false)],
         Hub::new("s").snapshot(),
     ));
-    // A head that attached to a window the daemon had trimmed 500 rows of, holding rows of the
+    // A head that attached to a window the daemon had already trimmed, holding rows of the
     // transcript behind the one the session was speaking.
     a.items_base = 500;
     let ancestor: Vec<String> = (0..5).map(|i| format!("s#t0.{i}")).collect();
@@ -3748,10 +3744,9 @@ fn a_fork_stated_before_its_rows_keeps_the_place_and_calls_nothing_lost() {
         "a fork that has stated no carry yet took the reader's row"
     );
 
-    // The rows arrive. A head that heard the statement first cannot pair them with what it holds - the
-    // carry's first row and its place in the record are not on the wire - so the rows are the new
-    // transcript's from here on, and the ones already held stay as history. What must hold is the place:
-    // the reader is still on the row they were reading, and nothing was called lost.
+    // The rows arrive. A head that heard the statement first cannot pair them with what it holds -
+    // the carry's first row and its place are not on the wire - so they are the new transcript's,
+    // and the ones already held stay as history. What must hold is the place, never lost.
     let ids: Vec<String> = (0..60).map(|i| format!("t.{i}")).collect();
     carried_appends(&mut a, 1001, &ids, |i| format!("row {i} says a thing"));
     a.screen(100, 30);
@@ -4470,13 +4465,9 @@ fn a_selections_hold_ends_with_the_next_key() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// The reply drawn twice, once on each side of the question.
-//
-// The live pane (`TurnPane::text`) and the stored rows (`items`) are two buffers, so a rule about
-// the list cannot see a paragraph held by both. The live path hands the prose over at the row's
-// BODY; a snapshot carries the turn's text beside rows whose bodies are in `items`, so a re-attach
-// is the second door.
+// The reply drawn twice, once on each side of the question: the live pane (`TurnPane::text`) and
+// the stored rows (`items`) are two buffers, so a list rule cannot see a paragraph held by both.
+// The live path hands the prose over at the row's BODY; a snapshot is the second door.
 
 /// How many times the frame draws this text, which is the assertion a duplicate needs - a
 /// count of rows can be right while the screen shows a paragraph twice.
@@ -4618,9 +4609,8 @@ fn a_reply_streamed_while_a_prompt_lands_is_drawn_once_below_it() {
     );
 }
 
-/// A head that re-attaches mid-turn does not draw the reply it already has a row for: the snapshot carries
-/// the turn's accumulated text beside the rows that hold it, and the body that would have taken it away
-/// happened before this head existed.
+/// A head that re-attaches mid-turn does not draw the reply it already has a row for: the snapshot
+/// carries the turn's accumulated text beside the rows that hold it.
 #[test]
 fn a_reattach_mid_turn_does_not_draw_the_reply_twice() {
     // The daemon's own log, folded into a snapshot: the answer to the first prompt has landed, and
@@ -4955,11 +4945,9 @@ fn landed_thinking_is_drawn_once_when_the_fold_is_open() {
     );
 }
 
-/// The marker's count is of the lines the model wrote, and the fold's own rows are the frame's: for
-/// a thought that wraps they disagree on purpose. The 12-24 sweep's US-114 watched one run read
-/// `84 thinking lines` at 80 columns and `47` at 200, because both numbers were taken over the
-/// wrapped rows; a count that moves with the terminal is a count nobody can trust. For a thought
-/// that does not wrap, the two agree - and both are checked on one frame, in both states.
+/// The marker's count is of the lines the model wrote, and the fold's rows are the frame's: for a
+/// thought that wraps they disagree on purpose; a count that moves with the terminal is a count
+/// nobody can trust. For a thought that does not wrap the two agree, and both are checked.
 #[test]
 fn the_marker_counts_the_models_lines_and_the_fold_its_rows() {
     let mut a = app();
@@ -5176,7 +5164,7 @@ fn a_round_that_thinks_in_two_blocks_hands_each_over() {
 fn the_head_holds_a_window_of_a_long_session_and_not_the_whole_of_it() {
     let mut a = app();
     a.walk_limit = 1;
-    // A window a test can actually reach: 2000 rows of a few hundred bytes is over it in a moment.
+    // A window a test can actually reach: enough rows of a few hundred bytes to pass the limit.
     a.held_limit = 64 * 1024;
     let body = "a line of conversation, and enough of them to make a row cost its bytes\n\n\
                 ```rust\nfn f() { let n = 1; }\n```\n";
@@ -5310,7 +5298,7 @@ fn scrolling_above_the_window_asks_for_the_rows_it_is_missing() {
         vec![brief("s", "one", false)],
         Hub::new("s").snapshot(),
     ));
-    // A window the daemon trimmed before this head attached: 400 rows lived above it.
+    // A window the daemon had already trimmed, with rows above it the head never held.
     a.items_base = 400;
     for i in 0..20u64 {
         a.apply(ServerFrame::Event(env(
@@ -5627,8 +5615,8 @@ fn a_head_following_the_tail_asks_for_no_rows() {
         vec![brief("s", "one", false)],
         Hub::new("s").snapshot(),
     ));
-    // The daemon trimmed 300 rows before this head attached, and what is left of the window is
-    // under the walk limit, so the whole of it renders and `hist_floor` is 0 at the tail.
+    // A window the daemon had already trimmed, small enough to be under the walk limit, so the
+    // whole of it renders and `hist_floor` is 0 at the tail.
     a.items_base = 300;
     for i in 0..200u64 {
         a.apply(ServerFrame::Event(env(
@@ -5661,9 +5649,9 @@ fn a_head_following_the_tail_asks_for_no_rows() {
     );
 }
 
-/// Attaching to a long session draws its end. The daemon sends a window of a session it has
-/// trimmed 4500 rows of, and the head must draw the last screen of that window without lexing the
-/// rows above it: the first frame is the current one, not a walk of the conversation.
+/// Attaching to a long session draws its end: the daemon sends a window of a trimmed session, and
+/// the head draws the last screen of it without lexing the rows above, so the first frame is the
+/// current one rather than a walk of the conversation.
 #[test]
 fn a_fresh_attach_to_a_long_session_draws_its_tail() {
     let mut a = app();
@@ -5948,7 +5936,7 @@ fn an_empty_page_below_the_window_ends_the_asking() {
             testing::content(&format!("s.{i}"), &format!("row {i}\n")),
         )));
     }
-    // A window whose end the head believes is 40 rows short of the session's.
+    // A window whose end the head believes is short of the session's.
     a.items_below = 40;
     let _ = a.screen(100, 20);
     a.hold(100_000);

@@ -121,10 +121,9 @@ fn session_row(
     job_tails: &std::collections::HashMap<String, crate::ui::transcript::job_card::JobTail>,
     cards: &crate::app::Cards<'_>,
 ) -> (Vec<String>, Vec<Option<String>>) {
-    // A parent's message to this child is the prompt it was written as, not a notice: the whole of it
-    // on the screen under the name of who said it, no card head and no click. Only a row that is
-    // NOTHING but that message - one carrying another notice beside it keeps the walk below, where
-    // each part is a line of the card. `RowClass::Other` stays: the row is the harness's own.
+    // A parent's message to this child is the prompt it was written as, not a notice: whole on the
+    // screen under who said it, with no card head or click. Only a row that is NOTHING but that
+    // message; one with another notice keeps the walk below. `RowClass::Other` stays: harness's.
     use crate::ui::transcript::notice_card::{notices, parent_said};
     if let Some((head, said)) = parent_said(text)
         && notices(text).len() == 1
@@ -269,8 +268,7 @@ fn reply_note(re: &str, cfg: &crate::ui::render::RenderConfig) -> Vec<String> {
 }
 
 /// A user row's text, as the row draws it: the operator's words, and not what an attachment added
-/// beside them. The first `Text` part is the message and the ones after it are the attachments', so
-/// drawing those would put a 30 KB CSV under the question it was attached to.
+/// beside them. The first `Text` part is the message; the ones after it are the attachments'.
 pub(crate) fn user_text(parts: &[UserPart]) -> String {
     if let Some(words) = parts.iter().find_map(|p| match p {
         UserPart::Text { text } => Some(text.clone()),

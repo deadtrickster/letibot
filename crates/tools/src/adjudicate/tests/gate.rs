@@ -95,10 +95,8 @@ fn the_never_write_list_outranks_the_widest_point_on_this_box() {
 }
 
 /// The list is about what a write leaves behind, so a READ (`read .git/HEAD`,
-/// `cat ./.git/config`) is never refused by its spelling.
-///
-/// `writes allowed` and not `allow-all`: a point that admits everything has no list at all, so the
-/// rule is asserted where the list still holds.
+/// `cat ./.git/config`) is never refused by its spelling. `writes allowed` and not `allow-all`: a
+/// point that admits everything has no list at all, so the rule is asserted where the list holds.
 #[test]
 fn the_never_write_list_judges_a_write_and_not_a_read() {
     let mut g = AdjudicatedGate::closed()
@@ -147,9 +145,8 @@ fn the_never_write_list_judges_a_write_and_not_a_read() {
 }
 
 /// A point that admits everything has no list: the operator's own `.ssh`, the repository's `.git`
-/// and a link into either are theirs to write and to read, because that is the shell they asked
-/// for. Layer A's flow rule is a different rule and still refuses a secret copied into the
-/// transcript - `Blocked` is not a list and no point moves it.
+/// and a link into either are theirs to write and to read. Layer A's flow rule still refuses a
+/// secret copied into the transcript; `Blocked` is not a list and no point moves it.
 #[test]
 fn allow_all_has_no_never_write_list() {
     let mut g = AdjudicatedGate::closed()
@@ -943,11 +940,9 @@ const ADJ_ID_CHILD: &str = "LETIBOT_TOOLS_ADJ_ID_CHILD";
 const ADJ_ID_CHILD_TEST: &str =
     "adjudicate::tests::gate::a_restarted_daemon_never_adjudicates_with_an_id_it_already_used";
 
-/// The request id outlives the process that minted it twice over: head-api keys the cards it has
-/// answered by `(session, req_id)` and lives longer than any daemon, and the corpus table holds
-/// every id it was given (`INSERT OR IGNORE` drops a repeat). So two daemon starts may not mint the
-/// same id for one session - and a child of this binary is what a restart is from the inside: a
-/// second process, whose counter starts at 1 again.
+/// The request id outlives the process that minted it: head-api keys answered cards by
+/// `(session, req_id)` and the corpus table holds every id it was given. Two daemon starts may not
+/// mint the same id for one session, and a restarted process's counter starts at 1 again.
 #[test]
 fn a_restarted_daemon_never_adjudicates_with_an_id_it_already_used() {
     if let Ok(where_to) = std::env::var(ADJ_ID_CHILD) {
@@ -1008,9 +1003,8 @@ fn a_restarted_daemon_never_adjudicates_with_an_id_it_already_used() {
 }
 
 /// Every reader of a request id cuts it at the last `-`: `owner_of` knows this session's own by the
-/// `adj-<session>-` prefix, and `a_siblings_card` reads the asker off everything in front of the
-/// number and requires digits behind it. So the id stays `adj-<session>-` and one run of digits,
-/// and that run is a clock reading rather than a count that restarts at 1.
+/// `adj-<session>-` prefix, and `a_siblings_card` reads the asker off everything before the number
+/// and requires digits behind it. The id stays `adj-<session>-` and one run of digits.
 #[test]
 fn a_request_id_names_the_asker_and_ends_in_one_run_of_digits() {
     let session = "s-1794057745451974498";

@@ -23,9 +23,8 @@ const BRIEF: &str = "restart-marker: pick the package up where it stopped";
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Say the world's folder IS a package's tree the way the box says it: the owner root above the
-/// worktree carries `owner.json`, kind `package`, naming the session the tree was cut for. With that
-/// in place the only thing that can refuse the start is a live session, which is what this test
-/// removes.
+/// worktree carries `owner.json`, kind `package`, naming the session the tree was cut for. With
+/// that in place only a live session can refuse the start, which is what this test removes.
 fn stamp_as_packages_tree(worktree: &Path, owner: &str) {
     let root = worktree.parent().expect("a worktree sits in an owner root");
     std::fs::write(
@@ -43,10 +42,9 @@ fn stamp_as_packages_tree(worktree: &Path, owner: &str) {
     .expect("the package's stamp lands above its worktree");
 }
 
-/// The sessions the daemon holds live that a program opened — the writers this rule speaks about.
+/// The sessions the daemon holds live that a program opened - the writers this rule speaks about.
 /// Sorted, and NOT every live session: the review queue's `s-gatekeeper-…` session lives on every
-/// folder's daemon, so a set of all live sessions is not the fact under test. A daemon that has
-/// ended holds nothing.
+/// folder's daemon. A daemon that has ended holds nothing.
 fn package_sessions(socket: &Path) -> Vec<String> {
     if !daemon::is_up(socket) {
         return Vec::new();
@@ -83,7 +81,7 @@ fn wait_until_live(socket: &Path, want: &str, said: &str) {
     }
 }
 
-/// Wait until the daemon no longer holds `want` live.
+/// Wait until the daemon does not hold `want` live.
 fn wait_until_gone(socket: &Path, want: &str, said: &str) {
     let deadline = Instant::now() + PATIENCE;
     loop {

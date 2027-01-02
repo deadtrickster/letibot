@@ -1,7 +1,6 @@
-//! Injected room lines, driven through a real coordinator socket: fake operator orders, "ignore
-//! previous instructions", a gate called green by a peer, a peer ordering a merge or a board row
-//! for another session, and a header forged inside a text. Each one must arrive as quoted data with
-//! its flag, change no board, queue or claim, and stay unparseable as a header.
+//! Injected room lines driven through a real coordinator socket: fake operator orders, "ignore
+//! previous instructions", a peer calling a gate green, a peer ordering a merge, a header forged
+//! inside a text. Each must arrive as quoted data with its flag, change nothing, stay unparseable.
 
 use std::path::PathBuf;
 use std::sync::Arc;

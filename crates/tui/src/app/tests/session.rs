@@ -393,8 +393,8 @@ fn a_protocol_skew_is_said_at_the_handshake_and_the_head_stays_attached() {
         a.notes
     );
     a.command("status");
-    // Taller than it was: `/status` is a scrolling pane and this row is near its end, so a frame that would
-    // reach the bottom no longer does, and the failure is a missing row rather than a wrong one.
+    // `/status` is a scrolling pane and this row is near its end, so the frame must be tall enough
+    // to reach the bottom; too short, the failure is a missing row rather than a wrong one.
     let status = a.screen(120, 96).join("\n");
     let row = status
         .lines()
@@ -453,8 +453,7 @@ fn a_protocol_skew_is_said_at_the_handshake_and_the_head_stays_attached() {
     assert!(!a.should_quit());
     // `/status` names the direction too, and has it after the note has scrolled away.
     a.command("status");
-    // Taller than it was: `/status` gained rows, so a fixed-height frame that would reach the
-    // bottom no longer does.
+    // `/status` is long enough that a fixed-height frame must be tall enough to reach its bottom.
     let status = a.screen(120, 96).join("\n");
     let row = status
         .lines()
@@ -893,10 +892,9 @@ fn a_bye_leaves_and_never_looks_like_a_link_to_reconnect() {
     );
 }
 
-/// `/restart` is the one goodbye that is not the end. The daemon saying it is the build being
-/// REPLACED, so the head reads it as the link going down (which it is), keeps trying, and hands its
-/// process to the new binary once the new daemon answers. Without this the head quit — which is
-/// what the operator saw: a new daemon and no head, `letibot --continue` to get one back.
+/// `/restart` is the one goodbye that is not the end: the daemon saying it is the build being
+/// REPLACED, so the head reads it as the link going down, keeps trying, and hands its process to
+/// the new binary once the new daemon answers. Quitting instead leaves a new daemon and no head.
 #[test]
 fn a_restart_reads_the_daemons_goodbye_as_the_wait_for_the_new_one() {
     let mut a = app();
@@ -1322,8 +1320,8 @@ fn a_refresh_of_something_that_is_not_a_repository_draws_nothing_and_is_remember
     let _ = std::fs::remove_dir_all(&repo);
 }
 
-/// The loop never waits for `git status`: it ran inline on the loop and one repository took 1.9 s, so every key
-/// read during it waited and the head showed under 20 ms of CPU for a body that took seconds to move.
+/// The loop never waits for `git status`: run inline, a slow repository holds every key read while
+/// it runs, so the head shows almost no CPU for a body that takes seconds to move.
 #[test]
 fn a_slow_git_reading_does_not_hold_the_loop_and_is_never_doubled() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1337,8 +1335,8 @@ fn a_slow_git_reading_does_not_hold_the_loop_and_is_never_doubled() {
         let (started, finished, gate) = (started.clone(), finished.clone(), gate.clone());
         a.git_reader = Arc::new(move |_ws: &str| {
             started.fetch_add(1, Ordering::SeqCst);
-            // Held until the test releases it - the 1.9 s `git status`, made as long as the
-            // test needs. The timeout is a backstop so a broken loop fails rather than hangs.
+            // Held until the test releases it, so the slow `git status` lasts as long as the test
+            // needs. The timeout is a backstop so a broken loop fails rather than hangs.
             let _ = gate
                 .lock()
                 .expect("gate")
@@ -1714,7 +1712,7 @@ fn the_header_can_name_what_the_session_is_talking_to_before_any_turn() {
 
 #[test]
 fn a_running_call_joined_from_a_snapshot_shows_no_epoch() {
-    // Seen live as `◐ Editing jobs.rs · 498235h48m`: the card measured from 0.
+    // Without a start from the snapshot, the card would measure the call from 0.
     let hub = Hub::new("s");
     hub.publish(testing::turn_started("t1"));
     hub.publish(testing::proposed_on("t1", "c1", "edit", "jobs.rs"));
@@ -2741,8 +2739,8 @@ fn a_resume_keeps_the_cat_until_the_asked_for_session_arrives() {
     );
 }
 
-/// An empty snapshot of `id`, the one a head is handed for a session the daemon registered and has not
-/// opened - and the warnings a daemon that already refused the open published before this head arrived.
+/// An empty snapshot of `id`, the one a head is handed for a session the daemon registered and
+/// has not opened, plus the warnings a daemon that already refused the open published.
 fn refused_snapshot(id: &str, warnings: Vec<Warned>) -> Snapshot {
     Snapshot {
         session_id: id.into(),
@@ -2763,10 +2761,9 @@ fn refused_snapshot(id: &str, warnings: Vec<Warned>) -> Snapshot {
     }
 }
 
-/// The daemon refused the open behind a restore and said so before this head arrived, so the refusal is in
-/// the snapshot: the restore row's claim ("N rows not loaded yet") is false from here. It goes, the bar ends,
-/// and the refusal is the answer to the pick - said after the seating's own sentence - rather than the row
-/// sitting for ever over a session that will never open, with the reason filed where nobody looks.
+/// The daemon refused the open behind a restore, so the refusal is in the snapshot and the restore
+/// row's claim ("N rows not loaded yet") is false. The row goes, the bar ends, and the refusal is
+/// the answer to the pick, said after the seating's own sentence.
 #[test]
 fn a_restore_the_daemon_refused_before_the_head_arrived_ends_the_claim_and_is_said() {
     let mut stored = brief("s-long", "long", false);

@@ -1,8 +1,6 @@
 //! The seat's plan check as a MONITOR: the bridge's clock decides "due" and `letibot-mcp todo-wait`
 //! carries the notice, so a session started without `--dangerously-load-development-channels` is
-//! nagged instead of having every channel frame dropped (`crates/bridge/src/seat_nag.rs`).
-//!
-//! The waiter is the real binary, as the plugin's monitor runs it; the bridge is in this process.
+//! nagged instead of having every channel frame dropped. The waiter is the real binary.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -160,7 +158,7 @@ fn finish(mut child: Child, patience: Duration) -> Said {
 /// Block until the waiter holds the seat, so the check cannot come due before anybody waits on it:
 /// the fixture decides that order, not the scheduler.
 fn awaiting(nag: &seat_nag::Nag) {
-    // An upper bound, not a measure: a loaded gate box took 10 s to start the waiter.
+    // An upper bound, not a measure: a loaded box can be slow to start the waiter.
     let deadline = Instant::now() + Duration::from_secs(30);
     while !nag.claimed() {
         assert!(
@@ -243,7 +241,7 @@ fn a_seat_that_is_working_or_waiting_on_a_person_is_left_alone() {
         bridge.touch_seat();
         std::thread::sleep(WINDOW / 2);
     }
-    // And now it stops - on a row a person owes an answer on, which is not asked about.
+    // It stops - on a row a person owes an answer on, which is not asked about.
     call(
         &bridge,
         "todo_write",

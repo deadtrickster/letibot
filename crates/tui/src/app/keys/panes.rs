@@ -482,16 +482,9 @@ impl App {
         ControlFlow::Break(None)
     }
 
-    /// Enter on the subagent tree IS the view of that child: Enter means one thing everywhere in
-    /// this head, and a row is a child, not a status. The view is opened the way a file is - it
-    /// shows the child and changes nothing about it. A session the daemon holds seats the head in it
-    /// ([`App::view_child`], the plain `Switch`); a session it does not - a finished child, a row the
-    /// daemon closed without telling this head - opens the child's PAGE
-    /// ([`App::open_child_page`]), and a view trip refused mid-flight lands on that page too. Enter
-    /// itself NEVER asks the store door: opening a closed session is a state change, and the key
-    /// that reopens is the pane's own `O` ([`App::subagents_resume`]). The group row is the other
-    /// thing Enter means here - Enter on it unfolds the finished children, the rule the todos pane
-    /// keeps.
+    /// Enter on the subagent tree is the view of that child: a session the daemon holds seats the
+    /// head in it ([`App::view_child`]), and one it does not opens the child's page
+    /// ([`App::open_child_page`]). Enter never asks the store door; the pane's `O` reopens.
     fn subagents_enter(&mut self) -> ControlFlow<Option<Action>> {
         let stops = self.subagent_stops();
         let Some(stop) = stops.get(self.subagents_sel.min(stops.len().saturating_sub(1))) else {
@@ -555,9 +548,8 @@ impl App {
     }
 
     /// `p`: reading, not moving. The output opens on the `Peeked` reply and this head never leaves
-    /// the session it is in - the whole argument for the `Peek` frame. Nothing to read under the fold
-    /// header, so `p` on it falls through. A queued child has a brief and no session, so `p` reads
-    /// the text the spawn carried rather than asking the daemon for output.
+    /// the session it is in. A queued child has a brief and no session, so `p` reads the text the
+    /// spawn carried rather than asking the daemon for output.
     fn subagents_peek(&mut self) -> ControlFlow<Option<Action>> {
         let stops = self.subagent_stops();
         let Some(SubStop::Agent(i)) = stops
@@ -580,12 +572,9 @@ impl App {
         ControlFlow::Break(Some(Action::Peek(id)))
     }
 
-    /// `M`: the model of the child under the cursor. It is the switch into that child and THEN the
-    /// card, because a model card is aimed at the session the head is seated in: what it lists, what
-    /// it prices and what the line it emits is sent to are all that session's own. Drawn from over
-    /// here it would be the parent's models wearing the child's name. The ask is held until a
-    /// `Hello` arrives for THAT session (the head's `model_card_for`), so a switch that lands
-    /// elsewhere never opens the wrong card.
+    /// `M`: the model of the child under the cursor. It is the switch into that child and then the
+    /// card, since a model card is aimed at the session the head is seated in. The ask is held
+    /// until a `Hello` arrives for that session, so a switch landing elsewhere opens no card.
     fn subagents_model(&mut self) -> ControlFlow<Option<Action>> {
         let stops = self.subagent_stops();
         let Some(SubStop::Agent(i)) = stops

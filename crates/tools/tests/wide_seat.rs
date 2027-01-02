@@ -341,12 +341,8 @@ fn a_wide_seat_reads_rclones_config_and_a_tight_seat_does_not() {
 }
 
 /// A wide seat hands the command its own user's systemd bus address, and the bus socket is in the
-/// view, for projects that run their servers under `systemd-run --user`.
-///
-/// `systemd-run --user --scope` is NOT tried inside the seat: systemd 257+ dials the manager's
-/// private socket, whose auth needs a pid a fresh PID namespace cannot show. That refusal is
-/// systemd's, not the boundary's; the dbus transport (`busctl --user`) works, and is what this
-/// checks.
+/// view for projects that run their servers under `systemd-run --user`. `systemd-run --user --scope`
+/// is NOT tried: systemd dials a private socket whose auth needs a pid a fresh PID namespace lacks.
 #[test]
 fn a_wide_seat_sees_the_user_bus_and_reaches_the_socket() {
     let Some(f) = Fixture::new("bus") else {

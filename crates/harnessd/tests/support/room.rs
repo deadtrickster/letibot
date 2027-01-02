@@ -28,8 +28,8 @@ pub fn room_for(what: &str, need: u64) -> Option<()> {
                 "  {what}: the open-file limit could not be read, so this run has whatever it \
                  started with"
             );
-            // Nothing was measured, so nothing is claimed: the test runs as it always did rather
-            // than turning a failed reading into a refusal.
+            // Nothing was read, so nothing is claimed: the test runs as it always did rather than
+            // turning a failed reading into a refusal.
             return Some(());
         }
         let (before, hard) = (lim.rlim_cur, lim.rlim_max);

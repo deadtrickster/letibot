@@ -21,9 +21,8 @@ pub enum DeltaTarget {
 }
 
 /// A fold's prompt in the MODEL's own tokens, and how the daemon came by the number. The ledger's
-/// `prompt_tokens` is the box's count; on a door that renders through another tokenizer it is
-/// several times what the model was sent, so the two must not arrive looking alike — and only the
-/// daemon knows which of them it is holding.
+/// `prompt_tokens` is the box's count, and on a door that renders through another tokenizer it is
+/// several times what the model was sent - only the daemon knows which it holds, so it says which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptSize {
     /// What the provider reported as the prompt tokens of the half's round: its own count.
@@ -40,8 +39,8 @@ pub enum TurnEvent {
         model: String,
         ledger_head: String,
         /// The WHOLE turn's start in Unix ms, not this round's: a `TurnStarted` fires once per
-        /// round, so a head timing from the event restarts its clock every round. `None` means
-        /// nobody measured it, which a head draws as *started before this head attached*.
+        /// round, so a head timing from the event would restart its clock every round. `None`
+        /// means nobody measured it, which a head draws as started before this head attached.
         began_ms: Option<u64>,
     },
     /// Nothing surveyed reads this one. It is what makes a long prefill visible,
@@ -111,8 +110,7 @@ pub enum TurnEvent {
         prompt_tokens: u64,
         /// The SAME prompt in the MODEL's tokens: what the provider reported for this half's round
         /// once it reported, else the ledger count through the pair the session measured. `None`
-        /// when neither is known — and a head then shows `prompt_tokens` with its unit NAMED,
-        /// never as a bare `tok`, which is the other unit's name.
+        /// when neither is known, and a head then writes the unit instead of a bare `tok`.
         model_prompt: Option<PromptSize>,
         /// The server's last prefill frame for the half, in the SERVER's tokens: a head's fraction
         /// and rate are read off it, never against `prompt_tokens`, which is another count. `None`
@@ -124,10 +122,9 @@ pub enum TurnEvent {
         /// stream reports `tokens_predicted`, a messages stream reports only text, so one name
         /// for both would be a lie about one of them.
         unit: &'static str,
-        /// The END of what the half has written so far, bounded to
-        /// [`SUMMARY_TAIL_CHARS`](crate::compaction::SUMMARY_TAIL_CHARS): the answer to *written
-        /// where*, which was a number with nowhere to look. Bounded here rather than at the head,
-        /// because the event fans out to every attached head on every publish.
+        /// The END of what the half has written so far - the answer to written where - bounded to
+        /// [`SUMMARY_TAIL_CHARS`](crate::compaction::SUMMARY_TAIL_CHARS) here rather than at the
+        /// head, because the event fans out to every attached head on every publish.
         tail: String,
     },
 }
@@ -251,9 +248,9 @@ mod tests {
     }
 }
 
-/// A sink that forwards `PromptProgress` and swallows rows, for scratch sessions such as the overrun
-/// summariser's. Their rows announced live leave a head waiting on bodies that never come, and
-/// [`NullSink`] hides a prefill that takes minutes.
+/// A sink that forwards `PromptProgress` and swallows rows, for scratch sessions such as the
+/// overrun summariser's. Their rows announced live leave a head waiting on bodies that never
+/// come, and [`NullSink`] hides a prefill that takes minutes.
 pub struct ProgressOnly<'a>(pub &'a mut dyn EventSink);
 
 impl EventSink for ProgressOnly<'_> {

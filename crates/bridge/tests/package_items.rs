@@ -1,10 +1,6 @@
-//! A package's bound is on its WORK, not on the manager's talk about that work. `leticode_send`
-//! hands over an item only when the call says `item: true`; the lines that carry a package along -
-//! an answer to its ask, a rebase ask, a green check, a fmt fix - are taken in any number, and the
-//! fourth DECLARED item is the one refused, with the reason and the way out.
-//!
-//! Driven through `tools::call`, the door a seat actually calls, so a build that counts every send
-//! fails on BEHAVIOUR: it turns the manager's third follow-up away from the package it is running.
+//! A package's bound is on its WORK, not on the manager's talk about that work: `leticode_send`
+//! hands over an item only when the call says `item: true`, and the fourth DECLARED item is the
+//! one refused. Driven through `tools::call`, so a build that counts every send fails on BEHAVIOUR.
 
 #[path = "support/world.rs"]
 mod world;

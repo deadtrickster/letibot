@@ -1,6 +1,5 @@
 //! Per-job disk IO: what a job's cgroup wrote, the `io.max` throttle on it, and the disk floor.
-//!
-//! The kernel's `io.stat` is the primary source. Without a delegated io controller the job's
+//! The kernel's `io.stat` is the primary source; without a delegated io controller the job's
 //! processes' `/proc/<pid>/io` is summed instead, and every reading says it was sampled.
 
 use std::collections::VecDeque;
@@ -169,8 +168,7 @@ pub fn io_use_at(dir: &Path, proc_root: &Path) -> Option<IoUse> {
 
 /// The same `io.stat`, kept PER DEVICE (`MAJ:MIN`): the disk floor blames a job for filling a
 /// filesystem, and a job whose cwd sits on the full filesystem while it writes to another one is
-/// not the job that filled it. Measured: a submodule fetch was frozen mid-clone because `/build`
-/// was below its floor and the fetch was writing somewhere else.
+/// not the job that filled it.
 pub fn io_stat_by_dev(dir: &Path) -> Option<std::collections::BTreeMap<String, IoStat>> {
     let text = std::fs::read_to_string(dir.join("io.stat")).ok()?;
     Some(parse_io_stat_by_dev(&text, is_lower))

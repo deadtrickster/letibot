@@ -1,13 +1,6 @@
-//! A one-shot's own background jobs: the run does not exit while one it started is open.
-//!
-//! The bug this pins is the one an operator hit twice: `letibot --mode allow-all "…"` printed the
-//! answer, said `kept (one-shot ended): a job is open`, and exited 0 with the work half done. A
-//! foreground command past `[exec] foreground_seconds` is promoted to a job, so this is the
-//! ordinary path of any one-shot that runs a build.
-//!
-//! The three cases are the whole rule: a job that ends gives the run another turn and a pass; a
-//! job that never ends stops at the budget with its own exit status and one line; and a run with
-//! no jobs is untouched.
+//! A one-shot's own background jobs: the run does not exit while one it started is open. A job
+//! that ends gives the run another turn and a pass; one that never ends stops at the budget with
+//! its exit status and one line; and a run with no jobs is untouched.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

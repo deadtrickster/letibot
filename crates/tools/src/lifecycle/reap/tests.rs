@@ -162,9 +162,8 @@ fn the_notice_is_five_minutes_ahead_of_the_close() {
 }
 
 /// The hard bound is the backstop a missing call bound needs, and it is a bound on an owner that is
-/// NOT working: a job running, a watch armed or a turn in flight all hold it off. What keeps a job
-/// that never ends from holding the bound for ever is not the close - it is the word said an hour
-/// before the instant (`Seat::package_closing_soon`, and `closing_soon` for the judgement).
+/// NOT working: a job running, a watch armed or a turn in flight all hold it off. A job that never
+/// ends does not hold it for ever: the seat is told an hour before the instant (`closing_soon`).
 #[test]
 fn a_hard_ttl_waits_for_a_job_a_watch_and_a_turn() {
     let mut o = package("s-1", 3_600_000 - 1_000, 60_000);
@@ -268,8 +267,7 @@ fn a_reopen_keeps_a_standing_package_standing() {
 }
 
 /// A live monitor row IS an armed watch, and `activity` reads it: a package whose whole job is the
-/// watching has no turn and no job for the reaper to find, which is how one came to be closed
-/// mid-watch on 2026-12-29.
+/// watching has no turn and no job for the reaper to find, so the watch is what keeps it open.
 #[test]
 fn an_armed_monitor_is_activity_and_a_retired_one_is_not() {
     let b = Box_::new("armed-watch");

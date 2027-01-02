@@ -19,8 +19,8 @@ pub const KILL_GRACE_MS: u64 = 10_000;
 pub const BOARD_ROWS: usize = 50;
 /// The longest run result quoted in an `fyi`; the run dir has the rest.
 const SAID_MAX: usize = 600;
-/// How often an orphaned run asks the session's daemon again. The tick is 5s and a live session
-/// needs no asking that often; every ask is a head on that daemon.
+/// How often an orphaned run asks the session's daemon again. The tick is far shorter and a live
+/// session needs no asking that often; every ask is a head on that daemon.
 pub const WATCH_ASK_MS: u64 = 30_000;
 
 pub struct Engine {
@@ -328,9 +328,8 @@ impl Engine {
                     .ok()
                     .and_then(|b| serde_json::from_slice(&b).ok());
                 // A watcher that ended with no result is not the end of the work when the run had
-                // started a session for it. The coordinator dies - an update, a kill, the unit that
-                // hosts it restarting - and the session it prompted goes on working: the record is
-                // keyed on the session, not on the pid that watched it.
+                // started a session for it: the coordinator dies and the session works on, so the
+                // record is keyed on the session, not on the pid that watched it.
                 let mut taken: Option<(&'static str, String)> = None;
                 let mut missing = String::new();
                 if result.is_none() && r.killed_ms.is_none() {
@@ -443,9 +442,8 @@ impl Engine {
     }
 
     /// What became of the session this run started, for a watcher that left no result. `None` when
-    /// there is no door at all, and then the exit code is the whole story as it always was. Between
-    /// asks the last answer stands: only a live session is still open to be asked, and a live
-    /// session is worth one head per [`WATCH_ASK_MS`], not one per tick.
+    /// there is no door at all, and then the exit code is the whole story. Between asks the last
+    /// answer stands: a live session is worth one head per [`WATCH_ASK_MS`], not one per tick.
     fn witness(&mut self, id: &str, dir: &Path, now: u64) -> Option<SessionEnd> {
         let watch = self.watch.as_ref()?;
         let named: RunSession = std::fs::read(dir.join("session.json"))

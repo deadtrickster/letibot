@@ -1,7 +1,6 @@
 //! Fences: the structured blocks head-api writes into a chat's markdown. A client that knows the
-//! name draws the JSON; one that does not reads the fallback or sees a json code block.
-//!
-//! A version moves only when a key changes meaning (`docs/protocol/versioning.md` PROPOSED 4).
+//! name draws the JSON; one that does not reads the fallback or sees a json code block. A version
+//! moves only when a key changes meaning.
 
 pub const CARD: &str = "letibot-card";
 pub const TOOL: &str = "letibot-tool";

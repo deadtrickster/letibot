@@ -27,9 +27,8 @@ use std::time::SystemTime;
 pub const LOADED: [&str; 2] = [".env", ".env.local"];
 
 /// Whether `name` is one of the files a placement carries: `.env`, `.env.local`, `.env.<name>` and
-/// `.env.<name>.local`. `.envrc` is not one, and deliberately so: direnv runs it as code, which is
-/// `firecode_route::guard`'s `AUTO_FILES` rule, and a file another program executes is not a
-/// variable list.
+/// `.env.<name>.local`. Not `.envrc`: direnv runs it as code, and a file another program executes
+/// is not a variable list.
 pub fn is_name(name: &str) -> bool {
     let Some(rest) = name.strip_prefix(".env.") else {
         return name == ".env";
@@ -38,10 +37,9 @@ pub fn is_name(name: &str) -> bool {
     !rest.is_empty() && !rest.contains('.') && !rest.contains('/')
 }
 
-/// The carried files `dir` holds, in the order a tree is read: the two loaded ones first, then the
-/// named ones by name, so a listing reads the same way twice. Something that is not a regular file
-/// is here too - a symlink named `.env` is refused by [`carry::read_one`] BY NAME, which is a line a
-/// person can act on, and a link in a guest's copy is removed rather than followed.
+/// The carried files `dir` holds, the two loaded ones first and then the named ones by name, so a
+/// listing reads the same way twice. A non-regular file is listed too: a symlink named `.env` is
+/// refused by [`carry::read_one`] BY NAME, a line a person can act on, and never followed.
 pub fn names_in(dir: &Path) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -69,11 +67,8 @@ pub struct Parsed {
 }
 
 /// Parse one file. `base` answers a name for `${VAR}`; an earlier key in this file is asked first.
-///
-/// The grammar is dotenv's basics and nothing more: `KEY=value`, an optional `export `, `#` at the
-/// start of a line, blank lines, `'single'` quoted values literally and `"double"` quoted with
-/// `\n`, `\t`, `\r`, `\"`, `\\` and `\$`. There is no command substitution and no backtick: a file
-/// is data, and one that could run a command would be a shell letibot sourced.
+/// The grammar is dotenv's basics and nothing more: `KEY=value`, an optional `export `, quoted
+/// values, and `#` lines. No command substitution: a file is data, not a script letibot sources.
 pub fn parse(text: &str, base: &dyn Fn(&str) -> Option<String>) -> Parsed {
     let mut out = Parsed::default();
     let mut seen: BTreeMap<String, String> = BTreeMap::new();
@@ -371,9 +366,8 @@ fn watch() -> &'static Mutex<BTreeMap<PathBuf, Cached>> {
 }
 
 /// The pairs `dir`'s `.env` and `.env.local` give, the later file winning, with `${VAR}` read from
-/// the daemon's own environment (`HOME`, `USER`, …) and from earlier keys. Plus the notices a NEW
-/// version of the files earns: one per line that is not a `KEY=value`, by number and never by
-/// content, said once per version.
+/// the daemon's own environment and from earlier keys. Plus one notice per line that is not a
+/// `KEY=value`, by number and never by content, said once per version of the files.
 pub fn read(dir: &Path) -> (Vec<(String, String)>, Vec<String>) {
     let signature = signature_of(dir);
     let mut watch = watch().lock().unwrap_or_else(|e| e.into_inner());

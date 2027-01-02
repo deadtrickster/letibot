@@ -876,9 +876,9 @@ mod tests {
         assert!(access.is_unattended(), "nobody is asked about a verdict");
     }
 
-    /// The desk is the one thing both sides hold, so the daemon's half is measured on the object
-    /// the child's half writes to: open a review, hand one in, take it. And a pass closes only its
-    /// own reviews, since the daemon runs that pass for every session it holds.
+    /// The desk is the one thing both sides hold, so the daemon's half is tested on the object the
+    /// child's half writes to: open a review, hand one in, take it. And a pass closes only its own
+    /// reviews, since the daemon runs that pass for every session it holds.
     #[test]
     fn the_desk_is_what_both_halves_share_and_only_the_opener_closes() {
         let desk = ReviewDesk::new();

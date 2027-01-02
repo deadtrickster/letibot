@@ -1,8 +1,6 @@
 //! Every built-in pane, asked through the real engine with the inputs a head sends.
-//!
 //! `PluginHost::ensure_builtin_panes` asks every `pane_` hook its first frame at a session's door,
-//! so a pane that cannot answer is never opened. Covered: a frame with no feed, and a call's fuel
-//! running out on a daemon's own session list (a trap with a symbol-less backtrace).
+//! so a pane that cannot answer is never opened. Covered: no feed, and fuel running out.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

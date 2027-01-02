@@ -515,8 +515,7 @@ fn a_session(
 
 /// `/new asker` writes a row waiting on the operator, and the head on session 1 must show it.
 /// The asker's question is a card on the main session, as a seat's is, and the answer settles the
-/// asker's own board where its head would have written it. The store is a real daemon's (a data
-/// directory), so a session's row carries the project key the relay reads a sibling by.
+/// asker's own board. The store is a real daemon's, so a row carries the key a sibling reads.
 #[test]
 fn a_sibling_sessions_question_is_a_card_on_the_main_session_and_the_answer_settles_its_row() {
     let dir = TempDir::new("seat-asks-sibling");

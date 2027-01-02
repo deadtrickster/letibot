@@ -1,7 +1,6 @@
-//! `leticode_collect` of a session this box still records as running. The id is the caller's and a
-//! collect ends in a sweep of the checkout that session works in, so the row this box keeps is
-//! asked before the door reaches the host. One test: the store, the hosts file and the ssh program
-//! it reads are process facts, set before the bridge exists.
+//! `leticode_collect` of a session this box still records as running. A collect ends in a sweep
+//! of the checkout that session works in, so the box's own row is asked before the door reaches
+//! the host. One test: the store, hosts file and ssh program are set before the bridge exists.
 
 use std::path::{Path, PathBuf};
 

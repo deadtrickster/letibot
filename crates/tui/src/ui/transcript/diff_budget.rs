@@ -1,18 +1,6 @@
-//! Which rows a folded diff card draws.
-//!
-//! The card has a handful of rows and the diff has a fixed order, so the two disagree about
-//! what to keep. Keeping the first rows of the diff as drawn lets a long unchanged paragraph —
-//! four rows of it at 80 columns — spend the whole budget on context while the change the card
-//! exists to show falls off the bottom (the operator's 12-29 card: a hunk header, three context
-//! lines, one blank `+`, and `… +5 diff rows` over the added text). This funds the budget the
-//! other way: a changed line is never folded while an unchanged line still holds a row, an
-//! unchanged line costs one row and is cut with an ellipsis instead of wrapping, and a changed
-//! line may wrap to [`CHANGE_ROWS`] before it is cut too.
-//!
-//! `rano` draws the rows and owns their layout; this only measures them, by the same wrap it
-//! uses ([`rano::width::segments`]) and the same gutter it builds. A measurement that does not
-//! account for every drawn row is reported, not guessed at: [`budget_rows`] declines and the
-//! caller draws the diff the way it always did.
+//! Which rows a folded diff card draws: a changed line is never folded while an unchanged line
+//! still holds a row, so context costs one row cut by an ellipsis and a change wraps to
+//! [`CHANGE_ROWS`]. `rano` draws and lays out the rows; this measures them and may decline.
 
 use letibot_transcript::ToolEditExcerpt;
 use rano::diff::{self, Row};
@@ -68,9 +56,8 @@ impl Hidden {
     }
 
     /// The seam row: what the fold left out and the key that undoes it, faint, at the indent the
-    /// diff rows carry. `pad` is the columns the surface has already stepped its rows in by — the
-    /// two the widget gives the diff, which a seam written outside the widget has to take itself.
-    /// The caller writes it with the rest of the card's rows, through `crate::ui::row`.
+    /// diff rows carry. `pad` is the columns the surface has stepped its rows in by; the caller
+    /// writes it with the rest of the card's rows through `crate::ui::row`.
     pub(crate) fn seam_row(&self, pad: usize, w: usize, key: &str) -> Line {
         let say = format!(
             "{}{}",
@@ -94,10 +81,9 @@ enum Kind {
 }
 
 impl Kind {
-    /// Who is funded first: the hunk headers, one row each and the only thing that says WHERE in
-    /// the file a change sits; then every real change; then the blank changes; and context only
-    /// in what is left. Hunks are never closer than twice [`DIFF_CONTEXT`] changed lines apart, so
-    /// the headers can never take more than an eighth of the budget before a change is funded.
+    /// Who is funded first: the hunk headers, the only thing that says WHERE in the file a change
+    /// sits; then every real change; then the blank changes; and context only in what is left.
+    /// Hunks are twice [`DIFF_CONTEXT`] changed lines apart, so they cannot crowd out a change.
     fn rank(self) -> u8 {
         match self {
             Kind::Header => 0,
@@ -135,14 +121,9 @@ impl Group {
     }
 }
 
-/// The rows a folded card draws, and what it left out. `None` when the drawn rows cannot be
-/// traced back to the excerpt line by line — the caller then hands the whole diff over and the
-/// row's own fold says how many rows it hid.
-///
-/// `rows` is the diff as drawn, the file's name line first; `budget` is the rows left for the
-/// diff itself, the name line and the cap's disclosure already paid for. The rows come back in
-/// the diff's own order with the funding decided, so a fold takes lines out of the middle and
-/// never reorders what is left.
+/// The rows a folded card draws, and what it left out; `None` when the rows cannot be traced to
+/// the excerpt line by line - the caller hands the whole diff over. `rows` is the diff as drawn,
+/// name line first; `budget` the rows left for it. Order stays the diff's own.
 pub(crate) fn budget_rows(
     e: &ToolEditExcerpt,
     rows: &[Line],

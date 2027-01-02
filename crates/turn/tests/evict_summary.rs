@@ -1,7 +1,6 @@
 //! What the summary turn is shown: the live conversation's own items verbatim with the
-//! instruction appended, never a span rewritten with `[evicted ...]` stubs. A long fake
-//! conversation of finished calls, and a backend that records the items it was handed; the
-//! eviction decision is still made, reported and addressable off the harvest.
+//! instruction appended, never a span rewritten with `[evicted ...]` stubs. The eviction decision
+//! is still made, reported and addressable off the harvest.
 
 mod support {
     pub mod canned;
@@ -296,7 +295,7 @@ fn summarise(
         &kept,
         &mut sink,
         &answerer,
-        // No measured pair: this test asks what the record holds, not what the row says.
+        // No recorded pair: this test asks what the record holds, not what the row says.
         None,
         usize::MAX,
     )

@@ -553,14 +553,9 @@ enum Ride {
     Unanswered(String),
 }
 
-/// What a run does when its session stops on a card: ask the schedule's owner about it, once, and
-/// keep waiting. A card that settles sends the run back to waiting on the session, and a session
-/// that stops on a second card gets a second ask. Only the run's own deadline ends it over an open
-/// card, and then the words name which ask went unanswered — a card is the owner's to answer, and
-/// an unanswered one is a decision, not a bug in the run.
-///
-/// The three doors are the caller's, so the rule is read and tested without a daemon: `tell` asks
-/// the owner, `settled` waits for one card to leave the session, `then` waits on the session again.
+/// What a run does when its session stops on a card: ask the schedule's owner once and keep
+/// waiting; a settled card returns it to the session; only the run's own deadline ends it over an
+/// open card, naming the unanswered ask. The doors are the caller's: `tell`, `settled`, `then`.
 fn ride_asks(
     spec: &RunSpec,
     session: &str,
@@ -652,10 +647,8 @@ fn ask_words(spec: &RunSpec, session: &str, card: &Card) -> String {
 }
 
 /// Route one card to the schedule's owner. The run's process is not the coordinator, so it dials
-/// this box's room socket itself as one more connection of the scheduler seat — the same seat its
-/// failure lines come from. `kind: ask` is held by the room, so it sits on the owner's board until
-/// they answer it. A target the room cannot resolve to a seat holds nothing, so the same words go
-/// to the host room as a `blocker`: somebody is stopped, and that is the box's own alarm.
+/// this box's room socket itself as one more connection of the scheduler seat, where `kind: ask`
+/// sits on the owner's board. An unresolvable target goes to the host room as a `blocker`.
 fn ask_owner(socket: &Path, spec: &RunSpec, session: &str, card: &Card) -> Result<(), String> {
     use letibot_room::{Event, Request, Response, Seat, Speaker};
     let wake: letibot_room::client::Wake = std::sync::Arc::new(|_: &Event| {});

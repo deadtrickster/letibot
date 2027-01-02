@@ -145,7 +145,7 @@ mod tests {
         // window is still the floor and a 4 300 000-token one is not.
         assert_eq!(ceiling_for(Some(4_100_000)), MIN_CEILING);
         assert!(ceiling_for(Some(4_300_000)) > MIN_CEILING);
-        // A session with no wall gets the tripwire, and the floor no longer exceeds it.
+        // A session with no wall gets the tripwire, and the floor does not exceed it.
         assert_eq!(ceiling_for(None), NO_WALL_CEILING);
         assert_eq!(NO_WALL_CEILING, MIN_CEILING);
     }

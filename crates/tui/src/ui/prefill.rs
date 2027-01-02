@@ -1,9 +1,6 @@
 //! The prefill's segment of the status row: the bar, and the numbers a reader acts on.
-//!
-//! The bar and the shape are rano's, and so is the whole row around this; the numbers are the
-//! window's (`letibot_sessionlog::prefill`) because rano's `rate()` divides the round's work by the
-//! clock since the request started, so it drags for as long as the server ramps and it cannot say
-//! that the server took twelve seconds to answer at all.
+//! The numbers are the window's (`letibot_sessionlog::prefill`), not rano's: rano's `rate()`
+//! divides the round's work by the request's whole clock, so it drags while the server ramps.
 
 use letibot_sessionlog::prefill::PrefillWindow;
 use rano::agent::header::thousands;
@@ -19,11 +16,9 @@ pub(crate) fn rate_text(rate: f64) -> String {
     format!("{} tok/s", thousands(rate as u64))
 }
 
-/// The segment, fullest first: bar, rate, estimate, then the first-progress wait - and without the
-/// wait, the estimate, the rate, bar alone, and `prefill N%`. The wait goes first because it is about
-/// the past rather than the now; the label never goes.
-/// `clock` is the turn's own running time: the one number that moves while the server is between
-/// frames, so a prefill that went quiet is not drawn as a frozen row.
+/// The segment, fullest first: bar, rate, estimate, then the first-progress wait; the wait goes
+/// first as it is about the past, not the now; the label never goes. `clock` is the turn's own
+/// running time, the one number that moves while the server is between frames.
 pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize, clock: Option<u64>) -> Line {
     let clock = clock.map(duration);
     let pct = (p.fraction() * 100.0).round() as u64;
@@ -136,7 +131,7 @@ mod tests {
         let l = drawn(120);
         assert!(l.contains("prefill 30%"), "{l}");
         assert!(l.contains("2000 tok/s"), "not the 1200 average: {l}");
-        // 28,000 tokens left at 2,000 a second.
+        // What is left of the prompt, at the window's rate rather than the round's average.
         assert!(l.contains("~14.0s left"), "{l}");
         assert!(!l.contains("waited"), "the bar says the wait is over: {l}");
         assert!(
@@ -157,9 +152,8 @@ mod tests {
         assert!(narrow.contains("prefill"), "the label never goes: {narrow}");
     }
 
-    /// The operator's case, drawn: a 140 000-token prompt arriving on a door that holds 102 000 of
-    /// it and has been seen reading at 1 667 tokens a second. A guess, and the row says so - no
-    /// percentage, no `tok/s`, and the round's own clock beside the estimate.
+    /// The estimated row for a self-hosted door: a guess, and the row says so - no percentage,
+    /// no `tok/s`, and the round's own clock beside the estimate.
     #[test]
     fn the_estimated_row_says_it_is_a_guess() {
         let p = Prefill {

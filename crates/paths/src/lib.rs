@@ -102,9 +102,8 @@ pub fn session_logs_dir(session: &str) -> Option<PathBuf> {
 }
 
 /// The runtime record `letibot-mcp head-api` leaves in the data directory when it starts: its
-/// `listen` address, its `token_file` path and the `operator_secret` the operator-side routes
-/// (pairing approval, links, revoke) require. Mode 0600, one spelling for both readers: the server
-/// writes it and a local daemon's `/login chat` reads it.
+/// `listen` address, `token_file` path and the `operator_secret` the operator-side routes require.
+/// Mode 0600; the server writes it and a local daemon's `/login chat` reads it.
 pub const HEAD_API_STATE: &str = "head-api.json";
 
 /// `<data dir>/head-api.json` ([`HEAD_API_STATE`]).
@@ -162,11 +161,9 @@ fn refuses_default_store_given(flag: Option<&str>) -> bool {
     }
 }
 
-/// End the process when `path` is this process's default data directory or anything inside it, and
-/// this run may not open the store there.
-///
-/// It ends the process rather than panicking, because a store is opened from watcher, link and
-/// client threads nobody joins: there a panic is a test waiting for an answer that never comes.
+/// End the process when `path` is this process's default data directory or anything inside it and
+/// this run may not open the store there. It ends the process rather than panicking, since a store
+/// is opened from unjoined threads where a panic leaves a test waiting forever.
 pub fn refuse_the_default_store(path: &Path) {
     let Some(why) = refusal_at(path, data_dir().as_deref(), refuses_default_store()) else {
         return;
@@ -216,15 +213,8 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 /// The canonical key of a path, for every comparison between paths the caller may not have created
-/// yet: `..` resolved, `.` and a trailing slash dropped, and a symlink followed as far as the path
-/// exists - so a file a command wants to CREATE is keyed where it will really live. Two spellings of
-/// one path share a key, and a path that only STARTS with another name - `/build-other` against
-/// `/build` - does not.
-///
-/// One rule for every book in the tree that compares paths: `letibot_tools::view` re-exports it for
-/// its grants and the plugin trust book keys its write records by it. The tail that does not exist
-/// yet is the whole point: on a Mac `/var/folders/...` and `/private/var/folders/...` are one place,
-/// and a caller that canonicalised only what is already there writes one file down twice.
+/// yet: `..` resolved, `.` and a trailing slash dropped, a symlink followed as far as it exists,
+/// so a file a command wants to create is keyed where it will live; `/build-other` is not `/build`.
 pub fn key(path: &Path) -> PathBuf {
     let flat = lexical(path);
     // The deepest ancestor that is really there, so the tail that is not (yet) is joined onto the
@@ -353,10 +343,9 @@ mod tests {
         }
     }
 
-    /// The rule exists for the file a command is about to CREATE: it has no inode to canonicalise,
-    /// so a key that fell back to the literal spelling held two records for one place on a Mac
-    /// (`/var/folders/...` and `/private/var/folders/...`). `key` resolves the deepest ancestor that
-    /// is really there and joins the rest on, which is the same key the path takes once it exists.
+    /// The rule exists for the file a command is about to create: it has no inode to canonicalise,
+    /// so a literal fallback would hold two records for one place on a Mac. `key` resolves the
+    /// deepest ancestor that is there and joins the rest on, the same key the path takes later.
     #[cfg(unix)]
     #[test]
     fn a_path_that_is_not_there_yet_is_keyed_under_its_real_directory() {

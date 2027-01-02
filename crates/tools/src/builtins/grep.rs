@@ -450,9 +450,9 @@ pub const BYTES_BUDGET: u64 = 512 * 1024 * 1024;
 /// `read` is a round trip pays per file, so 64 paths a page turns hundreds into a handful.
 pub const READ_PAGE_FILES: usize = 64;
 
-/// The other bound on a page: 64 paths of 16 MiB each ([`FILE_CEILING`]) would be a gigabyte in
-/// memory. A page stops growing at this many declared bytes but always takes its first file, so no
-/// file is skipped for being the one that did not fit.
+/// The other bound on a page: a page of files at [`FILE_CEILING`] each would be too much in memory.
+/// A page stops growing at this many declared bytes but always takes its first file, so no file is
+/// skipped for being the one that did not fit.
 pub const READ_PAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// What one rung of the ladder found, and over what.
@@ -578,8 +578,7 @@ fn window<'a>(files: &[&'a DirEntry]) -> Window<'a> {
 
 /// The search as `rg` runs it on the machine the backend reads, when that machine has one. `None`
 /// is the in-process scan's turn: no `rg`, a backend that cannot run a command, a dialect that
-/// refuses the pattern, or a run that failed. Nothing here is ever approximated - an answer this
-/// cannot give exactly is an answer it does not give.
+/// refuses the pattern, or a failed run. Nothing here is approximated.
 fn pushed_down(
     ctx: &mut InvokeCtx<'_>,
     pattern: &Pattern,
@@ -733,7 +732,7 @@ fn read_and_match(
         }
         if reader.stop().is_some() {
             // What was never reached is the stop's own sentence: `unreached` means the byte
-            // budget, and saying "stopped after reading 512 MiB" about a dying channel is a lie.
+            // budget, and calling a dying channel a byte-budget stop is a lie.
             break;
         }
     }
@@ -857,14 +856,9 @@ fn match_slice(
     (hits, capped)
 }
 
-/// The answer's first `max` hits by `(path, line)`. Both readings answer in this order, so the
-/// result does not depend on which files a substrate happened to read first, and a cap then cuts
-/// the same hits wherever the search ran.
-///
-/// A CAPPED answer is the one place the two can disagree about WHICH hits they keep: the in-process
-/// scan stops a page after it has enough (see `read_and_match`), so a tree of more than one page can
-/// hand it a different `max` than a host's `rg` saw. The count, and the note about the cap, are the
-/// same either way, and both are true of a tree the model asked to truncate.
+/// The answer's first `max` hits by `(path, line)`. Both readings answer in this order, so a cap
+/// cuts the same hits wherever the search ran. A CAPPED answer is the one place the two can
+/// disagree about WHICH hits they keep; the count and the cap note are the same either way.
 struct Best {
     max: usize,
     hits: Vec<Hit>,
@@ -1577,7 +1571,7 @@ mod paging_tests {
             Ok(paths
                 .iter()
                 .map(|p| match &self.vanish {
-                    // A candidate the walk listed and the read no longer finds.
+                    // A candidate the walk listed and the read does not find.
                     Some(v) if v == p => Err(BackendError::NotFound((*p).to_string())),
                     _ => self.inner.read(p),
                 })
@@ -1844,9 +1838,8 @@ mod pushdown_tests {
     }
 
     /// A fixture tree holding every shape the two readings have to agree about: a gitignored tree,
-    /// the repository's own exclude file, the operator's global excludes file, a hidden file, a
-    /// binary file, one over the ceiling, context lines, CRLF, Cyrillic/CJK/emoji, and a line far
-    /// longer than a hit shows.
+    /// the repository's own exclude file, the global excludes file, a hidden or binary file, one
+    /// over the ceiling, context lines, CRLF, non-ASCII, and a line longer than a hit shows.
     struct Tree(TempDir);
 
     impl Tree {

@@ -170,10 +170,8 @@ fn a_click_on_the_tool_calls_opens_them_and_esc_folds_them_back() {
     );
 }
 
-/// The sweep's US-114: the marker counted WRAPPED screen lines, so one run read `[84 thinking
-/// lines]` at 80 columns and `[47]` at 200, and `[13]` became `[5]` when the round's rows
-/// regrouped, the live buffer and the settled row each wrapped to the frame. The count is of the
-/// lines the model wrote: it moves with the thinking and with nothing else.
+/// The marker counts the lines the model wrote, not wrapped screen lines: the count moves with
+/// the thinking and with nothing else, whatever the width or how the round's rows regroup.
 #[test]
 fn the_markers_thinking_count_is_the_models_own_lines_whatever_the_width() {
     // One paragraph the model wrote as ONE line, 400-odd columns of it.
@@ -285,9 +283,8 @@ fn two_steps() -> App {
 }
 
 /// A run lifted on its thinking draws the calls too, each thought followed by the calls it
-/// announced - the transcript's own order, which is the order the model worked in. A thought that
-/// ends "let me look here:" has its call under it, not the NEXT thought. Collapsed is one header
-/// still.
+/// announced - the order the model worked in, so a thought ending "let me look here:" has its
+/// call under it, not the next thought. Collapsed is one header still.
 #[test]
 fn a_thinking_lift_draws_each_thought_and_then_the_calls_it_announced() {
     let mut a = two_steps();
@@ -349,14 +346,9 @@ fn hovering_a_part_of_the_marker_lights_it() {
     );
 }
 
-/// No light is left on what a click opened: the light comes from the frame that is drawn, so the
-/// rows a click put under the pointer are lit only if they are clickable. The marker IS drawn again
-/// - an open run's header and its clauses are the toggle - and only the content it opened stays dark.
-///
-/// The marker's ROW moves with the run: closed at the foot it takes the frame's air (`App::marker_row`),
-/// and open it is the header of the rows the click lifted. So the pointer, which the click left where
-/// the marker was, is aimed at the marker's own row before the last question is asked - and nothing
-/// under the old pointer is lit, because nothing there is clickable.
+/// No light is left on what a click opened: light comes from the frame that is drawn, so only
+/// clickable rows are lit. The marker's row moves with the run (`App::marker_row`), so the
+/// pointer, left where the marker was, is aimed at its own row before the last question.
 #[test]
 fn a_click_that_opens_a_run_leaves_no_light_on_what_it_opened() {
     let mut a = a_run();

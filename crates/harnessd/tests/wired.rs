@@ -1,5 +1,4 @@
-//! What a session can actually reach, and what it says about it. Everything under test here
-//! was built, tested and unreachable before this file existed
+//! What a session can actually reach, and what it says about it.
 
 use letibot_harnessd::config::{Config, Seat};
 use letibot_harnessd::harness::ForkTail;
@@ -98,10 +97,9 @@ fn the_default_session_is_read_only_and_seats_exactly_what_it_did() {
     let w = h.wiring();
 
     assert_eq!(w.role, "orchestrator");
-    // `todo_write` is the session's own list.
-    // `recall` arrived with the compacted base's map: it is a re-prefill for every stored session and a capability change, so it is asserted here.
-    // The three self verbs are the session's own door to what it would otherwise type into a pane.
-    // `config` is the operator's decision: a session proposes a config edit and only the operator applies it.
+    // `todo_write` is the session's own list; the three self verbs are its door to what it would
+    // otherwise type into a pane. `recall` is a re-prefill for every stored session, and
+    // `config` is the operator's decision: a session proposes, and only the operator applies.
     assert_eq!(
         w.seated,
         vec![
@@ -737,10 +735,9 @@ fn a_refusal_says_a_person_was_told_only_when_a_head_is_attached() {
     }));
     assert!(!first.contains("The operator has been told"), "{first}");
     assert!(first.contains("Nobody has been told"), "{first}");
-    // And it says plainly where the decision is, which is what answers "what decision" later: this
-    // session's own request id - `adj-s-told-` and one run of digits, cut where every reader cuts
-    // it - and the command that reads the row back. The number itself is the daemon's clock, so the
-    // sentence is checked for the shape that makes it findable, not for one literal.
+    // And it says plainly where the decision is, which answers "what decision" later: this
+    // session's own request id - `adj-s-told-` and one run of digits - and the command that reads
+    // the row back. The sentence is checked for that shape, not for one literal.
     let row = first
         .split('`')
         .find(|t| t.starts_with("adj-s-told-"))
@@ -918,11 +915,9 @@ fn leticode_cfg(session: &str) -> Option<Config> {
     cfg.session_id = session.into();
     cfg.allow_bash = true;
     cfg.mode = letibot_tools::mode::Mode::AUTO_EDITS;
-    // automode-edits needs an oracle to open, and open does not probe it (reachability is
-    // deliberately not probed at open) - so the probe is here, once, and it SKIPS with the
-    // sentence `serving` keeps. Without it a call under automode answers `nothing at
-    // the completion endpoint` after the adjudicator's own deadline, and the test reads that as
-    // the behaviour it came to assert.
+    // automode-edits needs an oracle to open, and open does not probe it, so the probe is here
+    // and SKIPS with the sentence `serving` keeps. Without it a call under automode answers
+    // `nothing at the completion endpoint` after the adjudicator's deadline and the test passes.
     let oracle = letibot_turn::serving::endpoint_from_env("127.0.0.1:8080");
     if letibot_turn::serving::skip_live_test(&oracle, "A leticode session's automode oracle") {
         return None;
@@ -951,10 +946,8 @@ fn consenting_to_allow_all_admits_a_shell_command_unasked() {
         .expect("consent moves the session");
     eprintln!("  set_mode_consented -> {said}");
     // A consented `allow-all` is the consented point on every box that is not a guest. What the
-    // move says about confinement is the substrate's fact, read off the session rather than the
-    // operating system: a Mac seat that opened narrower keeps its Seatbelt boundary, and a Linux
-    // session that opened at `allow-all` built none. `harness/tests/child_mode.rs` pins the same
-    // rule without an oracle, since this test skips wherever no guard model serves.
+    // move says about confinement is the substrate's fact: a Mac seat that opened narrower keeps
+    // its Seatbelt boundary, and a Linux session that opened at `allow-all` built none.
     assert!(
         said.contains("confirmation"),
         "a consented move always says what it stands on: {said}"
@@ -1154,9 +1147,7 @@ fn a_fork_puts_the_base_prompt_in_front_of_the_summary() {
         .fork_to_summary(&outcome, None, None, ForkTail::NONE)
         .expect("the fork");
 
-    // The new base is the prefix PLUS the summary - not the summary alone. If
-    // the base prompt had been dropped the base would be a couple of dozen
-    // tokens; it is the prefix again, with the summary after it.
+    // The new base is the prefix plus the summary, not the summary alone.
     assert!(
         fork.base_tokens > prefix_tokens,
         "the base lost the prompt: base {} vs prefix {prefix_tokens}",

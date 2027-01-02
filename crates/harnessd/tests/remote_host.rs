@@ -1,6 +1,6 @@
-//! `--host NAME` seats a root session whose tools run on that machine, measured through the
-//! real opener - a real `Harness::open`, the real backend construction, the real gate
-//! wiring - with a fake `ssh` that runs each command against a temporary directory, so
+//! `--host NAME` seats a root session whose tools run on that machine, through the real opener:
+//! a real `Harness::open`, the real backend construction, the real gate wiring, with a fake `ssh`
+//! that runs each command against a temporary directory.
 
 use std::path::{Path, PathBuf};
 

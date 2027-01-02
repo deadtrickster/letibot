@@ -1,11 +1,6 @@
 //! A stdio MCP server for tests, the `letibot-mcp-fake` bin and the `fake` feature.
-//! `--die-at-start` exits before answering, `--once FILE` only when FILE exists, `--endless`
-//! writes 64 MiB with no newline and then waits, and `--cancel-log FILE` appends the request id of
-//! every `notifications/cancelled` it is told. Tools: `echo`, `big`, `slow` (answers after a
-//! pause), `fail` (`isError`), `crash` (exits mid-call), `pwd`, `write` (a file at `path`, or why
-//! it could not), `grow`, which adds `extra` and sends `notifications/tools/list_changed`, `env`
-//! (one variable's value, empty when unset), `spawn`, which starts a `sleep` grandchild and says
-//! its pid, and `pid` (this server's pid).
+//! Flags: `--die-at-start`, `--once FILE`, `--endless`, `--cancel-log FILE`. Tools: `echo`, `big`,
+//! `slow`, `fail`, `crash`, `pwd`, `write`, `grow`, `env`, `spawn`, `pid`.
 
 use std::io::{BufRead, Write};
 

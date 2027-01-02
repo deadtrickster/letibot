@@ -277,10 +277,9 @@ pub struct App {
     /// unless that line is a number or a command. Empty is no filter, and it starts empty however
     /// much the composer holds.
     pub(crate) picker_filter: String,
-    /// The composer's words held aside while the list is in front. The list's search field is the
-    /// composer's line (one buffer, so typing, undo and the cursor are the editor's), so a draft
-    /// prompt is put back when the list closes instead of being read as a query. See
-    /// [`App::hold_the_composer_for_the_picker`].
+    /// The composer's words held aside while the list is in front: the list's search field is the
+    /// composer's line, so a draft prompt is put back when the list closes instead of being read
+    /// as a query. See [`App::hold_the_composer_for_the_picker`].
     pub(crate) picker_draft: Option<String>,
     /// The `/` filter a list pane is narrowed by, while it is up: the pane, and the draft its line
     /// displaced. The line itself is the composer's, so a pane's filter is typed the way every other
@@ -440,11 +439,9 @@ pub struct App {
     pub(crate) fork_pending: Vec<String>,
     /// Set when this head asked for a session and is waiting to be told its id.
     pub(crate) want_new_session: bool,
-    /// The session the operator asked to have its MODEL picked, and is not seated in yet (the
-    /// subagents pane's `m`). A model card is aimed at the session the head sits in, so the ask has
-    /// to outlive the switch into that session: it is spent by the `Hello` that lands there, and
-    /// dropped by any other - a card opened over the wrong session would offer to move a model that
-    /// is nobody's child.
+    /// The session the operator asked to have its model picked, and is not seated in yet (the
+    /// subagents pane's `m`). A model card is aimed at the session the head sits in, so the ask
+    /// outlives the switch and is spent by the `Hello` that lands there, dropped by any other.
     pub(crate) model_card_for: Option<String>,
     /// The last turn's `usage`, kept past the end of the turn so the header can
     /// say how much context this session is carrying while nothing is running.
@@ -549,8 +546,8 @@ pub struct App {
     pub(crate) secret: Option<SecretAsk>,
     pub(crate) secret_buf: String,
     /// Which open secret requests are key asks, kept until they settle. The card closes on the
-    /// answer, so when `SecretSettled` arrives the card can no longer say what it was, and a
-    /// refused key would be noted as sudo's refused password.
+    /// answer, so when `SecretSettled` arrives the card cannot say what it was, and a refused key
+    /// would be noted as sudo's refused password.
     pub(crate) key_secrets: Vec<String>,
     /// What the terminal speaks beyond cells (`rano::term::features`), told by the head after
     /// it entered the terminal. Default (nothing) for a test, a replay and a pipe.
@@ -559,10 +556,8 @@ pub struct App {
     /// report, and read as focused: a notification goes only to somebody known to be away.
     pub(crate) focused: Option<bool>,
     /// What the terminal says about its own surface, from mode 2033 (Ghostty, kitty): whether it
-    /// is on screen at all. Not focus — a minimised or fully covered window says `Some(false)`
-    /// while still holding the keyboard. `None` until it answers, which is the focus rule alone:
-    /// wezterm, tmux and a pipe never speak, and keep the rule that was here before the mode.
-    /// See [`App::head_visible`].
+    /// is on screen at all. Not focus — a minimised or covered window says `Some(false)` while it
+    /// still holds the keyboard. `None` until it answers; see [`App::head_visible`].
     pub(crate) terminal_visible: Option<bool>,
     /// The terminal's answer to OSC 11: is its background light. `None` until it answers.
     pub(crate) light_background: Option<bool>,
@@ -582,9 +577,8 @@ pub struct App {
     pub(crate) notice_refill_ms: u64,
     pub(crate) notice_last_ms: Option<u64>,
     /// What the pane said about itself: `Some(true)` when tmux reports this pane is not the one a
-    /// client is showing. `None` until it is asked, which is the two reports alone. tmux carries
-    /// neither `?1004` nor mode 2033 into a pane behind another, so this is the only word about
-    /// being looked at there. See [`App::wants_pane_state`].
+    /// client is showing. tmux carries neither `?1004` nor mode 2033 into a pane behind another,
+    /// so this is the only word about being looked at there. See [`App::wants_pane_state`].
     pub(crate) pane_hidden: Option<bool>,
     /// Not before this instant may the head ask the pane again - see [`App::pane_state_due`].
     pub(crate) pane_ask_ms: u64,
@@ -604,18 +598,16 @@ pub struct App {
     /// box moves with the frame. The conversation's thumbnails are one upload per row for ever, so
     /// a row that scrolls back still shows its picture.
     pub(crate) pictures: rano::term::Pictures,
-    /// The terminal's cell in DEVICE pixels, from `CSI 16 t` where the terminal answers it and from
-    /// the window size where it fills that. `None` is a terminal that says nothing, and then the
-    /// viewer keeps the shape it always assumed: a cell twice as tall as wide, and no native size.
-    /// See [`App::set_cell_px`].
+    /// The terminal's cell in device pixels, from `CSI 16 t` where the terminal answers it and the
+    /// window size where it fills that. `None` is a terminal that says nothing, and the viewer
+    /// keeps a cell twice as tall as wide with no native size. See [`App::set_cell_px`].
     pub(crate) cell_px: Option<(u32, u32)>,
     /// Whether the head has asked this terminal for that. Once per protocol: the answer is not a
     /// thing the window's size changes, and a question is a write to the glass.
     pub(crate) cell_asked: bool,
-    /// The viewer's picture when it is placed AT THE CURSOR rather than on placeholders: the box,
+    /// The viewer's picture when it is placed at the cursor rather than on placeholders: the box,
     /// the screen cell it was placed at and the source rectangle it shows, so a frame that moved
-    /// any of them says something and a frame that moved none says nothing. See
-    /// [`App::sync_picture_fixed`].
+    /// any of them says something. See [`App::sync_picture_fixed`].
     pub(crate) picture_fixed: Option<diff_popup::PictureFix>,
     /// Set when a placement written at the cursor is among the bytes the head is about to write:
     /// the caret belongs back where the frame put it, which only the head knows after the frame is
@@ -667,8 +659,7 @@ pub struct App {
     pub(crate) document_refs: Vec<String>,
     /// The rows that open a call's whole text - the clause under a `task`, `task_start` or
     /// `task_message` row whose arguments the header cut short - as `(screen row, index into
-    /// items)`. One row per call, not one per row of the row: the clause is the door, and the
-    /// header keeps the click it already had (the payload window). See `App::brief_rows_in`.
+    /// items)`. One row per call; the header keeps the click it had. See `App::brief_rows_in`.
     pub(crate) brief_rows: Vec<(usize, usize)>,
     /// The page render in flight. One at a time: a rasterizer runs under the renderer's own time and
     /// memory caps, and two of them against one cache is nothing a reader can see.
@@ -696,7 +687,7 @@ pub struct App {
     pub(crate) key_ask: Option<KeyAsk>,
     pub(crate) key_buf: String,
     /// The model check a sent message waits on, and the message it holds. See [`reach`]: the
-    /// launcher no longer gates on a model, so the head asks.
+    /// launcher does not gate on a model, so the head asks.
     pub(crate) reach: reach::Reach,
     /// Screen requests this head has not answered yet. Answered by the DRIVER,
     /// after the frame is built, with the rows it actually drew.
@@ -716,12 +707,8 @@ pub struct App {
     /// next card up does not inherit the last one's row. See [`App::sync_front`].
     pub(crate) sel_for: String,
     /// Whether the card in front holds the keyboard: its marked row answers Enter, and Esc, ↓ off
-    /// the last row and `tab` round hand the keys back to the composer. The composer is never the
-    /// card's field: a line typed under a card is a prompt whatever is up, and the card's
-    /// own words live in [`App::card_field`]. A card that arrives over an empty composer and has
-    /// rows takes the keys; one that arrives over a line, or has none, waits for ↑, `tab` or a
-    /// click. A head with no card in front keeps whatever it last was - the question is the card's,
-    /// and every card that arrives asks it again ([`App::sync_front`]).
+    /// the last row and `tab` round hand the keys back to the composer. A card that arrives over
+    /// an empty composer and has rows takes the keys; one over a line, or with none, waits for ↑.
     pub(crate) card_focus: bool,
     /// Whether, of the card's keys, its own reply box has them rather than its rows: what is typed
     /// goes into [`App::card_field`] and Enter sends it as the answer. Only meaningful while
@@ -729,8 +716,7 @@ pub struct App {
     pub(crate) card_in_field: bool,
     /// The front card's own one-line field: a question's reply, a deny's reason, an always-allow's
     /// rule. It is drawn inside the card and is the only place a card's words come from, so the
-    /// composer's line can never be spent as an answer. Reset when the front card changes; put
-    /// away with the card and brought back with it. See [`App::sync_front`].
+    /// composer's line can never be spent as an answer. See [`App::sync_front`].
     pub(crate) card_field: Editor,
     /// Whether the composer was empty at the last [`App::sync_front`]: what the front card's edge
     /// is measured against. It takes the keys when the composer GOES from words to empty, never
@@ -1295,28 +1281,24 @@ pub struct App {
     /// painted into. [`hidden_run_marker`] reads this value and has no other door to now, so a fact
     /// the marker draws is a fact the key holds and the row cannot go stale behind it.
     pub(crate) marker_facts: MarkerFacts,
-    /// The run marker this frame owes at its FOOT, painted: a run of hidden rows reaching the end of
-    /// the transcript (`walk_history` finds it), or the pane's own count of the work in flight. The
-    /// row it is drawn in is the air the reply ends with, which the frame keeps whether or not the
-    /// marker is drawn - so its appearing, its count moving and its going all cost nothing.
+    /// The run marker this frame owes at its foot, painted: a run of hidden rows reaching the end
+    /// of the transcript (`walk_history` finds it), or the pane's own count of the work in flight.
+    /// The row it is drawn in is kept whether or not the marker is drawn.
     pub(crate) foot_marker: Option<String>,
     /// The run whose marker is drawn in the foot row, by its first row: the walk finds it, and the
-    /// frame repaints the marker from it every time because the walk is INCREMENTAL - a frame that
-    /// appends a row below the run does not walk the run again, and a marker that only lived in a line
-    /// the walk drew blinked out on the next frame (measured: the reply's own row announced).
+    /// frame repaints the marker from it every time because the walk is incremental - a frame that
+    /// appends a row below the run does not walk the run again.
     pub(crate) foot_run: Option<usize>,
-    /// Does this frame keep a ROW for the run marker? The rung that hides the working, a reader on the
-    /// tail, and something for the marker to say: a reply streaming into the pane, work in flight with
-    /// no row yet, or a run of hidden rows at the foot. One answer, computed once a frame, read by the
-    /// walk (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot.
+    /// Does this frame keep a row for the run marker? The rung that hides the working, a reader on
+    /// the tail, and something for the marker to say: a reply streaming into the pane, work in
+    /// flight with no row yet, or a run of hidden rows at the foot.
     pub(crate) marker_row: bool,
     /// Is a reply streaming, or a sent prompt with no row yet, drawn after the landed rows? A run at
     /// their end is then work BEFORE it, drawn in place, and the live work is counted at the foot.
     pub(crate) drawn_after_rows: bool,
-    /// Whether this frame PAINTED the counts in that row. Nothing in `body_len`'s bill reads it - the
-    /// bill is `reserve` and the trailing blanks alone - so it is the replay instrument's term and not
-    /// production arithmetic: `bottom::Mark` needs it to tell the row the marker owns from the one the
-    /// frame only kept.
+    /// Whether this frame painted the counts in that row. Nothing in `body_len`'s bill reads it, so
+    /// it is the replay instrument's term: `bottom::Mark` needs it to tell the row the marker owns
+    /// from the one the frame only kept.
     pub(crate) marker_drawn: bool,
     /// The model this session is talking to, kept past the end of a turn: the composer's line has
     /// to say what it is talking to while nothing is running, which is most of the time. It
@@ -1381,38 +1363,29 @@ pub struct App {
     /// picker's resume are two steps, and the `Hello` for the first is not the answer: while this
     /// is set, a `Hello` for another session leaves [`Self::attaching`] up.
     pub(crate) fetching: Option<String>,
-    /// The door the trip `fetching` names asked at. Which of the two a resume got cannot be read off
-    /// the reply - the daemon answers a hub it still holds and a hub it reopened with one frame - so
-    /// it is recorded where it is known, at the ask, and read on arrival to decide whether the head
-    /// may say that THIS daemon opened the session. Every door that sets [`Self::fetching`] sets it.
+    /// The door the trip `fetching` names asked at. Which of the two a resume got cannot be read
+    /// off the reply, so it is recorded where it is known, at the ask, and read on arrival to
+    /// decide whether the head may say this daemon opened the session.
     pub(crate) trip: Trip,
-    /// The child this head is showing a PAGE for: `queued` or `opening`, so a child with no
-    /// conversation anywhere to go; a FINISHED one, whose session this head is not going to reopen
-    /// by looking at its row; or a child whose session the daemon refused the view trip by name.
-    /// Not a trip - the daemon is asked nothing while this is set, which is why it is not a second
-    /// use of [`Self::fetching`]: the `Rejected` arm takes that field, so a refusal about anything
-    /// else would end the page with a sentence about a session nobody asked for. See
-    /// [`App::open_child_page`].
+    /// The child this head is showing a page for: `queued` or `opening`, a finished one, or one
+    /// whose session the daemon refused the view trip by name. Not a trip - the daemon is asked
+    /// nothing while this is set. See [`App::open_child_page`].
     pub(crate) child_page: Option<String>,
-    /// Which kind of page [`Self::child_page`] is: `true` when the child's session ran and ended (the
-    /// page says `closed`, shows the answer the head holds, and names `r` as the way to the full rows
-    /// in the store), `false` when it has not started yet. Written by [`App::open_child_page`], read
-    /// by the page and the status row.
+    /// Which kind of page [`Self::child_page`] is: `true` when the child's session ran and ended,
+    /// `false` when it has not started yet. Written by [`App::open_child_page`], read by the page
+    /// and the status row.
     pub(crate) child_page_closed: bool,
-    /// A CHILD's session closed while this head was seated in it. The head does not end with the
-    /// child it was reading: the rows it holds stay on the screen, the composer is refused, `esc`
-    /// gives the parent back, and a later reconnect asks for the parent named here. Cleared by the
-    /// next seating. See [`App::freeze_the_child_view`].
+    /// A child's session closed while this head was seated in it. The head does not end with the
+    /// child: the rows stay on the screen, the composer is refused, `esc` gives the parent back,
+    /// and a later reconnect asks for the parent named here. See [`App::freeze_the_child_view`].
     pub(crate) dead_view: Option<String>,
     /// The resume whose `Switch` is in flight: the daemon answered `Sessions { created }` for a
-    /// session this head asked to resume, and the `Hello` that seats it says who opens the session,
-    /// because a session of another folder, held by nobody, is opened by THIS daemon. Taken by that
-    /// `Hello`, so it is a fact about one trip and not a state that outlives it.
+    /// session this head asked to resume, and the `Hello` that seats it says who opens it. Taken by
+    /// that `Hello`, so it is a fact about one trip and not a state that outlives it.
     pub(crate) resuming: Option<String>,
     /// The daemon's refusal of the open behind a restore a snapshot promised this head (`load`, via
-    /// [`App::restore_refused`]), held for the seating to say once its own sentence is said: a `Hello`
-    /// for a session whose open failed says the failure, not *switched to* it. Taken by the next
-    /// seating, and by a resync, which is a seating without a `Hello`.
+    /// [`App::restore_refused`]), held for the seating to say once its own sentence is said:
+    /// a `Hello` for a session whose open failed says the failure, not switched to it.
     pub(crate) open_refused: Option<String>,
     /// How many rows the store holds while this head holds none of them: the daemon is restoring.
     /// The count is the store's and the rows are the snapshot's, so a session registered but not
@@ -1459,10 +1432,9 @@ pub struct App {
     /// frame drew rather than forming a second opinion about the person's screen.
     pub(crate) view_top: usize,
     pub(crate) view_room: usize,
-    /// The blank rows the last frame put ABOVE the conversation, between the pane's top and the window's
-    /// first line: a conversation shorter than the pane is drawn down to the status row, so `view_top` is
-    /// no longer the line drawn on the pane's first row - it is that line minus this. Every reader that
-    /// turns a terminal row back into a body line goes through [`App::line_at`], which subtracts it.
+    /// The blank rows the last frame put above the conversation, between the pane's top and the
+    /// window's first line: a conversation shorter than the pane is drawn down to the status row,
+    /// so `view_top` is that line minus this. See [`App::line_at`], which subtracts it.
     pub(crate) view_pad: usize,
     /// Names this head's door calls so the daemon can tell them apart: the `call_id` is
     /// `{head}-{n}` with the count per head, which makes it unique within the session, the only
@@ -1518,16 +1490,13 @@ pub struct App {
     /// When the daemon published `activity`, Unix millis, or `None` when it came in a snapshot:
     /// the waiting line says how long it has held.
     pub(crate) activity_since_ms: Option<u64>,
-    /// The round's prompt is out on a door and nothing has come back yet, as the daemon last said it
-    /// (`SessionEvent::FirstByte`). Held on the App and not on the turn pane because the event
-    /// is published BEFORE the round's `TurnStarted` - the daemon says what it is about to wait for,
-    /// then the round begins - so the pane that exists at the time is the previous one. Taken down by
-    /// the first thing that proves the door answered (a delta, a prefill frame) and by every ending.
+    /// The round's prompt is out on a door and nothing has come back yet, as the daemon last said
+    /// it (`SessionEvent::FirstByte`). Held on the App and not the turn pane because the event is
+    /// published before the round's `TurnStarted`. Taken down by the first answer and every ending.
     pub(crate) first_byte: Option<crate::app::events::FirstByteWait>,
-    /// How many requests the door is holding for a slot, and the door that said so
-    /// (`SessionEvent::DoorQueue`). `None` is the door saying nothing, which is the row as it was:
-    /// a cloud door has no queue this head can see.
-    /// The third field is the door's own word for this request's place, when it reports one.
+    /// How many requests the door is holding for a slot, the door that said so
+    /// (`SessionEvent::DoorQueue`), and the door's own word for this request's place. `None` is the
+    /// door saying nothing: a cloud door has no queue this head can see.
     pub(crate) door_queue: Option<(u64, String, Option<letibot_sessionlog::DoorPlace>)>,
     /// A self-hosted door the turn is waiting for, as `(model, since_ms)`: the status row
     /// says `waiting for <model> to come back` until the lift, the ending or a new round.
@@ -1544,8 +1513,7 @@ pub struct App {
     pub(crate) trouble: letibot_sessionlog::notice::Feed,
     /// A drawn status line and where the waiting words sit in it, from the last frame that computed
     /// them: an unchanged frame records the `Target::WaitingMonitor` door from this without
-    /// recomputing `waiting_words` or rescanning the row, which is what keeps the per-frame path
-    /// (`frame_allocations`' subject) free of a second pass over the wait list.
+    /// recomputing `waiting_words` or rescanning the row.
     pub(crate) waiting_hit: (String, Option<(usize, usize)>),
     /// A fold's long wait, in the compaction's own units. Its own field and not a second use of
     /// `turn.progress`: an overrun compaction summarises a scratch transcript, and forwarding that
@@ -1561,10 +1529,9 @@ pub struct App {
     /// A compaction asked for and not yet running, in the daemon's words for what it waits on, and
     /// when this head heard it. Drawn on the status row; `compacting` or the fork's report ends it.
     pub(crate) compaction_pending: Option<(String, u64)>,
-    /// The summary turn's own text as it was last published, and how the turn ended: what the view a
-    /// click on the `written` counter opens is drawn from. Its own field and not a part of
-    /// [`App::compacting`], which the fold's own warning clears - the last tail must outlive the
-    /// counter it arrived with.
+    /// The summary turn's own text as it was last published, and how the turn ended: what the view
+    /// a click on the `written` counter opens is drawn from. Its own field and not part of
+    /// [`App::compacting`], which the fold's own warning clears.
     pub(crate) summary: Option<summary::SummaryView>,
     /// What a click on the status row opens, as the last frame drew it: `(title, text)`, or `None`
     /// when the row said everything it had. A cut flash notice, or a progress whose row form left
@@ -2197,9 +2164,8 @@ impl App {
     }
 
     /// The head's own tick: the clock, and the answer a head that draws needs - does anything on
-    /// the screen move because time did? A compaction's summary turn sends no frame for minutes, so
-    /// the spinner and the elapsed counters are this timer's work and not the daemon's. `false` when
-    /// nothing is in flight, which is what keeps an idle head from composing a frame per pass.
+    /// the screen move because time did? A compaction's summary turn sends no frame for minutes,
+    /// so the spinner and elapsed counters are this timer's work. `false` when idle.
     pub fn tick(&mut self, now_ms: u64) -> bool {
         self.clock(now_ms);
         self.pump_stream();
@@ -2208,8 +2174,7 @@ impl App {
 
     /// Is something on the frame moving on its own - a spinner turning, an elapsed counting, a bar
     /// filling, a notice timing out? The list is every drawing that reads [`App::now_ms`]; anything
-    /// left out is a part of the screen that would freeze until the next frame, which is the defect
-    /// this exists to close. Cheap on purpose: it is asked once a pass.
+    /// left out would freeze until the next frame. Cheap on purpose: it is asked once a pass.
     pub fn animating(&self) -> bool {
         // A turn in flight: the status row's spinner and its clock, and the run's own marker.
         self.turn_busy()

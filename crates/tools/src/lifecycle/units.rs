@@ -1,12 +1,6 @@
-//! The per-unit artifact dirs cargo keeps under `<target>/<profile>/build/<package>/<hash>`.
-//!
-//! Cargo 1.100 stores a unit's whole output there - a linked test binary included - and never
-//! removes a hash whose build configuration stopped being used. One directory per test target of a
-//! crate, multiplied by every configuration the box has ever built in (rustflags, a profile
-//! override, clippy beside test), is what takes a shared target dir to terabytes: measured here,
-//! `letibot-sessionlog` alone is 19 GB in 46 dirs after one build and 91 dirs after a second
-//! configuration. So the rule is per UNIT - the newest few of each, never "the newest few of the
-//! package", which would throw away the test binaries the current build just made.
+//! Per-unit artifact dirs cargo keeps under `<target>/<profile>/build/<package>/<hash>`: a unit's
+//! whole output, never removed when a configuration falls out of use, so the rule is per UNIT -
+//! newest few of each, never "newest few of the package" (that drops the binaries just built).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -56,12 +50,9 @@ impl Pruned {
     }
 }
 
-/// Remove every `build/<package>/<hash>` artifact dir past the newest `keep` of ITS unit that has
-/// not been written to for `grace`.
-///
-/// Only `<target>/<profile>/build/<package>/<hash>` is a candidate: a name that is not sixteen hex
-/// characters is another layout's (cargo's older `<package>-<hash>` suffix) and is left alone. A
-/// dir whose unit cannot be read is nobody's to guess at, so it is kept too.
+/// Remove every `build/<package>/<hash>` dir past the newest `keep` of ITS unit that has not been
+/// written to for `grace`. Only a 16-hex name is a candidate: cargo's older `<pkg>-<hash>` is
+/// another layout, and a dir whose unit cannot be read is kept: nobody's to guess at.
 pub fn prune(target: &Path, keep: usize, grace: Duration, now: SystemTime) -> Pruned {
     let mut out = Pruned::default();
     if !target.is_dir() {
@@ -227,10 +218,9 @@ fn bytes_of(dir: &Path) -> u64 {
     out
 }
 
-/// Cargo's own lock on one profile dir, held for as long as the pass is inside it.
-///
-/// Taking it is how a pass asks "is a build running here?" and how it keeps one from starting
-/// under a removal; the kernel drops it if this process dies, so it cannot be left behind.
+/// Cargo's own lock on one profile dir: taking it asks "is a build running here?" and keeps one
+/// from starting under a removal. The kernel drops it if this process dies, so it cannot be left
+/// behind.
 struct CargoLock(Option<std::fs::File>);
 
 impl CargoLock {

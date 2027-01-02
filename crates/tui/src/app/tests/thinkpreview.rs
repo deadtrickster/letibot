@@ -61,7 +61,7 @@ fn the_folded_preview_skips_short_lines_never_blanks_and_dwells() {
     let mut next = 0;
     let end = 1_000 + chunks.len() as u64 * 20 + 4_000;
     while t < end {
-        // A token every 20 ms, ticked every 20 ms - 200 chars a second.
+        // A token per tick, ticked at the same interval.
         if next < chunks.len() {
             a.apply(ServerFrame::Event(env_at(
                 seq_no,

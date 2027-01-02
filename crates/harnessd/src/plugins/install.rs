@@ -1569,7 +1569,7 @@ fn describe_input(input: &Value) -> String {
 
 fn fuel_note(fuel: u64) -> String {
     if fuel == 0 {
-        // Nothing measured is not *it cost nothing*: a module that has not been asked burns no
+        // Nothing measured is not it cost nothing: a module that has not been asked burns no
         // fuel, and saying `0` would report a free hook that never ran.
         String::new()
     } else {

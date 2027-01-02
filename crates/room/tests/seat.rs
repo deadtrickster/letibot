@@ -278,8 +278,7 @@ fn an_open_ask_whose_target_is_gone_past_the_grace_stops_holding_presence() {
         s.says
     );
     // The target's connection closes and the clock notes it. The room escalates the ask to a
-    // person owed a restart; the asker is no longer blocked on a line nobody holds. Until this
-    // rule one seat on lab2x1 read "waiting on ask #7878" days after its target was gone.
+    // person owed a restart; the asker is not left blocked on a line nobody holds.
     drop(b);
     wait_until("the gone target's ask stops holding the asker", || {
         server.tick(letibot_metrics::now_ms());

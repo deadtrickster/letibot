@@ -35,9 +35,8 @@ fn measure_the_reply_bytes_on_an_eighty_row_board() {
     );
     let native = r.payload.len();
     println!("R443 native payload: {native} bytes");
-    // Before the fix the bridge's write answer carried a `rows` array of the WHOLE board —
-    // 6983 bytes on this board, ~8454 bytes end to end. The answer is now `{"said": …}` alone:
-    // the changed rows in the reply, the board behind `todos`.
+    // The bridge's write answer is `{"said": …}` alone: the changed rows in the reply, the board
+    // behind `todos`, and no `rows` array of the whole board.
     println!("--- the native reply ---\n{}", r.payload);
 }
 

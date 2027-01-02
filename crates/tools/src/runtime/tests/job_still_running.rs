@@ -1,9 +1,6 @@
 //! What a model reads when it asks for the output of a job that has NOT ended: how long that job
-//! has been going, and the promise that its end arrives without a wait of the reader's own.
-//!
-//! Both halves sit in one sentence: without an age fifty seconds cannot be told from ten minutes,
-//! and without the promise the next call is another `sleep` in front of the same file. A table in
-//! memory stands in for the host, so this tests the sentence rather than a box.
+//! has been going, and the promise that its end arrives without a wait of the reader's own. Both
+//! halves sit in one sentence, and a table in memory stands in for the host.
 
 use std::path::PathBuf;
 use std::sync::Arc;

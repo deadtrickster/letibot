@@ -1,14 +1,6 @@
-//! The last session a package daemon holds is stopped → the daemon leaves.
-//!
-//! Measured on 2026-12-28 22:40: `leticode_stop` closed the session and the worktree's daemon
-//! stayed up on its OLD build. The next `leticode_start` on that worktree reattached to it
-//! (`daemon_started: false`), so stop + start could not move a package onto a newly installed
-//! build, and the seat had to SIGTERM the daemon by pid. The daemon holds nothing once its last
-//! session is closed and it was started for that package, so the idle window is not worth
-//! waiting out: the close is the moment to go.
-//!
-//! The window here is ten minutes, so nothing but the close can end the daemon: a run that fails
-//! the rule is a daemon that is still serving at the end of the test.
+//! The last session a package daemon holds is stopped, and the daemon leaves: it holds nothing once
+//! its last session is closed and it was started for that package, so the close is the moment to go
+//! rather than wait out the idle window. The window here is ten minutes, so only the close ends it.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -153,11 +145,9 @@ fn start(home: &Path) -> Daemon {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    // The socket is bound BEFORE the session opens, and a head that reaches it in that gap is
-    // closing a session whose open is still running. That is not the moment this test is about:
-    // on a loaded box, where the vocabulary takes seconds, it is a race with the boot rather than
-    // a look at the leave. So wait for the daemon's own word that the session it was started for
-    // is open - the precondition, stated by the daemon itself.
+    // The socket is bound before the session opens, so a head that reaches it in that gap is
+    // closing a session whose open is still running. Wait for the daemon's own word that the
+    // session it was started for is open: the precondition, stated by the daemon itself.
     let opened = format!("harnessd: session {ONLY}");
     let deadline = Instant::now() + Duration::from_secs(60);
     while !log(home).contains(&opened) {
@@ -341,7 +331,7 @@ fn a_daemon_holding_another_session_takes_one_close_and_stays() {
     let second = new_session(&home, &home.join("ws"));
     assert_ne!(second, ONLY);
     // It is live before anything is closed, so a daemon still serving it below is the same fact
-    // measured twice rather than a session that never opened.
+    // read twice rather than a session that never opened.
     assert!(
         attached(&home, &second),
         "the second session never became attachable; the daemon said:\n{}",

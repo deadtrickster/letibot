@@ -303,7 +303,7 @@ fn render_items(
 
             // A delivery, rendered where this template puts the harness's own words: a user turn
             // with the text trimmed as a user part is - the same span a `User` row of one text
-            // part rendered before this kind existed.
+            // part renders.
             TranscriptItem::Notice { text, .. } => {
                 close_assistant(st, out);
                 close_tool_turn(st, out);
@@ -713,11 +713,9 @@ mod tests {
         );
     }
 
-    /// The own-server route and a chat door agree on the SHAPE of a system message that arrives
-    /// after the conversation has started: ONE system block, and the later item as a user turn.
-    /// Qwen's template raises on the other shape (`System message must be at the beginning.`), so
-    /// the door adapter sends `as_user` for it (`crates/provider/src/messages.rs`) and this
-    /// renderer has always done the same - the `<system-update>` envelope is a user turn.
+    /// The own-server route and a chat door agree on the SHAPE of a system message arriving after
+    /// the conversation has started: ONE system block, and the later item as a user turn. Qwen's
+    /// template raises on the other shape (`System message must be at the beginning.`).
     #[test]
     fn a_system_message_after_the_conversation_is_one_system_block_and_a_user_turn() {
         let items = vec![
@@ -1256,10 +1254,9 @@ mod summary_turn_does_not_think {
     use super::*;
     use letibot_dialect::spans_to_string;
 
-    /// The lead a summary turn is handed is the template's own non-thinking prompt: the ordinary lead
+    /// The summary lead is the template's own non-thinking prompt: the ordinary lead,
     /// with the block opened and closed empty, `<think>\n\n</think>\n\n`. The ordinary lead ends on `<think>`,
-    /// which is right for work; a summary turn runs when the window is nearly full, and a thinking model
-    /// handed any other shape re-opened the block and drafted the record in its reasoning.
+    /// which is right for work; a summary turn near a full window re-opens the block.
     #[test]
     fn the_ordinary_lead_opens_reasoning_and_the_summary_lead_closes_it() {
         let open = generation_prompt();
@@ -1336,9 +1333,9 @@ mod summary_turn_does_not_think {
 
 #[cfg(test)]
 mod an_abandoned_draft_is_not_replayed {
-    //! A model counted parentheses by hand, produced 25464 tokens of `+ 0 + 0 + 0` before the operator
-    //! stopped it, and every later turn replayed that block - so a truncated reasoning item renders as
-    //! a sentence instead. A killed draft is referred to by nothing.
+    //! A model counted parentheses by hand and produced a long `+ 0 + 0 + 0` run, which every
+    //! later turn replayed - so a truncated reasoning item renders as a sentence instead. A killed
+    //! draft is referred to by nothing.
 
     use super::*;
     use letibot_transcript::ReasoningField;

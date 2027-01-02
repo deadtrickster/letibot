@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(cache.note("b", SMALL), Admission::Admitted);
         assert_eq!(cache.used(), cache.limit());
 
-        // `a` has grown to twice the prompt it was admitted as, and no longer fits beside `b`.
+        // `a` has grown to twice the prompt it was admitted as and does not fit beside `b`.
         let grown = entry_bytes(SMALL * 2);
         assert_eq!(
             cache.note("a", SMALL * 2),
@@ -277,7 +277,7 @@ mod tests {
         assert!(cache.entries.contains_key("a"));
         assert!(!cache.entries.contains_key("b"));
 
-        // Grown past the whole budget, it is refused rather than kept at a price it no longer has.
+        // Past the whole budget, it is refused rather than kept at a price the budget cannot pay.
         let refused = cache.note("a", SMALL * 1000);
         assert!(
             matches!(refused, Admission::Refused { .. }),

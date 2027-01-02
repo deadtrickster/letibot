@@ -103,11 +103,9 @@ fn a_recorded_allow_all_beats_the_mode_the_command_line_asked_for() {
     );
 }
 
-/// The whole cycle the 24 h bound cost a monitor package on 2026-12-29: the operator put the
-/// session at `allow-all` and gave their word, its daemon ended, and a NEW daemon opened it with
-/// the `--mode writes-allowed` every reopen is given. The point comes back with the session, and
-/// so does what that point means to the engine running it - a Claude Code session at a consented
-/// allow-all runs `auto`, and one that lost it runs `acceptEdits`.
+/// A reopen gives the session `--mode writes-allowed`, and the point the operator gave their word
+/// to comes back with the session, and so does what that point means to the engine running it - a
+/// Claude Code session at a consented allow-all runs `auto`, and one that lost it runs `acceptEdits`.
 #[test]
 fn a_reopened_session_keeps_the_allow_all_it_was_consent_to() {
     let dir = Scratch::new("point-on-open-reopen");

@@ -34,12 +34,9 @@ pub struct CompletionRequest {
     pub timings_per_token: bool,
     pub return_tokens: bool,
     pub stream: bool,
-    /// The conversation this request belongs to, for a router in front of several instances of the
-    /// same weights: the id is the SESSION's, so the instance holding this prompt's prefix answers
-    /// every turn of it - across a restart, a compaction and a reseat, which a per-request or
-    /// per-connection name would not survive. The same field name a chat-completions door carries,
-    /// so one router rule reads both shapes. Absent when no session is behind the request (the fit
-    /// probe), and llama.cpp ignores a field it does not know.
+    /// The conversation this request belongs to, for a router balancing several instances of the
+    /// same weights: the SESSION's id, so the instance holding this prompt's prefix answers every
+    /// turn of it, across a restart. The name is chat-completions' own: one rule reads both shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_key: Option<String>,
     #[serde(flatten)]
@@ -224,7 +221,7 @@ pub struct FinalChunk {
 
 /// Turn one SSE `data:` payload into a [`Chunk`]. Not "does it have `prompt_progress`": a
 /// progress frame is built from a default-constructed token output and carries a fabricated id
-/// 0. Classify on `tokens_predicted` - 0 there, strictly increasing on a real frame.
+/// of 0. Classify on `tokens_predicted`: 0 there, strictly increasing on a real frame.
 pub fn classify(payload: &str) -> Result<Chunk, String> {
     let v: Value = serde_json::from_str(payload).map_err(|e| format!("{e}: {payload}"))?;
     if let Some(err) = v.get("error") {

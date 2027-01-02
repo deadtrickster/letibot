@@ -318,10 +318,9 @@ fn a_reconnect_is_told_what_it_missed_once_and_in_words() {
          exists not to be"
     );
 
-    // And nothing is left for the next turn. The count was taken by the `Welcome`, so the reader's
-    // next pass finds zero - a client that re-reported the same gap would tell the model the room had
-    // gone quiet again every few seconds. A negative check: the pass that must find nothing is not
-    // observable, so it waits a moment. It can pass falsely under load, never fail falsely.
+    // And nothing is left for the next turn: the count was taken by the `Welcome`, so the reader's
+    // next pass finds zero, where re-reporting the same gap would tell the model the room had gone
+    // quiet again. A negative check can pass falsely under load, never fail falsely.
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert_eq!(wake::waiting(session), 0, "the gap is said once: {said:?}");
     drop(back);

@@ -132,10 +132,9 @@ pub(crate) enum Target {
     /// A model or video card's rows in the conversation (`app::media`): the picture and its two
     /// status lines. A click - or Enter over the newest - opens the viewer popup.
     Media,
-    /// The clause at the foot of a call's row saying the whole of its arguments are somewhere other than
-    /// its header - a child's brief, a message sent to one. Its stop is the index in `items` of the call's
-    /// OWN row, the number the clause was drawn from, and the door opens what the clause promised
-    /// (`App::open_call_brief`). The header above it keeps the click it already had.
+    /// The clause at the foot of a call's row saying its whole arguments are elsewhere - a child's
+    /// brief, a message sent to one. Its stop is the index in `items` of the call's own row, and
+    /// the door opens what the clause promised (`App::open_call_brief`).
     CallArgs,
     /// One line of the open payload window; a click puts that line at the top of the window
     /// (`App::payload_click`), the same offset the arrows and the wheel move. The header and the
@@ -161,10 +160,9 @@ pub(crate) enum Target {
     /// text, tailing it as it arrives (`app::summary`). The rectangle is the counts' cells, read off
     /// the drawn row for `ModelWhen`'s reason, and there is none when the frame cut them.
     Written,
-    /// The `waiting on: monitor …` words on the status row: a click opens the monitors view,
-    /// the same door the box-top count and `/monitors` take. The rectangle is the drawn wait text's
-    /// cells, read off the drawn row for `ModelWhen`'s reason, and there is none when the
-    /// frame cut the words.
+    /// The `waiting on: monitor …` words on the status row: a click opens the monitors view, the
+    /// same door the box-top count and `/monitors` take. The rectangle is the drawn wait text's
+    /// cells, read off the drawn row, and there is none when the frame cut the words.
     WaitingMonitor,
     /// A link the frame drew (OSC 8), exactly the cells it covers, read off the finished row.
     /// The terminal cannot answer this one: the head takes the mouse, so the click is forwarded
@@ -197,9 +195,8 @@ impl App {
     }
 
     /// A pane's recorded stop rows, as screen rows - pane row `r` is on the screen at
-    /// `top + r - pane_scroll` while it is inside the window. Read once, at draw time, with the
-    /// scroll the draw itself clamped. A `/` filter's own line takes the body's first row, so every
-    /// body row is one lower on the screen while it is up.
+    /// `top + r - pane_scroll` inside the window, read with the scroll the draw clamped.
+    /// A `/` filter's own line takes the body's first row, so every body row is one lower.
     fn pane_stops(&self, rows: &[usize], top: usize, room: usize) -> Vec<(usize, usize)> {
         let field = self.filter_rows();
         rows.iter()
@@ -379,9 +376,8 @@ impl App {
                     target: Target::Conversation,
                     stops,
                 });
-                // The clause that opens a call's whole text - one rectangle on its own row, whole width, like
-                // the notice rows and the markdown cards, whose rows `compose_screen` has already shifted to
-                // the terminal's. Recorded before the payload window's lines on purpose: while a window is open
+                // The clause that opens a call's whole text: one rectangle on its own row.
+                // Recorded before the payload window's lines on purpose: while a window is open
                 // on this row its lines answer, which is what the reader is looking at.
                 for (r, k) in self.brief_rows.iter().copied() {
                     self.hits.push(Hit {

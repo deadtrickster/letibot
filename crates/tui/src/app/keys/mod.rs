@@ -26,23 +26,16 @@ use std::ops::ControlFlow;
 pub(crate) const ATTACH_ANYWAY_CHORD: &str = "ctrl-^";
 
 impl App {
-    /// Whether a person can see this head, which is what the daemon weighs when it picks the
-    /// queue this session's next model request joins. Two reports say it and neither is enough
-    /// alone: `?1004` says which window has the keyboard, mode 2033 says whether the surface is
-    /// on screen at all (Ghostty's is occlusion — a window behind another one says so while it
-    /// holds the keyboard). The rule is the conjunction: either one's negative hides the head,
-    /// and a terminal that has said neither is read as looked at, which is the rule that was
-    /// here before 2033 existed and stays the one wezterm, tmux and a pipe get.
+    /// Whether a person can see this head, which the daemon weighs when it picks the queue this
+    /// session's next model request joins. Either report's negative hides the head: `?1004` says
+    /// which window has the keyboard, mode 2033 whether the surface is on screen at all.
     pub(crate) fn head_visible(&self) -> bool {
         self.terminal_visible != Some(false) && self.focused != Some(false)
     }
 
-    /// The terminal's report about its own window, recorded, with the word the head owes the daemon
-    /// for it. The answer is `head_visible` and never the report's own value: `not_visible` hides
-    /// the head at once and a focus-in cannot un-hide a covered surface, and `potentially_visible`
-    /// cannot raise one a focus-out has hidden. Which of the box's server queues this session's
-    /// next model request joins is decided by whether a person is looking at it, so the word
-    /// belongs to the daemon and not only to the head's own notifications.
+    /// The terminal's report about its own window, recorded, with the word the head owes the
+    /// daemon for it: `head_visible`, never the report's own value, since a focus-in cannot
+    /// un-hide a covered surface and `potentially_visible` cannot raise a hidden one.
     fn terminal_report(&mut self, k: &Key) -> Option<Action> {
         match k {
             Key::FocusIn | Key::FocusOut => self.focused = Some(matches!(k, Key::FocusIn)),
@@ -54,12 +47,9 @@ impl App {
         })
     }
 
-    /// The terminal's reports about its own window in a read the `!term` pane owns. The pane has
-    /// the keystrokes and the operator's mouse, and it decides for itself whether the bytes go down
-    /// with them (`TermPane::route`, by the program's own `?1004`). These two are the head's
-    /// whatever the program asked for, because they say where the person is: a head parked on a
-    /// pane that said nothing would be read as attended for ever. `App::key` reads a report through
-    /// the same function, so the two paths cannot hold two rules.
+    /// The terminal's reports about its own window in a read the `!term` pane owns. These two are
+    /// the head's whatever the program asked for, because they say where the person is: a head
+    /// parked on a pane that said nothing would be read as attended for ever.
     pub(crate) fn terminal_reports(&mut self, keys: &[Key]) -> Vec<Action> {
         keys.iter()
             .filter_map(|k| self.terminal_report(k))
@@ -147,11 +137,9 @@ impl App {
                 self.drop_selection();
                 return None;
             }
-            // Enter over a picture opens it larger: what a click does on the thumbnail row, with the keyboard's
-            // version of which one, which is the newest picture the last frame drew. Guarded to the state where
-            // nothing else wants Enter - a card in the chrome is in front of the conversation, and Enter there is
-            // the card's answer, not a pane opened over a question the operator is being asked. A mermaid
-            // card is the same door: the newest card of the two on the screen opens, picture or diagram.
+            // Enter over a picture opens it larger, the newest the last frame drew, as a click on
+            // the thumbnail row does. Guarded to where nothing else wants Enter - a card in the
+            // chrome is in front of the conversation, and Enter there is the card's answer.
             Key::Enter
                 if self.editor.text().trim().is_empty()
                     && self.diff_popup.is_none()
@@ -431,11 +419,9 @@ impl App {
         if let ControlFlow::Break(r) = self.key_surface(&k) {
             return r;
         }
-        // Esc on a child's page comes back to the session this head is seated in. It sits ABOVE the
-        // scrollback arm below, whose meaning is a transcript this page is not, and above the climb-out
-        // arm further down, which asks the session list who this head's parent is: a page does not
-        // change the seated session, so a head inside a subagent opening its own queued child would
-        // otherwise climb two levels out of a page it never went down.
+        // Esc on a child's page comes back to the session this head is seated in. It sits above the
+        // scrollback arm, whose meaning is a transcript this page is not, and above the climb-out
+        // arm: a page does not change the seated session, so a climb would leave two levels out.
         if matches!(k, Key::Esc) && self.child_page.is_some() {
             self.leave_child_page();
             return None;
@@ -521,11 +507,9 @@ impl App {
             self.invalidate_history();
         }
 
-        // Esc inside a subagent's session goes back UP the tree: Enter goes down a level, Esc comes
-        // up. It sits after every other Esc contract and never reaches the composer, so the pair
-        // cannot interrupt the child; an open decision is said rather than armed. A CLOSED child
-        // view is the same way out: the child's session ended under the head, and the parent named
-        // by the frozen view is the way back.
+        // Esc inside a subagent's session goes back up the tree: Enter goes down a level, Esc comes
+        // up, and the pair never reaches the composer. A closed child view is the same way out: the
+        // parent named by the frozen view is the way back.
         if matches!(k, Key::Esc)
             && let Some(parent) = self.parent_session().or_else(|| self.dead_view.clone())
         {
@@ -576,10 +560,8 @@ impl App {
             return None;
         }
         // Esc on the operator's own `!` run, in flight: its stop, on the first press. Before the
-        // composer sees the key and before the queued-prompt arm below, because the run is the
-        // thing the person is watching and the one they reach Esc for. While the stop is pending the
-        // press ends here as well, said: before it can arm a turn's interrupt, since the next turn
-        // is not the run.
+        // composer sees the key and before the queued-prompt arm, because the run is the thing the
+        // person is watching and the one they reach Esc for.
         if matches!(k, Key::Esc) && self.operator_run.is_some() {
             return self.esc_on_operator_run();
         }
@@ -630,10 +612,9 @@ impl App {
         match reaction {
             Reaction::Submit(text) => self.submit(text),
             Reaction::Interrupt => {
-                // Busy, not generating: the gate read the state name, so it was dead for the whole of every
-                // command, which is the only time anybody reaches for it. A turn whose only work is a running call
-                // is exactly the turn a person wants to interrupt.
-                // A parked turn is still owed, and Esc is one of the two ways out the park line names.
+                // Busy, not generating: a turn whose only work is a running call is the turn a
+                // person wants to interrupt. A parked turn is still owed, and Esc is one of the
+                // two ways out the park line names.
                 if self.turn_busy() || self.turn_parked() {
                     // Interrupt is not quit. A shared session's interrupt is
                     // announced with the issuer, so it must be a deliberate act  -
@@ -685,10 +666,8 @@ impl App {
     }
 
     /// The marked row is the answer: a permission's row goes as `Action::Answer`, a question's as
-    /// `Action::AnswerQuestion`. The words in the card's own box ride a rung that uses them (refusal
-    /// reason, always-allow glob); a rung with no use for them answers nothing, never dropping the
-    /// words. A question's row is a choice, so words in its box hold the Enter: they are a reply, and
-    /// the box's own Enter is what sends it. The composer's line is never read here.
+    /// `Action::AnswerQuestion`. The words in the card's box ride a rung that uses them (refusal
+    /// reason, always-allow glob), and a question's row holds the Enter while its box has words.
     pub(crate) fn answer_marked(&mut self) -> Option<Action> {
         if !self.card_focus {
             return None;
@@ -743,11 +722,9 @@ impl App {
         })
     }
 
-    /// Enter in the card's reply box: a question is answered with the box's words - a choice by its
-    /// own text, a choice and `--` a note, `abstain`, or the person's own reply - and a permission's
-    /// marked row is answered with them as its reason or its rule. An empty box sends nothing; words a
-    /// rung cannot use stay in the box, said. This and only this turns typed words into an answer:
-    /// the composer's Enter is a prompt whatever card is up.
+    /// Enter in the card's reply box answers with the box's words - a question's choice by its own
+    /// text, a choice and `--` a note, `abstain`, or the person's own reply - and a permission's
+    /// marked row takes them as its reason or rule. The composer's Enter is always a prompt.
     pub(crate) fn answer_from_field(
         &mut self,
         d: &letibot_sessionlog::view::OpenDecision,
@@ -984,10 +961,9 @@ pub(crate) fn digit_row(k: &Key, n: usize) -> Option<usize> {
     (1..=n.min(9)).contains(&d).then(|| d - 1)
 }
 
-/// How many rows a card's ladder has, and one question for both kinds because they do not carry their rows in the
-/// same field: a permission puts them in `options`, while a question carries `options: []` and puts the model's
-/// choices in `choices`. These are the rows the arrows walk and Enter answers; the reply in the person's own words
-/// is the card's box, drawn under them and reached by `↓` off the last row.
+/// How many rows a card's ladder has: a permission puts them in `options`, a question in `choices`
+/// with `options: []`. These are the rows the arrows walk and Enter answers; the reply in the
+/// person's own words is the card's box, reached by `↓` off the last row.
 pub(crate) fn decision_rows(d: &OpenDecision) -> usize {
     if d.kind == "question" {
         d.choices.len()
@@ -1118,9 +1094,8 @@ pub enum Key {
     /// See [`App::toggle_hold`].
     CtrlP,
     /// Ctrl+F: the find bar - the conversation, or every conversation of the project with a second
-    /// press. It takes readline's forward-char, which the Right arrow and alt-f already do, and it
-    /// is rano's own `C-f` (`search-forward`) inside the editor pane, so one chord means *search
-    /// here* on whichever surface has the keys. See `app::find`.
+    /// press. One chord means search here on whichever surface has the keys, as rano's own `C-f`
+    /// inside the editor pane does. See `app::find`.
     CtrlF,
     /// alt-o: on the find bar, take the sessions that are not the operator's own. Its own chord
     /// because alt-a is the resident answer-the-question key, and a bar must not borrow it.

@@ -405,9 +405,8 @@ fn a_note_edited_while_the_pane_is_open_makes_the_pane_ask_again() {
     a.screen(120, 24);
     assert!(!a.take_actions().contains(&Action::ListNotes));
 
-    // The note grows, with the pane open. The size on the row moves at once - it is read
-    // here - so the form must be asked for again rather than left saying `verbatim` beside a
-    // size that no longer fits.
+    // The note grows, with the pane open: the size on the row moves at once, so the form must be
+    // asked for again rather than left saying `verbatim` beside a size that does not fit.
     std::fs::write(&p, "x".repeat(4096)).unwrap();
     a.screen(120, 24);
     assert!(
@@ -439,10 +438,9 @@ fn a_note_edited_while_the_pane_is_open_makes_the_pane_ask_again() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// The path on a note's row is a link the terminal opens (OSC 8): the row names the path the
-/// prompt's section carries, and the frame carries it as a `rano://` URL (`app::ranolinks`) so a
-/// click on the reader's machine opens the file in rano on the box that holds it. A terminal that
-/// does not speak links gets the row it always got, byte for byte, which is asserted too.
+/// The path on a note's row is a link the terminal opens (OSC 8): the frame carries the path the
+/// prompt's section carries as a `rano://` URL (`app::ranolinks`), so a click opens the file in
+/// rano on the box that holds it. A terminal without links gets the plain row, byte for byte.
 #[test]
 fn a_notes_path_on_the_row_is_a_link_the_terminal_can_open() {
     let d = corpus("link");

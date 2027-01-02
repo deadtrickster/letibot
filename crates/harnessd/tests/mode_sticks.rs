@@ -1,9 +1,6 @@
 //! A session keeps the approval mode it was put at, on every way it continues: `allow-all` until
-//! the person narrows it, and a narrowing until they widen it. One test per path; each runs every
-//! way a session is started, in both directions, and names every cell that lost its mode.
-//!
-//! The restarts name a `--mode` that argues with the session's own: `writes-allowed` (what an
-//! attach passes) against `allow-all`, and `allow-all` against a narrowing.
+//! the person narrows it, and a narrowing until they widen it. A restart's `--mode` that argues
+//! with the session's own (`writes-allowed` against `allow-all`, and the reverse) changes nothing.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -677,11 +674,9 @@ fn over_a_fork() {
         let mut h = w.head(SESSION, "tui");
         w.a_turn(&mut h);
         h.client.slash(0, "fork 1").expect("the fork");
-        // The fork is the session `/fork` named, and no other way of pointing at it will do:
-        // the store holds every session of this folder, and the daemon's review queue opens
-        // one of its own there (`is_gatekeeper_session`). "The first id that isn't mine" finds
-        // THAT session whenever its row lands first, and it has no point of its own: it opens
-        // at the flag's, which is the `writes allowed` this row is here to refuse.
+        // The fork is the session `/fork` named: the store holds every session of this folder,
+        // and the daemon's review queue opens one of its own there (`is_gatekeeper_session`) at
+        // the flag's mode - the `writes allowed` this row is here to refuse.
         assert!(
             wait_until(PATIENCE, || w.fork_said().is_some()),
             "`/fork` never named the session it made"

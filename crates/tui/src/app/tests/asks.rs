@@ -192,9 +192,8 @@ fn the_password_card_is_a_card_and_says_it_once() {
 }
 
 /// The operator's row: a `git clone` behind a password raised the masked card, the password
-/// reached git's stdin, the clone worked — and the card said "sudo wants a password", because
-/// rano's card says that for every ask with a command. The card names the program the command
-/// runs now, and `sudo` is nowhere on it; the answer still leaves as the same `Action::Secret`.
+/// reached git's stdin, and the card names the program the command runs rather than saying "sudo
+/// wants a password". The answer still leaves as the same `Action::Secret`.
 #[test]
 fn a_git_clone_asking_for_a_password_names_git_and_never_sudo() {
     let mut a = app();
@@ -569,9 +568,8 @@ fn the_password_cards_countdown_is_seconds_and_not_a_second_epoch() {
     a.clock(NOW + 30_000);
     let card = a.screen(200, 20).join("\n");
     assert!(card.contains("1m30s left"), "{card}");
-    // Under a minute it is whole seconds, and never a decimal. (`60s` exactly is
-    // still the `1m00s` rung - the boundary is inclusive upward, which is the same
-    // `>= 120` rule one rung down.)
+    // Under a minute it is whole seconds, and never a decimal; `60s` exactly is still the `1m00s`
+    // rung, since the boundary is inclusive upward.
     a.clock(NOW + 61_000);
     let card = a.screen(200, 20).join("\n");
     assert!(card.contains("59s left"), "{card}");
@@ -782,11 +780,9 @@ fn secret_card(req_id: &str, command: &str) -> SessionEvent {
     }
 }
 
-/// The masked card's Esc must ANSWER the ask and give the prompt back: the program on the other
-/// side gets its refusal now rather than sitting out its deadline, the card and what was typed
-/// into it are gone, and the next key the operator presses is a prompt they can SEE. Every kind of
-/// secret the daemon asks for - a sudo password, an ssh passphrase, a git credential helper, the
-/// daemon's own provider key - is this one card, with `command` the only difference.
+/// The masked card's Esc must answer the ask and give the prompt back: the program gets its refusal
+/// now rather than sitting out its deadline, and the next key the operator presses is a prompt they
+/// can see. Every kind of secret the daemon asks for is this one card.
 #[test]
 fn esc_on_the_secret_card_refuses_and_gives_the_prompt_back() {
     for (what, command, req_id) in [
@@ -837,10 +833,8 @@ fn esc_on_the_secret_card_refuses_and_gives_the_prompt_back() {
     }
 }
 
-/// A secret ask that arrives AFTER the card was refused is drawn, owns the keys, and types into
-/// its own field. At base the head kept its own "put away" flag across a new ask: the card was
-/// neither drawn nor answerable, the composer stayed masked, and the daemon waited out its
-/// deadline for a password nobody could see.
+/// A secret ask that arrives after the card was refused is drawn, owns the keys, and types into its
+/// own field: the head's "put away" flag does not carry across a new ask.
 #[test]
 fn a_secret_ask_that_arrives_after_esc_is_drawn_and_typed_into() {
     let mut a = app();

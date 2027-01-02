@@ -197,12 +197,9 @@ impl App {
     /// The conversation's own scroll - a page key's or a wheel notch's, once nothing in front
     /// of the conversation took it.
     pub(crate) fn scroll_conversation(&mut self, k: &Key, up: bool, by: usize) {
-        // A document card under the reader takes the step first: a page taller than the screen is the
-        // conversation's to scroll, and at the page's last row - or its first, going up - the step
-        // turns the page rather than leaving the card. At the ends of the document it hands back.
-        // A KEY aims at no row, so a card the window holds whole counts as what it is about; a wheel
-        // aims at one, and is answered by [`App::turn_pdf_page`] with the pointer's line instead - a
-        // notch over the transcript must not turn a card it is not over.
+        // A document card under the reader takes the step first: at its last row the step turns the
+        // page rather than leaving the card. A key aims at no row, so a card the window holds whole
+        // counts as what it is about; a wheel aims at one and is answered with the pointer's line.
         if self.turn_pdf_page(up, by, None) {
             return;
         }

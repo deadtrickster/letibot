@@ -1,8 +1,6 @@
 //! The fixed tool set of the prompt HEAD: every built-in tool this build ships, with the
-//! invariant schema [`Tool::head_schema`] gives it. A seat's own table narrows what can be CALLED
-//! (the runtime registry), not what the head advertises; a call to a tool the seat does not hold
-//! refuses by name in the runtime. The set and its text are a function of this build alone, so
-//! every session on every box gets the same bytes and one server checkpoint serves them all.
+//! invariant schema [`Tool::head_schema`] gives it. A seat's own table narrows what can be CALLED,
+//! not what the head advertises; a call it does not hold refuses by name in the runtime.
 
 use std::sync::Arc;
 
@@ -32,9 +30,8 @@ pub fn schemas() -> Vec<ToolSchema> {
 }
 
 /// The head's schemas with the `room` tool in another parameter shape. `Today` is the cached set
-/// and no work at all, so the heads that say nothing about a shape pay exactly what they pay now;
-/// the other shape replaces the one `room` entry, in place, and moves no other byte. A door asks
-/// for it (`room_schema` in `providers.toml`); nothing here decides which door wants what.
+/// and no work at all; the other shape replaces the one `room` entry in place and moves no other
+/// byte. A door asks for it (`room_schema` in `providers.toml`); nothing here picks the door.
 pub fn schemas_with_room(room: builtins::room::RoomShape) -> Vec<ToolSchema> {
     let mut schemas = schemas();
     if room != builtins::room::RoomShape::Today {

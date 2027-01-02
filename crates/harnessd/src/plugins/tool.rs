@@ -38,8 +38,8 @@ const LINE_CAP_MAX: usize = 32_000;
 const LINES_CAP: usize = 400;
 const LINES_CAP_MAX: usize = 2_000;
 
-/// Total bytes one look may carry, whatever the line count. 512 KiB is half of a plugin's answer
-/// arena and the guest is the half that has to hold it.
+/// Total bytes one look may carry, whatever the line count: half a plugin's answer arena, the half
+/// the guest has to hold.
 const BYTES_CAP: usize = 512 * 1024;
 
 /// Directory entries one `list` look returns, and matches one `grep` look returns.
@@ -224,8 +224,8 @@ impl PluginTool {
     }
 
     /// May this call run? - `None` when it may. A built-in or pinned layer runs freely; an unpinned
-    /// one goes to `admit_unasked` on every call, without a card; a layer no longer on the stack is
-    /// refused. The subject is the tool itself - its name, arguments, and the class its caps make it.
+    /// one goes to `admit_unasked` on every call, without a card; a layer not on the stack is
+    /// refused. The subject is the tool itself: its name, arguments, and the class its caps make.
     fn admit(
         &self,
         host: &PluginHost,
@@ -685,7 +685,7 @@ fn open_for_read(real: &Path, view: Option<&dyn Decides>) -> Result<Box<dyn BufR
     }
 }
 
-/// Lines from a file, by range or by list, one line at a time so a 116 MB transcript costs its
+/// Lines from a file, by range or by list, one line at a time so a large transcript costs its
 /// window rather than itself.
 fn read_look(
     real: &Path,

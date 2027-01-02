@@ -135,9 +135,8 @@ fn the_status_row_survives_a_tool_call() {
         "so the row is still drawn: {:?}",
         a.turn_status(120)
     );
-    // And a second round does not move the base. Round
-    // two's `TurnStarted` arrives three seconds later carrying the SAME `began_ms`, and the clock
-    // must not restart at it - that is the `2.1s` a minute into a turn the operator reported.
+    // And a second round does not move the base: round two's `TurnStarted` carries the SAME
+    // `began_ms`, and the clock must not restart at it.
     a.apply(started(5, 4_000, "t2", 1_000));
     a.clock(6_000);
     let line = a.turn_status(120);
@@ -231,8 +230,7 @@ fn the_prefill_line_reads_as_nearly_done_when_the_prompt_was_mostly_cached() {
     let line = a.turn_status(120);
     assert!(line.contains("prefill 97%"), "{line}");
     // The counts live in the header's ctx/cached readout; the line keeps what
-    // the header cannot show - the expansion rate. 1,800 computed tokens in
-    // 900 ms.
+    // the header cannot show - the expansion rate.
     assert!(line.contains("2000 tok/s"), "{line}");
     assert!(!line.contains("cached"), "{line}");
     // And it never wraps, at any width.
@@ -1024,18 +1022,17 @@ fn while_a_turn_runs_the_header_shows_no_clock() {
     );
 
     // And the rate goes with the clock, for the clock's reason: the last round's rate beside the
-    // composer row's live one is two `tok/s` in one frame that disagree (the 12-24 sweep measured
-    // `3` against `39`), and whichever is wrong reads as a defect. The out-count stays: it is the
-    // round's own fact and nothing else on the screen says it.
+    // composer row's live one is two `tok/s` in one frame that disagree, and whichever is wrong
+    // reads as a defect. The out-count stays: it is the round's own fact and nothing else says it.
     assert!(
         !header.contains("tok/s"),
         "the header shows the last ROUND's rate beside a running turn: {header}"
     );
     assert!(header.contains("900 out"), "{header}");
 
-    // Idle again, both come back as the last turn's settled facts: the round's 900 tokens over
-    // 4474 ms and its wall-ms, untouched by the ending. The call finishes first: a call still
-    // running keeps the turn busy past its `TurnEnded`.
+    // Idle again, both come back as the last turn's settled facts: its tokens, its rate and its
+    // wall-ms, untouched by the ending. The call finishes first: a call still running keeps the
+    // turn busy past its `TurnEnded`.
     a.apply(ServerFrame::Event(env(
         4,
         SessionEvent::ToolFinished {
@@ -1183,7 +1180,7 @@ fn the_work_in_flight_animates_on_the_heads_own_timer() {
         "a turn in flight owes a frame every tick, with nothing arriving"
     );
     let later = a.screen(100, 30);
-    // The elapsed counts up from the START the daemon gave - 1.0s - and not from the last frame.
+    // The elapsed counts up from the START the daemon gave, and not from the last frame.
     let row = later
         .iter()
         .find(|r| r.contains("Responding"))
@@ -1316,8 +1313,8 @@ fn the_spinner_spins_on_the_heads_clock_not_on_the_daemons_events() {
         below.contains('╭'),
         "the status row's next line is the box top: {row} / {below}"
     );
-    // And the bottom border no longer carries it - the edge is empty of
-    // the turn's words, which is what makes this a moved row rather than a second copy.
+    // And the bottom border does not carry it - the edge is empty of the turn's words, which is
+    // what makes this a moved row rather than a second copy.
     let bottom = screen
         .iter()
         .find(|l| l.contains('╰'))
@@ -1713,10 +1710,9 @@ fn a_boundary_nobody_measured_does_not_split_the_run() {
     );
 }
 
-/// The work in flight is ONE fold with the run it is about to join, even for a turn that has
-/// committed no row yet (`Sessions::wake` opens one with no prompt row, putting two folds on
-/// adjacent lines). Driven through the live path one frame at a time. See [`run_carries_live`]: a
-/// run of an EARLIER turn's rows must not fold the live counts in.
+/// The work in flight is one fold with the run it is about to join, even for a turn with no row
+/// yet (`Sessions::wake` opens one with no prompt row). See [`run_carries_live`]: a run of an
+/// earlier turn's rows must not fold the live counts in.
 #[test]
 fn thinking_that_is_still_arriving_is_one_fold_with_the_run_it_will_join() {
     /// One display line at this frame's width.
@@ -2500,13 +2496,9 @@ fn the_waiting_line_says_how_long_it_has_held() {
     );
 }
 
-/// The one figure the status row carries, and its exact shape.
-///
-/// [`no_counter_rides_the_status_line_and_a_dead_one_never_did`] pins the turn LINE bare: no count
-/// of the round's tokens, of the prompt, or of anything the model has already said reaches it. This
-/// pins the single exception and its boundary - the length of the call markup arriving right now,
-/// which is a fact about something that is not on the screen yet, drawn on the status ROW and never
-/// on the turn line, with the call's own name beside it.
+/// The one figure the status row carries, and its exact shape. The turn line stays bare - no
+/// count of the round's tokens, of the prompt, or of anything the model has said reaches it. This
+/// pins the single exception: the length of the call markup arriving now, on the status row.
 #[test]
 fn the_only_figure_the_status_row_carries_is_the_markup_being_written() {
     let mut a = app();

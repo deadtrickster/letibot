@@ -1,11 +1,6 @@
 //! `leticode_stop` of a placed session waits for the daemon's own settle and reports it: the
 //! branch's home, what the sweep freed, and no pid of the settle's own marked ssh step named as a
-//! process of the session still running there. One test: the hosts file, the ssh program and the
-//! directory the branch comes home to are process facts, set before the bridge exists.
-//!
-//! The daemon's half is played by a worker thread that settles the placement it opened, and holds
-//! its own marked process on the host while the stop asks - the state a real close is in for the
-//! seconds between its ack and its last step on that machine.
+//! process of the session still running there. A worker thread plays the daemon's half.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -20,10 +15,8 @@ use letibot_tools::remote::{Host, Mise, Paths, SshBackend, SshSpec};
 use serde_json::json;
 
 /// The short id this run's checkout and branch are named by: the last eight characters of
-/// [`letibot_tools::testing::session_id`]. The id itself belongs to this process alone - the host
-/// is this machine, and its liveness check reads every `/proc/*/environ` for
-/// `LETIBOT_SESSION=<this id>`, so a fixture id shared with another run going on at the same time
-/// names that run's marked command as this session's and holds the sweep.
+/// [`letibot_tools::testing::session_id`]. The id belongs to this process alone, since the host's
+/// liveness check reads every `/proc/*/environ` for `LETIBOT_SESSION=<this id>`.
 const SHORT: &str = "01abcdef";
 
 struct TempDir(PathBuf);

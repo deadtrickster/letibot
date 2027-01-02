@@ -630,8 +630,8 @@ pub fn open_handle(dir: &Path, key: &str, create: bool) -> Result<Store> {
 }
 
 /// A directory mid-transition: an uncarved key opens `sessions.db` as its only file, but as a set's
-/// handle, since the single-file listing would read history that carved projects no longer keep
-/// here and answer a cut-down session list.
+/// handle, since the single-file listing would read history carved projects do not keep here and
+/// answer a cut-down session list.
 fn open_transition(dir: &Path, key: &str) -> Result<Store> {
     let legacy = dir.join(LEGACY_FILE);
     let shared = Store::open(&legacy)?;

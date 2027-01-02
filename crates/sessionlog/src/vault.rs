@@ -1,15 +1,6 @@
-//! Secrets the person gives, and the daemon's memory of them.
-//!
-//! The value never enters the log: it travels from the head's card to the helper that asked, and
-//! what this module keeps is the *window* an ask may be answered from — in this process's memory,
-//! for one session tree, never on disk and never in a row. A key is what makes an ask cacheable,
-//! and what makes two asks at once one card.
-//!
-//! Three sentences are the whole design:
-//!
-//! - a key with a live value is answered without a card, and nothing is announced;
-//! - a key whose card is already up JOINS it, so a second helper waits on the same person;
-//! - an ask with no key is its own card, because there is no name to file it under later.
+//! Secrets the person gives: the value never enters the log, only the window an ask may be
+//! answered from - in this process's memory, for one session tree, never on disk and never in a
+//! row. A key makes an ask cacheable and two asks at once one card; an unkeyed ask is its own.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -179,10 +170,8 @@ impl SecretVault {
 }
 
 /// Ask for a secret: the whole of the daemon's side, from one helper's frame to its answer.
-///
-/// `hub` is the session the helper belongs to (`tree_root()` is the scope), and `patience` is how
-/// long a helper waits before it gives up. A refusal's SENTENCE belongs to the caller, which is
-/// what knows how many heads were attached.
+/// `hub` is the session the helper belongs to (`tree_root()` is the scope) and `patience` how long
+/// a helper waits. A refusal's sentence belongs to the caller, which knows the head count.
 pub fn obtain(
     registry: &Arc<Registry>,
     hub: &Arc<Hub>,

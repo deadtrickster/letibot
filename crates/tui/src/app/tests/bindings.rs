@@ -421,7 +421,7 @@ fn a_rebound_key_is_honoured_and_a_global_chord_is_not_rebindable() {
     a.key_overrides = overrides;
     a.push_surface(Surface::Todos);
 
-    // The new key reaches what `d` did, and `d` no longer does.
+    // The new key reaches what `d` did, and `d` does not.
     let moved = a
         .binding_for(Surface::Todos, &Key::Char('f'))
         .expect("`f` is not bound on the todos pane after the rebinding");

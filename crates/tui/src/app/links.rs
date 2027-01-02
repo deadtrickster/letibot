@@ -186,12 +186,9 @@ fn percent_decode(p: &str) -> String {
 }
 
 impl App {
-    /// A link, opened: a file link in the editor pane this head already opens files with, at the
-    /// line the URL names, and anything else handed to the platform's opener as
-    /// [`Action::OpenUrl`]. The file arm answers both spellings - the `file://` URL as drawn and
-    /// the `rano://` URL the frame carries after `RanoLinks` has rewritten it - because a click
-    /// inside this head has the file here and never needs the URL's handler. The file arm is also
-    /// the door an edit row already comes through.
+    /// A link, opened: a file link in the editor pane this head opens files with, at the line the
+    /// URL names, and anything else handed to the platform's opener as [`Action::OpenUrl`]. The
+    /// file arm answers both the `file://` and `rano://` spellings, since the file is here.
     pub(crate) fn open_link(&mut self, url: &str) -> Option<Action> {
         if let Some((path, line)) = file_target(url).or_else(|| self.rano_links.local_file(url)) {
             self.open_in_editor(&FileRef {

@@ -1,21 +1,6 @@
-//! `GET /v1/term`: a terminal over one websocket - the operator's byobu, or the TUI on one session.
-//!
-//! Off unless head-api runs with `--term`, and owner tokens only. The command is fixed here; the
-//! query only picks which of the two and names the session, so a client never chooses argv.
-//!
-//! Framing is flowy's (`internal/flowy/agent_ws.go`): every websocket message is binary, its first
-//! byte names the stream and the rest is that stream's raw bytes.
-//!
-//! * `0x01` output, server to client, at most [`OUT_CHUNK`] bytes of what the pty wrote.
-//! * `0x02` input, client to server, written to the pty as is.
-//! * `0x03` control JSON, both ways: the server's `hello` first, the client's `resize`, the
-//!   server's `mark` for every OSC 133 prompt mark in the output (`marks` in the hello), and
-//!   the server's `exited` (with `why`, never omitted) before its close frame.
-//!
-//! A client message over [`MAX_MESSAGE`] bytes (tag included) is closed with 1009, so a paste is
-//! sent in pieces.
-//!
-//! The control types a server may send grow; a client ignores the ones it does not know.
+//! `GET /v1/term`: a terminal over one websocket - the operator's byobu or the TUI on one
+//! session; off unless `--term`, owner tokens only, with a fixed command so a client never
+//! chooses argv. Binary messages: first byte names the stream (`0x01` out, `0x02` in, `0x03` JSON).
 
 use std::collections::VecDeque;
 use std::fs::File;

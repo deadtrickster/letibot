@@ -1,8 +1,6 @@
-//! What a model name means, in one place.
-//!
-//! The operator types one string for a model on a dozen doors - `--model`, `/models`,
-//! `subagent_model`, `leticode_start`, a `task` spawn - and the doors must agree on it, e.g.
-//! whether a bare `deepseek` is a provider or a local alias. One rule here, and the doors call it.
+//! What a model name means, in one place. The operator types one string for a model on a dozen
+//! doors - `--model`, `/models`, `subagent_model`, `leticode_start`, a `task` spawn - and the doors
+//! must agree on it, e.g. whether a bare `deepseek` is a provider or a local alias.
 
 use std::path::Path;
 
@@ -90,15 +88,9 @@ pub fn default_model_why(
     }
 }
 
-/// `spec` as exactly one meaning.
-///
-/// `PROVIDER/MODEL` is that pair, unchanged. A bare word a `[model."…"]` block (or `local`)
-/// already answers to is the LOCAL alias it is today, because a name the operator's own file
-/// declares is theirs to keep; any other bare word [`Preset::parse`] knows is that door and its
-/// default model. A word that is not a name but IS the `model` exactly one entry serves is that
-/// entry; of two or more it is [`Name::Ambiguous`]. Anything else is a local alias, today's
-/// meaning, so a name nothing here knows is judged by the door it reaches rather than refused
-/// by a guess.
+/// `spec` as exactly one meaning. `PROVIDER/MODEL` is that pair unchanged; a bare word a
+/// `[model."…"]` block (or `local`) answers to is the local alias, any other word [`Preset::parse`]
+/// knows is that door, a word that is one entry's model is that entry, of two Ambiguous.
 pub fn resolve(spec: &str, file: Option<&Path>, cat: &Catalogue) -> Resolved {
     let asked = spec.trim();
     if let Some((provider, model)) = asked.split_once('/') {
@@ -237,11 +229,8 @@ pub fn serving_sentence(word: &str, names: &[String]) -> String {
 }
 
 /// The sentence for a model that is not one the door says it serves: `None` when the door states no
-/// model (every cloud door - its `model` key is a default, not the list it serves), and `None` when
-/// this one IS the model it states.
-///
-/// A door this box HOSTS answers the ids its server was started with and nothing else, so the
-/// wrong half of a name is answerable here, before a spawn is spent on it.
+/// model (a cloud door's `model` key is a default, not a list), and `None` when this one IS the
+/// model it states. A door this box hosts answers the ids it was started with and nothing else.
 pub fn not_the_doors_model(preset: &Preset, model: &str, file: Option<&Path>) -> Option<String> {
     let stated = crate::doors::stated_models(preset, file);
     if stated.is_empty() || stated.iter().any(|m| m == model.trim()) {
@@ -262,10 +251,8 @@ pub fn not_the_doors_model(preset: &Preset, model: &str, file: Option<&Path>) ->
 }
 
 /// The sentence for a model a door refused: what the door DOES carry, and the name a bare word for
-/// it would have sent. Two lists, because the two kinds of door keep their answer in two places - a
-/// cloud door is described by the catalogue, and a door this box hosts by its own `model` key, which
-/// is what a `404 Unknown model id` from a llama-server has to be answered with: the catalogue
-/// carries nothing for a server nobody publishes. `None` when neither list exists.
+/// it would have sent. Two lists, because the two kinds of door keep their answer in two places: a
+/// cloud door by the catalogue, a hosted door by its `model` key. `None` when neither list exists.
 pub fn unknown_model(
     preset: &Preset,
     model: &str,
@@ -305,14 +292,9 @@ pub fn unknown_model(
     ))
 }
 
-/// The nearest name this box would take for a model a door cannot answer.
-///
-/// A model the catalogue has no row for has no window either, and a session planned against no
-/// window is a session nothing compacts, so the refusal is right. This is the
-/// one thing a reader needs beside that refusal - the closest `PROVIDER/MODEL` the door carries and
-/// `/models` would accept - picked by how near the word is, never by a range of guesses: a name too
-/// far away to be the word's own spelling is `None`, because a wrong suggestion costs a round trip
-/// and teaches the wrong name.
+/// The nearest name this box would take for a model a door cannot answer: the closest
+/// `PROVIDER/MODEL` the door carries and `/models` would accept, picked by how near the word is.
+/// A name too far to be the word's own spelling is `None`: a wrong suggestion teaches a wrong name.
 pub fn nearest_model(spec: &str, file: Option<&Path>, cat: &Catalogue) -> Option<String> {
     let (door, model) = spec.trim().split_once('/')?;
     let preset = crate::registry::lookup(door, file).ok()?;

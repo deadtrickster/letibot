@@ -137,9 +137,8 @@ pub fn parse(message: &str) -> Option<Report> {
             },
         }
     }
-    // The shas come from the commits section when there is one, and from the report as a
-    // whole when there is not: a model that instead wrote *"commit `4621097e`"* inside its build
-    // section has still told a reviewer the one thing that field is for.
+    // The shas come from the commits section when there is one, and from the report as a whole
+    // when there is not: a model that wrote "commit <sha>" in its build section still told one.
     let scan = match &named {
         Some(body) => body.clone(),
         None => [

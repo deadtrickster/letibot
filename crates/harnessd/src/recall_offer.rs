@@ -1,9 +1,6 @@
-//! A stretch of this project's conversation that the prompt no longer carries, filed as the
-//! newest row, so the next request still begins with this one. Earned by the operator referring back
-//! or by a score over the floor, and silent otherwise, so it is not learned to be ignored.
-//!
-//! What it points at is `transcript` or `digest`, and the `match` it fills in is a term the row really
-//! carries - `transcript`'s `match` is a substring, not a bag of words.
+//! A stretch of this project's conversation the prompt no longer carries, filed newest so the next
+//! request still begins with it; silent unless the operator referred back or a score is over the
+//! floor. `transcript`'s `match` is a term the row carries, a substring and not a bag of words.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -14,9 +11,8 @@ use letibot_tools::similarity::{self, Corpus};
 use letibot_transcript::offer::Offered;
 use letibot_transcript::{OfferKind, Speaker, ToolCall, TranscriptItem, UserPart};
 
-/// The score a unit has to reach when nothing in the operator's words refers back. The notes'
-/// measured 0.18 and a little over it, because a unit shares more words than an abstract; the
-/// take-up ratio in [`LOG`] is what moves it.
+/// The score a unit has to reach when nothing in the operator's words refers back: a unit shares
+/// more words than an abstract, and the take-up ratio in [`LOG`] is what moves it.
 pub const OFFER_FLOOR: f64 = 0.22;
 
 /// The score a unit has to reach when the operator DID refer back. The words carried the pointer,
@@ -270,9 +266,9 @@ impl Offers {
         }
     }
 
-    /// Compose this round's offer, or decide to say nothing - `false` is the common case. Two
-    /// triggers, either earns it: the operator referred back, or the subject scored over the floor
-    /// against a unit of the past that this prompt no longer carries.
+    /// Compose this round's offer, or nothing - `false` is the common case. Two triggers earn it:
+    /// the operator referred back, or the subject scored over the floor against a past unit this
+    /// prompt no longer carries.
     pub fn compose(&mut self, subject: &str, operator: &str) -> bool {
         self.open = None;
         if !self.seated || subject.trim().is_empty() {

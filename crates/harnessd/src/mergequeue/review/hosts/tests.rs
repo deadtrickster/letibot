@@ -206,9 +206,9 @@ fn reserve_comes_off_the_spare_before_the_cap_is_counted() {
     assert_eq!(capacity::reviewers_fit(-3.0), 0, "an oversubscribed box");
 }
 
-/// **A host that refused a placement is skipped for the rest of the pass, and tried again next
-/// pass** - fourteen rows must not each pay the same timeout, and a reboot must not park the queue
-/// on this machine for ever.
+/// A host that refused a placement is skipped for the rest of the pass, and tried again next
+/// pass: rows must not each pay the same timeout, and a reboot must not park the queue on this
+/// machine for ever.
 #[test]
 fn a_host_that_said_no_is_skipped_this_pass_and_asked_again_next_one() {
     let _file = HostsFile::with(&["lab2x1", "lubuntu2"]);

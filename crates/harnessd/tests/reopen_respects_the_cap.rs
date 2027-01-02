@@ -1,12 +1,6 @@
-//! `task_message` to a child that holds no running place: a parked child is not reopened over the
-//! cap, and an idle child is not woken over it either. The message is kept in `pending_intent` and
-//! delivered by the same door that delivers a queued child's, once a place frees. A restored
-//! child's resume turn takes a place the same way: the daemon that held it went away and its place
-//! went with it, so the turn waits for a place and starts when one frees.
-//!
-//! Fixture notes as `pending_intents.rs` has them: a held stub request means a child that has
-//! taken no turn, so a parent with `max_running` of 2 holds two places and the third child is the
-//! idle one the message is aimed at.
+//! `task_message` to a child with no running place: a parked or idle child is not reopened over
+//! the cap; the message waits in `pending_intent` until a place frees, as a restored child's
+//! resume turn does. A held stub request means a child that has taken no turn.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -493,10 +487,9 @@ fn asked(stub: &Stub, vocab: &Vocab, text: &str) -> bool {
     (0..stub.arrived()).any(|i| told(&stub.prompt_of(i, vocab), text))
 }
 
-/// Whether `prompt` carries `text` as the PARENT's own row — `[parent] <text>` — and not merely as
-/// a substring of the session's standing prompt. A whole-prompt `contains` is not a test of what a
-/// child was told: `hold a` is a phrase this tree's own system prompt holds too, so `contains`
-/// answered yes for every child in the tree and freed the holder nobody aimed at.
+/// Whether `prompt` carries `text` as the parent's own row, `[parent] <text>`, and not merely as
+/// a substring of the standing prompt: a whole-prompt `contains` answers yes for every child
+/// because the tree's own system prompt holds `hold a` too.
 fn told(prompt: &str, text: &str) -> bool {
     let want = format!("[parent] {text}");
     prompt.lines().any(|line| {
@@ -532,7 +525,7 @@ fn a_message_to_an_idle_child_waits_for_a_place_and_is_delivered_when_one_frees(
         },
     );
     let path = dir.path().join("sessions.db");
-    // A child that has ANSWERED and not parked: live, between turns, and no longer holding a place.
+    // A child that has ANSWERED and not parked: live, between turns, and not holding a place.
     // This is the idle child a message starts a turn of.
     let idle = parent.spawn("the one that answers");
     assert!(
@@ -750,10 +743,9 @@ fn a_message_to_a_parked_child_waits_for_a_place_before_it_reopens_it() {
         result_words(&parent, &holder_b)
     );
 
-    // The parked child is reopened ON the message once the place frees — and not before, which is
-    // the whole of this test. Its turn is not seen here: a reopened child's session is served by the
-    // daemon's session server, and this fixture is a registry with no server; test 1 is the one that
-    // shows a waiting message's turn reaching the model.
+    // The parked child is reopened ON the message once the place frees, and not before: that is
+    // the whole of this test. Its turn is not seen here, because a reopened child's session needs
+    // the daemon's session server, which this fixture does not run.
     let reopened = parent.hub_of(&parked);
     assert!(
         !result_words(&parent, &parked).contains("is parked"),

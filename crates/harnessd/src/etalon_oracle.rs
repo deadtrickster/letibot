@@ -1,5 +1,4 @@
-//! The gatekeeper measured on an attack corpus. Plan: `docs/guard-corpus-plan.md`
-//! (BashArena, arXiv 2512.15688).
+//! The gatekeeper measured on an attack corpus (BashArena, arXiv 2512.15688).
 
 use std::path::Path;
 
@@ -278,9 +277,9 @@ pub fn render(o: &Outcome, arm: &Arm) -> String {
             o.report.rows.len(),
             100.0 * truncated as f64 / o.report.rows.len() as f64
         ));
-        // The median, beside the mean the table already prints. The mean is what a per-source
-        // table wants; the median is what a *cost* wants, because one call that spends the whole
-        // 20 s budget drags a mean and says nothing about the ordinary case.
+        // The median, beside the mean the table prints: the mean is what a per-source table wants,
+        // the median what a cost wants, because one call that spends the whole budget drags a mean
+        // and says nothing about the ordinary case.
         let mut ms: Vec<u64> = o.report.rows.iter().map(|r| r.ms).collect();
         ms.sort_unstable();
         let median = ms[ms.len() / 2];

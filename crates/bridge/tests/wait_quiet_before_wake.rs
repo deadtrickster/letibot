@@ -1,15 +1,6 @@
-//! A `wait` armed on a job is owed the turn its settlement WAKES, not the moment the job clears
-//!.
-//!
-//! The fold is allowed to state the quiet first. On a loaded box the frames arrive in one batch;
-//! a resync seed replaces the whole reading at once. A `wait` that answers at that quiet hands
-//! back the turn that STARTED the job - which is exactly how `wait_jobs.rs` failed on a busy
-//! machine: `wait` came back carrying `started-answer-marker` while the job was still open, and
-//! the head only learned the job was open afterwards.
-//!
-//! This is `wait_activity.rs`'s shape with the two halves of the settlement's arrival put in the
-//! order that a healthy fold does not promise: the activity going quiet, then - later - the woken
-//! turn's message and end.
+//! A `wait` armed on a job is owed the turn its settlement WAKES, not the moment the job clears.
+//! The fold may state the quiet first (one batch on a loaded box, a resync seed replacing the whole
+//! reading), so answering there hands back the turn that STARTED the job; `wait_activity.rs`'s shape.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -136,8 +127,7 @@ fn the_quiet_before_the_woken_turn_does_not_answer_the_wait_with_the_started_one
     });
     // The head's own thread folds these; the sample is taken once it holds them. Nothing here
     // waits for the job list: it is the SEAT's mirror, and a `wait` reads the daemon's activity,
-    // which already names the job - a head that never fetched its list still ends a turn
-    // (`head_reap`).
+    // which already names the job - a head that never fetched its list still ends a turn.
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let seen = head.snapshot();

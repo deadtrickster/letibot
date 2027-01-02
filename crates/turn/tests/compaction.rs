@@ -374,9 +374,8 @@ fn a_summary_turn_that_never_says_anything_exhausts_the_salvage_and_fails_the_co
     let _lock = serial();
 
     // All budget spent thinking; `finish_reason: length`, no content. The lead closes the
-    // block, so the model opens one of its own before it thinks - the shape a thinking model
-    // had on the operator's box. The same frames every time: a model that truncates once
-    // usually truncates again, which is the reason the budget exists.
+    // block, so the model opens one of its own. A model that truncates once usually truncates
+    // again, which is the reason the budget exists.
     let mut frames = vec![Frame::Progress {
         total: 30,
         processed: 30,
@@ -454,7 +453,6 @@ fn a_summary_turn_that_never_says_anything_exhausts_the_salvage_and_fails_the_co
 
 /// A fold that fails leaves the transcript as it was, however often it fails. The instruction is
 /// appended before the turn runs and must not stay, or failed folds leave one copy each.
-/// Counted, never measured.
 #[test]
 fn a_failed_fold_leaves_no_instruction_behind() {
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
@@ -873,9 +871,9 @@ fn a_summary_turn_is_taken_again_when_the_endpoint_says_try_again() {
     );
 }
 
-/// A conversation long enough that the facts in it are a count rather than a handful: eighty
-/// operator turns and forty files read. Appended rather than run - what a record is measured
-/// against is the CALLS, and no turn has to have happened for them to be in the transcript.
+/// A long conversation: many operator turns and files read. Appended rather than run - what a
+/// record is measured against is the CALLS, and no turn has to have happened for them to be in
+/// the transcript.
 fn a_long_fake_conversation() -> Vec<TranscriptItem> {
     let mut items: Vec<TranscriptItem> = Vec::new();
     for i in 0..80 {
@@ -998,7 +996,7 @@ fn a_record_that_drops_most_of_the_conversation_is_asked_for_again_with_the_gap_
     assert!(gap.contains("file_2.rs"), "{gap}");
 
     // And the instruction the session was given is the SIZED one: the number, and the demand for a
-    // line per thing rather than the word that produced 2,250 tokens for 3,590 rows.
+    // line per thing rather than the word that produced far more tokens than rows.
     let instruction = session
         .items
         .iter()
@@ -1239,8 +1237,8 @@ fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_ow
 }
 
 /// A door whose thinking switch its template renders (darwin's `enable_thinking`) prints the
-/// reasoning instructions at the head of the system block only while thinking is on: a summary that
-/// asked not to think was a prompt differing at token 3, and the server prefilled all 229k tokens.
+/// reasoning instructions at the head of the system block only while thinking is on; a summary
+/// that asks not to think differs there, and the server re-prefills the whole prompt.
 #[test]
 fn the_summary_on_a_door_whose_template_reads_the_switch_keeps_the_conversations_thinking() {
     let Some(asked) = summary_thinking(true) else {
@@ -1330,8 +1328,7 @@ impl letibot_backend::MessagesBackend for Scripted {
 }
 
 /// The summary turn's cap is `summary_output_tokens` and nothing else: the record's room plus the
-/// reasoning the door may spend first. The cap is stated once for both door kinds, and what the
-/// turn asks of the door is measured here rather than assumed.
+/// reasoning the door may spend first. The cap is stated once for both door kinds.
 #[test]
 fn the_summary_turn_sends_the_one_cap_the_record_and_the_thinking_share() {
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
@@ -1407,8 +1404,8 @@ fn a_record_cut_at_the_length_limit_is_retried_once_with_the_thinking_added_to_t
         .unwrap();
 
     // The first reply is 4,000 characters of record and the turn generated 9,000 tokens, so the
-    // thinking took 9,000 - 1,000 = 8,000; the second is the whole record. Every line is its own
-    // words, or the repetition guard fires on the fixture instead of the subject.
+    // thinking took 8,000; the second is the whole record. Every line is its own words, or the
+    // repetition guard fires on the fixture instead of the subject.
     let cut: &'static str = Box::leak(
         (1..=80)
             .map(|n| format!("- item {n}: a line of the record in its own words\n"))

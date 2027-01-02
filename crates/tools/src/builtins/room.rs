@@ -37,10 +37,9 @@ pub trait RoomLink: Send + Sync {
     }
 }
 
-/// No room behind this tool - a registry built without a daemon above it - and the sentence it says.
-/// It says what is true of every session that meets it, and the coordinator is not one of those
-/// facts: a session whose daemon opened a link joined by itself, so this refusal is not news about a
-/// box's room being down.
+/// No room behind this tool - a registry built without a daemon above it - and what it says.
+/// The sentence is true of every session that meets it and says nothing about the coordinator:
+/// a session whose daemon opened a link joined by itself, so this is not news of a room being down.
 pub struct NoRoom;
 
 impl RoomLink for NoRoom {
@@ -61,14 +60,9 @@ impl RoomLink for NoRoom {
     }
 }
 
-/// The `room` tool's parameter shape in the prompt head.
-///
-/// `Today` is the shape every build has shipped: one `verb` enum, `verb` the only required field,
-/// and the door refusing a param a verb does not read. `OneOf` stands a branch per verb beside it
-/// — the verb as a `const`, only that verb's own fields, `additionalProperties: false` — which the
-/// 12-29 A/B measured at +6 [+2, +12] points on darwin's real room calls and +21 [+8, +33] on the
-/// harder synthetic ones, for about 1,900 more tokens in every head. Nothing separated on qwen4,
-/// so the shape is a door's choice and not a build's: `room_schema` in `providers.toml`.
+/// The `room` tool's parameter shape in the prompt head. `Today` is one `verb` enum with `verb`
+/// the only required field, the door refusing a param a verb does not read; `OneOf` adds a branch
+/// per verb. The shape is a door's choice, not a build's: `room_schema` in `providers.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoomShape {
     Today,
@@ -261,10 +255,9 @@ fn room_schema(beat: &str) -> ToolSchema {
     )
 }
 
-/// The head's `room` schema in the shape a door asked for. `Today` is the bytes every build has
-/// shipped; `OneOf` is those bytes with a branch per verb added beside them, and nothing else —
-/// the description, the property list and the top-level `required` stay exactly as they are, so a
-/// head on the other shape differs in one key and every other tool's entry is untouched.
+/// The head's `room` schema in the shape a door asked for. `OneOf` is `Today`'s bytes with a branch
+/// per verb added beside them and nothing else: the description, the property list and the
+/// top-level `required` stay as they are, so a head differs in one key and no other tool's entry.
 pub fn head_schema_in(shape: RoomShape) -> ToolSchema {
     let mut schema = room_schema(HEAD_BEAT);
     if shape == RoomShape::OneOf {
@@ -276,9 +269,7 @@ pub fn head_schema_in(shape: RoomShape) -> ToolSchema {
 
 /// The `oneOf` branches, one per verb in [`READS`]: the verb as a `const`, the fields that verb
 /// reads and no other, its required list, and `additionalProperties: false`. Each field definition
-/// is the flat schema's stripped to the keys that decide what a call may hold: the prose each one
-/// carries names the OTHER verbs, which a branch has no use for, and paying it 32 times over is
-/// most of the ~1,900 tokens this shape costs the head.
+/// keeps only the keys that decide what a call may hold; its prose names the other verbs.
 fn one_of_branches(parameters: &Value) -> Vec<Value> {
     let props = parameters
         .get("properties")
@@ -506,8 +497,7 @@ fn dispatch(
     };
     // A param whose whole job is to carry words, on a verb that does not read it, is the line under
     // the wrong name: a `says` on a `say`, a `question` on an `ask`. It is folded into the verb's
-    // own words field and said - the usage report counted 45 calls that answered ok and lost part
-    // of the message exactly this way. Only a param that points at a thing is refused, below.
+    // own words field and said; only a param that points at a thing is refused, below.
     let folded = fold_words(&verb, args);
     let args = match &folded {
         Some(f) => &f.call,
@@ -690,9 +680,8 @@ fn item_of(args: &Value) -> Option<u64> {
 }
 
 /// Every verb this tool knows and the params it reads, as the daemon's `request_of` reads them.
-/// `claim` and `claim_item` read `text` because the daemon acks the claim with it. `body` on a
-/// `say` and `text` on a `post` are the alias above, so they are read too. A verb missing here is
-/// one the room refuses by name, which is a better sentence than a param list invented for it.
+/// `claim`/`claim_item` read `text` (the ack carries it) and the `body`/`text` alias is read too.
+/// A verb missing here is one the room refuses by name.
 const READS: &[(&str, &[&str])] = &[
     ("post", &["tag", "body", "text"]),
     ("claim", &["tag", "text"]),
@@ -745,17 +734,9 @@ const READS: &[(&str, &[&str])] = &[
     ("status", &["text", "ttl"]),
 ];
 
-/// What each verb refuses the call without, in the order the `missing` check in [`dispatch`] asks,
-/// one entry per verb in [`READS`]. The `oneOf` head's branch requires exactly these, and
-/// `a_branch_requires_what_the_verb_refuses_without` reads both tables out of the door itself: for
-/// every verb it takes one field out of a complete call and asks whether `dispatch` refuses it and
-/// by which name, so neither table can drift from the check.
-///
-/// Three refusals are not one field and so are not here: a `say` whose `room` is the dm needs `to`,
-/// an `ask` must name who to ask (`path`, `topic` or `to`), and a `post` whose line was written in
-/// `text` is folded into `body` before the check runs. A branch cannot say a conditional in one
-/// `required` list, so the door keeps refusing the first two, and the `post` branch is stricter than
-/// the door in the one call where the alias would have saved it.
+/// What each verb refuses the call without, in the order the `missing` check in [`dispatch`] asks.
+/// The `oneOf` branch requires exactly these, and a test reads both tables out of the door, so
+/// neither drifts from the check. A conditional refusal is not one field and stays the door's.
 const NEEDS: &[(&str, &[&str])] = &[
     ("post", &["tag", "body"]),
     ("claim", &["tag"]),
@@ -1906,10 +1887,9 @@ mod tests {
                 },
             );
         }
-        // A `say`'s `body` and a `post`'s `text` are the alias of the field the verb needs, and the
-        // door folds one into the other before it checks. A fixture carrying both could never show
-        // what the verb refuses without, so the alias stays out of it; the narrowing it leaves on
-        // the branch is said in `the_words_alias_is_looser_in_the_door_than_in_the_branch`.
+        // A `say`'s `body` and a `post`'s `text` are the alias of the field the verb needs, which
+        // the door folds before it checks; a fixture carrying both could never show what the verb
+        // refuses without. The narrowing left on the branch is pinned by the alias test below.
         match verb {
             "say" => {
                 call.remove("body");
@@ -1956,9 +1936,8 @@ mod tests {
         }
     }
 
-    /// The pin the shape is worth its ~1,900 tokens for: a branch requires a field for every verb
-    /// that refuses a call without it, and for no other. Both directions go through `dispatch`, so
-    /// the branch cannot drift from the door that answers the call.
+    /// A branch requires a field for every verb that refuses a call without it, and for no other.
+    /// Both directions go through `dispatch`, so the branch cannot drift from the door.
     #[test]
     fn a_branch_requires_what_the_verb_refuses_without() {
         for branch in branches(&head_schema_in(RoomShape::OneOf)) {
@@ -2039,8 +2018,8 @@ mod tests {
                     undeclared.push(format!("{verb}.{field}"));
                 }
             }
-            // No branch carries prose: the flat description names the OTHER verbs, which a branch
-            // has no use for, and paying it 32 times over is most of the cost the A/B measured.
+            // No branch carries prose: the flat description names the other verbs, which a branch
+            // has no use for, and repeating it in every branch is most of the shape's cost.
             for (key, def) in props {
                 assert!(
                     def.get("description").is_none(),
@@ -2073,10 +2052,9 @@ mod tests {
             oneof.description, today.description,
             "the description is not the shape's to move"
         );
-        // The 800-byte budget in `the_description_is_clean_and_fits_the_prompt` is the RUNTIME
-        // schema's, and the head has never been inside it: `HEAD_BEAT` is 30 bytes longer than the
-        // runtime sentence, so the head's description is 827 today. What the shape must not do is
-        // move it, which is what the line above says; the head it must equal is the shipped one.
+        // The 800-byte budget in `the_description_is_clean_and_fits_the_prompt` is the runtime
+        // schema's, and the head's description is longer than the runtime sentence. What the shape
+        // must not do is move it, as the line above says; the head stays the shipped one.
         assert_eq!(
             today.description,
             RoomTool::new(Arc::new(NoRoom)).head_schema().description,
@@ -2090,16 +2068,15 @@ mod tests {
         }
         // A session's head and the runtime schema an MCP seat or the bridge advertises are Today's
         // bytes: the shape only reaches a head a door asked for, and nothing validates a call with
-        // it — `crate::args` reads `properties` to salvage a malformed call and does not read
-        // branches, which is one more reason the flat list stays exactly where it is.
+        // it - `crate::args` reads `properties` and not branches, so the flat list stays as it is.
         let tool = RoomTool::new(Arc::new(NoRoom));
         assert_eq!(tool.head_schema().parameters, today.parameters);
         assert_eq!(tool.schema().parameters, today.parameters);
     }
 
-    /// The A/B measured the room tool at 1,109 tokens flat and 2,981 with the branches on the
-    /// darwin tokenizer: about 2.7 times, ~1,900 tokens. Loose enough to survive a verb being added,
-    /// tight enough that putting the descriptions back into every branch fails it.
+    /// The branches roughly triple the room tool's token cost. The bound is loose enough to survive
+    /// a verb being added and tight enough that putting the descriptions back into every branch
+    /// fails it.
     #[test]
     fn the_oneof_branches_cost_about_1900_tokens_and_no_prose() {
         let flat = head_schema_in(RoomShape::Today).parameters.to_string();
@@ -2120,7 +2097,7 @@ mod tests {
             .find(|b| b["properties"]["verb"]["const"] == json!("say"))
             .unwrap();
         // The door takes a `say` whose line is in `body` and a `post` whose line is in `text`; the
-        // branch requires the field it names, so on such a head the alias can no longer stand in.
+        // branch requires the field it names, so on such a head the alias cannot stand in.
         assert_eq!(
             say["required"],
             json!(["verb", "text"]),

@@ -1,10 +1,6 @@
-//! A seat's stable identity: `<host>/<local>`, minted once and never again.
-//!
-//! Three things key on it - a todo wait, an ask and an inbox cursor - so it may not move when the
-//! seat reconnects, when its name changes, or when the box is renamed. The host half is the box's
-//! short name *at minting*, pinned in a file ([`seat_host`]); the local half is `s-<session>` for a
-//! letibot session and `cc-<Claude Code session id>` for a bridge. A nick ([`crate::chat::valid_nick`])
-//! is a label: display only, changeable, and nothing but a reader's eyes depends on it.
+//! A seat's stable identity: `<host>/<local>`, minted once and never again — a todo wait, an
+//! ask and an inbox cursor key on it, so it never moves when the seat reconnects, its name changes
+//! or the box is renamed. A nick is a label: display only, changeable, and nothing keys on it.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -27,7 +23,7 @@ pub const FOLDERS: &str = "seats";
 pub struct SeatId {
     /// The box that minted it: `lab2x1`.
     pub host: String,
-    /// What that box alone knows: `s-1792687430252160872`, `cc-<a Claude Code session id>`.
+    /// What that box alone knows: `s-<session id>`, or `cc-<Claude Code session id>` for a bridge.
     pub local: String,
 }
 
@@ -167,12 +163,9 @@ pub fn short_name(raw: &str) -> String {
     }
 }
 
-/// This box's half of every id it mints, pinned in `<dir>/seat-host` the first time it is asked.
-///
-/// Pinned and not derived: a box is renamed (`lab1x2` becomes something else, or DHCP hands out a
-/// new name), and an id issued before the rename must still name the box it was issued on - a
-/// migration, a wait or an ask that moved with the rename would point at a seat that never existed.
-/// A file that cannot be written answers the derived name: a bridge must still connect.
+/// This box's half of every id it mints, pinned in `<dir>/seat-host` when first asked. Pinned,
+/// not derived: an id issued before a box rename must still name the box it was issued on, and a
+/// file that will not write answers the derived name so a bridge still connects.
 pub fn seat_host(dir: &Path) -> String {
     let file = dir.join(HOST_FILE);
     if let Ok(text) = std::fs::read_to_string(&file) {

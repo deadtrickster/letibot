@@ -86,8 +86,8 @@ impl Marker {
         self.room_started_ms == instance_ms
     }
 
-    /// The sentence a pane prints. The age is measured from the act, so a restart asked for a minute ago
-    /// and finished a second ago reads as a minute - the identity sentence already says how long the
+    /// The sentence a pane prints. The age counts from the ACT, so a restart asked for a minute ago
+    /// and finished a second ago reads as a minute: the identity sentence already says how long the
     /// room has been up, and it is the one that says whether the queues were kept.
     pub fn sentence(&self, now: u64) -> String {
         let age = duration(now.saturating_sub(self.at_ms));

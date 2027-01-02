@@ -622,9 +622,8 @@ fn behind_tmux_each_uploaded_chunk_is_its_own_dcs() {
 }
 
 /// The picture a mermaid card draws under tmux is the same picture a direct kitty terminal gets:
-/// the placeholder rows and the placement agree on the id, the box and the grid, and nothing the
-/// terminal needs is missing. The id rides a 24-bit colour, so a hash wider than that is an image
-/// the terminal can never match.
+/// the placeholder rows and the placement agree on the id, the box and the grid. The id rides a
+/// 24-bit colour, so a hash wider than that is an image the terminal can never match.
 #[test]
 fn the_mermaid_card_puts_its_placeholders_and_its_placement_in_one_box() {
     let mut a = app_with_reply("answer\n```mermaid\ngraph LR\nA-->B\n```\n");

@@ -157,8 +157,7 @@ pub struct SubagentRun {
     pub delivered: bool,
     /// WHO stopped it, for a row whose state is `killed` - `person`, `parent`, or one of the
     /// daemon's own acts (`daemon:close`, `daemon:stop`, `daemon:vm-reap`). Only a person's or a
-    /// parent's stop is final at the resume door. `None` on a row that is not a stop's, and on a
-    /// `killed` row written before schema 69, which reads as a person's.
+    /// parent's stop is final at the resume door; `None` on any row that is not a stop's.
     pub stopped_by: Option<String>,
     pub started_ms: u64,
     pub updated_ms: u64,
@@ -197,10 +196,8 @@ impl Store {
     }
 
     /// A child's state moved: `state` and `outcome`, and `delivered` back to false. A handle with
-    /// no row is a child this store never recorded, and nothing is written. A later answer standing
-    /// before this settlement is dropped so no reader hands out the older turn. The stop's cause
-    /// goes with it: a settlement that is not a stop carries no cause, so a child that was stopped,
-    /// brought back and answered must not read as a stop still.
+    /// no row is a child this store never recorded. A later answer standing before this settlement
+    /// is dropped, and the stop's cause goes with it so a resumed child does not read as stopped.
     pub fn settle_subagent_run(
         &self,
         child_id: &str,
@@ -217,19 +214,8 @@ impl Store {
     }
 
     /// A child was STOPPED: its row goes to `killed` with WHO did it in `stopped_by`, one of the
-    /// words of `letibot_tools::builtins::task::StopBy`. This is the only write that sets the
-    /// cause, and it is what tells a stop by the daemon from a person's at the resume door.
-    /// `outcome` is the short word the stop carries (`"stopped"`).
-    ///
-    /// Two guards, both in the statement because both are about the row as it stands and a read
-    /// before the write is the race they exist to close:
-    ///
-    /// - A cause already FINAL is not replaced. Only a daemon's own words (`daemon:` …) give way,
-    ///   which is `StopBy::is_final` read from the other side: a person's `job_kill` followed by
-    ///   the daemon's sweep must not leave `daemon:close`, or the child comes back on a resume.
-    /// - A stop does not overwrite an ENDING that is not a stop. A child that answered and is still
-    ///   alive (it holds for its own children) is stopped by its parent closing the session, and its
-    ///   row must keep `done`, or a parent that never read the answer loses it.
+    /// words of `letibot_tools::builtins::task::StopBy`. A cause already FINAL is not replaced and
+    /// a stop does not overwrite a non-stop ENDING, both in the statement to close the race.
     pub fn stop_subagent_run(
         &self,
         child_id: &str,
@@ -501,7 +487,7 @@ impl Store {
         Ok(())
     }
 
-    /// A monitor is no longer live - retired, settled, expired, or reported after a restart.
+    /// A monitor stopped being live - retired, settled, expired, or reported after a restart.
     pub fn end_monitor(&self, session_id: &str, name: &str) -> Result<()> {
         self.exec(
             "UPDATE session_monitor SET live = 0, updated_ms = ?3
@@ -847,9 +833,8 @@ mod tests {
             Some("s-1-sub-lost".into())
         );
 
-        // A store that has never recorded a child has no window, and that means NOTHING is
-        // due - not that every child it holds is lost. Read the other way it turned a fresh
-        // box's whole history into a wall of children carrying a cause nobody measured.
+        // A store that has never recorded a child has no window, and that means NOTHING is due -
+        // not that every child it holds is lost, which would mark a fresh box's whole history lost.
         let fresh = Store::open_in_memory().unwrap();
         assert_eq!(fresh.first_subagent_run_ms().unwrap(), None);
         fresh

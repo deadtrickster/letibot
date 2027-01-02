@@ -1,10 +1,6 @@
 //! `progress.json`: where every node of a run stands, in one file in the run's own folder, written
-//! by the host after each thing that happens. A terminal view, a script or a person can read it
-//! without the journal, the board or the store, and without asking a session what it is doing.
-//!
-//! It is a picture, not a record: the journal is the truth, and this is folded from the same state
-//! the driver holds. A node's `updated_ms` is when the journal says its outcome landed; a node that
-//! has not ended carries the run's start, because that is the last the journal said about it.
+//! by the host after each thing that happens. It is a picture, not a record: the journal is the
+//! truth, and a node that has not ended carries the run's start.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

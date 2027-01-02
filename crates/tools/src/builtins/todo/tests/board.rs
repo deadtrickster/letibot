@@ -9,7 +9,7 @@ use super::*;
 fn a_whole_file_migration_would_wipe_the_state_the_model_set() {
     let b = TodoBoard::new(Vec::new());
 
-    // 1. The file migrates whole - the operator's half, as `TODO.md` has it.
+    // 1. The file migrates whole - the operator's half, as the stored file holds it.
     let from_file = || {
         vec![
             TodoItem {

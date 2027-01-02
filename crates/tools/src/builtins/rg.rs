@@ -1,15 +1,6 @@
-//! `grep`'s one-command half: where the machine the backend reads can run `rg`, the whole rung is
-//! one invocation there instead of a read per page of files. On a remote host or a VM every page is
-//! a round trip, and this is the round trip that stops being paid.
-//!
-//! The walk still runs, and the answer here is INTERSECTED with it. The walk owns which files are
-//! in - git's rules, the size ceiling, the byte budget - and rg is asked to search a superset of
-//! them: it is told the same rules, and a match in a path the walk never listed is dropped. So a
-//! rule the two read differently costs a read that was wasted, never a match that was missed.
-//!
-//! Nothing is installed and nothing is asked of the operator: `rg` is used where it already is,
-//! and every refusal - no `rg`, an old dialect, a failed run, a path space that does not line up -
-//! falls back to the in-process scan for that rung.
+//! `grep`'s one-command half: where the machine can run `rg`, the rung is one invocation there.
+//! The walk still owns which files are in and the answer is intersected with it, so a rule the
+//! two read differently costs a wasted read, never a missed match; any refusal falls back.
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
@@ -53,12 +44,9 @@ fn key(backend: &dyn ExecBackend) -> Key {
     (addr, backend.describe())
 }
 
-/// The `rg` this backend's machine has, probing once per backend and caching the answer.
-///
-/// The probe is `command -v rg && rg --version` in ONE command, in the backend's own command
-/// environment: a host whose non-interactive PATH has no mise shims is a host where `rg` is not
-/// reachable, and that is the answer to give. Only the `--json` shape is required of it, which is
-/// stable since 0.10, so no version floor is asserted here.
+/// The `rg` this backend's machine has, probing once per backend and caching the answer. The
+/// probe is `command -v rg && rg --version` in one command, in the backend's own environment:
+/// only the `--json` shape is required, so no version floor is asserted.
 pub fn arm(backend: &dyn ExecBackend) -> Option<Tool> {
     let key = key(backend);
     if let Ok(probes) = PROBES.lock()
@@ -219,11 +207,9 @@ fn argv(q: &Question<'_>) -> Vec<String> {
         "--no-ignore-dot".into(),
         // A `.gitignore` counts without a `.git` beside it, as it does for this walk.
         "--no-require-git".into(),
-        // The walk reads the `.gitignore` files under its own root and no others, so rg is not
-        // asked to consult the directories above it either. What that leaves rg stricter about is
-        // a rule file outside the walk's reach - a global excludes file a backend rooted at one
-        // project cannot read - and then rg drops a file the walk would have kept: the answer
-        // stays inside the walk's list, it just has one fewer hit in it than this process finds.
+        // The walk reads only the `.gitignore` files under its own root, so rg is not asked to
+        // consult the directories above it either. A rule file outside the walk's reach (a global
+        // excludes file) can make rg drop a file the walk kept: a hit missing, never an extra one.
         "--no-ignore-parent".into(),
         // CRLF lines are matched as `str::lines` sees them: the anchor sits before the `\r`.
         "--crlf".into(),

@@ -191,7 +191,7 @@ fn a_resumed_session_is_put_back_on_the_log_where_a_head_can_see_it() {
     let parts = empty_modes(Parts::load(&cfg).expect("the wiring must load"));
     let hub = Hub::new(&f.session_id);
     // A clock guard, not a wait for work: the rows were written before this instant, so a row
-    // stamped at or after it was stamped by the resume. One millisecond of slack, generously.
+    // stamped at or after it was stamped by the resume. One millisecond of slack.
     std::thread::sleep(std::time::Duration::from_millis(20));
     let opened_at = letibot_sessionlog::event::now_ms();
     let h = Harness::open(&parts, cfg, hub.clone()).expect("the session must resume");
@@ -292,7 +292,7 @@ fn a_session_recorded_under_another_dialect_is_re_rendered_not_refused() {
     let parts = empty_modes(Parts::load(&cfg).expect("the wiring must load"));
     let hub = Hub::new(&f.session_id);
 
-    // It is no longer refused, and that is the change this asserts.
+    // A dialect mismatch re-renders rather than refusing.
     let h = Harness::open(&parts, cfg, hub.clone())
         .expect("a dialect mismatch re-renders rather than refusing");
 
@@ -583,7 +583,7 @@ fn a_fork_before_a_compaction_carries_the_uncompacted_rows() {
 }
 
 /// The rows above the current transcript can be gone, and then a fork refuses in words rather than
-/// carrying the summary of a conversation whose beginning is no longer stored.
+/// carrying the summary of a conversation whose beginning is not stored.
 #[test]
 fn a_fork_at_rows_the_store_no_longer_holds_refuses_and_says_why() {
     let probe =

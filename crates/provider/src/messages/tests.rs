@@ -54,11 +54,9 @@ fn picture_ref() -> String {
     letibot_transcript::testing::data_ref("image/png", &letibot_transcript::testing::png(2, 2))
 }
 
-/// The summary instruction, a `/models` update and a restart notice all arrive this way: a
-/// `System` item appended after the conversation, because rewriting message 0 costs a re-prefill.
-/// The chat-completions list takes one anywhere a row can sit, so a door that says `native` keeps
-/// it. The item here is NOT last: a request that ENDS on a system message goes as a user turn for
-/// every vendor ([`trailing_system_becomes_user`]), but the pairing pass can append rows after it.
+/// The summary instruction, a `/models` update and a restart notice all arrive as a `System` item
+/// appended after the conversation, because rewriting message 0 costs a re-prefill. The item here
+/// is not last: a request ending on a system message goes as a user turn, but pairing appends rows.
 #[test]
 fn a_system_item_after_the_first_is_a_system_turn_on_a_door_that_takes_one() {
     let items = mid_history_system();
@@ -80,8 +78,8 @@ fn a_system_item_after_the_first_is_a_system_turn_on_a_door_that_takes_one() {
 }
 
 /// And on a door that says `as_user` - a template-rendered server, the messages API, GenAI - the
-/// same item is the harness's words in a user turn. A `system` role past the head is what Qwen's
-/// template raises on, and six identical 500s is what that cost.
+/// same item is the harness's words in a user turn, since a `system` role past the head is what a
+/// template-rendered server raises on.
 #[test]
 fn a_system_item_after_the_first_is_a_user_turn_on_a_door_that_cannot_take_one() {
     let items = mid_history_system();
@@ -110,8 +108,7 @@ fn a_system_item_after_the_first_is_a_user_turn_on_a_door_that_cannot_take_one()
 
 /// The head itself is a `system` turn on either door: a transcript whose ORIGIN says its row 0 IS
 /// the system prompt (a resumed store, an imported transcript) does not become a user turn just
-/// because the door refuses a LATER one, and the prompt string stands for that row rather than
-/// going beside it.
+/// because the door refuses a later one; the prompt string stands for that row, not beside it.
 #[test]
 fn a_leading_system_item_stays_a_system_turn_whatever_the_door_says() {
     for mid in [
@@ -730,10 +727,8 @@ fn an_unknown_model_is_sent_the_picture() {
 }
 
 /// A llama.cpp server over its `--vision-max-images` refuses the WHOLE request and says the number
-/// it stops at. That number is the door's own word and worth more than a guess, so it is read out of
-/// the body - but only from one that names both a count and what the count is of: a refusal about
-/// tokens, messages or tool calls is not a picture cap, and a wrong cap would drop pictures a door
-/// was happy to take.
+/// it stops at: the door's own word, worth more than a guess. It is read out of the body - but only
+/// from one naming both a count and what the count is of, so a token or tool refusal is not a cap.
 #[test]
 fn a_refusal_that_names_its_picture_cap_gives_up_the_number() {
     for (said, cap) in [
@@ -1423,8 +1418,7 @@ fn a_late_block_arrives_as_a_second_system_turn_without_the_marker() {
 
 /// And on a door that takes no later system message - a `hosting = "self"` server that renders its
 /// own chat template - the late tier is the harness's own words in a user turn, marked as such and
-/// after the head so the leading system block stays the shared prefix the server pins its cache
-/// checkpoint at.
+/// after the head so the leading system block stays the shared prefix the server pins its cache at.
 #[test]
 fn a_late_block_on_an_as_user_door_is_a_marked_user_turn() {
     let combined = format!(

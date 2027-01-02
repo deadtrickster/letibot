@@ -1062,9 +1062,8 @@ fn stamp(home: &std::path::Path) -> letibot_tools::lifecycle::RemoteOwner {
 }
 
 /// A placed session that runs every command in the foreground - no open process record in the
-/// store at all - still renews the lease on that host while its daemon is alive, or the host's
-/// pass reads its checkout as abandoned; a minute of ticks costs one round trip per host. An
-/// owner whose daemon is gone renews nothing: an abandoned home has to age out.
+/// store - still renews the lease on that host while its daemon is alive, or the host's pass reads
+/// its checkout as abandoned. An owner whose daemon is gone renews nothing: a home ages out.
 #[test]
 fn a_session_with_no_open_job_still_renews_the_lease_on_its_host() {
     let dir = std::env::temp_dir().join(format!(

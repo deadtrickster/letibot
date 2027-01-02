@@ -1,22 +1,6 @@
-//! Every enum a stored transcript row carries, read tolerantly.
-//!
-//! A stored row outlives the build that wrote it the moment the box is rolled back, and a closed
-//! enum is a claim about the future: with no catch-all, one word this build has never seen fails
-//! the WHOLE transcript load, so a new release's kind makes every session that used it unopenable
-//! by the old one. So a row's enum words are read here. An unknown word becomes the plainest
-//! value of that enum and the row keeps its own words: the model still reads the text, a head
-//! draws one plain line, and where the fallback can carry the word it does.
-//!
-//! What still fails is a value with no word to name at all — a field that is a number, a row that
-//! is not an object, a tagged object whose tag is missing. A row that fails for a reason this build
-//! cannot name — its own kind word is there, some field of it is not — is kept the same way, since
-//! the choice is between one row drawn plain and a whole session that will not open, and the row as
-//! stored rides in `facts` so a corrupt row stays inspectable instead of silently plain.
-//!
-//! `NoticeKind` already carries its own catch-all (`#[serde(other)]` on `Unknown`), which covers a
-//! bare word. These readers cover both spellings a newer build can write: the bare word, and the
-//! variant that arrives with fields of its own, which `#[serde(other)]` cannot read. Each fallback
-//! below says why that value is the plain one.
+//! Every enum a stored transcript row carries, read tolerantly. A stored row outlives the build
+//! that wrote it on rollback: an unknown word becomes the plainest value and the row keeps its
+//! own words in `facts`; a value with no word at all stays an error.
 
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, Deserializer, Error as _};
@@ -28,20 +12,14 @@ use crate::{
     SystemOrigin, ToolOutcome, TranscriptItem, UserPart,
 };
 
-/// The words a row of any kind carries, in the order the kinds carry them: a `Notice` and a
-/// `System` say `text`, a tool result says `payload`, an offer says `title`, a segment says
-/// `label`. A row with no words of its own keeps its kind word, so the reader at least knows
-/// something was there.
+/// The words a row of any kind carries, in the order the kinds carry them: `Notice` and `System`
+/// say `text`, a tool result `payload`, an offer `title`, a segment `label`. A row with no words of
+/// its own keeps its kind word, so the reader at least knows something was there.
 const ROW_WORD_KEYS: [&str; 6] = ["text", "payload", "title", "body", "label", "alt"];
 
-/// A stored row's JSON, read by a build that may not have a variant for the `type` it names.
-///
-/// A row this build cannot read becomes the plainest row there is: a [`TranscriptItem::Notice`]
-/// of [`NoticeKind::Unknown`] whose `text` is the row's own words — so the model still gets them
-/// and every head draws one plain line — and whose `facts` are the row exactly as stored, so the
-/// kind the newer build wrote is still on the row and nothing is thrown away.
-///
-/// A value with no `type` word at all stays the error it was: that is corruption, not a rollback.
+/// A stored row's JSON, read by a build that may not have a variant for the `type` it names. A row
+/// this build cannot read becomes a [`TranscriptItem::Notice`] of [`NoticeKind::Unknown`] whose
+/// `text` is the row's own words and `facts` are the row stored. No `type` word is corruption.
 pub fn row_from_json(raw: &str) -> Result<TranscriptItem, serde_json::Error> {
     match serde_json::from_str::<TranscriptItem>(raw) {
         Ok(item) => Ok(item),
@@ -71,10 +49,7 @@ fn plain_row(raw: &str) -> Option<TranscriptItem> {
 
 /// Read `T` with this build's own reader, and read `plain(word)` when the value names a `word`
 /// this build has no variant for. `tag` is the field an internally tagged enum spells its kind in
-/// (`"outcome"`), and `None` for one spelled by a bare word or by the single key of an object.
-///
-/// The value is buffered so the word can be named after the strict reader refused it, and so a
-/// variant that arrives with fields of its own is still just a word to fall back on.
+/// (`"outcome"`), `None` for a bare word or single-key object; the value is buffered for the word.
 fn word_or_plain<'de, D, T>(
     d: D,
     tag: Option<&str>,

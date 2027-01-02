@@ -962,13 +962,8 @@ fn a_branch_that_moves_after_approval_goes_back_to_review_and_a_rebase_does_not(
 }
 
 /// Thirty minutes, then `timed out` - its own outcome, and the gate's whole process group is
-/// killed. Here the budget is ten seconds and the step sleeps a minute (R748).
-///
-/// The budget runs from the step's own command, not from the run: a loaded box's setup (the
-/// scratch, the cgroup, the spawn) is bounded by the setup's own bound and takes none of the
-/// steps' ten seconds, and the worker's clock and the runner's are armed at the same instant.
-/// That is what makes the outcome deterministic under load: the step's pid is written before any
-/// deadline can fire, the step is killed by its own deadline, and its row is `timed_out`.
+/// killed. Here the budget is ten seconds and the step sleeps a minute; it runs from the step's
+/// own command, so a loaded box's setup takes none of it and the outcome is deterministic.
 #[test]
 fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     let w = World::new("deadline");
@@ -1049,9 +1044,9 @@ fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     );
 }
 
-/// R748's arithmetic, on made-up instants: which of a run's two bounds the worker's clock has
+/// The arithmetic of a run's two bounds, on made-up instants: which one the worker's clock has
 /// passed. The worker's clock must never fire before the runner's, and the setup must take none
-/// of the steps' budget - the two failures that made the deadline test flaky under load.
+/// of the steps' budget - the two failures that make the deadline test flaky under load.
 #[test]
 fn the_workers_clock_is_the_steps_budget_from_the_step_and_the_setups_own_before_it() {
     let setup = Duration::from_secs(600);
@@ -1069,9 +1064,8 @@ fn the_workers_clock_is_the_steps_budget_from_the_step_and_the_setups_own_before
         Late::Setup(setup),
         "a setup that never reaches its first step is the setup's bound, not the budget's"
     );
-    // The first step's command started at 2_000_000 - a thousand seconds into the setup, and 400 s
-    // after the setup's bound would have ended an unstarted run. The budget runs from THERE, and
-    // the setup's bound is behind it: the setup took none of the steps' time.
+    // The first step's command started at 2_000_000, well after the setup's bound would have ended
+    // an unstarted run: the budget runs from THERE, so the setup took none of the steps' time.
     let step = 2_000_000;
     assert_eq!(
         late_at(step + 1_799_999, 1_000_000, step, setup, budget),
@@ -1115,8 +1109,8 @@ impl GateRunner for NoStep {
     }
 }
 
-/// R748: a run whose setup never reaches its first step is ended at the SETUP's own bound, not at
-/// the steps' budget - and it is unjudged, because the machine that could not start a gate judged
+/// A run whose setup never reaches its first step is ended at the SETUP's own bound, not at the
+/// steps' budget - and it is unjudged, because the machine that could not start a gate judged
 /// nothing about the code. The tip goes back to `gating` rather than halting the queue.
 #[test]
 fn a_gate_that_never_reaches_its_first_step_is_ended_at_the_setups_bound_and_unjudged() {
@@ -2555,8 +2549,8 @@ struct StuckGate;
 
 impl GateRunner for StuckGate {
     fn run(&self, _wt: &Path, steps: &[String], ctl: &GateControl) -> GateRun {
-        // Its step's command has started: the run's budget is armed, and from here only the worker's
-        // clock can end it (R748).
+        // Its step's command has started: the run's budget is armed, and from here only the
+        // worker's clock can end it.
         ctl.arm_at_step();
         // Three seconds, not a minute: long enough that only a stop ends it in these tests, short
         // enough that a gate they forget to end costs the suite seconds rather than a minute.
@@ -2866,7 +2860,7 @@ fn an_amended_target_supersedes_the_review_of_its_old_red_tip_and_gates_the_new_
         .expect("the red tip is reviewed")
         .clone();
     assert_eq!(old.head_sha, red);
-    // A review of a commit that no longer exists at all, blocked the way pg-noop's was.
+    // A review of a commit that no longer exists at all.
     w.store()
         .enqueue_review(
             &NewReview {
@@ -3549,9 +3543,8 @@ fn a_green_tip_withdraws_the_red_rows_review_and_leaves_nothing_open() {
     assert!(why.starts_with(&format!("superseded by {green}")), "{why}");
 }
 
-/// A `reviewing` row whose reviewer child is not alive goes back to `waiting` - the
-/// operator's other report: after a daemon restart two rows stayed `reviewing` under
-/// children that no longer existed.
+/// A `reviewing` row whose reviewer child is not alive goes back to `waiting`: a row whose
+/// reviewer no longer exists must not stay `reviewing`.
 #[test]
 fn a_reviewing_row_whose_reviewer_is_not_alive_is_re_seated_on_the_next_pass() {
     let w = World::new("reviewer-gone");
@@ -4047,7 +4040,7 @@ impl HeldProps {
 
 impl Drop for HeldProps {
     fn drop(&mut self) {
-        // A held connection would otherwise sit in `served_ctx`'s 180 s read timeout.
+        // A held connection would otherwise sit in `served_ctx`'s read timeout.
         self.release();
     }
 }
@@ -7989,11 +7982,8 @@ impl GateRunner for Recording {
 }
 
 /// A `pass` loop that drives a row's OWN gate to its verdict without settling - a settle drives
-/// every gate the verdict starts, and a test that wants to look at what a landing leaves before the
-/// full gate takes the next pass must not let it.
-///
-/// Bounded by [`SERVE_BUDGET`], as [`pass_until`] is: the gate is a real process, and a count of
-/// passes is a guess at how fast a loaded box runs one.
+/// every gate the verdict starts, and a test that looks at what a landing leaves before the full
+/// gate takes the next pass must not let it. Bounded by [`SERVE_BUDGET`], as [`pass_until`] is.
 fn drive(w: &World, q: &RepoQueue, id: &str) -> MergeState {
     let stop = AtomicBool::new(false);
     let state = || w.store().merge_row(id).unwrap().unwrap().state;

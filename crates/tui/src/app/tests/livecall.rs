@@ -255,9 +255,9 @@ fn a_running_calls_card_is_a_target_and_says_there_is_nothing_yet() {
     );
 }
 
-/// A running digest's card is a door, not a wall: the hand already shows over every row
-/// of the card, so the click has to act - the part reader reading now opens, the same act a
-/// click on the child's own row gives. Before the fix the click said "nothing to open yet".
+/// A running digest's card is a door, not a wall: the hand shows over every row of the card,
+/// so the click has to act - the part reader reading now opens, the same act a click on the
+/// child's own row gives.
 #[test]
 fn a_click_on_a_running_digests_card_opens_its_part_reader() {
     let mut a = a_call_in_flight("digest");
@@ -294,11 +294,9 @@ fn a_click_on_a_running_digests_card_opens_its_part_reader() {
     );
 }
 
-/// The hand over a live card is a promise that the click acts.
-/// A call that is merely running answers a click with one sentence - its body arrives when it
-/// returns - so its card keeps no hand, while a running `digest` with a part reader reading now
-/// opens that reader and keeps the hand. The wall's sentence is unchanged either way: the card is
-/// still a target, and still says why it opened nothing (`a_running_calls_card_is_a_target_and_says_there_is_nothing_yet`).
+/// The hand over a live card is a promise that the click acts: a running call answers a
+/// click with one sentence and keeps no hand, while a running `digest` with a part reader
+/// reading now opens that reader and keeps the hand; the card stays a target either way.
 #[test]
 fn the_hand_over_a_live_card_is_where_the_click_acts() {
     let mut a = a_call_in_flight("bash");
@@ -443,7 +441,7 @@ fn the_target_follows_the_call_and_not_its_words() {
         "the record follows the call to its new words: {:?}",
         a.call_rows
     );
-    // And the click answers about the call, not about a row that no longer says `Running`.
+    // The click answers about the call itself, not the word the row said while it ran.
     a.key(Key::Click { x: x2 + 1, y: y2 });
     assert_eq!(
         a.notice.as_deref(),

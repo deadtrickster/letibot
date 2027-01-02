@@ -658,9 +658,8 @@ impl Inner {
 }
 
 /// `[seat] default` for a start's worktree, in the ladder's words: rule 8 takes a warm VM slot
-/// only for a seat whose file wants a guest. The same reader the bridge and a spawn use, so the
-/// service and the start it answers cannot disagree about what the file says. An unreadable file
-/// is not said twice from here - the start itself says it once, and the key's default stands.
+/// only for a seat whose file wants a guest. The same reader the bridge and a spawn use, so the two
+/// cannot disagree; an unreadable file is said by the start itself, and the key's default stands.
 fn seat_default_of(worktree: &str) -> SeatDefault {
     match crate::seat_default::default_for(Path::new(worktree), true).0 {
         crate::seat_default::SeatDefault::Vm => SeatDefault::Vm,

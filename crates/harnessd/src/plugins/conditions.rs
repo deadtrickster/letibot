@@ -187,9 +187,9 @@ impl StackOver {
         workspace: &std::path::Path,
         answered: Option<&letibot_plugins::Layer>,
     ) -> Option<Look> {
-        // A built-in runs freely: its bytes are the binary's own, so there is nobody whose pin could
-        // stand for the judgement. A placed layer's pin is not that statement - it was granted
-        // before this argv existed - so the call is judged as the `bash` it would have been.
+        // A built-in runs freely: its bytes are the binary's own, so there is nobody whose pin
+        // could stand for the judgement. A placed layer's pin is not that statement, so the call
+        // is judged as the `bash` it would have been.
         if answered.is_some_and(|layer| layer.scope == letibot_plugins::Scope::BuiltIn) {
             return None;
         }

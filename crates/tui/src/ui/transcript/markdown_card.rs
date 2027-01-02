@@ -1,10 +1,6 @@
-//! A markdown file a call read, as a card: the header naming it, and the first lines of it rendered
-//! by the same markdown engine an assistant reply is drawn with.
-//!
-//! The payload under the card is untouched and stays the whole text; this is the READING of it, and
-//! the way into the whole of it - a click opens rano's renderer over the conversation
-//! (`app::diff_popup`'s `Preview`). Nothing here reads the file: the row's own payload is the
-//! document, so the preview says what the tool returned and nothing it did not.
+//! A markdown file a call read, as a card: its header, and the first lines of it rendered
+//! by the same markdown engine an assistant reply is drawn with. The payload stays whole; a click
+//! opens rano's renderer over the conversation. Nothing here reads the file.
 
 use crate::ui::render::{RenderConfig, row, row_strings, trim_to};
 use crate::ui::*;
@@ -85,9 +81,8 @@ fn gutter(line: &str) -> Option<(usize, &str)> {
 }
 
 /// The document line the payload starts on: the number of its first gutter, 1 when no gutter says.
-/// A whole file and the head of one both answer 1; a `read` that started further in answers that
-/// line, which is the only thing that tells the card its first fence is not the fence it looks
-/// like. See [`render_body`].
+/// A whole file and the head of one both answer 1; a `read` starting further in answers that line,
+/// which tells the card its first fence is not the fence it looks like. See [`render_body`].
 pub(crate) fn starts_at(payload: &str) -> usize {
     payload
         .lines()
@@ -121,21 +116,8 @@ fn fence_of(line: &str) -> Option<bool> {
 }
 
 /// The lines to RENDER, which are the document's lines minus one when the document was cut inside
-/// a fenced block. Such a payload hands the card the block's own marker as its first line, and a
-/// lexer with no memory of the lines above reads that as an OPENER: every heading, paragraph and
-/// list under it comes out as raw markdown inside one code block (the operator's
-/// `read artifactd/README.md 20 115`, 12-30).
-///
-/// The document says which marker it was. A document written the normal way names the language on
-/// an opening fence and leaves a closing one bare, so of the two readings - this marker opens, or
-/// this marker closes - the one that seats more of the named languages on openers is the
-/// document's. When that is the second reading, the top line closes a block nobody can see, and it
-/// is dropped from the render. The payload row above the card keeps it: that row is what the tool
-/// returned, and the count under the card is the payload's, not this slice's.
-///
-/// A marker that names a language is an opening one by definition and stays. When the fences say
-/// nothing either way - a document whose blocks are all unlabelled - the reading stays as it was,
-/// because guessing wrong here costs the same in both directions.
+/// a fenced block: that first marker is a closer, not the opener a fresh lexer takes it for. The
+/// reading that seats more named languages on openers wins; an unlabelled or named marker stays.
 pub(crate) fn render_body(body: &[String], first: usize) -> &[String] {
     let on_a_bare_fence = body
         .first()

@@ -1,20 +1,6 @@
 //! The pane board: the packages this bridge holds, the seat's todo rows and the followed
-//! transcript, published to a FILE that the plugin's panes read.
-//!
-//! The engine reports a plugin's MCP call back into the session, so panes that polled over the
-//! seat's own connection would flood it with task completions it never asked for. The polling
-//! belongs here, where the state already is: the bridge folds what the panes show into one small
-//! document and a pane refresh is a file read. Two rules the fold enforces:
-//!
-//! 1. Only what this bridge holds is polled. The session list is [`Bridge::list`], so a session
-//!    that ended or was dropped is not in the board and is not asked for anything.
-//! 2. A follow that names a session nobody holds is said once and deleted. The follow request is
-//!    a file the plugin writes; the bridge removes it the first time it finds the session gone, so
-//!    the stale id cannot outlive the session, a reconnect, or the pane.
-//!
-//! The plugin finds its board by listing [`dir`] and matching the `cwd` each file names, and the
-//! bridge finds its follow requests the same way: one directory and two suffixes are the whole
-//! contract, so no key rule is computed twice in two languages.
+//! transcript, published to a FILE that the plugin's panes read, since panes polling the seat's
+//! MCP connection would flood it. A follow naming a session nobody holds is said once and deleted.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -75,12 +61,12 @@ pub trait Read {
     /// The folder this bridge serves: a follow request for another folder is not this board's.
     fn cwd(&self) -> PathBuf;
     /// The sessions this bridge holds, as `leticode_list` rows. A session that ended or was dropped
-    /// is not here, which is the whole of rule 1.
+    /// is not here.
     fn held(&self) -> Vec<Value>;
-    /// The fold for one held session, or `None` when it is no longer held.
+    /// The fold for one held session, or `None` when it is not held.
     fn status(&self, session: &str) -> Option<Value>;
     /// The followed session's transcript rows from `since`, at most `limit` of them, or `None`
-    /// when it is no longer held.
+    /// when it is not held.
     fn transcript(&self, session: &str, since: u64, limit: u64) -> Option<Value>;
     /// The seat's own board, as the `todos` tool answers it.
     fn todos(&self) -> Value;

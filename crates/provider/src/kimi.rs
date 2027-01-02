@@ -18,9 +18,8 @@ pub fn fill_absent_thoughts(body: &mut Value) {
 }
 
 /// The same repair over the WHOLE history, for a door whose contract is the reasoning of all
-/// previous turns rather than of the calls it must parse (DeepSeek's thinking mode). A turn whose
-/// thought this session never recorded - it arrived from another door - carries the empty string,
-/// which is the shape both doors' own clients send.
+/// previous turns (DeepSeek's thinking mode). A turn whose thought this session never recorded - it
+/// arrived from another door - carries the empty string, the shape both doors' own clients send.
 pub fn fill_every_absent_thought(body: &mut Value) {
     fill_absent(body, true);
 }
@@ -70,11 +69,8 @@ pub fn explain_a_403(compat: &crate::presets::Compat, status: u16) -> Option<Str
 }
 
 /// A value for `prompt_cache_key` on a METERED door: `letibot-<pid>-<counter>`, one per provider
-/// instance. Kimi's own client sends the session id, and no session id reaches this crate when the
-/// door is metered - one instance is one session there, so the instance's name is the key. A door
-/// the operator hosts keys on the session's id instead (`OpenAiProvider::with_session`): a router
-/// there balances several instances of the same weights, and a name that changes on every reseat
-/// would send each conversation to whichever instance happened to answer.
+/// instance. No session id reaches this crate when the door is metered, and one instance is one
+/// session there. A hosted door keys on the session's id, so a reseat does not move it.
 pub fn cache_key() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     format!(

@@ -1,9 +1,6 @@
 //! `leticode_start` with `model: "claude/opus"` - the door a seat, head-api's start and a scheduled
-//! prompt share - opens a session on Claude Code: the word reaches the session's `/models` as the
-//! engine and never as the metered `anthropic` door the resolver reads `claude` as. No `vm` is
-//! given, so the seat default's VM would apply to any other model.
-//!
-//! `claude` is a fake on PATH that answers each line with one stream-json turn.
+//! prompt share - opens a session on Claude Code: the word reaches `/models` as the engine, never
+//! as the metered `anthropic` door. `claude` is a fake on PATH; nothing reaches a model.
 
 #[path = "support/stdin_wait.rs"]
 mod stdin_wait;
@@ -74,9 +71,8 @@ fn a_start_on_claude_runs_its_brief_on_claude_code_here() {
     assert_eq!(settled["model"], json!("claude/opus"), "{settled}");
 
     // The fake logs each stdin line as it reads it, so the file is there from the `initialize`
-    // frame onward and the brief lands a beat later: the wait is for the marker, and what is left
-    // of the seconds is a wedge bound - past `daemon::START_PATIENCE` (300 s), the widest bound this
-    // path carries inside the app, so a busy box takes longer and never fails a correct start.
+    // frame onward and the brief lands a beat later: the wait is for the marker, and the bound
+    // is past `daemon::START_PATIENCE`, so a busy box takes longer and never fails a correct start.
     let stdin = stdin_wait::wait_for_stdin(&bin, "BRIEF-MARKER", Duration::from_secs(300));
     let argv = std::fs::read_to_string(bin.join("argv")).expect("claude was started");
     assert!(argv.contains("--model opus"), "{argv}");

@@ -509,9 +509,8 @@ pub struct Normalised {
     /// [`Construct::ParseError`], so a caller reading only one of the two still fails closed: one
     /// mechanism for a safety property ships broken the first time somebody refactors it.
     pub partial: bool,
-    /// Bytes examined. The denominator: "0
-    /// stages" over 0 bytes and "0 stages" over 4 KiB are different facts, and an
-    /// empty command must not read as a clean one.
+    /// Bytes examined. The denominator: "0 stages" over 0 bytes and "0 stages" over
+    /// 4 KiB are different facts, and an empty command must not read as a clean one.
     pub bytes: usize,
     /// The loop variables an unrolled `for` has bound, so the body reads `$f` as the value the
     /// shell gives it on that pass - see [`unrolled_for`]. A state of the WALK rather than a fact
@@ -688,8 +687,8 @@ pub fn normalise(source: &str) -> Normalised {
 }
 
 /// What the grammar left behind, or `None` when every error in it is a shape whose recovery the
-/// text around it verifies. The first region it could not read is what the refusal names: "somewhere
-/// in these 4 KiB" is not a position.
+/// text around it verifies. The first region it could not read is what the refusal names: a byte
+/// range, not "somewhere in here".
 fn first_error<'a>(node: &'a Node, source: &str, parent: Option<&'a Node>) -> Option<&'a Node> {
     // tree-sitter's `is_error()` is a node KIND here - rano's `Node` is plain data and
     // names it rather than carrying a flag for it.
@@ -2206,7 +2205,7 @@ fn brace_words(node: &Node, source: &str) -> Option<Vec<Word>> {
     }
     let mut out = Vec::new();
     for w in expand_braces(&text)? {
-        // An empty alternative makes no word: measured, `echo {a,,b}` is two arguments,
+        // An empty alternative makes no word: `echo {a,,b}` is two arguments,
         // `echo {a,}` one, and `echo {,}` none at all.
         if w.is_empty() {
             continue;
@@ -2414,14 +2413,14 @@ fn brace_range(inner: &str) -> Brace {
         None => 1i64,
         Some(t) => match t.parse::<i64>() {
             Ok(n) => n,
-            // `{1..3..x}` is not a range: measured, bash hands it through as characters.
+            // `{1..3..x}` is not a range: bash hands it through as characters.
             Err(_) => return Brace::Literal,
         },
     };
     if parts.next().is_some() {
         return Brace::Literal;
     }
-    // Bash takes the MAGNITUDE of the step and the direction from the endpoints: measured,
+    // Bash takes the MAGNITUDE of the step and the direction from the endpoints:
     // `{1..3..-1}` is `1 2 3` and `{a..e..-1}` is `a b c d e`.
     let step = step.unsigned_abs().max(1);
     let (Ok(a), Ok(b)) = (lo.parse::<i64>(), hi.parse::<i64>()) else {
@@ -2464,7 +2463,7 @@ fn brace_range(inner: &str) -> Brace {
 }
 
 /// `{a..e}`, `{a..e..2}`: both endpoints ONE character, and bash walks the code points
-/// between them. `{1..a}` is not a range - measured, bash leaves it literal.
+/// between them. `{1..a}` is not a range - bash leaves it literal.
 fn char_range(lo: &str, hi: &str, step: u64) -> Brace {
     let (mut a, mut b) = (
         lo.chars().collect::<Vec<_>>(),

@@ -1,18 +1,10 @@
-//! A head asking a question about an idle session must not open a turn on it.
+//! A head asking a question about an idle session must not open a turn on it: the pane publisher
+//! asks every session's status and the `idle_exit` field makes the daemon re-read `providers.toml`
+//! through `Registry::follow_settings` - a job, still asked and answered, never a wake.
 //!
-//! The pane publisher (`bridge::panes::serve`, one round every `PUBLISH_MS` = 5 s) asks for the
-//! status of every session a seat holds, and the `idle_exit` field of that answer makes the daemon
-//! re-read `providers.toml` - a job for the thread that owns the harness, asked through
-//! `Registry::follow_settings`. It was rung as a WAKE, so every idle session walked the turn door
-//! about 17k times a day and each one was metered as `wake|none`: a delivery with nothing to
-//! deliver. The job is still asked, still answered, and the wake door is not touched.
-//!
-//! Every wait here is an arrival, and every arrival is one the round asked for by name. A round
-//! appends a provider no earlier write named and waits for the `Settings` frame carrying it: only a
-//! follow job that read the file after that write can put it there. The follow job runs on the
-//! session's own thread, and the wake door pops before that thread reaches its job queue, so a wake
-//! the door rang is in the account BEFORE the frame that proves the round. Reading the account at
-//! that frame is the whole proof; no deadline decides anything.
+//! Every wait here is an arrival the round asked for by name - a follow job that read the file
+//! after the round's own write is what puts the `Settings` frame there - so reading the account at
+//! that frame is the whole proof, and no deadline decides anything.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};

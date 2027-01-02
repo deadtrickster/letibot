@@ -1,15 +1,6 @@
-//! A door that never sends a first byte is retried a bounded number of times, each retry
-//! said once, with a deadline that WIDENS — and then the turn ends naming `first_byte_seconds`
-//! instead of sending the same doomed prompt forever.
-//!
-//! Measured on the arangodb session (212k context, `darwin/darwin-180b`, `first_byte_seconds` 60):
-//! a first-byte timeout is `io::ErrorKind::TimedOut`, which the retry ladder classifies as a
-//! transport failure and retries, and every long `endpoint_waits` rung after a spent ladder builds
-//! a FRESH ladder — so one prompt went out 48 times over nearly an hour, each send landing inside
-//! the same 60 s of silence and each one discarding the server's half-done prefill (a cold prefill
-//! of that prompt takes ~93 s).
-//!
-//! One test, two scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
+//! A door that never sends a first byte is retried a bounded number of times, each retry said once,
+//! with a deadline that widens, and then the turn ends naming `first_byte_seconds`. A first-byte
+//! timeout is a `TimedOut` transport failure the ladder retries, so each wait must not reset it.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -34,7 +25,7 @@ use support::wait::wait_until;
 const PROMPT: &str = "say hello";
 
 /// The door's first byte is given this much in the config file both scenarios load, so the retry's
-/// widening is readable in the sentences: 1 s, then 2 s, then 4 s.
+/// widening is readable in the sentences.
 const FIRST_BYTE_SECS: u64 = 1;
 
 /// What the scripted provider does with one request.
@@ -206,11 +197,8 @@ fn watch(rx: &Receiver<Inbound>, rec: &mut Rec, done: impl Fn(&Rec) -> bool) {
 }
 
 /// A provider session on the byte vocabulary, with the first byte given [`FIRST_BYTE_SECS`] and the
-/// answer given room, so a widened deadline has somewhere to go.
-///
-/// `http_retries` is NOT zero — with the ladder off a daemon retries nothing at all, and the bound
-/// follows it (see `FIRST_BYTE_ATTEMPTS`). `endpoint_waits` has one rung: that rung is the loop
-/// this file is about, since each wait builds a fresh ladder.
+/// answer given room, so a widened deadline has somewhere to go. `http_retries` is not zero: with
+/// the ladder off a daemon retries nothing, and the bound follows it.
 fn config(scratch: &std::path::Path, tag: &str) -> Config {
     let ws = scratch.join(format!("ws-{tag}"));
     std::fs::create_dir_all(&ws).expect("the workspace");
@@ -395,9 +383,8 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     );
 
     // EVERY send is announced before it goes out, so a head says what it is waiting for instead
-    // of `Responding`. One per attempt, with the silence that attempt is given and the one fact this
-    // daemon holds about a cache: the first send is cold, and the two after it are not, because the
-    // door has been sent this session's prompt by then.
+    // of `Responding`: one per attempt, with its silence and whether the send is cold - only the
+    // first is, since the door has this session's prompt by then.
     let ladder: Vec<(u32, u32, Option<u64>, bool)> = rec
         .waits
         .iter()
@@ -440,10 +427,8 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     );
 
     // ── Scenario 2: the door answers on the second attempt, later than the first attempt's
-    // deadline. The widened deadline is what lets that answer through, and the turn goes on. The
-    // Silents behind it are there so the build WITHOUT the fix cannot pass by falling through to
-    // the script's default answer: every attempt it makes is at the un-widened 1 s deadline, so
-    // this turn fails there and completes here.
+    // deadline. The widened deadline lets that answer through, and the turn goes on. The Silents
+    // behind it keep a build without the widening from falling through to the default answer.
     fake.script(&[
         Act::Silent,
         Act::Late(Duration::from_millis(1600)),
@@ -459,7 +444,7 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     });
     let sent = fake.requests() - before;
     // Nothing after this turn may find a `Silent` waiting: any request the daemon makes once the
-    // turn is over is answered, so a leftover act cannot turn a pass into a 30 s stall.
+    // turn is over is answered, so a leftover act cannot turn a pass into a stall.
     fake.script(&[]);
 
     assert_eq!(
@@ -489,10 +474,9 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     let moved_to = spare.clone();
     let rec = drive(&parts, cfg, move |client, rx| {
         client.prompt(0, PROMPT).expect("the prompt is accepted");
-        // The refused turn ends the SAME way with or without the move - the bound is spent either
-        // way - so this waits for the failure first, and then asks the question the scenario is
-        // about: did the session go anywhere. Waiting on the answer alone would read a missing move
-        // as a hung test, which is the red this file must not spend two minutes on.
+        // The refused turn ends the same way with or without the move - the bound is spent either
+        // way - so this waits for the failure first, then asks whether the session went anywhere:
+        // waiting on the answer alone would read a missing move as a hung test.
         let mut rec = Rec::default();
         watch(rx, &mut rec, |rec| !rec.failed.is_empty());
         assert!(
@@ -554,11 +538,9 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
         rec.failed
     );
 
-    // ── Scenario 4: the door's address has NOTHING behind it. A refused connection is not
-    // a slow first byte: it is said in the door's own words and address, it is not counted against
-    // the first-byte deadline, and the daemon does not sit on `endpoint_waits` for a server nobody
-    // is going to start.: `waiting for darwin/darwin-180b · attempt 1 of 3 · 27s of
-    // 5m00s` against a closed port.
+    // ── Scenario 4: the door's address has nothing behind it. A refused connection is not a slow
+    // first byte: it is said in the door's own words and address, not counted against the deadline,
+    // and the daemon does not sit on `endpoint_waits` for a server nobody will start.
     let mut cfg = config(&scratch, "dead");
     cfg.provider = Some(ProviderConfig {
         name: "grok".into(),

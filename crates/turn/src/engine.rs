@@ -1,6 +1,6 @@
 //! The turn engine: render, tokenize, append, submit, stream, parse, append. The generation prompt
 //! is submitted but committed only once the turn produces something, so `render_incremental ≡
-//! render` holds. Ledger rows are cut from the streamed ids; a failed turn leaves the region unchanged.
+//! render` holds. Ledger rows are cut from the streamed ids; a failed turn leaves it unchanged.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -79,9 +79,8 @@ pub enum TurnFailure {
         streak: u32,
     },
     /// A summary turn finished on the length limit twice, which no third attempt improves: the
-    /// record could not be written inside the budget it was given, and the retry's budget was
-    /// raised by what the first one spent on thinking. The compaction refuses it rather than
-    /// folding the conversation onto half a record.
+    /// record could not be written inside the budget it was given, and the retry's cap was raised
+    /// by what the first spent on thinking: the fold refuses rather than keep half a record.
     SummaryCutOff {
         turn_id: String,
         /// The caps the two attempts were given, in the door's own tokens.
@@ -232,11 +231,8 @@ impl TurnOk {
 }
 
 /// One provider round's outcome, from the round itself: an answer, or the round said NOTHING and
-/// committed nothing, so the caller may ask the very same request again.
-///
-/// A cut reply needs no third case: it IS an answer - the partial, kept as a row with
-/// `truncated: true`, as it has always been kept - and [`TurnOk::verdict`] is what says it was cut.
-/// [`TurnEngine::run_turn_messages_with_tail`] is the one that decides whether to ask for the rest.
+/// committed nothing, so the caller may ask the very same request again. A cut reply needs no third
+/// case: it IS an answer - the partial row, marked truncated - and [`TurnOk::verdict`] says so.
 pub enum RoundOutcome {
     /// Boxed, as `TurnEvent` boxes its own big payloads: the other arm is a word, and an
     /// unboxed one makes every `Result<RoundOutcome, _>` the size of a `TurnOk`.
@@ -258,12 +254,9 @@ fn round_said_something(ok: &TurnOk) -> bool {
     })
 }
 
-/// What the harness says when it asks a round again because the answer said nothing: one line, in
-/// the harness's own voice (`Speaker::Agent`, the shape every harness notice has), naming what came
-/// back and the two moves that answer it. A row rather than a `tail` item because it is an event the
-/// model is sent, and the conversation keeps one row per event. The row is read by the person too,
-/// verbatim, so it says it is a re-ask: the 12-24 sweep read the old opening - *Your reply said
-/// nothing* - as the reply having failed, on turns that went on to answer in full.
+/// The harness's line when it asks a round again because the answer said nothing: one line in its
+/// own voice (`Speaker::Agent`, the shape every notice has), naming what came back and what answers
+/// it. A row, not a `tail`: the model is sent it. The person reads it too, so it names the re-ask.
 fn continuation_nudge() -> TranscriptItem {
     TranscriptItem::User {
         speaker: letibot_transcript::Speaker::Agent,
@@ -313,28 +306,17 @@ pub struct TurnEngine {
     /// that says nothing IS that reply and is not made a row: a row nobody would read is still a
     /// row the model meets in its next prompt and the head draws as a "no reply" line.
     pub quiet_end: bool,
-    /// This round is WORK, so an answer that never arrived is a defect and not an ending: on the
-    /// provider path a reply cut short by `finish_reason=length` is asked for AGAIN until it stops
-    /// on its own (a few times, then the turn says it is incomplete), and a reply that says nothing
-    /// and asks for nothing is asked for again ONCE.
-    ///
-    /// Off by default, because an empty answer is the right answer more than once: a [`Self::quiet_end`]
-    /// turn was opened by a sentence that allows it, a cheap wake's round is capped by design, and a
-    /// compaction summary's cap IS its budget - continuing it would write a record larger than the
-    /// room it was sized for. Whoever runs the rounds sets it for the turns where the answer is owed,
-    /// and clears it again. It covers a turn cut mid-sentence at the door's token cap, and a round
-    /// carrying only `reasoning_content` with `content` empty, right after a tool result.
+    /// This round is WORK: an answer that never arrived is a defect. A reply cut by
+    /// `finish_reason=length` is asked for again until it stops; an empty one is asked for once.
+    /// Off by default: a `quiet_end` turn, a capped wake and a summary turn are owed nothing.
     pub expect_an_answer: bool,
     /// How many times this turn asks a reply cut by `finish_reason=length` for the rest of ITSELF.
     /// The bound is a door's and a session's, not the engine's: a small cap wants more askings, a
-    /// talkative door fewer, and `0` means never continue. Set beside [`Self::expect_an_answer`]
-    /// wherever a turn is opened; the default is [`Self::MAX_LENGTH_CONTINUATIONS`].
+    /// talkative door fewer, and `0` means never. Set it beside [`Self::expect_an_answer`].
     pub length_continuations: u32,
     /// The session these turns belong to, as its id - carried on every `/completion` request as
     /// `X-Session-Id` and as the body's `prompt_cache_key`, for a router balancing a fleet of the
-    /// same weights. Empty for an engine no session owns (a fit probe), which sends neither. Set by
-    /// [`TurnEngine::with_session`], and again on every reseat, because the id is the session's and
-    /// not the engine's.
+    /// same weights. Empty sends neither; set again on every reseat, since the id is the session's.
     pub session: String,
     /// The turn id a `/retry` round reuses for the failed turn it continues; taken by the
     /// first round and absent for every other turn.
@@ -347,12 +329,9 @@ pub struct TurnEngine {
 }
 
 impl TurnEngine {
-    /// Run `f` with the next turn's lead closing the reasoning block, and its request asking not
-    /// to think: on both paths, since the lead is the local server's switch and `thinking` is the
-    /// provider's. The summary turn is the one turn that is not work, and a thinking model drafts
-    /// the record in its reasoning and then writes it out again.
-    ///
-    /// Scoped, so neither flag can outlive the turn - including when that turn fails.
+    /// Run `f` with the next turn asked not to think - a local server's lead closes its reasoning
+    /// block and `thinking` is the provider's word. A thinking model drafts a summary in reasoning
+    /// and then writes it out again. Scoped: neither flag outlives the turn, even when it fails.
     pub fn without_reasoning<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         self.without_reasoning_if(true, f)
     }
@@ -383,8 +362,8 @@ impl TurnEngine {
         self.cancel.as_ref().is_some_and(http::Cancel::is_cancelled)
     }
 
-    /// How a cancelled read ends: a line's cut is a trip the caller asks again after, and anything
-    /// else is the stop it always was.
+    /// How a cancelled read ends: a line's cut is a trip the caller asks again after; anything else
+    /// is the plain stop, with no trip to recover from.
     fn cancelled_as(&self) -> (AbortCause, Option<Trip>) {
         let line = self
             .cut_for_a_line
@@ -408,12 +387,9 @@ impl TurnEngine {
             .unwrap_or_else(|| format!("{}#{}", session.transcript_id, session.turn_seq))
     }
 
-    /// The DEFAULT bound on how many times a reply cut by `finish_reason=length` is asked for the
-    /// rest of ITSELF, before the turn keeps what it has and says the answer is incomplete; a
-    /// session sets its own bound in [`TurnEngine::length_continuations`].
-    ///
-    /// Two. Each asking multiplies the round's cap (see `Config::round_output_cap`), and a door
-    /// that answers at its cap every time would never end the turn, so the bound is low.
+    /// The DEFAULT number of times a reply cut by `finish_reason=length` is asked for the rest of
+    /// ITSELF before the turn keeps what it has and says the answer is incomplete. Low because each
+    /// asking multiplies the round's cap: a door at its cap every time would never end the turn.
     pub const MAX_LENGTH_CONTINUATIONS: u32 = 2;
 }
 
@@ -512,12 +488,8 @@ impl TurnEngine {
     }
 
     /// The prompt as the text a server tokenizes itself, with `marker` where each image sits.
-    ///
-    /// Walked out of the ids about to be submitted, never re-rendered, so the two agree.
-    /// `slots` is the transcript's pictures in the same order: a marker is placed only where
-    /// there are bytes to put in it, and a picture with none leaves its sentence instead. A
-    /// marker with no payload behind it is what a server answers `a media chunk to encode has no
-    /// data` for, and the turn cannot be had back by asking again.
+    /// Walked out of the ids about to be submitted, never re-rendered, so the two agree; a picture
+    /// with no bytes leaves its sentence: a marker with no payload fails the turn for good.
     fn prompt_as_text(
         &self,
         tokens: &[TokenId],
@@ -624,7 +596,7 @@ pub struct Session {
     turn_seq: u64,
     /// The renderer's boundary state at the end of `items`, with the item count it was taken at.
     /// A token from any other length is not trusted: a turn's rows are committed as streamed ids
-    /// that no render produced, and a fold rolls items back, so a stale token would move a boundary.
+    /// that no render produced, and a fold rolls items back: a stale token would move a boundary.
     render_state: (usize, RenderState),
 }
 
@@ -786,8 +758,8 @@ impl Session {
         self.witness.as_ref()
     }
 
-    /// Put the witness back where a turn's rows are taken back: it describes a prompt and a
-    /// generation the ledger no longer holds, and the next turn reads that as a divergence.
+    /// Put the witness back when a turn's rows are taken back: it describes a prompt and a
+    /// generation the ledger has dropped, and the next turn would read that as a divergence.
     pub fn restore_witness(&mut self, witness: Option<PrefixWitness>) {
         self.witness = witness;
     }
@@ -876,9 +848,9 @@ impl TurnEngine {
             },
         )?;
         let mut prompt = session.prompt_tokens();
-        // The round's tail, rendered by the transcript's renderer and appended after everything the
-        // ledger holds. The token is COPIED, not moved: nothing of the tail is written, so the state
-        // the transcript stands at must not move with it - and without it every round replays all.
+        // The round's tail, rendered by the transcript's renderer and appended after the ledger.
+        // The token is COPIED, not moved: nothing of the tail is written, so the state the
+        // transcript stands at must not move with it - and without it every round replays all.
         if !tail.is_empty() {
             let history_len = session.late.len() + session.items.len();
             let mut state = if session.render_state.0 == history_len {
@@ -900,9 +872,8 @@ impl TurnEngine {
         // `ThinkOpen` told every head that reasoning was assistant text.
         let opens_in_reasoning = items::lead_opens_reasoning(&lead, &self.decoder());
         // The same prompt as TEXT, when it carries a picture. Built from the ids about to be
-        // submitted, so the two cannot describe different prompts; media is taken in item
-        // order, which is the order the markers appear. A picture with no readable bytes is not
-        // sent: the sentence goes where its marker would have been.
+        // submitted, so the two cannot describe different prompts; media is taken in item order,
+        // which is the order the markers appear. A picture with no readable bytes is not sent.
         let multimodal = self.media_marker.as_deref().and_then(|marker| {
             let slots = letibot_transcript::media::media_slots(&session.items);
             let (string, images) = self.prompt_as_text(&prompt, marker, &slots)?;
@@ -918,10 +889,9 @@ impl TurnEngine {
                 );
                 return None;
             }
-            // And the row is told the bytes went out: a picture the daemon dropped and one
-            // the model ignored read identically on a transcript that does not say which,
-            // and only one of those is the operator's to fix. So a picture that could not be
-            // read stays marked undelivered: it is the dropped one, and it is still missing.
+            // And the row is told the bytes went out: a picture the daemon dropped and one the
+            // model ignored read identically on a transcript that does not say which, and only
+            // one of those is the operator's to fix. An unread picture stays marked undelivered.
             letibot_transcript::media::mark_delivered(&mut session.items);
             Some((string, media))
         });
@@ -1312,8 +1282,8 @@ impl TurnEngine {
         }
 
         // Over the ledger the turn committed, which is what the next prompt begins with: the tail
-        // rides on this round and is committed nowhere, so hashing the prompt makes every round that
-        // carries one end the NEXT turn as a divergence.
+        // rides on this round and is committed nowhere, so hashing the prompt makes every round
+        // that carries one end the NEXT turn as a divergence.
         let covered = session.prompt_tokens();
         session.witness = Some(PrefixWitness::record_committed(
             prompt_tokens,
@@ -1385,7 +1355,7 @@ impl TurnEngine {
     /// A turn over a `messages` backend - a cloud provider - instead of the local
     /// `/completion`. The event stream, the verdicts, steering and the ledger are the
     /// same; the prompt that reached the model was messages, and the cache is coarse.
-    #[allow(clippy::too_many_arguments)] // a turn's own facts: session, sink, steering and backend are one argument each
+    #[allow(clippy::too_many_arguments)] // a turn's own facts, one argument each
     pub fn run_turn_messages(
         &mut self,
         session: &mut Session,
@@ -1408,23 +1378,9 @@ impl TurnEngine {
         )
     }
 
-    /// The same round on a provider, with items the request carries and the log
-    /// does not - see [`TurnEngine::run_turn_steered_with_tail`], which is the
-    /// same argument on the local path and the place it is written down.
-    ///
-    /// Two answers that are not answers are asked for again here rather than ended on, when the
-    /// turn was told it owes one ([`TurnEngine::expect_an_answer`]):
-    ///
-    /// * `finish_reason=length` with real text in it is a CUT. The partial is kept (marked
-    ///   truncated) and the round is sent again, bounded at [`TurnEngine::length_continuations`];
-    ///   past that the turn keeps what it has and says it is incomplete, never silently.
-    /// * `finish_reason=stop` with empty `content` and no call is retried ONCE, with one line
-    ///   appended first: the harness's own "your reply said nothing; continue". A byte-identical
-    ///   retry gets the same empty answer, hence the line. Retried and empty again, the turn ends
-    ///   on it and says so, naming the reply and the door that gave it.
-    ///
-    /// Each asking is a round of its own: its `TurnStarted`, its stream, its `TurnFinished`, as a
-    /// head already sees for the second round of a tool loop.
+    /// The same round on a provider, with items the request carries and the log does not - see
+    /// [`TurnEngine::run_turn_steered_with_tail`] for the local path. A turn owed an answer gets a
+    /// cut reply asked for again up to [`TurnEngine::length_continuations`], an empty one once.
     #[allow(clippy::too_many_arguments)]
     pub fn run_turn_messages_with_tail(
         &mut self,
@@ -1465,11 +1421,9 @@ impl TurnEngine {
                              round is asked again with a line saying so",
                         ),
                     });
-                    // The line is a ROW, not a tail: it is an event the model is sent, and the
-                    // record keeps one row per event. Appended after the empty round's
-                    // `TurnFinished`, so a head sees the deltas settle, then the notice, then the
-                    // round that answers - the order a harness notice and `RoundEnd::Again` already
-                    // make for a salvaged batch.
+                    // The line is a ROW, not a tail: the record keeps one row per event.
+                    // Appended after the empty round's `TurnFinished`, so a head sees the
+                    // deltas settle, then the notice, then the round that answers.
                     if let Err(e) = session.append_items(self, &[continuation_nudge()], sink) {
                         return Err(e.into());
                     }
@@ -1532,14 +1486,9 @@ impl TurnEngine {
         }
     }
 
-    /// One round against a `messages` backend: the request, the stream, the verdict, the rows.
-    /// [`TurnEngine::run_turn_messages_with_tail`] is the loop over it.
-    ///
-    /// `retry_empty` is the round's own instruction about one answer: a `finish_reason=stop` whose
-    /// `content` says nothing and which proposes no call is NOT written down - the round reports
-    /// [`RoundOutcome::SaidNothing`] instead, having appended nothing, so the request the caller
-    /// sends again is byte-identical to the one just sent. The turn is still ended, because the
-    /// deltas already streamed to heads have to be answered by something.
+    /// One round against a `messages` backend; `run_turn_messages_with_tail` is the loop over it.
+    /// With `retry_empty`, a stop whose content says nothing commits nothing and reports
+    /// [`RoundOutcome::SaidNothing`], so the caller's retry is byte-identical to this request.
     #[allow(clippy::too_many_arguments)]
     fn provider_round(
         &mut self,
@@ -1603,7 +1552,7 @@ impl TurnEngine {
         let mut reasoning_guard = TextRepeat::new("reasoning");
         let mut call_guard = TextRepeat::for_calls();
         let mut guard_trip: Option<Trip> = None;
-        // Whether the round has produced anything, and whether a person's line cut it before it had.
+        // Whether the round has produced anything, and whether a person's line cut it first.
         // An empty delta is a server opening its stream, not output.
         let mut produced = false;
         let mut steered = false;
@@ -1626,7 +1575,7 @@ impl TurnEngine {
                 }
                 return StreamFlow::Continue;
             }
-            // A server we run reports the prompt it is processing on the stream (`return_progress`).
+            // The server we run reports the prefill on the stream (`return_progress`).
             // It is the prefill bar and nothing else: not the round speaking, so neither the
             // first-token clock nor a text loop has anything to say about it.
             if let Delta::Progress {
@@ -1994,12 +1943,9 @@ impl TurnEngine {
         }
         self.salvage.cleared();
 
-        // A `finish_reason=stop` whose content says nothing and which proposes no call is not an
-        // answer; it is asked for again. THIS round commits nothing, not the reasoning either, and
-        // the turn is ended here because the deltas that reached a head need an answer.
-        //
-        // `retry_empty` is the caller's yes, and `quiet_end` is a turn whose empty answer IS the
-        // reply; a round opened by such a sentence is never asked twice.
+        // A stop whose content says nothing and which proposes no call is not an answer; it is
+        // asked for again. THIS round commits nothing, not the reasoning either, and the turn ends
+        // here: the deltas a head saw need an answer. A `quiet_end` turn is never asked twice.
         if retry_empty
             && !self.quiet_end
             && done.tool_calls.is_empty()
@@ -2218,7 +2164,7 @@ impl TurnEngine {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // the prompt rides in two forms by construction; the rest is one argument per fact
+    #[allow(clippy::too_many_arguments)] // the prompt rides in two forms; the rest is one per fact
     fn stream_turn(
         &self,
         turn_id: &str,
@@ -2276,10 +2222,9 @@ impl TurnEngine {
         let mut stream_err: Option<StreamError> = None;
         let mut capture = self.frame_capture.begin(turn_id);
         let cancel = self.cancel.clone();
-        // A stop raised before the server answered is the caller's ending, not a transport failure:
+        // A stop before the server answered is the caller's ending, not a transport failure:
         // as `Http(Io)` the retry ladder would take the round again behind the stop, which is an
-        // operator's Esc arriving as a fresh prefill. The turn ends as an interrupt with
-        // what the round has - at this point, nothing.
+        // operator's Esc arriving as a fresh prefill. The turn ends as an interrupt with nothing.
         let body = match body {
             Ok(body) => body,
             Err(_) if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) => {
@@ -2337,7 +2282,7 @@ impl TurnEngine {
             let fresh = match acc.push(&chunk) {
                 Ok(ids) => ids.to_vec(),
                 // This frame's ids are refused, and everything after it. The ids already
-                // accounted for are kept, so the operator gets an interrupted turn with a partial answer.
+                // accounted for are kept: an interrupted turn with a partial answer.
                 Err(e @ StreamError::FrameMismatch { .. }) => {
                     capture.arm(e.to_string());
                     let StreamError::FrameMismatch {

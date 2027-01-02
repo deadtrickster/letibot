@@ -1,9 +1,6 @@
-//! The user manager's own table, and the two bounds on it (`docs/lifecycle.md` d.7): how many
-//! units it holds against its limit, which failed `letibot-*` units are ours to reset, and
-//! `letibot.slice`'s `MemoryHigh`.
-//!
-//! Every call is bounded (`CALL_BOUND_SECONDS`): a manager can peg a CPU, and a sweep that blocks
-//! on it never runs. The door is [`UnitManager`], so tests never reach the operator's manager.
+//! The user manager's own table and the two bounds on it: how many units it holds against its
+//! limit, which failed `letibot-*` units are ours to reset, and `letibot.slice`'s `MemoryHigh`.
+//! Every call is bounded (`CALL_BOUND_SECONDS`); tests reach it through [`UnitManager`] alone.
 
 use std::path::PathBuf;
 use std::process::Command;

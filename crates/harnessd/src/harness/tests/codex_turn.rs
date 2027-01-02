@@ -1,8 +1,6 @@
-//! A turn under the Codex engine, end to end against the fixture's fake app-server: the words
-//! go out as a `turn/start`, the rows land in this session's transcript as they arrive, the
-//! thread id is stored before anything can lose it, and a new process resumes that thread. The
-//! fake logs beside itself, so `CODEX_HOME`, the stripped billing variables and the argv are
-//! all read from the fixture's own tree - never the operator's `~/.codex`.
+//! A turn under the Codex engine, end to end against the fixture's fake app-server: the words go
+//! out as a `turn/start`, the rows land in the transcript, the thread id is stored before anything
+//! can lose it, and a new process resumes it. `CODEX_HOME` and the argv are read from its tree.
 
 use super::*;
 use crate::claude_engine::Engine;

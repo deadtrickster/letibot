@@ -51,9 +51,9 @@ mod support;
 
 use support::PATIENCE;
 
-/// How long the head takes to type the password. Longer than `bash`'s wait loop needs to look
-/// at the run once (500 ms a beat, 250 ms of quiet) - nobody types in under half a second, and a
-/// card raised for that wait is what must NOT happen while the answer is pending.
+/// How long the head takes to type the password: longer than `bash`'s wait loop needs to look at
+/// the run once (500 ms a beat, 250 ms of quiet), so a card must NOT be raised while the answer
+/// is pending.
 const TYPING: Duration = Duration::from_secs(3);
 
 /// `PR_SET_DUMPABLE`, from `<linux/prctl.h>`. Declared here rather than pulled in with a crate

@@ -211,9 +211,9 @@ fn a_file_that_is_not_a_decision_array_is_refused() {
 
 // The two rule counters, over the same fixture.
 
-/// The boundary column over the fixture, counted by row: three in-checkout exec calls a
-/// person answered would not have been cards inside a measured boundary. The fourth is a
-/// `grep`, already admitted at every point, so counting it claims a saving that is not one.
+/// The boundary column over the fixture, counted by row: in-checkout exec calls a person answered
+/// would not have been cards inside a measured boundary, while a `grep` already admitted at every
+/// point claims no saving.
 #[test]
 fn the_d16_column_counts_the_cards_a_boundary_would_not_have_raised() {
     let path =

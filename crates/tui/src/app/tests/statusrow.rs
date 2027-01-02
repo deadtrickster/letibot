@@ -531,10 +531,9 @@ fn every_progress_rides_the_status_row_and_the_conversation_never_moves() {
     }
 }
 
-/// The bar is the SERVER's, frame against frame: `processed` is a fraction of the frame's
-/// `total`, both in the server's tokens, whatever the ledger's `prompt_tokens` says. On a box
-/// whose ledger counts another tokenizer the two are 3.4x apart, and either way round the ledger
-/// count was the denominator: a bar that never filled, or one that never drew.
+/// The bar is the server's, frame against frame: `processed` is a fraction of the frame's `total`,
+/// both in the server's tokens, whatever the ledger's `prompt_tokens` says. A ledger count as the
+/// denominator draws a bar that never fills or never draws.
 #[test]
 fn the_folds_bar_divides_the_servers_count_by_the_servers_total() {
     for (ledger, way) in [(19_412u64, "smaller"), (224_400, "larger")] {
@@ -558,12 +557,9 @@ fn the_folds_bar_divides_the_servers_count_by_the_servers_total() {
     }
 }
 
-/// The SIZE on the row is the MODEL's count of the fold's prompt, and the ledger's figure never
-/// rides it as a `tok`. On the door this was found on the two counts are 3.2x apart, and the row
-/// said `727,552 tok prompt` for a fold the model was sent 228,000 of. Where the round has not
-/// reported, the daemon scales the ledger by the pair the session measured and says it is an
-/// estimate; once it reports, the row says the provider's own number — and the write counter keeps
-/// its place, because the usage arrives where the writing starts.
+/// The size on the row is the model's count of the fold's prompt, and the ledger's figure never
+/// rides it as a `tok`. Where the round has not reported, the daemon scales the ledger by the pair
+/// the session measured and says so; once it reports, the row says the provider's own number.
 #[test]
 fn a_fold_says_the_models_size_and_never_the_ledgers_as_tok() {
     use letibot_sessionlog::event::PromptSize;
@@ -671,9 +667,8 @@ fn the_folds_row_says_the_rate_of_its_own_frames() {
 }
 
 /// A transport that reports no prefill, or a daemon older than the frame, names no total: no bar,
-/// because a server count over a ledger count is the fraction that was wrong. And with no MODEL-side
-/// size either — no measured pair, no usage — the row says the ledger's count with that unit named:
-/// `tok` belongs to the other count, and on a door with another tokenizer the two are 3x apart.
+/// because a server count over a ledger count is the fraction that was wrong. With no model-side
+/// size either, the row says the ledger's count with its own unit named, never the model's `tok`.
 #[test]
 fn a_fold_the_server_named_no_total_for_says_the_ledger_count_and_draws_no_bar() {
     for processed in [0, 41_200] {
@@ -981,10 +976,9 @@ fn a_switch_waiting_for_the_turn_rides_the_status_row_until_it_lands() {
     }
 }
 
-/// The pending line carries the two shortcuts while the daemon's row says the switch waits for
-/// the turn's end, each a click that sends the verb's own line with the moment; once the row says
-/// it waits for a round only `abort now` is left, the fold's moment is spelled out in full with the
-/// cancel beside it (that wait alone has no bound), and a landed switch takes line and shortcuts.
+/// The pending line carries the two shortcuts while the daemon's row says the switch waits for the
+/// turn's end, each a click sending the verb's line with the moment; once it waits for a round only
+/// `abort now` is left, the fold's moment spelled out with the cancel beside it.
 #[test]
 fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
     // Wide enough for the whole line: this fixture's clock words are long, and the row cuts from the
@@ -1393,8 +1387,7 @@ fn a_wait_for_the_first_byte_says_what_it_is_waiting_for() {
     let (mut a, _hub) = conversation(true);
     let seq = a.seq;
     a.clock(1_000);
-    // The report as one event: 676,847 tokens to a door this session has never been sent to, the
-    // second of three sends, this one given two minutes.
+    // The report as one event: a prompt to a door this session has never been sent to, on a retry.
     a.apply(ServerFrame::Event(env_at(
         seq + 1,
         1_000,
@@ -1435,16 +1428,15 @@ fn a_wait_for_the_first_byte_says_what_it_is_waiting_for() {
 }
 
 /// The bar for a door that answers neither `return_progress` nor a progress endpoint: the daemon's
-/// own guess at the prefill, drawn because a minute and a half of nothing reads as a hang - and
-/// labelled, because a number the harness invented beside someone's hardware must never read as the
-/// door's measurement. No percentage, no `tok/s`: both claim a measurement.
+/// own guess at the prefill, drawn because silence reads as a hang, and labelled because a number
+/// the harness invented must never read as the door's measurement. No percentage and no `tok/s`.
 #[test]
 fn a_prefill_the_daemon_guessed_is_drawn_as_a_guess_and_a_measured_frame_takes_it_back() {
     let (mut a, _hub) = conversation(true);
     let seq = a.seq;
     a.clock(1_000);
-    // 140 000 tokens out, 102 000 of them this door already held, 10 000 read in 6 s: 38 000 to go
-    // at 1 667 a second.
+    // The door's counters: tokens already held, tokens read since, and the rest to go at the rate
+    // those imply.
     a.apply(ServerFrame::Event(env_at(
         seq + 1,
         7_200,
@@ -1495,9 +1487,8 @@ fn a_prefill_the_daemon_guessed_is_drawn_as_a_guess_and_a_measured_frame_takes_i
     assert!(!row.contains("~38.0k tok"), "{row}");
 }
 
-/// An address with nothing behind it is not a slow door. The daemon says so on the attempt
-/// that found it, and the wait row - a claim that the prompt is out and being worked on - goes
-/// down with it, rather than counting silence up to `27s of 5m00s` for a port that is empty.
+/// An address with nothing behind it is not a slow door: the daemon says so on the attempt that
+/// found it, and the wait row goes down with it rather than counting silence for an empty port.
 #[test]
 fn a_refused_connection_takes_the_wait_row_down() {
     let (mut a, _hub) = conversation(true);
@@ -1577,11 +1568,9 @@ fn a_second_send_is_not_called_cold_and_a_narrow_row_keeps_the_clock() {
     assert!(!narrow.contains("glm-coding"), "{narrow}");
 }
 
-/// The door's own word for the line in front of this prompt. A self-hosted model with every slot
-/// taken answers NOTHING for minutes, and a row that says only `waiting for X · 212k sent` cannot
-/// tell a prompt being worked on from one standing in a queue - the operator watched 132 s of the
-/// second with nothing to read. The number is the door's (`SessionEvent::DoorQueue`) and never a
-/// reading of progress: the bar, when the door has counters, carries the counters and no queue fact.
+/// The door's own word for the line in front of this prompt: a self-hosted model with every slot
+/// taken answers nothing for minutes, so a row that says only `waiting for X` cannot tell a prompt
+/// being worked on from one in a queue. The number is the door's (`SessionEvent::DoorQueue`).
 #[test]
 fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
     let (mut a, _hub) = conversation(true);
@@ -1829,8 +1818,8 @@ fn the_doors_estimate_of_the_wait_rides_beside_our_place() {
 }
 
 /// A fresh SEND is a new prompt out of the door, so a depth read for the attempt before it is a
-/// sentence about a request that is no longer the one waiting. The door says the line again if it
-/// is still holding requests.
+/// sentence about a request that is not the one waiting. The door says the line again if it still
+/// holds requests.
 #[test]
 fn a_retry_does_not_keep_the_depth_of_the_send_it_replaced() {
     let (mut a, _hub) = conversation(true);

@@ -40,10 +40,9 @@ fn stamp_as_packages_tree(worktree: &Path, owner: &str) {
     .expect("the package's stamp lands above its worktree");
 }
 
-/// The sessions the daemon holds live that a program opened — the writers this rule speaks about.
+/// The sessions the daemon holds live that a program opened - the writers this rule speaks about.
 /// Sorted, and NOT every live session: the review queue's `s-gatekeeper-…` session lives on every
-/// folder's daemon and joins its live list whenever it likes, so a set of all live sessions is not
-/// the fact under test.
+/// folder's daemon and joins its live list whenever it likes.
 fn package_sessions(socket: &Path) -> Vec<String> {
     if !daemon::is_up(socket) {
         return Vec::new();

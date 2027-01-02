@@ -1,10 +1,6 @@
-//! Rolling compaction, level 1: chunk summaries written in a session's pauses, at batch priority,
-//! and a wall that composes its base from them with no summary turn. Off unless
-//! `LETIBOT_ROLLING_COMPACTION` is on; the fold at the wall is today's whenever no chunk is stored.
-//!
-//! The base a swap leaves is `segments + facts + tail`. Segments the transcript already opens with
-//! are carried byte for byte and new ones appended, so the door re-prefills from the first new
-//! segment on (`letibot_turn::chunks`).
+//! Rolling compaction, level 1: chunk summaries written in pauses at batch priority, and a wall
+//! composing its base from them with no summary turn; off unless `LETIBOT_ROLLING_COMPACTION` is
+//! on. A swap leaves `segments + facts + tail`, existing segments carried byte for byte.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -738,10 +734,8 @@ impl Harness {
     }
 
     /// Whether this box still has room under its door's `max_concurrent` for a background piece.
-    /// The request gate inside the door (`letibot_provider::seats::take`) is the hard bound and
-    /// counts the piece once it posts; this only keeps a piece from queueing invisibly inside its
-    /// own request while a turn waits for the same seat, where the preemption a turn raises
-    /// cannot reach it. A door that states no key, and the daemon's own server, are always free.
+    /// The door's gate (`letibot_provider::seats::take`) is the hard bound; this only keeps a piece
+    /// from queueing invisibly where a turn's preemption cannot reach it; no key means free.
     fn rolling_seat_free(&self) -> bool {
         let Some(pc) = self.cfg.provider.clone() else {
             return true;
@@ -947,8 +941,8 @@ impl Harness {
         e.emit();
     }
 
-    /// Summarise every eligible chunk now, one after another, on the rolling door: what the pauses
-    /// would have done before this point. The benchmark's L1 arm and the tests.
+    /// Summarise every eligible chunk now, one after another, on the rolling door: the benchmark's
+    /// L1 arm and the tests.
     pub(crate) fn rolling_catch_up(&mut self) -> CatchUp {
         let mut out = CatchUp::default();
         let Some(door) = self.rolling_door() else {

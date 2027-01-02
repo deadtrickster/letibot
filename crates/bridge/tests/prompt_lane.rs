@@ -1,7 +1,6 @@
-//! The two lanes `leticode_send` can put a line on. A line sent mid-turn on the steer lane joins the
-//! turn that is running; one sent with `queue` waits for it to end and gets a turn of its own -
-//! which is what `leticode_send`'s `queue` field is for, and the only thing that tells them apart
-//! from outside (two turns, not one turn with two rounds).
+//! The two lanes `leticode_send` can put a line on. A line sent mid-turn on the steer lane joins
+//! the turn that is running; one sent with `queue` waits for it to end and gets a turn of its own.
+//! From outside, two turns rather than one turn with two rounds is what tells them apart.
 
 #[path = "support/world.rs"]
 mod world;

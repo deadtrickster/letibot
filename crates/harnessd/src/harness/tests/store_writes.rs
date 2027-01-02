@@ -27,14 +27,9 @@ impl Drop for Scratch {
     }
 }
 
-/// A harness over a fresh store, or `None` when this box has no vocabulary GGUF.
-///
-/// Nothing is seated as a model here, so every round this file's doors run fails on the endpoint
-/// `Config::for_this_box` names. That failure is the premise several of these tests lean on - and
-/// the production ladder does not answer with it, it WAITS it out: `http_retries` doubling from a
-/// second, then one `endpoint_waits` rung per spent ladder (1, 2, 5, 10, 30, 30, 30 minutes), so a
-/// dead endpoint is an 80-minute turn rather than an error. A fixture whose premise is "the round
-/// fails" says so; the waits are the product's, not the test's to inherit.
+/// A harness over a fresh store, or `None` when this box has no vocabulary GGUF. Nothing is seated
+/// as a model here, so every round this file's doors run fails on the endpoint
+/// `Config::for_this_box` names. That failure is the premise several of these tests lean on.
 fn harness_on_a_store(dir: &Scratch, id: &str) -> Option<(Harness, std::path::PathBuf)> {
     let gguf = crate::vocab_gguf()?;
     let path = dir.0.join("sessions.db");
@@ -52,20 +47,8 @@ fn harness_on_a_store(dir: &Scratch, id: &str) -> Option<(Harness, std::path::Pa
 }
 
 /// One `todo_write` call is ONE store write, so a restart cannot find a row whose status moved and
-/// whose wait did not: the call that marks a row in progress and attaches the wait it is in progress
-/// FOR lands as one board write and one flush. A crash-shaped test - the store is reopened and read
-/// as a restart would - and the wakes are counted, because one bump is one `TodosUpdated`.
-///
-/// WHICH claim this proves, exactly: there is no intermediate state for a LATER reader - the store,
-/// read by a connection of its own after the flush, holds the call's whole effect and no third
-/// state. It does not prove that no concurrent reader can ever SEE an intermediate state, and it
-/// cannot: the board's version bump is in memory (`TodoBoard::write`) and `put_todos` comes later,
-/// at the round boundary (`Harness::flush_todos`), so the two are adjacent inside one call and not
-/// one transaction. What makes the store safe is that the flush writes the whole board in one
-/// statement, so what a store reader can see is a whole board - this call's or the one before it.
-///
-/// The refusal is the other half: a call whose wait cannot resolve writes neither, so the store holds
-/// the row as it was and no third state exists.
+/// whose wait did not: the call lands as one board write and one flush. A call whose wait cannot
+/// resolve writes neither, so the store holds the row as it was.
 #[test]
 fn a_rows_status_and_its_wait_reach_the_store_in_one_write() {
     let dir = Scratch::new("one-write-todos");
@@ -170,17 +153,8 @@ fn a_rows_status_and_its_wait_reach_the_store_in_one_write() {
 }
 
 /// ONE ENDING, ONE WAKE - counted, because a state that comes out equal cannot tell one wake from
-/// two casts of an idempotent apply.
-///
-/// A `job` need on a plan row is freed by the sweep with a note, and a note that finds the row ready
-/// is pushed for the next turn: that push is the wake, so `board_notices` is the count. What would
-/// make one ending two wakes is the edge being arm-able AGAIN after it was freed - a plan is
-/// restated whole, so the model re-sends the `needs` it wrote, and a `todos` write that accepted an
-/// ended handle would re-arm the same ending for a second note and a second turn.
-///
-/// So the measurement is across a restatement: the ending resolves once, the restatement that
-/// re-sends the edge is answered by name with the edge LEFT OFF it, and the sweep after it has
-/// nothing left to say.
+/// two casts of an idempotent apply. A plan restatement re-sends the edge, and a `todos` write that
+/// accepted an ended handle would re-arm it, so the edge is answered LEFT OFF the row.
 #[test]
 fn an_ended_jobs_edge_wakes_once_because_a_restatement_cannot_re_arm_it() {
     use letibot_tokencore::store::{JobRecord, Store};
@@ -259,8 +233,7 @@ fn an_ended_jobs_edge_wakes_once_because_a_restatement_cannot_re_arm_it() {
     );
     // A wait on a job that has already ended is said, not a refusal of the call: the restatement
     // lands, the ended edge is dropped from it, and the reply says so in `wait_on`'s words.
-    // Refusing would make a model's plan unwritable. One ending stays one wake because the edge
-    // never goes back on the row, which the two assertions below measure.
+    // Refusing would make a model's plan unwritable, and the edge never goes back on the row.
     assert_eq!(
         restated.outcome,
         letibot_transcript::ToolOutcome::Ok,
@@ -364,9 +337,9 @@ fn a_todo_write_the_store_refused_is_made_by_the_next_flush() {
     );
 }
 
-/// A store write past the store's own minute of retries is waited for, not failed on: a write that comes back busy is
-/// taken again after the pause and the wait is said on the session's log, while a failure that is not busy is returned
-/// at once.
+/// A store write past the store's own minute of retries is waited for, not failed on: a busy write
+/// is taken again after the pause and the wait is said on the session's log, while any other
+/// failure is returned at once.
 #[test]
 fn a_busy_store_write_is_waited_out_and_said() {
     let dir = Scratch::new("r91-6-patience");
@@ -966,8 +939,8 @@ fn hold_the_write_lock(
     (go, h)
 }
 
-/// Plan 1.30: with the write lock held by another connection, an `Interrupt` ends a real
-/// write's wait within a second, inside the store's own ladder and not after its 90 s.
+/// With the write lock held by another connection, an `Interrupt` ends a real write's wait within
+/// a second, inside the store's own ladder and not after its longest rung.
 #[test]
 fn an_interrupt_ends_a_real_store_wait_within_a_second() {
     let dir = Scratch::new("j17-store-stop");

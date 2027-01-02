@@ -1,7 +1,6 @@
 //! The reseat card: a select that stays on the screen until the prompt is current. A stale prompt
-//! raises a card with three rows - reseat now, not now, reseat at the next compaction - whose first
-//! row is the bare `/reseat`; `not now`, Esc or typing pins it as a strip above the composer, and
-//! only a current prompt ends it.
+//! raises a card of three rows - reseat now, not now, reseat at the next compaction - whose first
+//! row is the bare `/reseat`; Esc or typing pins it as a strip above the composer.
 
 use super::*;
 
@@ -358,7 +357,7 @@ fn the_short_form_keeps_what_changed_and_drops_the_explanation() {
     );
 }
 
-/// The daemon's refusal when the conversation no longer fits verbatim, as it says it.
+/// The daemon's refusal when the conversation does not fit verbatim, as it says it.
 const TOO_BIG: &str = "carrying this conversation verbatim would put 901221 token(s) in front of \
                        a 1000000-token window, leaving less than the 214420 a turn needs. \
                        Re-seating without summarising only works while the conversation still \
@@ -392,9 +391,9 @@ fn a_reseat_too_big_to_carry_verbatim_offers_one_with_a_summary() {
     assert_eq!(a.key(Key::AltR), Some(Action::Reseat { summarise: true }));
 }
 
-/// A pane's keys are the pane's. With the card up, ctrl-t then Enter on a row, `1` in
-/// the session picker, Tab and Esc in todos all acted on the card - Enter and `1` sent `/reseat`.
-/// While a pane has the keyboard the card is the strip, and it is back when the pane closes.
+/// A pane's keys are the pane's. With the card up, ctrl-t then Enter, `1` in the session picker,
+/// Tab and Esc in todos all go to the pane, not the card. While a pane has the keyboard the card
+/// is the strip, and it is back when the pane closes.
 #[test]
 fn an_open_pane_takes_the_slot_and_its_keys_never_reach_the_card() {
     let (mut a, _hub) = stale();

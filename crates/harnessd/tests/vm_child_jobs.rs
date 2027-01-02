@@ -1,8 +1,6 @@
 //! A child placed `where: firecode` may not end its turn over a job still running in its VM, and
 //! a job the teardown kills is recorded and reported as killed, never as its client's exit.
-//!
-//! A fake `firecode` and a scripted model: no VM boots, the "guest" command runs here, and the
-//! fake's log says whether the VM is still up.
+//! A fake `firecode` and a scripted model: no VM boots, and the "guest" command runs here.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -229,11 +227,9 @@ fn until(
     panic!("{what} did not happen within {PATIENCE:?}");
 }
 
-/// What these tests need of the box beyond a vocabulary: a process-lifetime tree, because both a
-/// `leticode` session's wide seat and a VM's own host scope one; and a firecode tap free for the
-/// child, because a `where: firecode` spawn that finds every tap held now runs on the host and
-/// there is no guest left to measure. A box without either says so and skips rather than failing -
-/// see the operator's rule in `AGENTS.md`.
+/// What these tests need of the box beyond a vocabulary: a process-lifetime tree, which both a
+/// `leticode` session's wide seat and a VM's host scope need, and a free firecode tap, because a
+/// spawn that finds every tap held runs on the host. A box without either skips.
 fn apparatus() -> Option<()> {
     let has_tree = letibot_tools::host_tree().is_ok();
     let has_tree = letibot_tokencore::apparatus::present(
@@ -1013,10 +1009,9 @@ fn the_kill_is_reported(sessions: &mut Sessions<'_>, scene: &Scene, child: &str)
         Some("lost with its VM"),
         "the job's row is not the kill it was"
     );
-    // The watcher settles the client after `down` has already written the kill; give it that
-    // window and read the row again, because the defect was the settle overwriting this. A negative
-    // check: the row must still read the kill, so there is no arrival to wait for. It can pass
-    // falsely under load, never fail falsely.
+    // The watcher settles the client after `down` has written the kill, so read the row again after
+    // that window: the settle must not overwrite the kill. A negative check can pass falsely under
+    // load, never fail falsely.
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(
         row(&handle).as_deref(),

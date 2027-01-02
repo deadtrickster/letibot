@@ -1,14 +1,6 @@
-//! `sync_out`: the door that carries a VM session's commits into the host worktree WHILE the VM
-//! is still up.
-//!
-//! A guest works on a copy, and firecode delivers that copy when the VM stops. That is the right
-//! shape for the work and the wrong shape for a check: the landing check reads the HOST worktree,
-//! so a package could not judge its own commits until it was over. The door is the missing step —
-//! the same carriage the stop's rescue already uses (a bundle staged in the guest, read out over
-//! `firecode in`, git on this box fetches it), so no HTTP server is started inside a guest and no
-//! new path into this box exists. One rule makes it safe to expose to a session: the host branch
-//! moves by fast-forward only. A host that moved is refused with its own two tips, and nothing on
-//! it is merged, rebased or overwritten.
+//! `sync_out`: the door that carries a VM session's commits into the host worktree while the VM is
+//! still up. It stages a bundle in the guest and fetches it over `firecode in` on this box, and
+//! the host branch moves by fast-forward only: a host that moved is refused with its two tips.
 
 use serde_json::Value;
 

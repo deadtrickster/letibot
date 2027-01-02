@@ -164,7 +164,7 @@ struct Inner {
     notices: Vec<String>,
     /// When the next hot-reload poll is due.
     poll_at: Instant,
-    /// Pins whose bytes moved before this host existed, held for the first tick that can say them.
+    /// Pins whose bytes moved since the last check, held for the first tick that can say them.
     broken_pins: Vec<letibot_plugins::BrokenPin>,
     /// The hooks the binary's own layers have already been offered for. A built-in that answers a hook
     /// the daemon asks - a review's brief, a verdict's floor, a child's brief - is installed on the

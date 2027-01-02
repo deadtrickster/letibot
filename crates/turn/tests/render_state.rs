@@ -77,8 +77,8 @@ fn user(text: &str) -> TranscriptItem {
 
 #[test]
 fn the_fixtures_replay_counter_counts_a_replay() {
-    // The instrument, before anything is measured with it: the form that is handed the history
-    // walks it, and the count is the number of items it walked.
+    // The instrument: the form that is handed the history walks it, and the count is the number
+    // of items it walked.
     let r = ChatMlRenderer::default();
     let replays = r.replays();
     let history = [user("one"), user("two"), user("three")];

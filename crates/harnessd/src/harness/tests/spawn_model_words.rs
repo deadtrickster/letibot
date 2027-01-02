@@ -1,10 +1,6 @@
-//! The model word a spawn names is resolved BEFORE the child exists.
-//!
-//! Three spawns were spent on the Mac finding this out: `darwin` read as a machine and placed the
-//! child on lab2x1, `local` was tried on a daemon with no local vocabulary, and then
-//! `darwin/darwin` spawned and died with `404 Unknown model id`. A word no door answers, a word TWO
-//! doors answer, a model its door does not serve and a `local` this session cannot seat are all
-//! answerable at the call - which is where they are answered now.
+//! The model word a spawn names is resolved BEFORE the child exists: a word no door answers, a
+//! word TWO doors answer, a model its door does not serve and a `local` this session cannot seat
+//! are all answerable at the call.
 
 use crate::harness::children::HarnessTaskRunner;
 use letibot_sessionlog::event::SessionEvent;

@@ -138,9 +138,9 @@ impl SessionLog {
             ts,
             event,
         };
-        // Serialised size is what the *gap* bound is measured in, so measure retention
-        // the same way. Into the scratch buffer, not a new `String`: `clear()` keeps the
-        // capacity, which is what makes the steady state free.
+        // Serialised size is what the gap bound is measured in, so measure retention the same way.
+        // Into the scratch buffer, not a new `String`: `clear()` keeps the capacity, which is what
+        // makes the steady state free.
         self.size_scratch.clear();
         let bytes = serde_json::to_writer(&mut self.size_scratch, &env)
             .map(|()| self.size_scratch.len())

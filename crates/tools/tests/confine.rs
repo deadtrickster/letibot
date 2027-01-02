@@ -66,9 +66,8 @@ fn no_boundary_or_host(e: &ExecError, test: &str) {
 }
 
 /// Which apparatus a refusal is about. The two are different promises - a namespace to hold the
-/// view, a tree to hold the process - and a test written for one must not be skipped by the
-/// other's absence: the skip line would name the wrong thing, and a run demanding the first
-/// would never notice that the second is what is gone.
+/// view, a tree to hold the process - and a test written for one must not be skipped by the other's
+/// absence: the skip line would name the wrong thing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Need {
     Boundary,
@@ -483,9 +482,9 @@ fn unconfined_is_a_declared_state_and_not_an_absent_one() {
 
 #[test]
 fn a_secret_outside_the_project_is_absent_rather_than_denied() {
-    // The point of the entry: not "the read was refused", because there is nothing there
-    // to refuse. The secret is a fixture, because naming the operator's own ssh directory in
-    // a command is refused before the boundary is reached and the boundary would go unmeasured.
+    // The point of the entry: not "the read was refused", because there is nothing there to refuse.
+    // The secret is a fixture, because naming the operator's own ssh directory is refused before
+    // the boundary is reached.
     let mut h = confined!("a_secret_outside_the_project_is_absent");
     let outside = std::env::temp_dir().join(format!("letibot-secret-{}", std::process::id()));
     std::fs::create_dir_all(&outside).expect("outside dir");

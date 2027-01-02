@@ -527,9 +527,8 @@ fn a_warm_vm_slot_is_taken_only_by_a_seat_whose_file_wants_a_guest() {
 }
 
 /// Firecode being ready is one fact; having a tap free for THIS guest is another. A box whose
-/// every tap carries a guest - live, or one that died without giving it back - has no VM for
-/// this start, so the ladder says the plain host and names which shortage it is. Taps nobody read
-/// are not a shortage and refuse nothing: the ready box keeps rule 8's answer, as it does above.
+/// every tap carries a guest has no VM for this start, so the ladder says the plain host and names
+/// the shortage. Taps nobody read are not a shortage and refuse nothing: rule 8 keeps its answer.
 #[test]
 fn a_headless_seat_takes_no_vm_where_no_tap_is_free() {
     let mut s = fleet();

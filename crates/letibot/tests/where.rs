@@ -1,5 +1,4 @@
 //! `letibot --where` is the bridge's own answer, and `--ensure` starts the daemon it names.
-//!
 //! Drives `scripts/letibot` against a fake `harnessd` and compares what it printed with
 //! `bridge::daemon::resolve`, so an outside program never re-derives the socket path.
 
@@ -22,9 +21,8 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 /// A `harnessd` that binds the socket it is given and then waits: the whole of what
-/// `daemon::ensure` asks of a daemon (*is anything accepting?*). The wait is
-/// [`letibot_tools::testing::write_fake_harnessd`]'s, so a case that panics or is killed leaves
-/// no daemon behind.
+/// `daemon::ensure` asks of a daemon (is anything accepting?). The wait is
+/// [`letibot_tools::testing::write_fake_harnessd`]'s, so a killed case leaves no daemon behind.
 fn fake_daemon(path: &Path) {
     letibot_tools::testing::write_fake_harnessd(path);
 }

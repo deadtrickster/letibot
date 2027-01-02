@@ -1,7 +1,6 @@
 //! A seat's verb (`/retry` through `leticode_send`, `leticode_model`) that the daemon took and
 //! has not answered is QUEUED, said at once: the line applies in arrival order when the session's
-//! worker takes it, and the seat is not held for the minutes a busy worker can take. No worker is
-//! started here, so the hub queues every frame and nothing answers.
+//! worker takes it, and the seat is not held for the minutes a busy worker can take.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -41,7 +40,7 @@ impl Drop for TempDir {
 /// The session the daemon holds and nothing serves.
 const SESSION: &str = "s-daemons-own";
 
-/// Well under the old 120 s wait and over the short one.
+/// Long enough to see a queued answer arrive, short enough not to wait on a busy worker.
 const PROMPT_ENOUGH: Duration = Duration::from_secs(20);
 
 #[test]

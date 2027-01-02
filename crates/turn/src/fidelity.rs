@@ -535,9 +535,8 @@ mod tests {
         }
     }
 
-    /// A conversation shaped like a real long one: 82 operator turns, 3590 rows' worth of tool
-    /// calls, 47 files touched, 21 commands run, 7 plan rows written. The facts are in the
-    /// calls, where the model read them, and nowhere else.
+    /// A conversation shaped like a real long one, with its facts in the tool calls where the
+    /// model read them and nowhere else.
     fn a_long_conversation() -> Vec<TranscriptItem> {
         let mut items = vec![TranscriptItem::System {
             text: "be terse".into(),
@@ -595,8 +594,8 @@ mod tests {
         assert_eq!(facts.decisions.len(), 7, "{:?}", facts.decisions);
     }
 
-    /// The measured case, as a number: a record naming three files out of forty-seven has failed,
-    /// and the gate can say so without a model.
+    /// Fidelity as a number the gate can assert without a model: a record naming three of the
+    /// conversation's files has failed.
     #[test]
     fn a_record_naming_three_of_forty_seven_files_has_failed() {
         let facts = Facts::of(&a_long_conversation());

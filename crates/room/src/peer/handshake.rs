@@ -1,11 +1,9 @@
 //! Erlang's `~/.erlang.cookie` handshake, in the small: each side picks a nonce, each side proves
 //! it knows the cookie by HMAC-ing the OTHER side's nonce, and the cookie itself never crosses the
-//! wire. A box that cannot prove it is refused, and the refusal names the host it claimed to be.
+//! wire. The proofs are domain-separated (`lbp1-a:`, `lbp1-b:`) so one cannot be reflected back.
 //!
-//! The two proofs are domain-separated (`lbp1-a:` for the dialer's, `lbp1-b:` for the answerer's)
-//! so a proof of one nonce cannot be reflected back as the answer to the other. No encryption: an
-//! eavesdropper on the LAN reads the conversation and cannot join it, which is Erlang's own bargain
-//! and the one lead 71 says to make until it is not enough.
+//! No encryption: an eavesdropper on the LAN reads the conversation and cannot join it. A box that
+//! cannot prove it knows the cookie is refused, and the refusal names the host it claimed to be.
 
 use crate::peer::cookie::Cookie;
 use crate::peer::frame::{PEER_PROTOCOL, PeerFrame, protocol_refusal};

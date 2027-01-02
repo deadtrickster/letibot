@@ -1,7 +1,6 @@
-//! `sync_out` as a door: what a seat whose backend has no copy-out is told, and that a refusal
-//! from the host is said as the reason rather than smoothed into an ok. The door's own work — the
-//! bundle, the fetch, the fast-forward — is measured in
-//! [`crate::firecode::tests`](crate::firecode::tests), over a stub `firecode`.
+//! `sync_out` as a door: what a seat whose backend has no copy-out is told, and that a refusal from
+//! the host is said as the reason rather than smoothed into an ok. The bundle, fetch and
+//! fast-forward are tested in [`crate::firecode::tests`](crate::firecode::tests).
 
 use super::*;
 use crate::backend::{BackendError, ExecBackend, Output};

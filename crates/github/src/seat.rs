@@ -386,8 +386,8 @@ impl Seat {
         said
     }
 
-    /// The listed pull requests as rows: a new one queued, a moved head owed a re-review, and a row
-    /// whose pull request is no longer open dropped.
+    /// The listed pull requests as rows: a new one queued, a moved head owed a re-review, and a
+    /// row whose pull request is closed dropped.
     fn reconcile(&mut self, listed: &[Pull], now_ms: u64, said: &mut Vec<String>) {
         // Worked out before the rows are borrowed: the offers read this seat's own drafts.
         let offered: Vec<Vec<Offer>> = listed.iter().map(|pull| self.offers_for(pull)).collect();

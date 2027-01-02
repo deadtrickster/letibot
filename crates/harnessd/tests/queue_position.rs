@@ -1,9 +1,6 @@
-//! A door that reports the request's place in its own queue. Under saturation darwin sent nothing
-//! until a seat freed, the first-byte deadline closed the connection mid-queue, and the ladder sent
-//! the prompt again from the start. With the place on the wire the daemon waits however long the
-//! line stands still, and sends the round again when the door cuts it.
-//!
-//! One test, three scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
+//! A door that reports the request's place in its own queue: with the place on the wire the daemon
+//! waits however long the line stands still, and sends the round again when the door cuts it. One
+//! test, three scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};

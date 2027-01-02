@@ -273,7 +273,7 @@ fn a_follow_of_a_session_nobody_holds_is_said_once_and_its_request_deleted() {
     let tmp = TempDir::new("gone");
     let fake = Fake::at("/work/one");
     fake.holds(vec![live("s-live")]);
-    // An id the bridge no longer holds at all, kept by a pane from earlier.
+    // An id the bridge does not hold at all, kept by a pane.
     follow(&tmp.0, "/work/one", "s-dead-hours-ago");
     let polls = Polls::new();
 
@@ -338,7 +338,7 @@ fn a_follow_written_again_after_its_session_was_gone_is_honoured_again() {
     let gone = polls.publish(&fake, &tmp.0, 2);
     assert_eq!(gone["unfollowed"], "s-live");
 
-    // A person follows it again after it is held again - a real request, and answered as one.
+    // A person follows it once it is held again - a real request, and answered as one.
     fake.holds(vec![live("s-live")]);
     follow(&tmp.0, "/work/one", "s-live");
     let again = polls.publish(&fake, &tmp.0, 3);

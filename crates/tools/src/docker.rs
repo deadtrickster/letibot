@@ -1,30 +1,6 @@
-//! Docker for a seat: no engine socket by default, a labelling proxy when one is granted
-//! (`docs/lifecycle.md` d.5, d.7 and the G6 package).
-//!
-//! Three placements, three rules. A session in a VM gets docker inside the guest, where it dies
-//! with the guest and nothing needs a label. A host seat gets no engine socket at all: what it can
-//! reach is one socket under its own owner root, answered by [`proxy`], and that socket refuses
-//! everything until the seat is granted docker (see [`WITHHELD`]). A granted seat's socket forwards
-//! the Engine API and rewrites what it must, because the label is the only ownership docker offers
-//! and nothing puts one on by default (`docs/lifecycle.md` b.4).
-//!
-//! The proxy targets **Engine API v1.44** for the calls it makes itself (label filters, the
-//! `labels` parameter on a build, `/system/df` for volume sizes) and passes a client's own
-//! `/v1.NN/` prefix through unchanged otherwise. What it does per endpoint:
-//!
-//! | endpoint | what the proxy does |
-//! |---|---|
-//! | `POST /containers/create` | injects the two labels, prefixes an explicit name, fills a missing `Memory`, sets `CgroupParent`; refuses `Privileged` and any bind or mount outside the owner root |
-//! | `POST /networks/create`, `POST /volumes/create` | injects the two labels (and prefixes a network's name) |
-//! | `POST /build` | injects the `labels` query parameter, merged with the client's own |
-//! | `POST /containers/prune`, `/networks/prune`, `/volumes/prune`, `/images/prune` | rewrites the filters so a prune can only reach this owner's objects |
-//! | `GET /containers/json`, `GET /networks`, `GET /volumes` | adds this owner's label filter and filters the answer again |
-//! | any other request naming a container, network or volume | inspects it first and refuses (403) when it carries no `letibot.owner` |
-//! | `GET /images/json`, `/info`, `/version`, `/_ping`, `/events`, `/system/df` | passed through: an image is a shared cache, is never owner-reaped, and its labels say nothing about who may pull one |
-//! | a request that asks to upgrade the connection (`exec -it`, `attach`) | refused: a hijacked socket has no HTTP left in it to check |
-//!
-//! Every rule below is enforced by [`Proxy::handle`], which is pure enough to be tested with a
-//! request and a stub engine - and [`Serve::start`] is the same code behind a real unix socket.
+//! Docker for a seat: no engine socket by default. A host seat reaches one labelling proxy socket
+//! under its owner root that refuses everything until docker is granted ([`WITHHELD`]); a VM seat
+//! gets docker in the guest. The label is the only ownership docker offers.
 
 pub mod config;
 mod http;
@@ -50,7 +26,7 @@ use std::path::PathBuf;
 pub const LABEL_OWNER: &str = "letibot.owner";
 /// And the box the owner lives on, so an object carried between boxes is not read as this one's.
 pub const LABEL_BOX: &str = "letibot.box";
-/// The Engine API version the proxy's own calls use (`docs/lifecycle.md` d.7).
+/// The Engine API version the proxy's own calls use.
 pub const API_VERSION: &str = "1.44";
 /// Where a stock engine listens, when neither `[docker] engine` nor `$DOCKER_HOST` says.
 pub const ENGINE_DEFAULT: &str = "/run/docker.sock";
@@ -68,17 +44,15 @@ pub const WITHHELD: &str = "docker is not granted to this seat: its perimeter ha
      and goes with it, or add `docker = true` under `[perimeter.<name>]` for this seat in \
      ~/.config/letibot/leticode.toml and reopen the session";
 
-/// `s-1794555261791226969` as `17945552`: the short id every docker name carries
-/// (`docs/lifecycle.md` d.4 naming conventions).
+/// The short id every docker name carries: the owner id without its `s-`, first eight characters.
 pub fn short_id(owner: &str) -> String {
     let body = owner.strip_prefix("s-").unwrap_or(owner);
     body.chars().take(8).collect()
 }
 
 /// The engine socket this box has, if any: `[docker] engine` first, then `$DOCKER_HOST`, and only
-/// when something is really listening there. A path that is not a socket is a box with no docker,
-/// which is the answer `Places` wants - a reaper that connects to nothing every pass is a reaper
-/// that says "docker did not answer" for ever.
+/// when something is really listening there. A path that is not a socket is a box with no docker:
+/// a reaper that connects to nothing every pass says "docker did not answer" for ever.
 pub fn engine_socket() -> Option<PathBuf> {
     let named = Settings::load_or_default()
         .engine
@@ -140,12 +114,12 @@ impl Policy {
         self.root.join(SOCKET_NAME)
     }
 
-    /// `lb-17945552`: compose's project name, and the prefix of every name letibot's docker makes.
+    /// Compose's project name, and the prefix of every name this owner's docker objects carry.
     pub fn project(&self) -> String {
         format!("lb-{}", short_id(&self.owner))
     }
 
-    /// `lb-17945552-`: a container or network name this owner made.
+    /// The project name with a trailing dash: what this owner's object names start with.
     pub fn name_prefix(&self) -> String {
         format!("{}-", self.project())
     }
@@ -177,9 +151,8 @@ impl Policy {
     }
 
     /// The pairs a seat's commands need so their `docker` reaches the proxy, never the engine.
-    ///
     /// `DOCKER_HOST` is set even when docker is withheld: the socket is served either way, and a
-    /// client that finds a refusal in our words is worth more than one that says "no such file".
+    /// refusal in our words beats a client that says "no such file".
     pub fn seat_env(&self, granted: bool) -> Vec<(String, String)> {
         let mut out = vec![
             (

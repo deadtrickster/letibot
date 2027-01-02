@@ -581,8 +581,7 @@ fn hosts_toml_refuses_what_it_does_not_understand() {
     assert!(a.path.is_empty());
     assert_eq!(a.root, "~/letibot-remote");
     // The three keys a shared host needs default to nothing held back, which is the safe
-    // direction: a host nobody declared anything for behaves exactly as it did before this
-    // package, and only a file that says otherwise changes a teardown's reach.
+    // direction: only a file that says otherwise changes a teardown's reach.
     assert_eq!(a.reserve, 0);
     assert!(a.flags.is_empty());
     assert!(a.never_touch.is_empty());
@@ -642,7 +641,7 @@ fn the_build_wrapper_is_withheld_only_inside_a_boundary_with_no_network() {
 }
 
 /// `rustc_wrapper` and `sccache_dir`: the machine's compile cache, two plain paths, and the default
-/// is no cache at all - which is what every host did before this key existed.
+/// is no cache at all.
 #[test]
 fn hosts_toml_reads_the_build_wrapper_and_its_cache() {
     let h = Hosts::parse(
@@ -1199,7 +1198,7 @@ fn a_fetch_that_queued_for_a_slot_runs_on_what_is_left_of_its_bound() {
     let ssh = Ssh::connect(host, Some(program.clone()), paths).expect("the connection opens");
 
     // Eight fetches ahead of this one, as a fanout of eight closes would be: the slot comes free
-    // 800 ms into a 2 s bound, so a fresh bound for the run would take the call to 2.8 s.
+    // before the bound runs out, so a fresh bound for the run would take the call past it.
     let held: Vec<rpc::Entered> = (0..rpc::MAX_SESSIONS_PER_HOST)
         .map(|_| rpc::enter_git("git-deadline", Duration::from_secs(1)).expect("a free slot"))
         .collect();
@@ -1478,11 +1477,7 @@ fn a_silent_host_is_unknown() {
 
 /// Pattern B's door, unit by unit: the argv carries a reverse socket forward in front of the
 /// destination, the command carries the variables the three programs read, and the far side's
-/// helper is a script rather than a program it must already have.
-///
-/// The argv is what a fake ssh has to tolerate, so this is the whole of what a placement can
-/// prove on a box with no other machine: the forward exists, names BOTH ends, and rides every
-/// command the connection runs.
+/// helper is a script. The forward names both ends and rides every command the connection runs.
 #[test]
 fn a_placement_carries_the_askpass_forward_in_its_ssh_argv() {
     use super::*;

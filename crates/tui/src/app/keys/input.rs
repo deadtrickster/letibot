@@ -21,10 +21,9 @@ pub fn key_of(e: Event) -> Option<Key> {
         // Carried by id, so it is a key and not a report — `App::notice_arrived` opens the card the
         // id names, and rano has already dropped an answer that names no id of ours.
         Event::Notice { id, kind } => Some(Key::Notice { id, kind }),
-        // Three answers this head never asked for: a clipboard packet needs
-        // `Options::paste_events`, which the head does not set, and the mode report and the
-        // status report answer questions the head does not ask. None of them is a key, and none
-        // is typed punctuation either — rano swallows the bytes either way.
+        // Three answers this head never asked for: a clipboard packet needs `Options::paste_events`
+        // which the head does not set, and the mode and status reports answer questions it does not
+        // ask. None is a key, and none is typed punctuation — rano swallows the bytes either way.
         Event::Clipboard(_) | Event::ModeReport { .. } | Event::StatusOk => None,
     }
 }
@@ -222,10 +221,9 @@ mod tests {
         assert_eq!(decode(b"\x1b[57420u"), vec![Key::Down]);
     }
 
-    /// A person answering one of this head's desktop notices is the terminal talking about a thing
-    /// this program sent, and it reaches the head as the notice it names — never as text. Which one
-    /// is carried by the `i=` this head wrote out, so a click on a toast from ten minutes ago
-    /// cannot be read as an answer to the card up now.
+    /// A person answering one of this head's desktop notices reaches the head as the notice it
+    /// names — never as text. Which one is carried by the `i=` this head wrote out, so an old
+    /// toast's click cannot be read as an answer to the card up now.
     #[test]
     fn a_notice_answer_is_the_notice_it_names_and_never_text() {
         use rano::term::NoticeKind;

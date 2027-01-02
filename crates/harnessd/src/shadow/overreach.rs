@@ -1,10 +1,6 @@
-//! The turn monitor: what a turn did that nobody asked for.
-//!
-//! Two halves, and the cheap one is not a model. A rule reads the turn's own rows - the files it
-//! changed, the commands it ran - and proves the findings it can prove; the turn_end call is then
-//! asked, in the same request as the owed check, whether the rest of the turn stayed inside what the
-//! operator asked for. Told, never asked: a finding is one row in the conversation and blocks
-//! nothing.
+//! The turn monitor: what a turn did that nobody asked for. A rule proves what it can from the
+//! turn's own rows; the turn_end call then asks, in the same request as the owed check, whether
+//! the rest stayed inside the ask. A finding is one row in the conversation and blocks nothing.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path};
@@ -92,10 +88,8 @@ pub struct Finding {
 
 impl Finding {
     /// What this finding is ABOUT, so the same path cannot be told twice: the file or call a
-    /// reader checks it against, normalised. Not the kind: a turn's write outside the worktree and
-    /// a skip it added to the same file are one path to the reader, and the monitor re-reads every
-    /// row since the last operator prompt at each turn end - so the key is what makes a path appear
-    /// once per session, whatever kind found it first.
+    /// reader checks it against, normalised. Not the kind: the monitor re-reads every row since
+    /// the last operator prompt, so one path appears once per session, whatever kind found it.
     pub fn key(&self) -> String {
         normalise(&self.evidence)
     }
@@ -191,11 +185,8 @@ pub fn read(items: &[TranscriptItem], from: usize, workspace: &Path, cap: usize)
 }
 
 /// The words that drove this turn, and anything else written into it by somebody who is not the
-/// operator. A bridge line drives a turn like a prompt and is never the operator's ask. A WAKE
-/// turn is driven by the harness's own row - a held batch, a room line, a restart notice - which is
-/// its ask as far as a check can be shown one: when the turn holds no operator's and no peer's
-/// line, the harness's lines are the request, under the harness's name. They never displace an
-/// operator's line, so a turn the operator drove is still judged against what the operator said.
+/// operator. A bridge line drives a turn like a prompt and is never the operator's ask; a WAKE turn
+/// is driven by the harness's own row, its ask when no operator's or peer's line is there.
 fn request_of(items: &[TranscriptItem], from: usize) -> Vec<Said> {
     let mut out = Vec::new();
     let mut harness = Vec::new();

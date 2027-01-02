@@ -197,7 +197,7 @@ pub fn take_back(
             Some(d) => procs.reattach(d).map(|(_, r)| r),
             None => Err("its row names no cgroup or output file to look at".to_string()),
         };
-        // Detached no longer, whatever it came to: running here, ended, or said lost.
+        // This daemon owns it now, whatever it came to: running here, ended, or said lost.
         if let Some(d) = &detached {
             let now = letibot_metrics::now_ms() as i64;
             let _ = store.put_holding(&holding(session, d, HoldingState::Gone, now));

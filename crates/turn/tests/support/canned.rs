@@ -59,7 +59,7 @@ impl Frame {
 pub struct Canned {
     pub endpoint: Endpoint,
     handle: Option<JoinHandle<()>>,
-    /// Each request's body length in bytes, in arrival order: what the client sent, measured.
+    /// Each request's body length in bytes, in arrival order.
     sizes: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
     /// Each request's body, in arrival order: the prompt as the client spelled it.
     bodies: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
@@ -70,7 +70,7 @@ pub struct Canned {
 
 /// What the server answers ONE request with: the SSE frames of a turn, or an HTTP error status
 /// carrying a body verbatim. The status half exists for the refusals a provider answers an
-/// over-long prompt with, and the body is kept exactly as measured.
+/// over-long prompt with, and the body is kept as sent.
 pub enum Reply {
     Frames(Vec<Frame>),
     Status { code: u16, body: String },

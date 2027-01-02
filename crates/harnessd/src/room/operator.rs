@@ -160,12 +160,9 @@ impl OperatorSeat {
             .remove(head);
     }
 
-    /// One chat request from one head. `op` is a room `Request`; anything outside the chat set
-    /// is refused, so the queue's verbs and `notify` stay out of a head's reach. The `mark` and
-    /// `record` ops are this seat's own: they name no room verb. A `marks` op naming no room is the
-    /// seat's reading cursors; one naming a room is the room's own read of its pins and reactions.
-    /// Three verbs outside the chat set are in it as well, because a person and not a model is
-    /// their actor: `invite`, `leave` and `release`. The comment at each says why.
+    /// One chat request from one head. `op` is a room `Request`; anything outside the chat set is
+    /// refused, so the queue's verbs and `notify` stay out of a head's reach. `mark`, `record` and
+    /// `marks` are this seat's own, and `invite`, `leave`, `release` are admitted for a person.
     pub fn ask(self: &Arc<Self>, head: &str, op: Value) -> Value {
         // The marks are this seat's own state, not the coordinator's.
         let mut marks = self.marks.lock().unwrap_or_else(|e| e.into_inner());

@@ -33,7 +33,7 @@ impl Scope {
         }
     }
 
-    /// Where this scope sits in the stack, lowest rank on top. Used to place a new layer.
+    /// Where this scope sits in the stack, lowest rank on top; it places a new layer.
     pub(crate) fn rank(self) -> u8 {
         match self {
             Scope::Session => 0,

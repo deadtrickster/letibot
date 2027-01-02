@@ -1,18 +1,14 @@
 //! What a seat is working on, in the one spelling two boxes can compare: the repository by its
-//! IDENTITY - the root commit and where the remote says it lives - never by the path it was
-//! checked out at, because the Mac's checkout is not this box's path.
-//!
-//! A seat's profile is that plus its branch and the one line it is on, which is the whole of what
-//! another box's seat needs in order to be told who it now shares a room with.
+//! IDENTITY - the root commit and where the remote says it lives - never by the checkout path,
+//! because one box's path is another's nowhere. A profile is that plus its branch and its line.
 
 use std::collections::BTreeSet;
 
 use crate::seat::SeatState;
 
-/// Where a repository is, as two boxes can agree on it: `github.com/deadtrickster/letibot@1a2b3c4d5e6f`.
-///
-/// A repository with no remote is `local@<root commit>`: two clones of one bare path still match,
-/// and a folder that is nobody's clone is named by nothing a path could say.
+/// Where a repository is, as two boxes can agree on it: `github.com/o/r@<root commit>`, or
+/// `local@<root commit>` for a repository with none: two clones of one bare path still match, and a
+/// folder that is nobody's clone is named by nothing a path could say.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct RepoIdentity(String);
 
@@ -58,11 +54,9 @@ impl RepoIdentity {
     }
 }
 
-/// A remote URL as `host/path`, or `None` when it is not one two boxes could agree on.
-///
-/// `git@github.com:o/r.git`, `https://github.com/o/r` and `ssh://git@github.com:22/o/r.git` are one
-/// repository: user, scheme, port and `.git` are how a box reaches it. A PATH remote is dropped:
-/// two boxes never spell one path the same way, so it cannot be an identity.
+/// A remote URL as `host/path`, or `None` when it is not one two boxes could agree on. `git@`,
+/// scheme, port and `.git` are how a box reaches it, so three spellings are one repository.
+/// A PATH remote is dropped: two boxes never spell one path the same way, so it cannot be one.
 pub fn normalise_remote(url: &str) -> Option<String> {
     let url = url.trim();
     if url.is_empty() {
@@ -120,9 +114,9 @@ pub fn normalise_remote(url: &str) -> Option<String> {
 /// what a person would say about the seat in one breath.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SeatProfile {
-    /// `<host>/<local>`, the id lead 70 mints and nothing else.
+    /// `<host>/<local>`, the id of [`crate::id::SeatId`] and nothing else.
     pub id: String,
-    /// `github.com/o/r@1a2b3c4d`, or `local@1a2b3c4d` for a repository with no remote.
+    /// `github.com/o/r@<root commit>`, or `local@<root commit>` for a repository with no remote.
     #[serde(default)]
     pub repo: String,
     /// The folder a reader recognises the repository by - the identity's last segment.
@@ -272,10 +266,9 @@ pub struct ProjectProfile {
     pub introduce: bool,
 }
 
-/// Which peer seats a seat has already been told about, so an introduction is said once.
-///
-/// Keyed by the seat AND its repository: a seat that moved to another project is a new thing to be
-/// told, and one that reconnects on the same one is not news.
+/// Which peer seats a seat has already been told about, so an introduction is said once. Keyed by
+/// the seat AND its repository: a seat that moved to another project is a new thing to be told, and
+/// one that reconnects on the same one is not news.
 #[derive(Debug, Default)]
 pub struct Introductions {
     seen: BTreeSet<String>,

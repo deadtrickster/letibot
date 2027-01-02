@@ -273,8 +273,8 @@ fn a_hundred_big_jobs_hold_the_capture_budget_and_not_a_window_each() {
         let id = spawn(host.as_ref(), &format!("head -c {EACH} /dev/zero"));
         let _ = host.wait_job(&id, Duration::from_secs(30));
         if i == 0 {
-            // The first job's own window, before any budget can have released it: 8 MiB per job
-            // is what the estimate multiplied by the number of jobs.
+            // The first job's own window, before any budget can have released it: the estimate
+            // is per job, times the number of jobs.
             let held = host.output(&id, 0, 1).map(|o| o.retained).unwrap_or(0);
             println!("one job's window holds {held} of the {EACH} bytes it wrote");
         }

@@ -807,9 +807,8 @@ fn c4(rows: &[Row]) -> Vec<String> {
         )
     });
 
-    // `f_keep` above 1 is a fact about our denominator, not about the cache, and a
-    // p50 printed as 1.0001 with no explanation is exactly the kind of number
-    // somebody reads wrong. See `TurnMetrics::f_keep`.
+    // `f_keep` above 1 is a fact about our denominator, not about the cache, and a p50 printed
+    // above 1 with no explanation is a number somebody reads wrong. See `TurnMetrics::f_keep`.
     let over: Vec<i64> = rows
         .iter()
         .filter_map(|r| match &r.m.prefix_check {

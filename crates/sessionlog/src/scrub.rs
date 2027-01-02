@@ -24,9 +24,8 @@ pub fn is_interactive(event: &SessionEvent) -> bool {
     match event {
         // Ephemeral: a progress frame from four minutes ago is a lie about now.
         SessionEvent::PromptProgress { .. } => true,
-        // Ephemeral, the same way: the counter's durable residue is
-        // `TurnFinished`'s `usage.predicted_tokens`, and a count from a turn that
-        // has ended is a state that is no longer true.
+        // Ephemeral, the same way: the durable residue is `TurnFinished`'s
+        // `usage.predicted_tokens`; a count from a turn that ended describes nothing now.
         SessionEvent::TokensGenerated { .. } => true,
         // Ephemeral, and worse: partial tool output replayed reads as new output.
         SessionEvent::ToolProgress { .. } => true,
@@ -236,9 +235,8 @@ impl StoredProjection {
                 None
             }
             // A password prompt is answered on the connection that raised it, within its deadline:
-            // replayed, it would draw a masked field for a program that has long since given up.
-            // What is true NOW is the snapshot's `open_secrets`, which the hub fills from what it
-            // is holding. Not counted: the report's fields are on the wire.
+            // replayed, it draws a masked field for a program that has given up. What is true NOW
+            // is the snapshot's `open_secrets`, which the hub fills from what it is holding.
             SessionEvent::SecretRequested { .. } => None,
             // A job-output window is what the job had written when the head asked; replayed it
             // shows a state that has moved, so the pane that wants it asks again.
@@ -260,8 +258,7 @@ impl StoredProjection {
             SessionEvent::FirstByte { .. } => None,
             // A fill's progress, a compaction's, and the door's queue depth: each is true NOW, and
             // what survives is the residue [`is_interactive`] names - the rows the fill appended,
-            // the fork and the `compacted` warning, the request the door served. Not counted: the
-            // report's fields are on the wire.
+            // the fork and the `compacted` warning, the request the door served.
             SessionEvent::Filling { .. }
             | SessionEvent::CompactionProgress { .. }
             | SessionEvent::DoorQueue { .. }
@@ -421,9 +418,8 @@ mod tests {
     #[test]
     fn the_stored_projection_strips_what_the_predicate_calls_interactive() {
         // `keep` is a second match over the same rule, and an interactive variant with no arm of
-        // its own falls through to the catch-all: replayed in a release build, an assert in a
-        // debug one. One of each, so the two matches cannot drift - the only interactive frame a
-        // replay may carry is an unsettled request, which is still owed its answer.
+        // its own falls through to the catch-all: replayed in a release build, asserted in a
+        // debug one. One of each, so the two matches cannot drift.
         let mut log = SessionLog::new("s", LogBounds::default());
         for e in crate::testing::one_of_each() {
             log.append(e);

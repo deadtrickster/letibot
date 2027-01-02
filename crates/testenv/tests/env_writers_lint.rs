@@ -1,24 +1,6 @@
-//! No test moves the process environment outside `EnvGuard`.
-//!
-//! `libtest` runs one binary's tests on threads of ONE process, so a test that calls
-//! `std::env::set_var`/`remove_var` changes what every sibling test reads: `$HOME`, `$XDG_*` and
-//! `LETIBOT_*` are resolved by a session opening, a config load, a spawned daemon or a shell start,
-//! and reading them while a write is in flight is what `std::env::set_var` is `unsafe` for (and what
-//! the flake hunt's "env class" was, R751). `letibot_testenv::EnvGuard` is the one lock: a writer
-//! takes `EnvGuard::lock()`, sets and removes through it, and it puts every value back when it
-//! drops — a panic included. Readers of env-dependent state take `EnvGuard::read()`, the shared
-//! side of the same lock.
-//!
-//! The rule enforced here: a `#[test]` function whose body calls `set_var`/`remove_var` (directly,
-//! or through a function defined in the same file) must reach `EnvGuard` in its body or through
-//! that same walk. A file under `crates/*/tests/` that holds exactly ONE `#[test]` is exempt: its
-//! binary runs no second test in the process, so the write cannot race a sibling, and those writes
-//! already say so in their SAFETY comments. Add a second test to that file and the exemption is
-//! gone — that is the point of counting the tests here instead of keeping a list.
-//!
-//! Not enforced here: a helper living in ANOTHER file (a `tests/support/` fixture) that writes the
-//! environment for the tests calling it. That is the wider half of R751 and is filed there; this
-//! lint holds the line at the call a test makes itself.
+//! No test moves the process environment outside `EnvGuard`: `libtest` runs one binary's tests on
+//! threads of one process, so a write races every sibling's read. `EnvGuard` is the one lock; the
+//! rule enforced here is that a `#[test]` that writes env reaches it. A lone-test file is exempt.
 
 use std::path::{Path, PathBuf};
 
@@ -241,9 +223,8 @@ fn writes_env(text: &str) -> bool {
 }
 
 /// Does the span reach `EnvGuard`, looking through functions of THIS file? A test that takes the
-/// guard in a helper of its own file (`HostsFile::with`, `Rig::new`) has taken it; the walk is
-/// bounded, and the visited set is keyed by where a body starts, since two functions may share a
-/// name and BOTH have to be tried.
+/// guard in a helper of its own file has taken it; the walk is bounded, and the visited set is
+/// keyed by where a body starts, since two functions may share a name and BOTH have to be tried.
 fn reaches_the_guard(code: &[char], all: &[Fn], span: (usize, usize)) -> bool {
     let mut seen: Vec<usize> = Vec::new();
     reaches(code, all, span, &mut seen, 0)
@@ -291,9 +272,8 @@ fn raw_writers(rel: &str, src: &str) -> Vec<(usize, String)> {
     let code = code_only(src);
     let all = fns(&code);
     // `at` is a CHAR index into `code`; `is_test` slices the source by BYTE, so one table of byte
-    // offsets turns the first into the second. It is read off the SOURCE's chars: `code` has the
-    // same char count but blanks a multi-byte `…` into a one-byte space, and a table built from
-    // it drifts from the source at the first such character and slices inside a char.
+    // offsets turns the first into the second, read off the SOURCE's chars: `code` has the same
+    // char count but blanks a multi-byte `…` into one space, and drifts at the first such char.
     let mut bytes = Vec::with_capacity(code.len() + 1);
     let mut n = 0usize;
     for c in src.chars() {

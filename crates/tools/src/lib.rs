@@ -220,8 +220,7 @@ pub fn with_session_tools(
     reg.register(Box::new(builtins::lsp::LspTool::new(lsp)))?;
     // Both task doors ask the box's own taps whether a `where: firecode` child has a slot, so a
     // box whose every tap carries a guest moves the child to the parent's boundary instead of
-    // starting a boot that waits minutes to die in `firecode up`. A registry built by hand keeps
-    // `None` - no facts, no move - which is what keeps those tests box-independent.
+    // booting a VM that waits minutes to die in `firecode up`. A hand-built registry keeps `None`.
     let vm_taps: std::sync::Arc<dyn builtins::task::VmCapacity> =
         std::sync::Arc::new(firecode::taps::Here);
     reg.register(Box::new(
@@ -440,12 +439,9 @@ mod tests {
 
     #[test]
     fn the_m1_tool_set_fits_under_the_ceiling() {
-        // The seat's ceiling is a hard stop, and the set that ships must be seatable by
-        // the role that ships it.
-        //
-        // `todo_write` is a session tool, so it is not in `read_only_tools` - but the role
-        // names it, and a role naming a tool nobody registers is the failure this test
-        // exists to catch.
+        // The seat's ceiling is a hard stop, and the set that ships must be seatable by the role
+        // that ships it. `todo_write` is a session tool, so it is not in `read_only_tools` - but
+        // the role names it, and a role naming a tool nobody registers is the failure this catches.
         let reg = session_registry();
         // The ceiling binds what a SESSION is given, not what the registry holds: this one
         // is a superset on purpose, so the number that has to fit is the resolved seat's.
@@ -458,9 +454,8 @@ mod tests {
     }
 
     /// The board's read is where the board's write is: the registry a session opens against holds
-    /// both, and both seats that are not the operator's own name it - a `task` child (`coder`,
-    /// which is the seat a profile naming none gets) and a session `leticode` starts for a Claude
-    /// Code conversation. `tests/wired.rs` is the same claim over the real sessions.
+    /// both, and both seats that are not the operator's own name it - a `task` child and a session
+    /// `leticode` starts for a Claude Code conversation. `tests/wired.rs` is the same claim.
     #[test]
     fn todo_read_is_registered_and_both_seats_name_it() {
         let reg = session_registry();

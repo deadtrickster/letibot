@@ -1,9 +1,6 @@
 //! Process state of the machine a placed session's tools run on, asked of the placement's own
-//! backend - the same door a `bash` call of this session goes through, so a host that
-//! cannot be reached refuses by naming the host rather than answering from this box's `/proc`.
-//! The local box keeps its `/proc` fast path: every helper here is for the session whose tools
-//! run elsewhere, and the answers are that machine's, in the shape [`procs::ProcInfo`] already
-//! carries.
+//! backend - the same door a `bash` call goes through, so an unreachable host refuses by naming
+//! it rather than answering from this box's `/proc`. The local box keeps its `/proc` fast path.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,9 +11,8 @@ use crate::backend::{Command, ExecBackend, Output};
 use crate::exec::ProcessHost;
 
 /// The columns the table is read in, in the order [`table`] parses them. The user column is the
-/// machine's own filter - [`table`] asks the machine for its own user - and is dropped on the
-/// parse; `etimes` becomes the age and, in the `start` field a local [`ProcInfo`] carries its
-/// start time in, the half of the remote handle that survives pid reuse.
+/// machine's own filter and is dropped on the parse; `etimes` becomes the age and, in `start`,
+/// the half of the remote handle that survives pid reuse.
 const COLUMNS: &str = "user=,pid=,ppid=,state=,etimes=,pcpu=,rss=,args=";
 
 /// Seconds of slack on the pid-reuse comparison. A process's `etimes` only grows, so a pid whose
@@ -24,10 +20,9 @@ const COLUMNS: &str = "user=,pid=,ppid=,state=,etimes=,pcpu=,rss=,args=";
 /// absorbs the whole-second truncation `etimes` prints.
 const REUSE_SLACK: u64 = 2;
 
-/// One command on the placed machine, through the placement's backend: the same `run` a `bash`
-/// call of this session goes through, confine and all. `Err` is the backend's own words - an
-/// unreachable machine, a refused command - and every caller turns it into a refusal that names
-/// the host. A non-zero exit is NOT an error here: `ps` answers a pid that is not there with one.
+/// One command on the placed machine, through the placement's backend (`Err` is the backend's
+/// own words, turned into a refusal that names the host). A non-zero exit is not an error here:
+/// `ps` answers a pid that is not there with one.
 fn run(backend: &dyn ExecBackend, argv: Vec<String>) -> Result<Output, String> {
     backend
         .run(&Command {
@@ -39,10 +34,8 @@ fn run(backend: &dyn ExecBackend, argv: Vec<String>) -> Result<Output, String> {
 }
 
 /// The placed machine's process table: one round trip, and the machine filters to its own user
-/// the way the local [`procs::all`] lists only this user's processes. `sh` carries the pipeline;
-/// `id -un` is the machine's own word for the user this session's tools run as. Parity with the
-/// local table: pid 1 and zombies are never rows, and the daemon of the DAEMON's box is not here
-/// to exclude - it is on another machine.
+/// the way [`procs::all`] does locally. Parity with the local table: pid 1 and zombies are never
+/// rows, and the daemon of the daemon's box is on another machine, so it is not excluded here.
 pub fn table(backend: &dyn ExecBackend) -> Result<Vec<ProcInfo>, String> {
     let script = format!("ps -eo {COLUMNS} | awk -v u=\"$(id -un)\" '$1==u'");
     let out = run(backend, vec!["sh".into(), "-c".into(), script])?;
@@ -82,11 +75,9 @@ pub fn parse_etimes(text: &[u8]) -> std::collections::HashMap<u32, u64> {
         .collect()
 }
 
-/// Which of these (pid, age in seconds as the machine counted it) are still the same
-/// processes: ONE `ps -p` over all of them, so a `pkill` re-check or a watch poll over ten pids
-/// is one round trip. A pid that is not there is gone; a pid whose age has fallen by more than
-/// the slack has been reused, and is not the process watched - the remote answer to the local
-/// (pid, start time) handle.
+/// Which of these (pid, age as the machine counted it) are still the same processes: ONE `ps -p`
+/// over all of them, so a re-check or a watch poll over many pids is one round trip. A pid that
+/// is not there is gone; one whose age fell by more than the slack was reused.
 pub fn alive_many(backend: &dyn ExecBackend, handles: &[(u32, u64)]) -> Result<Vec<bool>, String> {
     if handles.is_empty() {
         return Ok(Vec::new());
@@ -112,10 +103,9 @@ pub fn alive_many(backend: &dyn ExecBackend, handles: &[(u32, u64)]) -> Result<V
         .collect())
 }
 
-/// Send one signal to one pid of the placed machine, through the machine's own `kill`. The
-/// caller re-checks the age first ([`alive_many`]); this sends. A pid that is not there
-/// (`No such process`) is [`KillRefused::Gone`]; a machine that cannot be reached is an
-/// [`KillRefused::Os`], never Gone - a signal that may have been sent is not "already gone".
+/// Send one signal to one pid of the placed machine, through the machine's own `kill`; the
+/// caller re-checks the age first ([`alive_many`]). A missing pid is [`KillRefused::Gone`], and
+/// an unreachable machine is `Os`, never Gone - a signal that may have been sent is not gone.
 pub fn kill(backend: &dyn ExecBackend, pid: u32, sig: Signal) -> Result<(), KillRefused> {
     if pid <= 1 {
         return Err(KillRefused::Self_);
@@ -140,11 +130,9 @@ pub fn kill(backend: &dyn ExecBackend, pid: u32, sig: Signal) -> Result<(), Kill
     }
 }
 
-/// The rows of a `ps -eo {COLUMNS}` answer as [`ProcInfo`]s: the user column is the machine's
-/// own filter and is dropped, `etimes` becomes the age (and the `start` half of the remote
-/// handle), and `pcpu` - the machine's own lifetime CPU percentage, the same shape
-/// [`ProcInfo::cpu_percent`] computes - is folded back into `cpu_ticks` so the table reads the
-/// number the machine printed. A row that does not parse is dropped, not guessed at.
+/// The rows of a `ps -eo {COLUMNS}` answer as [`ProcInfo`]s: the user column is dropped,
+/// `etimes` becomes the age and `start`, and `pcpu` is folded back into `cpu_ticks` so the
+/// table reads the number the machine printed. An unparseable row is dropped, not guessed at.
 fn parse(text: &[u8]) -> Vec<ProcInfo> {
     String::from_utf8_lossy(text)
         .lines()
@@ -178,12 +166,9 @@ fn parse(text: &[u8]) -> Vec<ProcInfo> {
         .collect()
 }
 
-/// A monitor condition over processes of a PLACED machine: every poll asks that
-/// machine's own table through its [`ProcessHost`], and a poll that cannot reach the machine
-/// keeps watching rather than firing - "all gone" on a host that did not answer would be a lie,
-/// and the TTL is how a watch over a machine that never comes back ends. A failed poll is
-/// silence rather than [`Condition::broke`]: one ssh hiccup must not end a watch over a machine
-/// that will answer again.
+/// A monitor condition over processes of a PLACED machine: every poll asks that machine's own
+/// table through its [`ProcessHost`]. A poll that cannot reach it keeps watching rather than
+/// firing - "all gone" on a silent host would be a lie, and the TTL ends a watch left unanswered.
 pub struct PlacedProcessCondition {
     host: Arc<dyn ProcessHost>,
     /// (pid, age in whole seconds as that machine counted it at declaration) - the remote half

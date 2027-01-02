@@ -28,7 +28,7 @@ fn first_byte(attempt: u32) -> SessionEvent {
     }
 }
 
-/// Eleven failed attempts, and the twelfth send out for 4 s.
+/// A retry ladder that has failed several attempts, with the next send out on its clock.
 fn outage() -> App {
     let mut a = app();
     a.clock(1_000);

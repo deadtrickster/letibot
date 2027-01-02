@@ -237,9 +237,8 @@ fn a_name_that_reads_as_an_id_is_refused() {
 }
 
 /// `--title` is a name a person typed, so a live session of the folder already answering to it is
-/// refused before the socket binds, and the refusal names the holder. The other half of the rule is
-/// that nothing else is refused: a title the tree writes itself is dashed (`Store::put_session`),
-/// which is what keeps a package, a shadow, a reviewer and a restore able to open.
+/// refused before the socket binds, and the refusal names the holder. Nothing else is refused: a
+/// title the tree writes itself is dashed (`Store::put_session`), which lets packages open.
 #[test]
 fn a_title_typed_at_the_start_is_refused_and_names_the_holder() {
     let home = scratch();

@@ -65,9 +65,8 @@ struct Feed {
     #[serde(default)]
     filtered: bool,
     /// The head's own words for this pane, by catalog id: the group headers, the legends and the
-    /// facts a row carries. A guest cannot call the head's catalog, so the head hands it over - and
-    /// an id the map does not carry is this layer's own English, which is what a head with one
-    /// language sends.
+    /// facts a row carries. A guest cannot call the head's catalog, so the head hands it over; an
+    /// id the map does not carry is this layer's own English.
     #[serde(default)]
     words: HashMap<String, String>,
 }
@@ -292,9 +291,7 @@ impl<'a> Ctx<'a> {
         for (i, s) in feed.sessions.iter().enumerate() {
             // An archived row is in the feed and not in the tree: it is drawn flat under its own
             // group, so it must not be a parent here, a member of a project, or the row this head
-            // is standing in - a row that was in the tree and in the group would be drawn twice. A
-            // SOURCE is the exception: the head put it back because a fork names it, and the forks
-            // hang under it in the fork's own project.
+            // is standing in. A SOURCE is the exception, put back because a fork names it.
             if s.bucket == letibot_plugin::sessions::ARCHIVED_BUCKET {
                 archived.push(i);
                 continue;

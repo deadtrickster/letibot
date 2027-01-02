@@ -335,9 +335,9 @@ fn origin_is_scheme_host_and_port() {
 }
 
 /// The VM facts a start needs to choose host-or-VM ride on the same probe as the load numbers:
-/// the taps the box made, and how many of them carry a guest. A box that answers no tap lines is
-/// unknown, not full, and unknown refuses nothing. `vm_ready` declines the box with no tap at all
-/// and grants the one with a tap nobody holds; everything in between is left for `vm_free`.
+/// the taps the box made and how many carry a guest. A box answering no tap lines is unknown, not
+/// full, and unknown refuses nothing; `vm_ready` declines the box with no tap and grants one with a
+/// free tap.
 #[test]
 fn the_snapshot_carries_the_vm_facts_a_start_needs() {
     let f = FakeFleet::new();
@@ -406,9 +406,8 @@ fn the_snapshot_carries_the_vm_facts_a_start_needs() {
 }
 
 /// An unread busy count is not the same fact as nothing held. The decline may lean on `vm_free`,
-/// which treats it as zero because an unknown box refuses nothing; a GRANT may not, or the ladder
-/// would promise a guest a tap that may already carry one and the start would wait minutes to die
-/// in `firecode up`.
+/// which treats it as zero; a GRANT may not, or the ladder would promise a guest a tap that may
+/// already carry one and the start would die in `firecode up`.
 #[test]
 fn a_grant_needs_the_busy_count_read_and_not_the_taps_alone() {
     let read = |vm_taps, vm_busy| ProbeFacts {

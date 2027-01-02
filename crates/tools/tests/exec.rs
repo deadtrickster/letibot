@@ -600,10 +600,8 @@ fn the_exec_surface_of_each_role_is_exactly_what_was_decided() {
     }
 
     // `coder` names the exec surface by decision, and this is an exact set rather than a
-    // contains-check: a role that quietly grew a tool alongside it would pass the latter.
-    //
-    // The job verbs travel with the shell ([`letibot_tools::runtime::BESIDE_BASH`]) and go away
-    // with it.
+    // contains-check: a role that quietly grew a tool alongside it would pass the latter. The
+    // job verbs travel with the shell ([`letibot_tools::runtime::BESIDE_BASH`]) and go with it.
     let coder = roles::m2_coder();
     let coder_exec: Vec<&str> = EXEC_TOOLS
         .iter()

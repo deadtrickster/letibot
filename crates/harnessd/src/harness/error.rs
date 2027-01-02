@@ -24,9 +24,8 @@ pub enum HarnessError {
         unit: String,
         ledger: (u64, u64),
         /// What `git status --porcelain` said about the workspace at the moment of the wall. The
-        /// sentence about committed work is git's answer and not this daemon's claim: a wall
-        /// reached with 28 files uncommitted was reported as *everything produced is committed*,
-        /// and that is the one thing an operator must be able to trust.
+        /// sentence about committed work is git's answer and not this daemon's claim: whether the
+        /// work is committed is the one thing an operator must be able to trust in that row.
         work: Worktree,
     },
     /// The progress check fired: `stall_rounds` consecutive rounds produced nothing this turn had not
@@ -54,10 +53,9 @@ pub enum HarnessError {
     SeatWait {
         said: String,
     },
-    /// The daemon this turn runs in is leaving - its bounded scope is at its age - and the turn
-    /// ended at its own round boundary rather than under the scope's wall-clock bound mid-round.
-    /// Not a failure of the work: the session comes back in a fresh scope and the rows this turn
-    /// wrote are already in the store. `said` names the bound.
+    /// The daemon this turn runs in is leaving: its bounded scope is at its age. The turn ended at
+    /// its own round boundary, not mid-round under the scope's bound - not a failure of the work:
+    /// the session comes back in a fresh scope with this turn's rows stored. `said` names it.
     DaemonRestart {
         said: String,
     },

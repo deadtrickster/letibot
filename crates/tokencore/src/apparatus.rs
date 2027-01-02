@@ -112,9 +112,8 @@ fn flag(name: &str) -> bool {
 }
 
 /// `Some(())` when something is answering on `addr` (`host:port`) right now, else the skip - or
-/// the failure [`required`] makes of it. A SHORT connect and no request, so a test that needs a
-/// server asks before it spends a turn: the alternative is a timeout measured in minutes, which
-/// reads as a hang rather than as missing apparatus.
+/// the failure [`required`] makes of it. A SHORT connect and no request, so a test asks before it
+/// spends a turn: the alternative is a timeout that reads as a hang, not missing apparatus.
 pub fn probe(what: &str, addr: &str) -> Option<()> {
     probe_given(what, addr, required(), answers(addr))
 }

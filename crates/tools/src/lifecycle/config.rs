@@ -299,7 +299,7 @@ struct FirecodeTable {
 
 /// What the box's `[firecode]` table says about the reaper, with the tree's own answers where the
 /// file says nothing: 150 GiB of state, nothing older than two weeks, and two pooled VMs per
-/// project. Item 5 of the wiring hands each of them to firecode verbatim.
+/// project. The wiring hands each of them to firecode verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirecodePolicy {
     pub budget: String,

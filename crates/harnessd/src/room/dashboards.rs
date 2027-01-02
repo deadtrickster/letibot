@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use letibot_room::Server;
 
-/// How often every dashboard is passed over. Publishing is rarer: on change, at most every 30 s.
+/// How often every dashboard is passed over. Publishing is rarer: on change, and rate-limited.
 const EVERY: Duration = Duration::from_secs(5);
 
 pub fn spawn(server: Server, stop: Arc<AtomicBool>) {

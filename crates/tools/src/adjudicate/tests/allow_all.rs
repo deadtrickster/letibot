@@ -1,7 +1,6 @@
-//! A point that admits everything asks nobody, whatever the class of the call. The card
-//! this is filed for was "asks every time: it runs code the agent wrote, and this host has no
-//! boundary" - a venv python outside the worktree, put to the seat before every suite run, in a
-//! session the operator had put at allow-all. The rule (operator, twice): allow-all is literal.
+//! A point that admits everything asks nobody, whatever the call's class: allow-all is literal.
+//! That includes a venv python outside the worktree, whose code the agent wrote on a host with no
+//! boundary.
 
 use super::*;
 
@@ -125,8 +124,8 @@ fn a_reviewers_limits_do_not_outrank_a_point_that_admits_everything() {
         );
         assert_eq!(asked.0.load(Ordering::SeqCst), 0, "a card was raised");
     }
-    // And the limits still hold where they held: a reviewer at `writes-allowed` running a venv
-    // outside its clone asks, exactly as before this file existed.
+    // And the limits still hold: a reviewer at `writes-allowed` running a venv outside its clone
+    // still asks.
     let asked = Counted::default();
     let mut g = gate(crate::mode::Mode::WRITES_ALLOWED, asked.clone())
         .with_reviewer_limits(true)

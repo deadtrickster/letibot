@@ -201,10 +201,8 @@ fn kind_mark(kind: &str) -> &'static str {
 }
 
 /// The members to list: the chat targets first, each group by name. The default leaves out three
-/// kinds the operator does not chat with - whoever is not connected, the room's own coordinator
-/// and its agents, and the seats the coordinator says nobody has heard from in a day - and `all`
-/// (the roster key) brings all of them back, the folded connected ones before the offline ones.
-/// Returns the shown and how many are folded away.
+/// kinds the operator does not chat with (not connected, the room's coordinator and agents, and
+/// seats unheard from in a day); `all` brings them back, connected before offline.
 fn ordered<'a>(
     members: &'a [Member],
     all: bool,
@@ -434,11 +432,9 @@ fn pin_summary(seq: u64, pin: &Pinned, names: &BTreeMap<String, String>) -> Stri
     format!("#{seq} {author}: {}", first.trim())
 }
 
-/// A queue's three counts in words, the zeros left out and the operator's first (US-116): `0w 0g 1p`
-/// was three letters nothing on the pane explained, and the column is too narrow for all three
-/// spelled out - so what stands is what a person can act on, `1 on you · 1 in gate · 2 waiting`, and
-/// the head of the row keeps the first of them where the edge cuts the rest. A queue with nothing in
-/// it says so.
+/// A queue's three counts in words, zeros left out and the operator's first: the column is too
+/// narrow for all three spelled out, so what stands is what a person can act on. The head of the
+/// row keeps the first where the edge cuts the rest, and a queue with nothing in it says so.
 fn queue_counts(r: &crate::app::queue_rows::QueueRepo) -> String {
     let mut parts: Vec<String> = Vec::new();
     for (n, word) in [
@@ -457,10 +453,9 @@ fn queue_counts(r: &crate::app::queue_rows::QueueRepo) -> String {
 }
 
 impl RoomsView {
-    /// Where a line typed in the rooms view goes, for the composer's edge to say (US-54): the
-    /// channel's own name for a room or a dm, and nothing for the two channels that hold the line
-    /// instead of sending it. `/rooms` landed a repo session in the host room with the composer
-    /// looking exactly as it does for a prompt, so the next Enter was a post to the fleet.
+    /// Where a line typed in the rooms view goes, for the composer's edge to say: the channel's own
+    /// name for a room or a dm, and nothing for the two channels that hold the line instead of
+    /// sending it.
     pub(crate) fn posting_to(&self) -> Option<String> {
         match self.selected()? {
             Chan::Room(id) => Some(match id.strip_prefix("project/") {
@@ -480,10 +475,9 @@ impl RoomsView {
         if let Chan::Room(id) = c
             && let Some(r) = self.rows.iter().find(|r| &r.id == id)
         {
-            // ONE number for `here` across the pane (US-116): the roster's chat targets, which is
-            // what the member column and the strip draw. The list's `members` counts every
-            // participant the room knows, offline ones too, and the header said `34 here` over a
-            // column that said `33 here`.
+            // ONE number for `here` across the pane: the roster's chat targets, which is what the
+            // member column and the strip draw. The list's `members` counts every participant the
+            // room knows, offline ones too.
             let here = self.roster.get(id).map_or(r.members, |m| {
                 m.iter().filter(|m| m.chatable()).count() as u64
             });
@@ -760,9 +754,8 @@ impl App {
     }
 
     /// The chat column: the selected channel as a stream of message blocks, and the sends of ours
-    /// that have not landed. The first message entry's `seq` comes back with the rows because a page
-    /// of older messages arriving above must not move the reader, and so does the line the unread
-    /// divider is drawn on, because a channel opens there.
+    /// that have not landed. The first message entry's `seq` comes back with the rows because a
+    /// page above must not move the reader, and so does the unread divider.
     fn rooms_body(&self, rw: usize) -> Body {
         let Some(c) = self.rooms.selected() else {
             // The selected channel is gone rather than empty, and the sentence says which:
@@ -779,8 +772,7 @@ impl App {
         }
         // The channel as a layer sees it: what a message means is the layer's to say - a chat
         // plugin's when one answers, the adapter's when none does - and this pane draws the stream
-        // it answers without ever reading a `Msg`. What the layer's window could not carry is the
-        // one exception: the head holds those messages, so it draws them itself.
+        // it answers without reading a `Msg`. Messages the layer's window missed, the head holds.
         let names = self.rooms_names();
         let mut stream = self.chat_stream(&c, &names);
         // Every dm on the box is many conversations in one column, so each pair gets a rule with

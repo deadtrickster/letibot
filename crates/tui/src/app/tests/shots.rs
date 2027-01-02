@@ -1,7 +1,6 @@
-//! The frames the 12-24 sweep's findings were judged by, written as ANSI for a pane screenshot:
-//! `LETIBOT_SHOTS_DIR=/path cargo test -p letibot-tui --lib shots -- --ignored` writes one file per
-//! scene per size (`<scene>-<w>x<h>.ansi`), each a frame the head drew in colour. Ignored by default:
-//! it asserts nothing, and a gate that ran it would pass a test that proved nothing.
+//! The frames written as ANSI for a pane screenshot: `LETIBOT_SHOTS_DIR=/path cargo test -p
+//! letibot-tui --lib shots -- --ignored` writes one file per scene per size, each a frame the head
+//! drew in colour. Ignored by default: it asserts nothing, so a gate would prove nothing.
 
 use super::*;
 
@@ -308,10 +307,9 @@ fn write_the_shots() {
     a.visibility = Visibility::starting();
     a.invalidate_history();
 
-    // The 12-29 card: an edit to a note whose third context line is a paragraph long enough to
-    // wrap several times at 80 columns. The change - a blank line and three lines of text - has
-    // to be on the card, and the seam has to say what the fold hid. Its own session, so the row
-    // is the only thing on the frame and the session above it keeps its own find bar.
+    // An edit to a note whose third context line is a paragraph long enough to wrap several times
+    // at 80 columns: the change has to be on the card, and the seam has to say what the fold hid.
+    // Its own session, so the row is the only thing on the frame.
     let mut note = the_session();
     note.apply(ServerFrame::Event(env(
         3,

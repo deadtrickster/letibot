@@ -31,11 +31,9 @@ fn the_real_list() -> Vec<String> {
         .collect()
 }
 
-/// A launcher fixture: a `letibot-multi` that answers `--verbs` from `list` and `--check-word` from
-/// the real binary, a `harnessd` that records its argv, and the directories the launcher insists on.
-/// The list is the fixture's because the drift this file exists for is a verb the multicall grew and
-/// the launcher has no arm for; the door is the real one because the rule it answers is the rule
-/// that ships, and a stub would test the stub.
+/// A launcher fixture: a `letibot-multi` answering `--verbs` from `list` and `--check-word` from
+/// the real binary, a `harnessd` that records its argv, and the directories the launcher insists
+/// on. The list is the fixture's so a grown verb with no launcher arm shows as drift.
 struct Fixture {
     dir: PathBuf,
     calls: PathBuf,
@@ -183,10 +181,9 @@ fn a_word_that_is_not_a_verb_is_still_a_prompt() {
     );
 }
 
-/// As the operator met it: `letibot whereis` is not a command, and it printed the daemon's
-/// start-up lines and opened a session on the word. A first argument shaped like a command and
-/// answered by nothing is a typo, and a typo is refused with the list and the nearest verb — with
-/// nothing started, because a started session is a billed turn the model is asked to make sense of.
+/// `letibot whereis` is not a command: a first argument shaped like a command and answered by
+/// nothing is a typo, refused with the list and the nearest verb - and nothing started, because a
+/// started session is a billed turn the model is asked to make sense of.
 #[test]
 fn an_unknown_word_is_refused_and_nothing_starts() {
     let f = Fixture::new("unknown-word", &the_real_list());

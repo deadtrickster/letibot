@@ -1,8 +1,6 @@
-//! A session started with the development-channels flag already has its room messages pushed into it
-//! as channel frames. The plugin's `room-wait` is then a second wake on a second connection of the
-//! same seat, so the bridge marks the session and the waiter steps aside: exit 40, nobody connected.
-//! The channel delivers what it decides to push, which is `to_me` - a seat asking for more is not
-//! delivered by it and keeps its waiter.
+//! A session started with the development-channels flag already has its room messages pushed into
+//! it as channel frames. The plugin's `room-wait` is then a second wake on a second connection, so
+//! the bridge marks the session and the waiter steps aside; the channel pushes `to_me` only.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

@@ -1,8 +1,6 @@
-//! A session stopped at the context wall must not take the daemon with it.
-//!
-//! The wall asks for a compaction, whose summary turn is a model call, and the operator stops
-//! the session inside it. The stop is served on the daemon's one worker, so an unbounded wait on
-//! the session's thread would stall every later duty behind a model that may never answer.
+//! A session stopped at the context wall must not take the daemon with it: the wall's compaction
+//! is a model call, and an unbounded wait on the session's thread would stall the daemon's one
+//! worker behind a model that may never answer.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,7 +25,7 @@ const SECOND: &str = "s-after-stop";
 /// moving on and a failure is the daemon standing still.
 const BOUND: Duration = Duration::from_secs(30);
 
-/// The measured OpenAI-shaped refusal, verbatim: the provider owns the window and says so, which
+/// The OpenAI-shaped refusal, verbatim: the provider owns the window and says so, which
 /// is the wall (`context_length_refusal` reads this shape). Not a 200 with an error in it.
 const WALL: &str = "This model's maximum context length is 1048576 tokens. However, you requested \
                     1463497 tokens (1463497 in the messages, 0 in the completion). Please reduce \
@@ -159,8 +157,8 @@ fn a_session_stopped_at_the_wall_does_not_wedge_the_daemon() {
         "the close of the stopped session never returned"
     );
     // A session somebody starts next: its open is the worker's, so it is behind whatever the
-    // worker is waiting for. `/models` is the head's own test of that - a switch it never hears
-    // about is the 120 s silence the operator saw.
+    // worker is waiting for. `/models` is the head's own test of that: a switch it never hears
+    // about is a silence.
     let second = probe(BOUND, {
         let registry = registry.clone();
         let cfg = cfg.clone();

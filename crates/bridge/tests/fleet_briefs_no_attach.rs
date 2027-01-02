@@ -79,8 +79,8 @@ fn daemon_on(run: &Path, workspace: &str) -> (Arc<Registry>, PathBuf, ServerHand
 }
 
 /// A listing read the seatless way is a read and nothing else: the row is there, live, and the
-/// session never had a head. The metric the attach used to record is a tap on `HeadAttached`, so
-/// no event on the hub's log is the same fact the metric would have shown.
+/// session never had a head. An attach is recorded as a tap on `HeadAttached`, so no event on
+/// the hub's log is the same fact.
 #[test]
 fn the_listing_reads_a_daemon_without_seating_a_head() {
     letibot_testenv::isolate_data();
@@ -182,8 +182,8 @@ fn an_old_daemon_is_asked_the_old_way_and_probed_once() {
                 };
                 if first.get("frame").and_then(|f| f.as_str()) == Some("session_briefs") {
                     briefs_seen.fetch_add(1, Ordering::SeqCst);
-                    // What a build before the frame does with it: nothing to say, and the socket
-                    // goes. The listing reads that as "ask again the way you used to".
+                    // A build that does not know the frame says nothing and the socket goes;
+                    // the listing reads that as "ask again".
                     drop(stream);
                     return;
                 }

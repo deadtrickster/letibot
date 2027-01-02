@@ -64,9 +64,8 @@ fn pump_once(link: &mut Link, a: &mut App, path: &std::path::Path) {
     }
 }
 
-/// Read until nothing new arrives, so a frame already on the socket has landed before
-/// anything is asserted about it. The quiet window is measured, not counted in polls: four ticks of
-/// a 2 ms wait are not the same 100 ms as four ticks of a 25 ms sleep.
+/// Read until nothing new arrives, so a frame already on the socket has landed before anything is
+/// asserted about it. The quiet window is measured, not counted in polls.
 fn settle(link: &mut Link, a: &mut App) {
     let mut seq = a.seq;
     let mut quiet_since = Instant::now();
@@ -337,8 +336,7 @@ fn a_head_survives_its_daemon_and_resumes_from_the_seq_it_had() {
     assert_eq!(a.resyncs, 0, "no `Resync` was sent, so none may be counted");
     assert!(recovered.contains("daemon is back"), "{recovered}");
     // A resume fills a gap; it does not drill one: every row here came with its body, and a resume
-    // replays every event past the read mark. The substring is the CURRENT wording - a test that
-    // looks for text the code no longer has passes against any string, including a wrong one.
+    // replays every event past the read mark.
     assert!(
         !recovered.contains("never filled"),
         "a resume left a row with no body: {recovered}"
@@ -491,10 +489,9 @@ fn a_reconnecting_head_lands_on_the_session_it_is_in_not_the_daemons_current_one
     let _ = std::fs::remove_file(&path);
 }
 
-/// A daemon that leaves and comes back, and READS the retry: the fact under test is what reached
-/// it, so every frame of the second connection is handed to the test. The first connection goes
-/// the moment the person walks away, which is what makes the focus-out below a word said on a LIVE
-/// link — a head whose link is down sends nothing at all, and correctly so.
+/// A daemon that leaves and comes back, and READS the retry: every frame of the second link is
+/// handed to the test. The first connection goes when the person walks away, so the focus-out
+/// below is a word said on a live link — a head whose link is down sends nothing at all.
 fn daemon_that_leaves_when_the_person_does(
     path: PathBuf,
 ) -> std::sync::mpsc::Receiver<ClientFrame> {
@@ -555,9 +552,8 @@ fn step_with_read(link: &mut Link, a: &mut App, raw: &[u8]) {
 }
 
 /// Tick and collect until the daemon has read what the test is looking for. The head's write is
-/// synchronous inside a tick and both threads are in this process, so ten seconds is a hang and
-/// not a wait; what the daemon did read comes back, so a failure names the frames instead of the
-/// absence. The pump is the loop's own: a wait that does not tick waits for ever.
+/// synchronous inside a tick and both threads are in this process, so the deadline is a hang, not
+/// a wait; what the daemon did read comes back, so a failure names the frames.
 fn frames_read(
     link: &mut Link,
     a: &mut App,
@@ -591,12 +587,9 @@ fn said_visible(f: &ClientFrame) -> Option<bool> {
     }
 }
 
-/// A reconnect is a NEW connection, possibly to a different daemon, and the head learns its
-/// protocol from the new `Hello`. Every frame a version is asked for is gated on that number,
-/// `HeadVisibility` — which of the daemon's queues this session's next request joins — and the
-/// session's shared selection among them. `start_attach` leaves the number at 0 and the drain used
-/// to take the head id alone, so a head that had reconnected once said nothing of either for the
-/// rest of its life, whatever its terminal did.
+/// A reconnect is a NEW connection, possibly to another daemon, and the head learns its protocol
+/// from the new `Hello`. Every frame a version asks is gated on that number, `HeadVisibility`
+/// — which of the daemon's queues this session's next request joins — and the shared selection.
 #[test]
 fn a_reconnected_head_says_its_word_and_asks_for_the_selection_again() {
     let path = socket_path("seated-again");
@@ -634,10 +627,9 @@ fn a_reconnected_head_says_its_word_and_asks_for_the_selection_again() {
         |fs| fs.iter().any(|f| said_visible(f) == Some(false)),
     );
 
-    // The daemon is gone and the head has to NOTICE it, from its reader thread ending - a head
-    // at rest writes nothing, so a closed socket is the case nothing else detects. Waiting for
-    // the retry first is the trap: `!a.detached()` is true before the head has seen anything, so
-    // the assert below passes without a reconnect and the new connection is never opened.
+    // The daemon is gone and the head has to NOTICE it, from its reader thread ending: a head at
+    // rest writes nothing, so a closed socket is the case nothing else detects. Waiting for a retry
+    // first is the trap: `!a.detached()` is true before the head has seen anything.
     let deadline = Instant::now() + PATIENCE;
     while Instant::now() < deadline && !a.detached() {
         step(&mut link, &mut a);

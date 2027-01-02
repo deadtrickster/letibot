@@ -1,11 +1,6 @@
 //! A child that ends its turn over a job it started has not answered: it is turned back at once,
-//! with the job named, and only then does its answer go up - at every placement, and to the bound
-//! the plan check keeps.
-//!
-//! The model is a loopback chat-completions stub on the byte vocabulary, so this file needs no
-//! GGUF and no model file; the jobs are a planted list, because this daemon's own process host is
-//! a cgroup v2 tree that a test box may not have, and the schedule is the subject here and not the
-//! host. One test, because `XDG_CONFIG_HOME` is process-global and it is how the stub is reached.
+//! with the job named, and only then does its answer go up. The model is a loopback stub on the
+//! byte vocabulary, and the jobs are a planted list because a test box may have no cgroup v2 tree.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -160,7 +155,7 @@ fn rows_of(hub: &Hub, speaker: Who) -> Vec<String> {
         .collect()
 }
 
-/// The whole of the rule, measured once: the turn-back, the answer that follows it, and the bound.
+/// The whole rule: the turn-back, the answer that follows it, and the bound.
 #[test]
 fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-child-jobs");
@@ -344,11 +339,9 @@ fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
         "a wake rung on a turned-back child is the next thing its loop takes"
     );
 
-    // And the ending that goes up when the bound is spent: a child that still HOLDS a job has not
-    // finished. The read is the child's own store - `Store::open_processes`, the query a restart's
-    // supervisor reads - because this box has no cgroup v2 subtree to run a real job in, so the job
-    // is its row. `record_start` writes that row as the tool's call finishes, which is before the
-    // turn ends, so this is the state the ending turn is in.
+    // The ending that goes up when the bound is spent: a child that still holds a job has not
+    // finished. The read is `Store::open_processes`, the query a restart's supervisor reads, since
+    // this box has no cgroup v2 subtree; `record_start` writes the row before the turn ends.
     let store =
         letibot_tokencore::store::Store::open(&scratch.join("sessions.db")).expect("the store");
     store
@@ -397,9 +390,8 @@ fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
 }
 
 /// The decision itself: nothing running is no notice, one job is one notice, and the same notice
-/// twice is not news - the metronome rule the plan check keeps, one subject over. The notice's own
-/// words are the HOLD's: a child that ends its turn over a job has not answered,
-/// so telling it to wait, or to answer again, tells it to do what ends the wait.
+/// twice is not news - the plan check's metronome rule, one subject over. The notice's words are
+/// the hold's: a child that ends its turn over a job has not answered.
 #[test]
 fn a_running_job_is_turned_back_once_and_the_same_job_is_not_said_twice() {
     use letibot_tools::runtime::Seat;

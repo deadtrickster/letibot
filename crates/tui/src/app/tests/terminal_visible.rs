@@ -1,14 +1,6 @@
-//! The head's word about whether the person is looking at this window, which the daemon turns
-//! into priority. Two terminal reports say it and they disagree by design: `?1004` focus says
-//! which window has the keyboard, mode 2033 says whether the surface is on screen at all
-//! (Ghostty's is occlusion — a covered or minimised window says so while holding the keyboard).
-//! The rule is the conjunction: hidden if either has said its negative, and a terminal that
-//! never speaks 2033 keeps the focus rule it always had. The drawn `priority ` mark reads the
-//! same answer (`priority_mark.rs`).
-//!
-//! These drive `Key::Visibility` directly; the bytes that make it are
-//! `focus_reports_and_the_background_reply_are_keys_not_text` in `keys/input.rs`, and the mode is
-//! switched on by rano (`Features::visibility`, `tests/visibility_2033.rs` there).
+//! The head's word about whether the person is looking at this window, which the daemon turns into
+//! priority. `?1004` focus and mode 2033 occlusion disagree by design; the rule is the conjunction:
+//! hidden if either said its negative, and a terminal that never speaks 2033 keeps the focus rule.
 
 use super::*;
 
@@ -29,10 +21,9 @@ fn a_covered_window_is_hidden_while_it_holds_the_keyboard() {
     assert!(!a.head_visible());
 }
 
-/// The other order, and the other half of the conjunction: `potentially_visible` is not
-/// `focused`. A window that is on screen but does not have the keyboard is still falling
-/// towards batch on the daemon's grace, and a report that arrived after the focus-out must not
-/// pull it back up.
+/// The other order, and the other half of the conjunction: `potentially_visible` is not `focused`.
+/// A window on screen without the keyboard is still falling towards batch on the daemon's grace, so
+/// a report arriving after the focus-out must not pull it back up.
 #[test]
 fn a_visible_surface_does_not_undo_a_focus_out() {
     let mut a = app();

@@ -373,9 +373,8 @@ pub fn path_span(root: Option<&str>, text: &str, style: Style) -> Span {
 }
 
 /// [`path_span`] linked AT a line: the text stays the path, the URL carries `path:LINE`, so the
-/// reader opens the change where it is rather than the top of the file. `line` 0 is no line.
-/// The `:LINE` is this head's own, added after the encoding, and both readers of it -
-/// `links::file_target` and `ranolinks::RanoLinks::local_file` - split it before decoding.
+/// reader opens the change where it is; `line` 0 is no line. The `:LINE` is this head's own,
+/// added after the encoding, and both readers of the URL split it before decoding.
 pub fn path_span_at(root: Option<&str>, text: &str, line: usize, style: Style) -> Span {
     match root.and_then(|r| rano::term::links::file_url(r, text)) {
         Some(url) if line > 0 => Span::styled(text, style.link(format!("{url}:{line}"))),
@@ -638,7 +637,7 @@ impl BlockCache {
 
     /// The two halves as a frame draws them. The prefix ends with a blank row so the halves
     /// concatenate, and when the tail is empty that blank is the document's LAST row: the view
-    /// stops before it, decorated or not - a decorated blank is no longer the empty string.
+    /// stops before it, decorated or not, since a decorated blank is not the empty string.
     fn in_view(&self) -> (&[String], &[String]) {
         let blank = self.decor.apply("");
         let mut kept = self.stable_rows.len();

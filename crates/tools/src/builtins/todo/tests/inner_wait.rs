@@ -1,7 +1,6 @@
-//! A `wait_on` written INSIDE the `todos` entry it is for. The wait is normalized to the shape the
-//! top-level list takes, so it rides the same checks and the same one write; what these tests pin is
-//! the half normalization owns - which row the wait lands on, and what a wait that cannot agree
-//! with its row costs.
+//! A `wait_on` written inside the `todos` entry it is for. The wait is normalized to the top-level
+//! shape so it rides the same checks and the same one write; these tests pin which row it lands on
+//! and what a wait that cannot agree with its row costs.
 
 use super::*;
 

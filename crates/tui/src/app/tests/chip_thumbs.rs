@@ -1,8 +1,6 @@
 //! The composer's image chips as thumbnails: the bytes sent once when a chip goes in, the
-//! placeholder rows above the composer box while it lives, the delete when the chip is gone, and
-//! today's text chip wherever the terminal speaks no kitty graphics. The rows are ordinary text;
-//! a capture of the pane shows their `PLACEHOLDER` marks, never the picture itself - the picture
-//! is what a kitty terminal paints into those cells from the bytes it holds.
+//! placeholder rows above the composer box while it lives, the delete when the chip is gone, and a
+//! text chip where no kitty graphics exist. A capture shows the marks, never the picture itself.
 
 use super::*;
 use crate::app::attachments::{FakeClipboard, Read};
@@ -314,10 +312,9 @@ fn a_picture_that_does_not_decode_stays_text() {
     assert!(a.take_image_uploads().is_empty());
 }
 
-/// The pane look at 80 and 200 columns. A capture shows the placeholder MARKS and never the
-/// picture - a kitty terminal paints the image into those cells from the bytes it holds, and no
-/// text capture carries that. With `CHIP_THUMB_DUMP=1` the frames print, which is as close to
-/// looking at the pane as a headless test reaches.
+/// The pane look at 80 and 200 columns. A capture shows the placeholder marks and never the
+/// picture - a kitty terminal paints the image into those cells from the bytes it holds. With
+/// `CHIP_THUMB_DUMP=1` the frames print.
 #[test]
 fn the_strip_at_80_and_200_columns() {
     for w in [80usize, 200] {

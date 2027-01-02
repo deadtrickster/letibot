@@ -78,7 +78,7 @@ fn stamp(ts: u64) -> Option<u64> {
     (ts != 0).then_some(ts)
 }
 
-/// The door's wait for a round's first byte (R514): what the door last said about its own queue,
+/// The door's wait for a round's first byte: what the door last said about its own queue,
 /// and the last prefill frame. One per SEND, so a retry starts it over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DoorWait {
@@ -198,7 +198,7 @@ pub struct Fold {
     at: Option<(Phase, Option<u64>)>,
     /// The calls still running, in the order they started: the newest is the one that blocks.
     running: Vec<RunningTool>,
-    /// The round's first byte arrived (R523): a delta on any channel, or a counter that moved.
+    /// The round's first byte arrived: a delta on any channel, or a counter that moved.
     round_saw_byte: bool,
     /// … and it was a delta, which named a channel.
     round_saw_delta: bool,
@@ -227,10 +227,9 @@ pub struct Held {
     pub fed_ms: u64,
 }
 
-/// How long since a head of this server folded an event makes that head suspect: a status read
-/// takes a snapshot over a stalled head's head past this. A quiet turn folds nothing for as long
-/// as a call runs, and a snapshot from such a turn is never newer than the fold, so the bound
-/// only ever fires on a head that is missing events.
+/// How long since a head folded an event makes it suspect: a status read takes a snapshot over
+/// a stalled head past this. A quiet turn folds nothing while a call runs, and its snapshot is
+/// never newer than the fold, so the bound fires only on a head missing events.
 pub const FED_STALE_MS: u64 = 5_000;
 
 /// How a session's fold is being fed, as a status read finds it.
@@ -297,7 +296,7 @@ impl Fold {
                 self.round_saw_delta = false;
                 self.at = Some((Phase::Prefill, stamp(ts)));
             }
-            // R711: the round is not sent while every seat on the door works. Said once per wait;
+            // The round is not sent while every seat on the door works. Said once per wait;
             // what ends it is the send (`FirstByte`) or the turn's own ending.
             SessionEvent::Warning { code, .. } if code == SEAT_WAIT && self.turn_id.is_some() => {
                 self.door = None;
@@ -326,7 +325,7 @@ impl Fold {
                 }
             }
             SessionEvent::PromptProgress { progress, .. } => {
-                // R523: a frame after the round's first byte is not the prefill, whatever it says.
+                // A frame after the round's first byte is not the prefill, whatever it says.
                 if self.round_saw_byte {
                     return;
                 }
@@ -340,10 +339,9 @@ impl Fold {
                 d.settle(ts);
             }
             SessionEvent::TokensGenerated { .. } => {
-                // The counter moves once the door produces (R523's door), so the wait is over
-                // whatever the head saw of it. Before any delta names a channel the best word is
-                // thinking: the frames that decode only a marker come first on a reasoning door,
-                // and the first delta corrects this within a frame.
+                // The counter moves once the door produces, so the wait is over whatever the
+                // head saw. Before any delta names a channel the best word is thinking: a
+                // reasoning door's first frames decode only a marker, corrected within a frame.
                 if !self.round_saw_byte {
                     self.round_saw_byte = true;
                     self.door = None;
@@ -452,11 +450,9 @@ impl Fold {
         })
     }
 
-    /// What a snapshot says, for a head that attached into the middle of a turn: the same
-    /// reading the live fold would have arrived at, minus what only the events carry - which
-    /// channel streamed last, whether the door is holding the request, when a prefill or a
-    /// channel began - so the phases are conservative. Only a running call and a seat wait have
-    /// a start; the turn's own never stands in, since a turn can be hours older than its phase.
+    /// What a snapshot says for a head that attached mid-turn: the live fold's reading minus
+    /// what only events carry, so phases stay conservative. Only a running call and a seat wait
+    /// have a start; the turn's own never stands in, since it can be hours older than its phase.
     pub fn from_snapshot(s: &Snapshot) -> Fold {
         let mut fold = Fold {
             seq: s.seq,
@@ -513,12 +509,9 @@ impl Fold {
         fold
     }
 
-    /// Read a snapshot against this fold, by how the fold is being fed ([`Fed`]). A snapshot from
-    /// before the fold's last event says nothing the fold has not seen. Otherwise the snapshot
-    /// wins with no head on the session, wins over a head that has folded nothing for a while,
-    /// and - at the fold's own seq, the same instant - wins when it names another turn: however
-    /// the daemon ids a turn's rounds ([`Fold::same_turn`]). A folding head is otherwise newer
-    /// than any snapshot of its turn within a moment, and keeps what only its events could tell.
+    /// Read a snapshot against this fold, by how it is fed ([`Fed`]): older than the fold's last
+    /// event says nothing new; else it wins with no head, over a late one, or at equal seq when it
+    /// names another turn ([`Fold::same_turn`]); a live folding head keeps its own reading.
     pub fn seed(&mut self, s: &Snapshot, fed: Fed) {
         let newer = match fed {
             Fed::Nobody => s.seq >= self.seq,
@@ -681,7 +674,7 @@ mod tests {
     }
 
     /// A round opens, the door is sent, a frame that moves is the prefill, and the first delta
-    /// ends it on the channel it named - R523, with a late frame that changes nothing.
+    /// ends it on the channel it named, with a late frame that changes nothing.
     #[test]
     fn a_round_opens_prefills_and_then_streams() {
         let mut d = Drive::new();
@@ -770,7 +763,7 @@ mod tests {
         );
     }
 
-    /// A counter that moves before any delta is the round's first byte too (R523): the wait row
+    /// A counter that moves before any delta is the round's first byte too: the wait row
     /// comes down, with or without a send the head saw, and the first delta names the channel.
     #[test]
     fn a_moving_counter_ends_the_wait_and_the_first_delta_names_the_channel() {

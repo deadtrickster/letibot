@@ -1,8 +1,6 @@
-//! The rows a folded diff card spends its budget on. The card has eight rows and a diff has a
-//! fixed order, and keeping the diff's FIRST rows let one wrapped context paragraph spend the
-//! budget on context while the change the card exists to show fell off the bottom (the operator's
-//! 12-29 card: a hunk header, three context lines, one blank `+`, and `… +5 diff rows` over the
-//! added text). These are the rules the budget is answerable for.
+//! The rows a folded diff card spends its budget on. Keeping the diff's first rows let one wrapped
+//! context paragraph spend the budget on context while the change the card exists to show fell off
+//! the bottom; these are the rules the budget is answerable for.
 
 use super::*;
 use crate::ui::{CARD_ROWS, Hidden};
@@ -29,10 +27,9 @@ fn the_operators_note() -> ToolEditExcerpt {
     }
 }
 
-/// A file with three lines of context, twelve lines rewritten and three more, at 80 columns: more
-/// than a card has rows, with context on both sides of the change to take it. The words say which
-/// row is which - `keep` is context, `old` is what the change removed, `new` is what it wrote -
-/// because a removed line carries the file's own text and is a change, not context.
+/// A file with context on both sides of the change, at 80 columns: more than a card has rows. The
+/// words say which row is which - `keep` is context, `old` is what the change removed, `new` is
+/// what it wrote - because a removed line carries the file's own text and is a change.
 fn twelve_changes() -> ToolEditExcerpt {
     let before: Vec<String> = (1..=18)
         .map(|i| {

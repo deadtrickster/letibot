@@ -36,8 +36,8 @@ fn blobs(dir: &TempDir) -> Store {
     Store::open(dir.path().join(letibot_blob::DIR))
 }
 
-/// The measured case: 16.5 MB of grep output. The row keeps its inline window and a pointer; what
-/// the pointer and the row's own fields add is under 1 KB, and the whole output reads back.
+/// A large output: the row keeps its inline window and a pointer, what the row's own fields add
+/// stays bounded, and the whole output reads back.
 #[test]
 fn a_16_5_mb_output_leaves_a_bounded_row_and_reads_back_in_windows() {
     let dir = TempDir::new();

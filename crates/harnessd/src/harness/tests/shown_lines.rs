@@ -1,11 +1,6 @@
-//! The shown-lines gate across the events that rebuild a session.
-//!
 //! `edit` may only replace lines a tool showed this session, and the fact lives in the runtime's
 //! `FileLedger` - so a session that comes back (a resume, a child restored, the daemon restarted)
-//! must come back holding what it was shown, and a fold, which replaces the conversation, must not
-//! take the fact away. What must NOT survive is the permissiveness: a line whose bytes moved on
-//! disk is refused whatever the ledger was told to, because the gate's whole point is that the
-//! session edited what it read.
+//! must come back holding what it was shown, and a fold must not take the fact away.
 
 use super::*;
 
@@ -236,10 +231,9 @@ fn the_spellings_of_one_file_are_one_entry_across_a_reopen() {
     }
 }
 
-/// And what must not survive is the permissiveness: the file moved on disk since the read, so the
-/// line the ledger holds is not the line the edit would replace. The line is inserted ABOVE, so the
-/// text the edit aims at is still in the file - what moved is where it sits, which is exactly the
-/// `Stale` the gate exists for.
+/// What must not survive is the permissiveness: the file moved on disk since the read, so the line
+/// the ledger holds is not the line the edit would replace. The line is inserted ABOVE, so the text
+/// the edit aims at is still in the file - what moved is where it sits, the `Stale` the gate wants.
 #[test]
 fn a_line_that_moved_on_disk_is_still_refused() {
     let dir = Scratch::new("shown-lines-moved");

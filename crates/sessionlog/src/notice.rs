@@ -1,9 +1,7 @@
 //! What a head shows for a provider trouble, and when it stops showing it.
 //!
-//! One model for both heads. The TUI draws it - a retry row while an outage is handled, the limit
-//! line above the composer, the waiting row on the status line, and a note in the conversation for
-//! the rest - and head-api sends it to a chat: the same events, the same lifetime. A head that
-//! shows more, or shows it longer, is a second answer to the same question.
+//! One model for both heads: the TUI draws the retry row, the limit line, the waiting row and the
+//! conversation note, and head-api sends the same events to a chat with the same lifetime.
 
 use crate::event::SessionEvent;
 

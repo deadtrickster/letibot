@@ -229,9 +229,8 @@ impl ModeStore {
     }
 
     /// [`ModeStore::session_at`], and WHY a row that is there could not be read. A row this build
-    /// cannot parse is still the operator's recorded decision for this session, so an open that
-    /// fell back to the command line's `--mode` without saying so would be applying a default over
-    /// a decision. `None` as the reason is a session nobody ever moved.
+    /// cannot parse is still the operator's decision, so an open that fell back to `--mode` without
+    /// saying so would apply a default over it. `None` is a session nobody ever moved.
     pub fn session_row(&self, session_id: &str) -> (Option<RecordedPoint>, Option<String>) {
         let Some(db) = &self.session_db else {
             return (None, None);
@@ -288,11 +287,8 @@ impl ModeStore {
     }
 
     /// The last instant a person confirmed `allow-all` on this session, if one ever did - including
-    /// now, while the session stands somewhere narrower. This is the evidence a restore stands on,
-    /// so it is read from the row and never from what the asking seat claims.
-    ///
-    /// A row that cannot be read answers `None`, which is the direction that keeps the gate up: a
-    /// store that predates the column, or a row that is not there, gets the head confirm.
+    /// while the session stands narrower. A restore stands on this, so it is read from the row,
+    /// never from the asking seat's claim; an unreadable row answers `None`, keeping the gate up.
     pub fn session_allow_all_confirmed(&self, session_id: &str) -> Option<String> {
         let db = self.session_db.as_ref()?;
         Store::open(db)
@@ -303,25 +299,18 @@ impl ModeStore {
     }
 
     /// Whose the point on this session's row is: `None` for one a person or a seat chose, else the
-    /// word [`ModeStore::record_inherited`] left. Never a guess: a row that cannot be read answers
-    /// `None`, which is the reading every row written before this column had.
+    /// word [`ModeStore::record_inherited`] left. A row that cannot be read answers `None`.
     pub fn point_from(&self, session_id: &str) -> Option<String> {
         let db = self.session_db.as_ref()?;
         Store::open(db).ok()?.session_point_from(session_id).ok()?
     }
 
-    /// Record the point a CHILD opened at, with whose it is - the point its parent handed it, or the
-    /// same point seen through the child's own seat. A child's mode is its parent's live mode at
-    /// spawn, consent included, and this row answers what a child ran at afterwards.
-    ///
-    /// It is a RECORD and not a choice: the mark [`POINT_INHERITED`] is what makes a later open read
-    /// it as a copy of the ceiling rather than as the child's own word, so a parent that narrows
-    /// still narrows the child. `allow_all_confirmed_at` is deliberately not written: that column
-    /// means a person confirmed allow-all for this session, and the word was given for the
-    /// parent's.
-    ///
-    /// `when` is the moment that word was given, when the point is the consented `allow-all`: passed
-    /// down rather than stamped now, so a restore never quotes an instant nobody answered at.
+    /// Record the point a CHILD opened at: its parent's live mode at spawn, consent included, seen
+    /// through the child's seat. It is a RECORD, not a choice - [`POINT_INHERITED`] makes a later
+    /// open read it as the ceiling, so a parent that narrows still narrows the child.
+    /// `allow_all_confirmed_at` is not written: that column is a person's word for THIS session,
+    /// and the word was given for the parent's. `when` is passed down, not stamped now, so a
+    /// restore never quotes an instant nobody answered at.
     pub fn record_inherited(
         &self,
         session_id: &str,
@@ -402,13 +391,8 @@ impl ModeStore {
 }
 
 /// The row a point is written as. A consented `allow-all` lives under two spellings: the live
-/// point is [`Mode::ALLOW_ALL_HERE`], and the row holds `allow-all` beside the operator's word,
-/// because [`Mode::parse`] must not take the confirmation's name from a string (`Mode::NAMED`
-/// deliberately omits it). A row written under the live name cannot be read back - and an
-/// unparseable SESSION row is a silent drop, not an `unreadable` line: the session reopens at its
-/// project's or the daemon's point while every word the operator read said allow-all. The
-/// consent defaults to the moment of writing when the caller carries none: the point standing at
-/// all is the evidence a word was given, and the row must be able to say so on its own.
+/// point is [`Mode::ALLOW_ALL_HERE`], whose name [`Mode::parse`] refuses, so the row holds
+/// `allow-all` beside the operator's word, and consent defaults to now when none is carried.
 fn stored_row(mode: Mode, consented: Option<&str>) -> (&'static str, Option<String>) {
     if mode.boundary == letibot_tools::mode::Boundary::OperatorConsented {
         (
@@ -454,10 +438,9 @@ pub fn record(
     record_at(store, project, session_id, mode, when.as_deref())
 }
 
-/// `record` with the answer's instant GIVEN rather than now. `Some(when)` means *a person confirmed
-/// this `allow-all` at `when`*: it goes beside the point, and it is stamped in the column that a
-/// later narrowing does not clear. A restore passes the ORIGINAL instant, because what the record
-/// is quoting is the moment the word was given, not the moment a seat asked again.
+/// `record` with the answer's instant GIVEN rather than now. `Some(when)` means a person confirmed
+/// this `allow-all` at `when`: it goes beside the point, stamped in the column a later narrowing
+/// does not clear. A restore passes the ORIGINAL instant, not the moment a seat asked again.
 pub fn record_at(
     store: &std::sync::RwLock<ModeStore>,
     project: Option<&Path>,
@@ -647,11 +630,9 @@ mod tests {
         assert!(c.is_set(&d.0.join("later")), "a fresh read sees it");
     }
 
-    /// The consented `allow-all` round-trips: the live point is `ALLOW_ALL_HERE`, whose
-    /// name `Mode::parse` refuses, so the row must go down as `allow-all` beside the recorded
-    /// word - a session row written under the confirmation's own name came back as NO ROW on the
-    /// reopen, and the session stood at automode while every word the operator had read said
-    /// allow-all. Both rows, and the in-memory table, carry the stored spelling.
+    /// The consented `allow-all` round-trips: the live point is `ALLOW_ALL_HERE`, whose name
+    /// `Mode::parse` refuses, so the row goes down as `allow-all` beside the recorded word. Both
+    /// rows, and the in-memory table, carry the stored spelling.
     #[test]
     fn the_consented_allow_all_round_trips_under_its_stored_name() {
         let d = db("here-round-trip");
@@ -822,10 +803,9 @@ mod tests {
         assert!(d.contains("will not survive"), "{d}");
     }
 
-    /// A person's answer is written TWICE - beside the point, where a resume reads it, and in
-    /// the column a later move cannot clear - and the restore of that point writes the ORIGINAL
-    /// instant, because a record saying "confirmed at the moment of the retry" records something that
-    /// never happened.
+    /// A person's answer is written TWICE - beside the point, where a resume reads it, and in the
+    /// column a later move cannot clear - and the restore writes the ORIGINAL instant, not the
+    /// moment of the retry.
     #[test]
     fn a_confirmed_answer_outlives_the_move_that_drops_its_point() {
         let d = db("record-at");

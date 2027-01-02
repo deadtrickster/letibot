@@ -1,7 +1,6 @@
-//! A package daemon's scope has a wall-clock bound, and a daemon that is still WORKING is the one
-//! the bound used to kill mid-round: past the forcing point it waits for a turn and for nothing
-//! else, so a session that had an event a moment ago, a card, a pane or queue work no longer holds
-//! the restart into the bound. The fixture sets process env: one test per binary.
+//! A package daemon's scope has a wall-clock bound, and past the forcing point it waits for a turn
+//! and for nothing else: an event a moment ago, a card, a pane or queue work does not hold the
+//! restart into the bound. The fixture sets process env: one test per binary.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -92,8 +91,7 @@ fn a_daemon_past_the_forcing_point_is_held_by_a_turn_and_by_nothing_else() {
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
         std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));
-        // A session whose last row is a minute old is "recent activity" for a whole minute: the
-        // hold the bound used to lose over.
+        // A session whose last row is a minute old is "recent activity" for a whole minute.
         std::env::set_var("LETIBOT_REEXEC_QUIET_MS", QUIET);
     }
 

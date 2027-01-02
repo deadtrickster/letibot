@@ -22,10 +22,9 @@ const DEFAULT_OUTPUT_BYTES: usize = 60_000;
 /// turn end and look again.
 const MAX_WAIT_MS: u64 = 900_000;
 const DEFAULT_WAIT_MS: u64 = 60_000;
-/// The longest `job_output` will hold its own call open for bytes that have not arrived. Long
-/// enough for a server's first line or a compiler's first warning; short enough that a model
-/// which waited the whole of it still has the turn left to act in. A wait for a job's ENDING is
-/// `job_wait`'s business and goes to [`MAX_WAIT_MS`]; this one waits for its first words.
+/// The longest `job_output` will hold its own call open for bytes that have not arrived: long
+/// enough for a server's first line, short enough that a model which waited the whole of it still
+/// has the turn left to act in. A wait for a job's ENDING is `job_wait`'s ([`MAX_WAIT_MS`]).
 const MAX_OUTPUT_WAIT_SECS: u64 = 60;
 /// The wait `job_output` suggests to a reader that asked for none. Shorter than the cap: the
 /// first suggestion should be the smallest wait that usually answers the question. Named by the
@@ -147,10 +146,9 @@ pub(crate) fn resolve_job_in(jobs: &[JobView], asked: &str) -> Result<JobView, I
     }
 }
 
-/// Whether `asked` names a job in this session's own table - the id the daemon minted, the name
-/// the agent stated, or a name two of its jobs answer to - and none of them is the operator's own
-/// run. [`Picked::Unknown`] is the one answer that is not the session's: nothing it started is
-/// called that, so whatever the caller meant, it was not started here.
+/// Whether `asked` names a job in this session's own table - the id the daemon minted, the name the
+/// agent stated, or a name two of its jobs answer to - and none of them is the operator's own run.
+/// [`Picked::Unknown`] is not the session's: nothing it started is called that.
 fn owns_the_job(host: &dyn ProcessHost, asked: &str) -> bool {
     let jobs = host.jobs();
     match pick_job(&jobs, asked) {
@@ -453,11 +451,9 @@ fn secs(d: Duration) -> String {
 
 // -------------------------------------------------------------- job_list
 
-/// The two lines a `job_list` opens with: the denominator, and where the rest went when
-/// nothing is running. Pure so the wording is assertable without a host or a cgroup tree.
-///
-/// `child_rows` means the listing carries a RUNNING child's open work, so the opening must not
-/// say `Nothing is running` about a tree that is.
+/// The two lines a `job_list` opens with: the denominator, and where the rest went when nothing is
+/// running. Pure so the wording is assertable without a host or a cgroup tree. `child_rows` means
+/// the listing carries a RUNNING child's open work, so it must not say `Nothing is running`.
 fn job_list_summary(
     want: Option<&str>,
     everything: bool,
@@ -535,10 +531,8 @@ const PID_CAVEAT: &str = "\nA pid above is a host pid, which your shell cannot s
      PID namespace): `ps` and `kill` prove nothing about these jobs. Use `job_kill`.\n";
 
 /// `child` tags the row as one of the session's RUNNING children's, named the way the parent calls
-/// that child. A parent that reads one listing must not take a child's job for its own — the handle
-/// is the child's, and `job_kill` would refuse it — so the tag is on the row rather than in a header
-/// a reader may have scrolled past. `None` is this session's own job, which is every row this
-/// function built before there were child rows.
+/// that child. A parent must not take a child's job for its own - the handle is the child's, and
+/// `job_kill` would refuse it - so the tag is on the row, not in a header a reader may scroll past.
 fn job_row_said(
     j: &JobView,
     said: &mut std::collections::HashSet<String>,
@@ -589,10 +583,8 @@ fn job_row_said(
 }
 
 /// The commands a job's marks close, as one clause: how many, then the last few with the answer
-/// each one gave and how long its output was open. The last few because an interactive shell
-/// marks every line it ever ran and a listing has one row's room; the tail is where "what did it
-/// just do" is answered. No command text: a mark says a line ended and how it ended, never what
-/// the line was.
+/// each gave and how long its output was open. The tail is where "what did it just do" is answered.
+/// No command text: a mark says a line ended and how, never what the line was.
 fn mark_rows(marks: &[crate::exec::marks::Command]) -> String {
     const SHOW: usize = 4;
     let earlier = marks.len().saturating_sub(SHOW);
@@ -680,12 +672,8 @@ const CHILDREN_LEAD: &str = "\nyour RUNNING children hold work of their own, lis
      finished one-shot commands are not listed here: ask the child, or read its session's `job_list`.\n";
 
 /// One RUNNING child's part of the parent's listing: a header naming the child and counting what it
-/// holds, then its rows, each tagged. Empty when it holds nothing this listing shows, so a parent of
-/// three idle children gets its own answer and no section.
-///
-/// The rule is the tool's own rule applied to the child: open work always, backgrounded work only
-/// under `all`, and a finished one-shot command never — a parent asking what its children are HOLDING
-/// is not asking for their history.
+/// holds, then its rows, each tagged. Empty when it holds nothing this listing shows. The rule is
+/// the tool's own: open work always, backgrounded only under `all`, a finished command never.
 fn child_listing(
     label: &str,
     jobs: Vec<JobView>,
@@ -1082,10 +1070,9 @@ impl Tool for JobOutput {
             Err(e) => return Invocation::failed(e.to_string(), String::new()),
         };
 
-        // An empty window over a still-running job is where a reader reaches for a `sleep` —
-        // the single biggest source of stuck points this tool has. `wait_seconds` is the verb
-        // for that moment, so the wait happens HERE, before the emptiness is reported, and the
-        // answer is the same window read again.
+        // An empty window over a still-running job is where a reader reaches for a `sleep`.
+        // `wait_seconds` is the verb for that moment, so the wait happens HERE, before the
+        // emptiness is reported, and the answer is the same window read again.
         let mut waited: Option<WaitedFor> = None;
         if wait_secs > 0
             && limit > 0
@@ -1150,11 +1137,9 @@ impl Tool for JobOutput {
             ctx.read_a_completion(&jid.0);
         }
 
-        // A job that has written nothing is not an empty answer about its output: whether
-        // it is still running decides what that means. Three cases, not two. (A window that is
-        // empty because the offset is past the end is the second case, not this one: the job HAS
-        // written, just not at the byte the caller asked about, and the answer keeps the byte
-        // counts that say so.)
+        // A job that has written nothing is not an empty answer about its output: whether it is
+        // still running decides what that means. An empty window at an offset past the end is a
+        // different case: the job HAS written, and the answer keeps the byte counts that say so.
         if slice.produced == 0 {
             // A redirected job captured nothing, which is not the same answer as writing
             // nothing: its output went to a file, so sending the model to poll would be wrong.
@@ -1245,10 +1230,8 @@ impl Tool for JobOutput {
             view.state_phrase(),
             denominator,
             // The wait this window is the answer to: the reader asked for up to its cap and got
-            // the bytes sooner. That early return is the fact that tells this verb apart from a
-            // poll, so it is said next to the bytes rather than left to be inferred. Worded about
-            // the WINDOW, because a window can be empty at an offset while the job has written
-            // plenty before it.
+            // the bytes sooner. That early return is what tells this verb from a poll, so it is
+            // said next to the bytes, worded about the WINDOW rather than the job.
             match &waited {
                 Some(w) => format!(
                     "This window was empty when the call began; it waited {} of the {} it was \
@@ -1328,17 +1311,16 @@ impl Tool for JobOutput {
     }
 }
 
-/// The exact call that waits for a job's next bytes, with the handle spelled in it. Said
-/// wherever a job is found running with nothing to show: an answer that only says *nothing yet*
-/// is an answer a model replies to with a `sleep`, and a hint that names no call is a hint it
-/// cannot paste. The handle is the bare id — only half of a label resolves.
+/// The exact call that waits for a job's next bytes, with the handle spelled in it. A model
+/// replies to "nothing yet" with a `sleep`, and a hint that names no call is a hint it cannot
+/// paste. The handle is the bare id - only half of a label resolves.
 fn wait_call(id: &str, secs: u64) -> String {
     format!("`job_output` job=\"{id}\" wait_seconds={secs}")
 }
 
-/// What a `wait_seconds` call spent its time on. Every arm carries how long, because the
-/// difference between "it answered in 2s" and "it spent the whole cap" is the fact the reader
-/// acts on, and the two look identical in the window they return.
+/// What a `wait_seconds` call spent its time on. Every arm carries how long, because whether it
+/// answered early or spent the whole cap is the fact the reader acts on, and the two look
+/// identical in the window they return.
 enum WaitedFor {
     /// A byte appeared at or after the offset the caller asked about.
     Bytes { took: Duration },
@@ -1375,10 +1357,8 @@ impl WaitedFor {
     }
 }
 
-/// Hold a call open until the job writes at or after `from`, or stops running.
-///
-/// The cheap question is `job`, not `output`: a local `job` reads the capture this process
-/// holds, and a placed one is one small status query. `output` on a placed host tails the whole
+/// Hold a call open until the job writes at or after `from`, or stops running. The cheap question
+/// is `job`, not `output`: a placed `job` is one small status query, while `output` tails the whole
 /// file every time, so the wait counts bytes and reads them once, after it stops.
 fn wait_for_first_bytes(
     ctx: &mut InvokeCtx<'_>,
@@ -1414,9 +1394,9 @@ fn wait_for_first_bytes(
                     took: started.elapsed(),
                 };
             }
-            // A table that no longer holds a job that was running a moment ago. `job_wait`
-            // calls that a harness defect and so does this: nothing here may be read as the
-            // job's ending, because nothing observed one.
+            // A table that does not hold a job that was running a moment ago. `job_wait` calls
+            // that a harness defect and so does this: nothing here may be read as the job's
+            // ending, because nothing observed one.
             None => {
                 return WaitedFor::Gone {
                     took: started.elapsed(),
@@ -1493,9 +1473,8 @@ impl Tool for JobWait {
 }
 
 /// What a wait on a handle this session's own record explains is told: an ending, which is what a
-/// wait is for. `LOST_AT_RESTART` is the row a restart leaves - no process ever reported it and
-/// none will - so there is nothing to wait for and nothing is coming, which is exactly what the
-/// model needs in place of a handle its live table no longer holds.
+/// wait is for. `LOST_AT_RESTART` is the row a restart leaves - no process reported it and none
+/// will - so there is nothing to wait for and nothing is coming.
 fn recorded_job_answer(id: &str, state: &str) -> Invocation {
     if state == letibot_tokencore::store::LOST_AT_RESTART {
         return Invocation::ok(format!(

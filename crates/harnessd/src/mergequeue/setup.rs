@@ -188,9 +188,8 @@ mod tests {
         }
     }
 
-    /// One wrapper step whose build and tests passed and which then found no binary. Before this
-    /// rule the queue called it RED; the fixture says where the landing tree lives now, not where
-    /// the old wrapper said it did.
+    /// One wrapper step whose build and tests passed and which then found no binary: the gate's
+    /// setup failed, not the code.
     #[test]
     fn a_wrapper_that_passed_its_build_and_then_found_no_binary_is_the_gates_setup() {
         let out = "merge gate: running: cargo test --release\n\

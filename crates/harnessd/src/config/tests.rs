@@ -140,8 +140,7 @@ fn a_vm_placement_copies_the_sessions_own_source_when_it_has_one() {
     );
 }
 
-/// A box whose daemon serves a FOLDER of repositories boots a VM on the one repository -
-/// 8 GiB, the ceiling is 8, and the queue landed nothing.
+/// A box whose daemon serves a FOLDER of repositories boots a VM on the one repository.
 /// The fixture is that box in miniature: a folder NAMED after the repository inside it.
 #[test]
 fn a_vm_placement_on_a_folder_of_repositories_copies_the_one_repository() {
@@ -652,9 +651,8 @@ fn the_two_allow_all_points_do_not_borrow_each_others_sentences() {
     assert_ne!(Mode::ALLOW_ALL.name, Mode::ALLOW_ALL_HERE.name);
 }
 
-/// A carry is quoted in the units the operator can check. `/reseat` refused on `991596 token(s)
-/// in front of a 1000000-token window` while the header said 671k: both numbers were right, and the
-/// refusal compared the ledger's sum against a window expressed in the provider's units.
+/// A carry is quoted in the units the operator can check: a refusal compared the ledger's sum
+/// against a window expressed in the provider's units, so the header and the refusal disagreed.
 #[test]
 fn a_carry_is_converted_into_the_providers_units_before_it_is_judged() {
     let mut cfg = Config::for_this_box("/tmp");
@@ -685,9 +683,8 @@ fn a_carry_is_converted_into_the_providers_units_before_it_is_judged() {
     );
 }
 
-/// The wall continuation asked the same question with the same mistake. `room_for_next_turn` is
-/// handed `ledger_len`, so its window has to be the ledger's too - reading `context_window` closed
-/// the gate on a conversation the provider had 330k tokens of room for.
+/// The wall continuation asks the same question: `room_for_next_turn` is handed `ledger_len`, so
+/// its window has to be the ledger's too, not `context_window`.
 #[test]
 fn room_for_the_next_turn_is_measured_in_ledger_tokens() {
     let mut cfg = Config::for_this_box("/tmp");
@@ -1477,8 +1474,7 @@ system_extra = "One short tool call beats a long plan."
 }
 
 /// `Config::compose_for_seat` composes from the file and the session's model, and
-/// `prompt_model_name` names the model the way the operator sees it - the composition runs on the
-/// session's config, using the name the operator would write in `prompts.toml`.
+/// `prompt_model_name` names the model the way the operator would write it in `prompts.toml`.
 /// The head is the build's fixed head and the model's overrides ride in the late tier.
 #[test]
 fn compose_for_seat_uses_the_session_model_name() {
@@ -2485,9 +2481,8 @@ fn the_banner_says_whether_a_subagent_can_be_placed_in_a_vm() {
     assert!(line.contains("/opt/homebrew/bin/firecode"), "{line}");
     assert!(line.contains("no layer inheritance"), "{line}");
     // A boundary is what the guest CANNOT reach, so the line states what it can: a VM child reads
-    // this box's cargo dependency sources, and `git/db` there is a bare clone of every
-    // git-dependency repository. The guard is the box's own answer, so a host with no cargo home
-    // is not asked to claim a mount it does not make.
+    // this box's cargo dependency sources, and `git/db` there is a bare clone of git-dependency
+    // repository. The guard is the box's own answer, so a host with no cargo home claims no mount.
     assert!(
         !line.contains("nothing else of the host"),
         "the VM line claims the guest holds nothing of this box: {line}"

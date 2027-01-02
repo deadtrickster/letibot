@@ -77,8 +77,8 @@ fn row(seq: u32) -> LedgerRow {
     }
 }
 
-/// A session whose earlier turn built the etcd archives, compacted into `#t1`: the work is in `#t0`,
-/// which the prompt no longer carries, and the live transcript holds only the summary and the turn
+/// A session whose earlier turn built etcd archives, compacted into `#t1`: the work is in `#t0`,
+/// which the prompt does not carry, and the live transcript holds only the summary and the turn
 /// in hand. Returns the store, the session id and the live transcript's id.
 fn store_with_a_compaction(dir: &Path, workspace: &Path) -> (Store, String, String, String) {
     let store = Store::open(&dir.join("sessions.db")).expect("opening the store");
@@ -209,7 +209,7 @@ fn text_of(item: &TranscriptItem) -> String {
 }
 
 /// A reseat forks onto a copy of every row: the old transcript's turns are all in the prompt, so
-/// none of them is offered as a turn the prompt no longer carries.
+/// none of them is offered as a turn the prompt does not carry.
 #[test]
 fn a_turn_a_reseat_carried_over_is_not_offered_as_gone() {
     let d = Dir::new("reseat");
@@ -300,10 +300,9 @@ fn an_evicted_turn_is_offered_when_the_operator_refers_back() {
     assert!(quiet.tail().is_empty());
 }
 
-/// Plan 1.7's own clause, kept as a test: a session archived a month ago still answers a recall
-/// after the reap pass has aged its record streams out. The logs are that session's debug trail;
-/// what a recall reads is the store, which archiving never touches - and the room notes it never
-/// took, which are its record, are not aged out at all.
+/// A session archived a month ago still answers a recall after the reap pass has aged its record
+/// streams out. The logs are that session's debug trail; what a recall reads is the store, which
+/// archiving never touches, and the room notes it never took are not aged out at all.
 #[test]
 fn a_session_archived_a_month_ago_is_still_recalled_after_its_logs_are_reaped() {
     let d = Dir::new("archived-reap");

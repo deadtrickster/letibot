@@ -1,10 +1,6 @@
-//! Compaction's fork: the daemon's half of turning a summary into the new base.
-//! `letibot-turn`'s `compaction.rs` asserts the summary turn itself - the cached prefix the
-//! instruction, the outcome's numbers.
-//!
-//! Every test here runs on this binary's own box ([`hermetic`]): the box's `providers.toml` and
-//! `leticode.toml` are read at open and at every settings publish, and through them a fixture's
-//! doors and its probes were the operator's.
+//! Compaction's fork: the daemon's half of turning a summary into the new base; `letibot-turn`'s
+//! `compaction.rs` asserts the summary turn itself. Every test runs on this binary's own box
+//! ([`hermetic`]): the box's `providers.toml` and `leticode.toml` are read at open and publish.
 
 use letibot_harnessd::config::{Config, Seat, WallBasis};
 use letibot_harnessd::harness::ForkTail;
@@ -32,16 +28,12 @@ fn hermetic() -> &'static std::path::Path {
 fn config(store: &std::path::Path, session_id: &str) -> Config {
     let mut cfg = Config::for_this_box("/tmp");
     cfg.dialect = WANTED;
-    // This file needs the vocabulary and not the server - its own module note says so - so an
-    // endpoint that does not answer is the expected state. Left at the default, the one test that
-    // does reach for the endpoint walked the whole retry ladder: 1+2+4+8+16+32 seconds.
+    // This file needs the vocabulary, not the server, so an endpoint that does not answer is the
+    // expected state; at the default the one test that reaches for it would walk the retry ladder.
     cfg.http_retries = 0;
-    // And the ladder after it: `for_this_box` carries the daemon's outage waits (1+2+5+10+30+30+30
-    // minutes), so a round that fails on a dead endpoint - a named `127.0.0.1:1`, or a canned
-    // server whose script ran out - is RE-TAKEN after each of those, and the test sits in them for
-    // over an hour. Empty = no rungs: the turn fails where it stands, which is what every test here
-    // asserts. The ladder itself is `model_outage`'s and `first_byte_retry`'s subject, and they set
-    // their own.
+    // And the ladder after it: `for_this_box` carries the daemon's outage waits, so a round that
+    // fails on a dead endpoint is retaken after each rung and the test sits in them for an hour.
+    // Empty = no rungs: the turn fails where it stands, which is what every test here asserts.
     cfg.endpoint_waits = Vec::new();
     cfg.store = Some(store.to_path_buf());
     cfg.session_id = session_id.to_string();
@@ -77,10 +69,9 @@ fn opened(cfg: &Config, parts: &Parts) -> Harness {
     Harness::open(parts, cfg.clone(), hub).expect("the session must open")
 }
 
-/// This box's rendered PROMPT in the tokeniser's own count: the system prompt plus the tool schemas
+/// This box's rendered prompt in the tokeniser's count: the system prompt plus the tool schemas
 /// a session here seats, which at open is the whole ledger. Every fold's arithmetic is measured
-/// against it (`prefix + WRITE_ROOM + CUT_MARGIN < window` before a two-half plan exists at all), so
-/// a fixture that hard-codes a window is a fixture written for one box's prompt - the rule.
+/// against it, so a fixture that hard-codes a window is written for one box's prompt.
 fn box_prompt_tokens(tag: &str) -> u64 {
     let dir = TempDir::new(tag);
     let path = dir.path().join("sessions.db");
@@ -91,9 +82,8 @@ fn box_prompt_tokens(tag: &str) -> u64 {
     h.ledger_len() as u64
 }
 
-/// A window with `room` above THIS fixture's prompt, measured and never assumed: the prompt is the
-/// build's head and every tool schema it advertises, and the fixed windows this file carried were an
-/// order of magnitude under it.
+/// A window with `room` above this fixture's prompt, measured and never assumed: the prompt is the
+/// build's head and every tool schema it advertises.
 fn window_over_the_prompt(tag: &str, room: u64) -> u64 {
     box_prompt_tokens(tag) + room
 }
@@ -556,9 +546,8 @@ fn a_compaction_that_exhausts_the_salvage_still_publishes_auto_compact_failed() 
     );
 }
 
-/// A compaction re-seats, so `/compact` then `/reseat` is no longer two summaries. Asking
-/// for a summary of a transcript that is already nothing but a summary has nothing to
-/// summarise
+/// A compaction re-seats, so `/compact` then `/reseat` is one summary: asking for a summary of a
+/// transcript that is already nothing but a summary has nothing to summarise.
 #[test]
 fn a_compaction_forks_onto_the_prompt_the_daemon_seats_now() {
     hermetic();
@@ -649,9 +638,8 @@ fn a_compaction_forks_onto_the_prompt_the_daemon_seats_now() {
 }
 
 /// `/tools` names the gap between seated and announced. The head advertises every tool the build
-/// ships whatever the seat seats (a role narrows what can be CALLED, not what message zero
-/// announces), so a fresh session's gap is the head's extras over this seat, and nothing seated is
-/// ever unannounced.
+/// ships whatever the seat seats (a role narrows what can be called, not what message zero
+/// announces), so a fresh session's gap is the head's extras over this seat.
 #[test]
 fn the_tools_listing_marks_what_the_prompt_has_never_heard_of() {
     hermetic();
@@ -1284,15 +1272,13 @@ fn a_child_session_compacts_on_a_tool_result_overrun_and_finishes() {
     let path = dir.path().join("sessions.db");
     let session_id = "child-wall-test";
     let mut cfg = config(&path, session_id);
-    // The window that makes the tool results an overrun, sized from THIS fixture's prompt: a two-half
-    // fold exists only while `prefix + WRITE_ROOM + CUT_MARGIN < window`, and the prefix is the head
-    // plus every tool schema it advertises - an order of magnitude past the ~3,634 the fixed `32_768`
-    // was written for, so a fixed window measures the head and not the fold. The room above
-    // the prefix is `WRITE_ROOM` (16,384) + `CUT_MARGIN` (8,192) plus a tail's worth.
+    // The window that makes the tool results an overrun, sized from this prompt: a two-half
+    // fold exists only while `prefix + WRITE_ROOM + CUT_MARGIN < window`; the prefix is the head
+    // plus every tool schema it advertises. The room above it is `WRITE_ROOM` + `CUT_MARGIN`.
     cfg.context_window = Some(box_prompt_tokens("harnessd-child-wall-prefix") + 24_576 + 16_000);
 
-    // The file the child reads: 260 numbered lines, ~3950 tokens as `read` renders them, under
-    // both the 200-line default cap's explicit-limit door and the 32 KiB byte cap.
+    // The file the child reads: long enough to pass the 200-line default cap's explicit-limit door
+    // and the byte cap.
     let big = dir.path().join("big.txt");
     let mut body = String::new();
     for i in 0..260 {
@@ -1725,8 +1711,8 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
     };
     use letibot_harnessd::harness::CompactReport;
 
-    /// One exchange: a block of `lines` numbered lines, then a short reply. Its size is measured,
-    /// not assumed - `fold_at` returns it - and the test checks the fixture's arithmetic.
+    /// One exchange: a block of `lines` numbered lines, then a short reply. `fold_at` returns its
+    /// measured size, and the test checks the fixture's arithmetic.
     fn exchange(n: usize, lines: usize) -> String {
         format!(
             "prompt {n}\n{}",
@@ -1782,9 +1768,7 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
 
     /// The two numbers every window below is derived from: the prompt this box renders before a
     /// word is said - the system prompt and the seated tool schemas - and what one line of the
-    /// fixture's block costs. A window fixed on another box is not this box's test: with the tools
-    /// a daemon seats today the prefix alone is a third of `32_768`, and a fold there is an
-    /// OVERRUN rather than the ordinary fold this case is about.
+    /// fixture's block costs. A window fixed on another box is not this box's test.
     fn fixture_scale(tag: &str) -> (u64, f64) {
         let dir = TempDir::new(tag);
         let path = dir.path().join("sessions.db");
@@ -1835,7 +1819,7 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
         window * 150 / 1_000,
         "fifteen per cent of the window, whole"
     );
-    // The fixture's arithmetic, measured: two exchanges fit the allowance and three do not.
+    // The fixture's arithmetic: two exchanges fit the allowance and three do not.
     assert!(
         2 * one_exchange as u64 <= allowance && allowance < 3 * one_exchange as u64,
         "one exchange is {one_exchange} tokens against an allowance of {allowance}"
@@ -1908,9 +1892,8 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
     );
 
     // A window that cannot hold the prefix, a record, the write room and a tail: the record alone,
-    // said. It still has to be big enough that the fold is NOT an overrun, or the overrun arm
-    // answers with its own `because` and this case stops being about the tail at all: its room for
-    // the record (8_192) and the summary's thinking (8_000) has to fit beside three exchanges.
+    // said. It must still be big enough that the fold is not an overrun, or the overrun arm answers
+    // with its own `because`; the record's room and summary's thinking fit beside three exchanges.
     let small_lines = lines_for(per_line, 1_000);
     let small = prefix_probe + 3 * 1_000 + 18_000;
     let (dir, prefix, headroom, _, report) =
@@ -1961,8 +1944,8 @@ fn the_summary_request_carries_the_templates_own_non_thinking_lead_and_an_ordina
     let dir = TempDir::new("harnessd-compact-lead");
     let path = dir.path().join("sessions.db");
     let mut cfg = config(&path, "compact-lead-test");
-    // The fixed `40_000` was a fold's room above a ~3,634-token prompt; this build's head alone is
-    // an order of magnitude past it, so the room is measured above the prompt.
+    // The room is measured above this build's prompt rather than fixed: the head and tool schemas
+    // are what the fold's arithmetic is against.
     cfg.context_window = Some(window_over_the_prompt(
         "harnessd-compact-lead-scale",
         24_576 + 16_000,
@@ -2020,11 +2003,9 @@ fn a_fold_whose_newest_tool_result_exceeds_its_tail_budget_cuts_the_body_and_kee
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
-    // The room the fixed `40_000` left the ~3,634-token prompt it was written for, above a prompt the
-    // head made an order of magnitude larger: WRITE_ROOM + CUT_MARGIN and a tail's 3_000. The read
-    // stays under the fold's clip ceiling (a quarter of the window, in bytes) and over that allowance
-    // - a couple of hundred lines, not the 600 this carried, which the fold clips and summarises off
-    // to one side with no tail at all.
+    // WRITE_ROOM + CUT_MARGIN and a tail's 3_000 above this build's prompt: the read stays under
+    // the fold's clip ceiling (a quarter of the window, in bytes) and over that allowance, so it
+    // cuts the body rather than clipping the result off to one side with no tail.
     let window = window_over_the_prompt("harnessd-fold-cuts-a-body-scale", 31_384);
     let dir = TempDir::new("harnessd-fold-cuts-a-body");
     let path = dir.path().join("sessions.db");

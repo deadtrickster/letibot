@@ -1,13 +1,6 @@
-//! The conversation a session carries onto the Claude engine.
-//!
-//! `/models claude` flips the engine and Claude Code opens a fresh `claude -p` with no memory of
-//! the rows that came before. The first turn after the switch therefore says them: one block, sent
-//! as context ahead of the operator's words, that Claude Code reads as the conversation it missed.
-//!
-//! The block is a summary of the record, not a replay: user and assistant text as said, every tool
-//! call as one line with a short result, every notice as one line. Past its budget it falls back to
-//! the session's own shape — the last compaction's record and everything since it — and a session
-//! that never compacted keeps its newest rows, with the dropped count said out loud.
+//! The conversation a session carries onto the Claude engine: a fresh `claude -p` holds no memory
+//! of the rows before a `/models claude`, so the first turn says them as context ahead of the
+//! operator's words. A summary, not a replay; past budget, the last compaction and what followed.
 
 use std::collections::HashMap;
 
@@ -22,9 +15,8 @@ pub const HEAD: &str = "[the conversation this session had before it switched to
 /// Where it stops, so the operator's words that follow are unmistakable.
 pub const FOOT: &str = "[end of that conversation]";
 
-/// What the transcript half of the block may spend, in characters: about 16k tokens at the
-/// ledger's four characters a token — a real conversation, and still a fraction of the window
-/// Claude Code answers in.
+/// What the transcript half of the block may spend, in characters: a real conversation, and still
+/// a fraction of the window Claude Code answers in.
 pub const BUDGET_CHARS: usize = 64_000;
 
 /// One row's longest text: a pasted file is not what a switch needs to know.

@@ -223,16 +223,9 @@ fn the_deny_list_is_unreadable_even_though_the_home_is_a_writable_part_of_the_vi
     assert_ne!(rc, 0, "the canary was readable");
 }
 
-/// The ssh pair, and why the config directory is masked with one hole rather than two lists. `ssh`
-/// reads the host keys BEFORE it authenticates and loads the identity file after, so a view holding
-/// one half and not the other refuses the connection at whichever came first and never reaches the
-/// far machine — and the operator's complaint is the second half: `known_hosts` read and the key did
-/// not (`Load key … Operation not permitted` → `Permission denied (publickey)`). The fixture's `ssh`
-/// is a stand-in that reads the two files in that order, so a failure names which half was missing.
-///
-/// The keys read with no grant at all: the operator put them in letibot's own config directory for
-/// sessions to use, and they are not their `~/.ssh`. What stays out is `providers.toml` and every
-/// write — the mask is a read hole, not a widening.
+/// The ssh pair, and why the config directory is masked with one hole rather than two lists: ssh
+/// reads host keys before it authenticates and the identity file after, so a view holding one
+/// half refuses the connection. The keys read with no grant; providers.toml and writes stay out.
 #[test]
 fn the_config_dir_gives_ssh_both_halves_and_still_hides_the_providers_file() {
     /// A `sandbox-exec` this process may start: a session that is already inside one cannot nest,

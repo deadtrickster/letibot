@@ -92,8 +92,7 @@ pub struct OpenDecision {
 
 /// A value one of the session's programs is waiting for - `sudo`'s password, an `ssh`
 /// passphrase, a key `letibot-secret` was asked for by name - as the daemon holds the ask.
-/// The value is never part of it: it travels on the helper's own channel and is written down
-/// nowhere, so this is the whole of what a head may show.
+/// The value is never part of it: it travels on the helper's own channel, written down nowhere.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenSecretAsk {
     pub req_id: String,
@@ -137,10 +136,9 @@ pub struct SettledDecision {
     /// as a standalone note rather than on the call's card.
     #[serde(default)]
     pub call_id: Option<String>,
-    /// The session whose call it was, when that is not the session this log belongs to: a
-    /// subagent's card, raised where the head is and settled on the hub that has one. A call id
-    /// repeats across sessions and across rounds, so a fact matched to a row needs both halves.
-    /// `None` - and empty from a daemon older than the field - is this log's own call.
+    /// The session whose call it was, when not this log's own: a subagent's card. A call id
+    /// repeats across sessions and rounds, so matching a fact to a row needs both halves.
+    /// `None` - or empty from an older daemon - is this log's own call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     pub summary: String,
@@ -192,9 +190,8 @@ pub enum CallState {
         /// The spill locator, when the output spilled: a head can offer the rest.
         spill: Option<String>,
         /// Both sides of every file a file-editing call changed, bounded to the region that
-        /// differs - the raw material of the two-panel diff. `#[serde(default)]` is what lets a
-        /// snapshot recorded before the field still load, and `alias` what reads a snapshot that
-        /// recorded the single excerpt as a one-item list.
+        /// differs - the raw material of the two-panel diff. `#[serde(default)]` loads a snapshot
+        /// recorded before the field, and `alias` reads the single excerpt as a one-item list.
         #[serde(
             default,
             alias = "edit",
@@ -244,14 +241,9 @@ impl TurnState {
         matches!(self, TurnState::Running)
     }
 
-    /// What the last finished turn left to draw beside the model: the three figures the TUI header
-    /// puts there (`· 45 tok/s · 12.3s · 1k out`), so a chat reading the daemon says the same
-    /// words about the same turn. `None` when there is no finished turn to read them from - a turn
-    /// running, a round boundary inside one (`ends_turn: false`, which is why a rate is refused
-    /// mid-turn), an ending that was an interrupt or a failure, or an ending that measured nothing.
-    ///
-    /// `turn_ms` is the WHOLE turn's wall clock: a head that watched it start and stop has one, a
-    /// reader of one snapshot does not, and without it the round's own `wall_ms` is the duration.
+    /// The three figures the TUI header draws beside the model for the last finished turn: `None`
+    /// unless a turn finished and measured something (a mid-turn round boundary has no rate).
+    /// `turn_ms` is the whole turn's wall clock, or the round's `wall_ms` when the reader has none.
     pub fn header_figures(&self, turn_ms: Option<u64>) -> Option<TurnFigures> {
         let TurnState::Finished {
             usage,
@@ -264,8 +256,8 @@ impl TurnState {
         else {
             return None;
         };
-        // A round too short or too small to time says nothing: an instant tool-call round read as
-        // `900000 tok/s` on the header. A figure nobody measured is refused, never zeroed.
+        // A round too short or too small to time says nothing: an instant tool-call round would
+        // read as a huge rate on the header. A figure nobody measured is refused, never zeroed.
         let tok_per_s = (timings.predicted_ms >= RATE_MIN_MS
             && usage.predicted_tokens >= RATE_MIN_TOKENS)
             .then(|| usage.predicted_tokens as f64 * 1000.0 / timings.predicted_ms);
@@ -394,9 +386,8 @@ pub struct Snapshot {
     /// Only decisions genuinely still open. A settled one cannot appear here.
     pub open_decisions: Vec<OpenDecision>,
     /// The value asks open right now. The view never holds one - the event that raises such a
-    /// card is stripped from every replay - so the hub above it adds them at snapshot time
-    /// ([`crate::hub::Hub::open_secret_asks`]). No value is ever in a snapshot: the ask is the
-    /// card, the value is on a channel and nowhere else.
+    /// card is stripped from every replay - so the hub adds them at snapshot time
+    /// ([`crate::hub::Hub::open_secret_asks`]); the value is on a channel and nowhere else.
     #[serde(default)]
     pub open_secrets: Vec<OpenSecretAsk>,
     /// Recent outcomes, so a head can render "denied, by policy" rather than silence where a
@@ -442,9 +433,8 @@ pub struct SubagentView {
 
 impl SubagentView {
     /// Fold one event into this row: a field the event leaves empty is a field it does NOT say, so
-    /// the row keeps the word it holds. `harnessd`'s `tell_its_parent_the_model` carries only the
-    /// model, and replacing the row blanked the state to `""` - a word the parent reads as a child
-    /// whose work is not over (`harnessd::facts::still_there`). The head's fold has always merged.
+    /// the row keeps the word it holds. `tell_its_parent_the_model` carries only the model, and a
+    /// blanked state reads as still working (`harnessd::facts::still_there`).
     fn said(&mut self, event: Self) {
         let Self {
             state,
@@ -1010,10 +1000,9 @@ impl SessionView {
             // Not folded into the snapshot, and the reason is bounded rather than absent: a denial is
             // durable on the log, so a late head reads it from the replay.
             SessionEvent::DenialRaised { .. } => {}
-            // A subagent spawn or finish, FOLDED: rebuilding the tree from replayed events alone is
-            // false for a session whose children predate the log. The fold is a MERGE, not a replace
-            // (`SubagentView::said`): an event says only the fields it carries, so the note that
-            // names only the model cannot blank the state a finished child's row already holds.
+            // A subagent spawn or finish, folded: rebuilding the tree from replayed events alone is
+            // false for a session whose children predate the log. The fold is a merge
+            // (`SubagentView::said`): an event says only its fields, never blanks the rest.
             SessionEvent::Subagent {
                 subagent_id,
                 state,
@@ -1275,8 +1264,8 @@ mod tests {
     #[test]
     fn a_rows_body_is_its_own_kind_of_text() {
         use letibot_transcript::{ReasoningField, ToolOutcome, UserPart};
-        // A tool result's body is its payload - the case a head pages, since that is where a
-        // 418 KB log lives.
+        // A tool result's body is its payload - the case a head pages, since that is where the
+        // largest logs live.
         assert_eq!(
             body_of(&TranscriptItem::ToolResult {
                 call_id: "c".into(),
@@ -1595,9 +1584,8 @@ mod tests {
     }
 
     /// A note that says only the model leaves the rest of the row alone. The daemon publishes a
-    /// child's own model move as an event naming the model and nothing else, and its doc says an
-    /// empty field is NOT SAID; the head's fold honours that and so must this one, or a child that
-    /// has ANSWERED reads back as `""` - a word `harnessd::facts` counts as still running.
+    /// child's model move naming only the model, and an empty field is NOT SAID, so the head's
+    /// fold must merge too or a child that ANSWERED reads back as `""` (still running to `facts`).
     #[test]
     fn a_note_that_says_only_the_model_leaves_the_rest_of_the_row_alone() {
         let mut log = SessionLog::new("s", LogBounds::default());

@@ -1,8 +1,6 @@
 //! A document in the conversation: the card's header, the page it draws once a render lands, the
-//! text it falls back to, and the wheel or page key that turns it.
-//!
-//! The renderer is a fixture here - `App::pdf_reader` is the seam - so these tests measure the card
-//! and the paging, not a rasterizer, and need no pdf tools on the box.
+//! text it falls back to, and the wheel or page key that turns it. The renderer is a fixture here
+//! (`App::pdf_reader` is the seam), so these tests need no pdf tools on the box.
 
 use super::*;
 
@@ -82,10 +80,9 @@ fn page_png() -> Vec<u8> {
     letibot_transcript::testing::png(612, 240)
 }
 
-/// Collect the page the head asked for, the way the loop does: a frame, then ticks until the answer
-/// lands. The frame is what records where the card's rows are, and a turn throws that away - so a
-/// render is only ever asked for by the tick after a frame. The fixture is instant, so this is a
-/// handful of ticks and not a wait.
+/// Collect the page the head asked for, the way the loop does: a frame, then ticks until the
+/// answer lands. A turn throws the frame's rows away, so a render is only asked for by the tick
+/// after a frame; the fixture is instant, so this is a handful of ticks.
 fn settle(a: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let _ = a.screen(100, 30);
@@ -384,8 +381,8 @@ fn a_hidden_verbosity_shows_the_header_alone() {
     );
 }
 
-/// The row renderer's own answer for a prompt with a document, measured without a frame: the header,
-/// the row that says the page is coming, and nothing else for a card that holds no page yet.
+/// The row renderer's own answer for a prompt with a document, without a frame: the header, the
+/// row that says the page is coming, and nothing else for a card that holds no page yet.
 #[test]
 fn a_prompt_row_draws_the_header_and_the_row_that_says_a_page_is_coming() {
     let bytes = letibot_transcript::testing::pdf("the answer is 42");

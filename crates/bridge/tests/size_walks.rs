@@ -89,9 +89,9 @@ fn leticode_status_does_not_walk_and_shows_the_cached_size_after_refresh() {
     let expected = lifecycle::human_bytes(expected_bytes);
     assert_eq!(expected, "4 MiB", "the fixture's size is a round number");
 
-    // The walk's own bound is not what this test is about. On a loaded box a 4000-file tree did
-    // not finish inside the worker's 2 s, and `holds:` answered the truncated number as if it were
-    // the size (gap 12-30). Give the worker bounds this fixture always fits.
+    // The walk's own bound is not what this test is about: on a loaded box a large tree did not
+    // finish inside the worker's deadline, and `holds:` answered the truncated number as the size.
+    // Give the worker bounds this fixture always fits.
     lifecycle::sizes::set_bounds_for_test(lifecycle::sizes::Bounds {
         deadline_ms: 60_000,
         max_entries: 1_000_000,

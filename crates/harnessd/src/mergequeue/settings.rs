@@ -208,9 +208,8 @@ pub struct QueueSettings {
     pub gate_carry: Vec<String>,
     /// Where this project's reviewers run ([`Reviewers`]). `Host` unless the project says `vm`.
     pub reviewers: Reviewers,
-    /// How many approved branches one gate may judge together - `[queue] gate_train`. `1`
-    /// is one branch and one gate, which is what every project gets until it says otherwise and
-    /// what the queue did before this key existed: nothing about the default path changed.
+    /// How many approved branches one gate may judge together - `[queue] gate_train`. `1` is one
+    /// branch and one gate, the default: a project gets one gate per branch unless it says.
     pub gate_train: usize,
     /// Where this project's GATE runs - `[queue] gate_host`, a name from the operator's
     /// `hosts.toml`, or `None` for this machine (the default, and what every project gets until
@@ -243,9 +242,8 @@ pub struct QueueSettings {
     /// person's to re-gate.
     pub gate_regates: u32,
     /// `[queue] auto_gate`: the opt-in for a daemon taking the queue to gate the target's tip on
-    /// its own and re-gate judged tips (`[queue] auto_gate`, or an `auto_gate = true` line in the
-    /// repository's AGENTS.md). Default `false`: a target gate runs only for an explicitly
-    /// enqueued branch, an explicit `/queue regate`, or this opt-in.
+    /// its own and re-gate judged tips, set here or by an `auto_gate = true` line in AGENTS.md.
+    /// Default `false`: a target gate runs only for an enqueued branch, `/queue regate`, or this.
     pub auto_gate: bool,
     /// `[queue] grant_ttl_hours`: how long a session answer on a relayed queue card covers the
     /// queue. It covers every later reviewer, so it is bounded in time rather than by one seat.
@@ -258,8 +256,7 @@ pub struct QueueSettings {
     /// otherwise.
     pub gate_min_free: u64,
     /// `[queue] gate_env`: variables handed to every gate step, on this machine or the gate host,
-    /// over the gate's own environment. Only the apparatus names (`GATE_ENV_NAMES`); empty by
-    /// default, which is the environment the gate built before this key existed.
+    /// over the gate's own environment. Only the apparatus names (`GATE_ENV_NAMES`); empty default.
     pub gate_env: BTreeMap<String, String>,
     /// `[queue] gate_cache_root`: where every gate's build cache lives, `<root>/<repo>-<hex>` - a
     /// directory on the box's build disk rather than under the placement. `None` keeps the
@@ -461,9 +458,8 @@ fn not_a_key(path: &str, key: &str) -> String {
 
 /// The accepted key set of `[queue]` and of every table under it, read from the reference rather
 /// than from a list kept beside this reader. A key the reference lists and this reader does not
-/// read is accepted and left for the reader that owns it, as the census's three always were. A key
-/// the reference does not list is refused by name, so a typo costs the operator a sentence rather
-/// than a silently ignored setting. Two readers with two lists refuse a documented file.
+/// read is accepted for its owner; a key the reference does not list is refused by name, so a typo
+/// costs a sentence rather than a silently ignored setting.
 fn keys_are_documented(path: &str, table: &toml::Value) -> Result<(), String> {
     // Not a table is a value, and `try_into` says what it found in the file's own words.
     let Some(items) = table.as_table() else {
@@ -558,8 +554,8 @@ pub const GRANT_TTL_HOURS: u64 = 24;
 pub const GATE_CACHE_DAYS: u64 = 3;
 
 /// Free space the filesystem holding a gate's target must have before a gate starts - `[queue]
-/// gate_min_free`, and the same floor for the landing root. Thirty GiB: the incident this exists
-/// for ended with 4 GiB free and firecode refusing to boot a VM under 6.
+/// gate_min_free`, and the same floor for the landing root. The floor exists because a disk that
+/// full leaves firecode unable to boot a VM.
 pub const GATE_MIN_FREE: u64 = 30 << 30;
 /// How many automatic re-gates of one judged tip a daemon may make when `[queue] gate_regates` is
 /// not set: two, so a machine that was loaded for one gate is not mistaken for a red branch, and a
@@ -1094,8 +1090,7 @@ mod tests {
 
     /// `[queue] gate_cache_root`, `gate_cache_days` and `gate_min_free`: the build disk a gate
     /// writes its cache to, how long a cache may sit unwritten, and the floor below which a gate
-    /// does not start. Absent is every gate's behaviour before this key existed, and each refusal
-    /// names its own key rather than letting a typo become a default.
+    /// does not start. Each refusal names its own key rather than letting a typo become a default.
     #[test]
     fn the_gate_cache_keys_are_read_and_each_refusal_names_its_key() {
         let (dir, repo) = file("[queue]\ntarget = \"main\"\n");
@@ -1473,11 +1468,9 @@ mod reference_tests {
             .collect()
     }
 
-    /// Every key this reader reads is one the reference lists: it keeps no key of its own. The
-    /// accepted set is the reference's ([`keys_are_documented`]), so this is the direction that
-    /// still bites — a field added here and not to the reference is refused at parse time. The
-    /// comparison is against the same list the reader consults, sub-table roots (`claude`)
-    /// included, not against one table's keys alone.
+    /// Every key this reader reads is one the reference lists: it keeps no key of its own, so a
+    /// field added here and not to the reference is refused at parse time. The comparison is
+    /// against the same list the reader consults ([`keys_are_documented`]), sub-table roots too.
     #[test]
     fn every_key_this_reader_has_is_listed() {
         for (path, read) in [
@@ -1495,9 +1488,7 @@ mod reference_tests {
 
     /// A `[queue]` with every key the reference documents, plus `[queue.claude]`, read by EVERY
     /// reader of that table: the queue's own and the model's. A documented key one reader has never
-    /// heard of refuses the whole table, and the project's reviewer cannot start. The document is
-    /// built from the reference rather than typed out, so it says what the reference says the day a
-    /// key is added.
+    /// heard of refuses the whole table, so the document comes from the reference, not typed out.
     #[test]
     fn the_documented_queue_table_loads_in_every_reader() {
         let mut doc = String::new();

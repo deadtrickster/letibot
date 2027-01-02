@@ -226,8 +226,7 @@ fn serve() -> i32 {
     let stdout = std::io::stdout();
     // What this seat is on, into its room, on a slow poll: a Claude Code seat's branch and its
     // board's row change mid-session, and a peer's roster draws only what the room was last told.
-    // Speaking for a session: connect now and after every drop, so the seat's label is said
-    // without waiting for the model's first room call.
+    // Speaking for a session: connect now and after every drop, so the label needs no first call.
     if letibot_bridge::rooms::speaks_for().is_some() {
         let holding = std::sync::Arc::downgrade(&bridge);
         std::thread::spawn(move || {
@@ -261,10 +260,9 @@ fn serve() -> i32 {
             }
         });
     }
-    // What the plugin's panes show - the packages this bridge holds, the seat's todo rows,
-    // the followed transcript - is folded to a FILE here, on a cadence, for as long as this client
-    // is here. Panes polling over the seat's MCP connection would wake the seat with every call;
-    // a pane refresh is a file read (see `panes`).
+    // What the plugin's panes show - the packages this bridge holds, the seat's todo rows, the
+    // followed transcript - is folded to a FILE here, on a cadence, while this client is here.
+    // Panes polling over the seat's MCP connection would wake it with every call (see `panes`).
     let publishing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let (polls, stop, folding, at) = (
@@ -285,7 +283,7 @@ fn serve() -> i32 {
         }
     };
     // The client is gone, so the fold stops with it: no thread is left asking a daemon about a
-    // seat that no longer exists.
+    // seat that is gone.
     publishing.store(true, std::sync::atomic::Ordering::SeqCst);
     code
 }

@@ -160,11 +160,9 @@ fn a_failed_childs_line_switches_to_it() {
     assert!(a.diff_popup.is_none());
 }
 
-/// A child the store holds and this daemon does NOT (the list says `live: false`): the click, like
-/// Enter on the row, opens the child's PAGE and asks the daemon nothing - a look may not
-/// reopen a session. The reopen is the pane's `O`, pinned by
-/// `the_closed_childs_page_holds_the_answer_and_reopen_opens_the_store`; the LIST's own door
-/// (`switch_to`, the picker) still takes the store door, which the control below keeps.
+/// A child the store holds and this daemon does not (the list says `live: false`): the click, like
+/// Enter on the row, opens the child's page and asks the daemon nothing - a look may not reopen a
+/// session. Reopen is the pane's `O`; the list's own door (`switch_to`) still takes the store door.
 #[test]
 fn a_finished_child_click_lands_on_its_page_and_the_lists_door_still_resumes() {
     let mut a = app();
@@ -345,8 +343,8 @@ fn a_click_on_a_shadow_offer_shows_its_details_and_reads_the_stored_transcript()
     assert!(!shown.contains("no such session"), "{shown}");
 }
 
-/// A child this head can no longer name keeps the popup - a card whose subagent is gone is
-/// not a switch to nothing. The same notice drawn by a head that does not hold the child.
+/// A child this head cannot name keeps the popup - a card whose subagent is gone is not a switch to
+/// nothing. The same notice is drawn by a head that does not hold the child.
 #[test]
 fn a_card_whose_child_is_gone_keeps_the_popup() {
     let mut a = app();

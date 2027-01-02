@@ -73,10 +73,9 @@ impl App {
         out
     }
 
-    /// A board question names the seat that asked it, and the room's roster is what holds the
-    /// handle that seat is printed by; a head that never opened `/rooms` holds no row for it, so
-    /// the host room is asked while a question waits unnamed. Once a `BOARD_ROSTER_MS`, since a
-    /// roster read is the coordinator's work and a name changes rarely.
+    /// A board question names the seat that asked it, and the room's roster holds the handle that
+    /// seat is printed by; a head that never opened `/rooms` holds no row for it, so the host room
+    /// is asked while a question waits unnamed, once a `BOARD_ROSTER_MS`.
     pub(crate) fn board_roster_ask(&mut self) {
         let unnamed = self
             .board_seats()
@@ -133,13 +132,9 @@ impl App {
         true
     }
 
-    /// Bring one named card under the eyes. This is what a desktop notice's button does: it opens
-    /// the card its notice was sent for and answers nothing - see [`App::notice_arrived`] for why
-    /// a toast cannot carry an answer.
-    ///
-    /// The card may already be the one on the screen (nothing to do), sit behind another card
-    /// (which this press does not move: the front card may hold an answer half-written), or be put
-    /// away in alt-h's drawer - the case a notice is sent for, since the person is not looking.
+    /// Bring one named card under the eyes - what a desktop notice's button does: it opens the
+    /// card its notice was sent for and answers nothing (see [`App::notice_arrived`]). The card may
+    /// be on screen, behind another that may hold a half-written answer, or in alt-h's drawer.
     pub(crate) fn surface_card(&mut self, req_id: &str) {
         if self.open.first().is_some_and(|d| d.req_id == req_id) {
             return;
@@ -212,12 +207,9 @@ impl App {
         crate::ui::rows::text_rows(&[line], self.cfg.palette())
     }
 
-    /// alt-h - fold what waits on you away, or bring it back.
-    ///
-    /// Folding says nothing. The whole point of the fold is the line it takes off the screen, and
-    /// the 12-24 sweep measured the old sentence as LONGER than the line it replaced - the fold
-    /// saved no space. The composer's edge is the record while folded: it counts them and names
-    /// the key that brings them back, in the place the eye is already looking.
+    /// alt-h - fold what waits on you away, or bring it back. Folding says nothing: the point of
+    /// the fold is the line it takes off the screen. The composer's edge is the record while
+    /// folded: it counts them and names the key that brings them back.
     pub(crate) fn toggle_asks_folded(&mut self) {
         if self.asks_folded() {
             self.asks_hidden = None;

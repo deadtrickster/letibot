@@ -8,8 +8,8 @@ use letibot_transcript::{TranscriptItem, UserPart};
 /// window: the rows are context for a small local model, not the conversation.
 pub const RECENT_ROWS: usize = 8;
 
-/// How many characters of one condensed row the prompt keeps. A row is context, and a
-/// `read` row can be 418 KB - carrying it whole would make the prompt the row.
+/// How many characters of one condensed row the prompt keeps. A row is context, and a `read` row
+/// can be enormous: carrying it whole would make the prompt the row.
 const ROW_CAP: usize = 200;
 
 /// The prompt the daemon asks the local model: the rows condensed, the commands

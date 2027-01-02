@@ -212,9 +212,8 @@ impl TranscriptSource for StoreTranscripts {
                 // expensive part of this loop.
                 let Ok(item) = letibot_transcript::tolerant::row_from_json(&item_json) else {
                     // Not even a word to fall back on: a torn row. Skipped rather than failing the
-                    // search, because one unreadable row should not hide the twenty thousand
-                    // readable ones around it. A row of a newer build's kind reads as a plain
-                    // notice holding its own words, so it is still findable here.
+                    // search, because one unreadable row should not hide the readable rows around
+                    // it. A row of a newer build's kind reads as a notice holding its own words.
                     continue;
                 };
                 let tool = tool_name(&item);

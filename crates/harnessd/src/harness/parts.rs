@@ -55,10 +55,9 @@ pub struct Parts {
     /// because the daemon's worker runs a PARKED child's later turn while the slot it must settle
     /// is its parent's, on a thread the worker cannot reach.
     pub(crate) trees: super::trees::Trees,
-    /// Every session's hub this daemon has open, weakly: a card one session raises reaches a head
-    /// attached to another one, whatever session that head is showing. The operator's design - a
-    /// leticode session IS its project's head - and their own report of a card refused "no head
-    /// attached" while their head was looking at a sibling session.
+    /// Every session's hub this daemon holds, weakly: a card one session raises reaches a head
+    /// attached to another one, whatever session that head is showing. A leticode session is its
+    /// project's head, so a raised card is not refused for the session that raised it.
     pub hubs: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<letibot_sessionlog::Hub>>>>,
     /// The provider-trouble notices still standing, by the door they are about: shared so a door
     /// that answers in one session lifts the notice in every session on it.

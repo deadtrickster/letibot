@@ -1,15 +1,6 @@
-//! Pins, reactions and search on a room, for a chat. Owner-only like every rooms route.
-//!
-//! * `GET /v1/rooms/{room}/pins` answers `{pins: [{seq, by, ms, author, ts, text}]}`, newest pin
-//!   first. A pin keeps the line's words, so the strip reads it after the ring has dropped it.
-//! * `POST /v1/rooms/{room}/pins {"seq", "on"?}` pins (default) or unpins: `{room, seq, pinned}`.
-//! * `POST /v1/rooms/{room}/reactions {"seq", "emoji", "on"?}` puts the operator's reaction on or
-//!   takes it off: `{room, seq, reactions}`. A reaction is a mark, never a line: it wakes nobody.
-//! * `GET /v1/rooms/{room}/search?q=&last=` answers `{messages, last_seq}`, newest first, over the
-//!   room's whole log.
-//!
-//! A line the room no longer holds is 404 `no_message`; a reaction that is not one short word is
-//! 400 `bad_emoji`. Every rooms stream hears a pin or a reaction as `event: mark`.
+//! Pins, reactions and search on a room, for a chat. Owner-only like every rooms route. A reaction
+//! is a mark, never a line, so it wakes nobody; every rooms stream hears a pin or a reaction as
+//! `event: mark`. A missing line is 404 `no_message`, a bad reaction 400 `bad_emoji`.
 
 use std::net::TcpStream;
 

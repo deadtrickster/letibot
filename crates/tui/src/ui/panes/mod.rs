@@ -14,10 +14,9 @@ pub mod standing;
 pub mod subagents;
 pub mod todos;
 
-/// A pane's rows with rano's own hint row taken out. This head's hint bar is the ONE hint line a
-/// pane has, in the words its key tables generate (`surface_hint`), so a pane that drew its own line
-/// too said the same keys twice in two vocabularies. The stop rows are moved back to match, and the
-/// blank rows stay: they separate the rows from whatever note rano drew after the hint.
+/// A pane's rows minus rano's own hint row. This head's hint bar is the ONE hint line a pane has,
+/// in the words its key tables generate (`surface_hint`), so a pane that drew its own too said the
+/// keys twice. The stop rows move back; the blank rows stay or a click swallows the note.
 pub(crate) fn without_hint(
     mut content: rano::agent::pane::PaneLines,
     hint: Option<String>,
@@ -26,10 +25,9 @@ pub(crate) fn without_hint(
     content
 }
 
-/// [`without_hint`] for a pane whose hint rano draws as a fixed row (no `hint_text` to read): the row
-/// rano's sentence for it starts with `start` goes. A row rano truncated at the pane's width still
-/// starts with what it had of the sentence, and the whole hint also matches, since `start` may name
-/// the sentence it is a prefix of.
+/// [`without_hint`] for a pane whose hint rano draws as a fixed row (no `hint_text` to read): the
+/// row rano's sentence for it starts with `start` goes. A row rano truncated at the pane's width
+/// still starts with what it had of the sentence, and the whole hint matches too.
 pub(crate) fn without_hint_like(
     mut content: rano::agent::pane::PaneLines,
     start: &str,

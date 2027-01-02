@@ -363,8 +363,7 @@ impl ScreenTool {
         }
         // A started program is one of the session's commands, and [`super::term`] clears the
         // environment before it hands over this list: without these, a `tmux` in the program would
-        // resolve the operator's socket. The host holds the pairs, so this asks it rather than
-        // building a second copy of the answer.
+        // resolve the operator's socket. The host holds the pairs, so this asks it, not a copy.
         env.extend(host.tmux_env());
         let confine = match host.terminal_argv(&cwd, &term::confined_env(&env)) {
             None => {
