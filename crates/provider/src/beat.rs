@@ -51,12 +51,6 @@ impl Progress {
         }
     }
 
-    /// The request moved on.
-    pub(crate) fn moved(&mut self) {
-        let now = self.clock.now();
-        self.moved_at(now);
-    }
-
     /// The request moved on at `now`: one clock read per beat, so a thread preempted between two
     /// reads cannot turn a beat that just moved into one that made no progress.
     pub(crate) fn moved_at(&mut self, now: Instant) {
