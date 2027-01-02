@@ -621,11 +621,11 @@ fn head_scan(path: &Path) -> Head {
                 }
             }
             "response_item" => {
-                if head.first.is_empty()
+                let asked = head.first.is_empty()
                     && payload.get("type").and_then(Value::as_str) == Some("message")
                     && payload.get("role").and_then(Value::as_str) == Some("user")
-                    && !matches!(who_of(payload), Who::Injected(_))
-                {
+                    && !matches!(who_of(payload), Who::Injected(_));
+                if asked {
                     for text in blocks_text(payload, &["input_text", "text", "output_text"]) {
                         if text.trim().is_empty() || harness_frame(&text).is_some() {
                             continue;
@@ -692,7 +692,7 @@ fn who_of(payload: &Value) -> Who {
         .and_then(Value::as_array)
     {
         let kinds: Vec<&str> = list.iter().filter_map(Value::as_str).collect();
-        if !kinds.is_empty() && !kinds.iter().any(|k| *k == "user.text") {
+        if !kinds.is_empty() && !kinds.contains(&"user.text") {
             return Who::Injected("harness");
         }
     }

@@ -290,15 +290,20 @@ fn a_conversation_answered_on_another_model_handed_to_codex_is_imported_again_on
     letibot_tokencore::Store::open(cfg.store.as_ref().unwrap()).expect("an empty store");
 
     let mut h = open(&cfg);
-    for marker in [
-        "RT-QUESTION",
-        "RT-THOUGHT",
-        "RT-CALL",
-        "RT-OUTPUT",
-        "RT-ANSWER",
-    ] {
+    for marker in ["RT-QUESTION", "RT-THOUGHT", "RT-OUTPUT", "RT-ANSWER"] {
         assert_eq!(said(&h, marker), 1, "{marker}: {:?}", h.items());
     }
+    let arguments: Vec<&str> = h
+        .items()
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::Assistant { tool_calls, .. } => Some(tool_calls.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .map(|c| c.arguments.as_str())
+        .collect();
+    assert_eq!(arguments, vec![r#"{"command":"echo RT-CALL"}"#]);
     // A turn answered on this head's own model joins the conversation letibot holds.
     h.append_imported(&[
         TranscriptItem::User {
@@ -369,6 +374,16 @@ fn a_conversation_answered_on_another_model_handed_to_codex_is_imported_again_on
         .map(|c| c.id.as_str())
         .collect();
     assert_eq!(calls, vec!["call_1"], "one call: {rows:?}");
+    let arguments: Vec<&str> = rows
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::Assistant { tool_calls, .. } => Some(tool_calls.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .map(|c| c.arguments.as_str())
+        .collect();
+    assert_eq!(arguments, vec![r#"{"command":"echo RT-CALL"}"#], "{rows:?}");
     assert_eq!(
         rows.iter()
             .filter(

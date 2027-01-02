@@ -492,13 +492,13 @@ pub(super) const FLAGS: &[Flag] = &[
     flag(
         &["--find-foreign"],
         Some("WORD"),
-        "the session that continues `claude-<id>`/`oc-<id>`/`codex-<id>`, or a new one",
+        "the session continuing `claude-<id>`/`oc-<id>`/`codex-<id>`",
         None,
     ),
     flag(
         &["--forget-foreign"],
         Some("WORD"),
-        "drop the session an import of `claude-<id>`/`codex-<id>` made (--yes)",
+        "drop the session an import of `claude-<id>`/`codex-<id>` made",
         None,
     ),
     flag(&["--yes"], None, "confirm a verb that removes rows", None),

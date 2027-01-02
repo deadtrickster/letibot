@@ -131,7 +131,7 @@ fn a_handover_writes_a_rollout_codex_resume_finds_by_uuid_and_the_markdown_besid
 
     let lines = rollout_lines(&w.rollout);
     assert_eq!(w.lines as usize, lines.len(), "the count is the file's own");
-    assert_eq!(lines.len(), 6, "session_meta + five rows");
+    assert_eq!(lines.len(), 7, "session_meta + six rows");
     let first = &lines[0];
     assert_eq!(first["type"], "session_meta");
     assert_eq!(first["payload"]["session_id"], ID);
