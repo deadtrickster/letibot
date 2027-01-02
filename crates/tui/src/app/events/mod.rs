@@ -364,7 +364,7 @@ impl App {
         // Before the decision match below, so a row's own decision wins over a guess by call id.
         self.stored_call_facts(&s.items);
         self.items = s.items;
-        crate::app::media::from_local_store(&mut self.items);
+        crate::app::media::hold_rows(&mut self.items);
         // Where this snapshot's first row sits in the session. The daemon trims its own view, so the window's first
         // row may not be row 0, and `items_dropped` (on the wire) is the ordinal to ask for the rows above.
         // A resync replaces the window, so what the head knew about rows below it goes too.
@@ -1255,7 +1255,11 @@ impl App {
     /// is held, body or not, because the row draws its own header from that moment. Monotone - a row
     /// that climbs out of the window does not hand the call back to the live pane.
     pub(crate) fn settle_rows(&mut self) {
-        let Some(n) = self.turn.as_ref().map(|t| settled_rows(t, &self.items)) else {
+        let Some(n) = self
+            .turn
+            .as_ref()
+            .map(|t| settled_rows(t, &self.items, self.items_base))
+        else {
             return;
         };
         if let Some(t) = self.turn.as_mut() {
@@ -1265,7 +1269,7 @@ impl App {
 
     /// Attach content to a transcript row, from whatever route the daemon offers.
     pub fn record_item(&mut self, item_id: &str, mut item: TranscriptItem) {
-        crate::app::media::item_from_local_store(&mut item);
+        crate::app::media::hold_item(&mut item);
         let prose = matches!(item, TranscriptItem::Assistant { .. });
         // A reasoning row takes over the reasoning it carries ([`TurnPane::hand_over_reasoning`]), called
         // once the body is in `items` for it to read. A byte mark advanced before the body was placed

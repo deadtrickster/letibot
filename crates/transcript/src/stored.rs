@@ -356,7 +356,7 @@ fn collapse_repeats(s: &str) -> Option<String> {
 }
 
 /// A hard byte bound for a payload that could not be spilled: a head and a tail around the reason.
-fn clip_to_cap(s: &str, cap: usize, why: &str) -> String {
+pub fn clip_to_cap(s: &str, cap: usize, why: &str) -> String {
     if s.len() <= cap {
         return s.to_string();
     }

@@ -2253,12 +2253,7 @@ impl Harness {
             let (window, reserve) = if engine_holds_the_window {
                 // The engine's number or none: letibot's config window says nothing about a
                 // conversation the engine itself holds.
-                let window = match self.cfg.engine {
-                    crate::claude_engine::Engine::Claude => self.claude_window,
-                    crate::claude_engine::Engine::Codex => self.codex_window,
-                    crate::claude_engine::Engine::Letibot => None,
-                }
-                .unwrap_or(0);
+                let window = self.conversation_window().unwrap_or(0);
                 (window, crate::config::headroom_of(window))
             } else {
                 let (window, _) = self.cfg.shown_wall();
@@ -2913,12 +2908,22 @@ impl Harness {
         crate::footprint::of(&self.footprint_gauges, &self.trail)
     }
 
+    /// The window that bounds this conversation: the one the engine holding it reported, or the
+    /// config's when letibot holds it. `None` until an engine has said.
+    fn conversation_window(&self) -> Option<u64> {
+        match self.cfg.engine {
+            crate::claude_engine::Engine::Claude => self.claude_window,
+            crate::claude_engine::Engine::Codex => self.codex_window,
+            crate::claude_engine::Engine::Letibot => self.cfg.context_window,
+        }
+    }
+
     /// Restate the hub's footprint from what this harness holds, at open and from `reconcile`, which
     /// every append goes through. Each call walks the rows: an increment would under-report for ever
     /// after one missed site, and a transcript is a few hundred rows of a few strings each.
     fn restate_footprint(&self) {
         self.footprint_gauges
-            .set_ceiling(crate::footprint::ceiling_for(self.cfg.context_window));
+            .set_ceiling(crate::footprint::ceiling_for(self.conversation_window()));
         // The late tier's tokens are part of the prompt though not of the ledger's
         // region, so the token count and the bytes both add them or the gauge and the ledger disagree.
         let late = self.session.late_tokens();

@@ -95,13 +95,7 @@ impl App {
             // call the pane still draws is the conversation's for as long as the row it will become
             // is not there, or the card leaves a frame early and the line it held goes with it.
             t.settled_calls >= t.calls.len()
-                && !t.appended.is_empty()
-                && t.appended.iter().all(|id| {
-                    self.items
-                        .iter()
-                        .find(|r| &r.item_id == id)
-                        .is_some_and(|r| r.item.is_some())
-                })
+                && self.rows_landed(t)
                 && t.calls
                     .iter()
                     .all(|c| matches!(c.state, CallState::Finished { .. }))
@@ -380,8 +374,11 @@ impl App {
         self.trim_history(room);
         // And when the reader has scrolled up past the oldest row this head holds, the daemon answers the rows above in
         // pages. `hist_floor == 0` alone means *everything I hold is rendered*, also true at the tail of a short session,
-        // so the ask needs the reader to have left the tail as well.
-        if self.hist_floor == 0 && (self.scroll > 0 || !self.following()) {
+        // so the ask needs the reader to have left the tail as well, or the pane to have room left: a
+        // window that draws less than a screen leaves nothing to scroll and no other way to ask.
+        if self.hist_floor == 0
+            && (self.scroll > 0 || !self.following() || self.has_room_for_rows_above(room))
+        {
             self.ask_for_rows_above();
         }
         // And the same at the other end: a reader at the end of what is held, with the session gone

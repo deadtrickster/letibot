@@ -2,6 +2,7 @@
 //! following the bottom, and filling backwards when the reader scrolls past what was drawn.
 
 use super::*;
+use crate::ui::above_the_window;
 use crate::ui::render::RenderConfig;
 use letibot_sessionlog::view::{CallState, SnapshotItem, TurnState, Warned};
 use letibot_transcript::{TranscriptItem, UserPart};
@@ -801,18 +802,24 @@ impl App {
             self.turn.as_ref().and_then(|t| t.state.as_ref()),
             Some(TurnState::Running) | None
         ) && self.turn.as_ref().is_some_and(|t| {
-            !t.appended.is_empty()
-                && t.appended.iter().all(|id| {
-                    self.items
-                        .iter()
-                        .find(|r| &r.item_id == id)
-                        .is_some_and(|r| r.item.is_some())
-                })
+            self.rows_landed(t)
                 && t.calls
                     .iter()
                     .all(|c| matches!(c.state, CallState::Finished { .. }))
         });
         live_work(self.turn.as_ref(), &self.items, superseded)
+    }
+
+    /// Whether every row this turn appended is the transcript's: held with its body, or above the
+    /// window, where it landed before it was let go.
+    pub(crate) fn rows_landed(&self, t: &TurnPane) -> bool {
+        !t.appended.is_empty()
+            && t.appended
+                .iter()
+                .all(|id| match self.items.iter().find(|r| &r.item_id == id) {
+                    Some(r) => r.item.is_some(),
+                    None => above_the_window(id, &self.items, self.items_base),
+                })
     }
 
     /// The newest transcript row with a payload to page: the row whose seam offers the key. Newest
@@ -1232,6 +1239,22 @@ impl App {
         self.fill_backward(room + TAIL_SLACK);
     }
 
+    /// Whether the session has rows above the oldest one this head holds, as far as it knows.
+    pub(crate) fn rows_above(&self) -> bool {
+        !self.no_more_above
+            && !self.items.is_empty()
+            && (self.items_base > 0 || self.oldest_held_row().is_some_and(|(_, at)| at > 0))
+    }
+
+    /// Whether the pane has room the rows above the window could fill. Everything held is drawn and
+    /// is less than a screen, which the rows a rung hides make true of a window of any weight. Not
+    /// while a body is still coming: that row may be the screen.
+    pub(crate) fn has_room_for_rows_above(&self, room: usize) -> bool {
+        self.hist_lines.len() < room
+            && self.rows_above()
+            && self.items.iter().all(|it| it.item.is_some())
+    }
+
     /// Ask the daemon for the rows above the window, when the reader has scrolled past the oldest
     /// one this head holds. One ask in flight and none once the daemon has answered that there is
     /// nothing above, so a held key is pages and not a flood.
@@ -1298,9 +1321,14 @@ impl App {
         if self.items_below == 0 || self.anchor.is_some() || self.fetch_below.is_some() {
             return;
         }
+        self.ask_below(self.items_below.min(PAGE_ROWS));
+    }
+
+    /// Ask for the `count` rows right below the window.
+    fn ask_below(&mut self, count: usize) {
         let from = self.end_ordinal();
-        let count = self.items_below.min(PAGE_ROWS);
         self.fetch_below = Some(from);
+        self.fetch_below_rows = count;
         self.queued.push(Action::FetchRows {
             session: self.session_id.clone(),
             transcript: None,
@@ -1331,13 +1359,17 @@ impl App {
             if rows.is_empty() {
                 // Nothing at that ordinal, so the session ends where this window does and the
                 // count the head was holding was stale. The next arriving row is pushed normally.
+                // Unless the ask had been narrowed to it: then rows past it were seen.
+                if self.fetch_below_rows < self.items_below.min(PAGE_ROWS) {
+                    self.tail_lost();
+                }
                 self.items_below = 0;
                 return;
             }
             let n = rows.len();
             self.stored_call_facts(&rows);
             let mut rows = rows;
-            crate::app::media::from_local_store(&mut rows);
+            crate::app::media::hold_rows(&mut rows);
             self.items.extend(rows);
             // A row appended while the page was in flight is one this head still does not hold.
             self.items_below = self.items_below.saturating_sub(n);
@@ -1349,7 +1381,7 @@ impl App {
             let lead = self.items_lead;
             self.stored_call_facts(&rows);
             let mut rows = rows;
-            crate::app::media::from_local_store(&mut rows);
+            crate::app::media::hold_rows(&mut rows);
             // The page lands where the base begins, which is not the front of the list when a
             // resume republished the transcripts a compaction put behind it: those rows are above
             // the base, and a page of the base belongs under them.
@@ -1393,14 +1425,17 @@ impl App {
         // The page was empty or short, so what is above cannot be reached: empty means nothing is above, short means a
         // row could not be read and every later page would be short too. Splicing leaves a hole, so it is dropped
         // and said. A page that starts past the window is the tail's and says nothing about above.
+        if from > end && !rows.is_empty() && from + rows.len() == end + self.fetch_below_rows {
+            // The page reaches the end of what was asked and not its start: the daemon's byte bound
+            // left the oldest rows out. They are asked for alone, fewer each time, so this ends.
+            self.ask_below(from - end);
+            return;
+        }
         if from >= end {
             // The count below was wrong or a row of the tail cannot be read: asking again would
             // fetch the same hole for ever, so the count goes and the live tail resumes from here.
             self.items_below = 0;
-            self.say(
-                "the page below this window did not join it: a row in it could not be read, so \
-                 the rows between this window and the tail are lost",
-            );
+            self.tail_lost();
             return;
         }
         self.no_more_above = true;
@@ -1411,6 +1446,13 @@ impl App {
             "the page above this window did not join it: a row in it could not be read, so the \
              transcript above stops here"
         });
+    }
+
+    fn tail_lost(&mut self) {
+        self.say(
+            "the page below this window did not join it: a row in it could not be read, so \
+             the rows between this window and the tail are lost",
+        );
     }
 
     /// A page of an EARLIER transcript - the rows a fork did not carry - laid onto the FRONT of the window.
@@ -1449,7 +1491,7 @@ impl App {
         let n = rows.len();
         self.stored_call_facts(&rows);
         let mut rows = rows;
-        crate::app::media::from_local_store(&mut rows);
+        crate::app::media::hold_rows(&mut rows);
         self.items.splice(0..0, rows);
         // The base does not move - these rows are above it and numbered by nothing - and every index
         // into `items` moves down by the page, because the page landed at the front.
@@ -1497,6 +1539,7 @@ impl App {
             && self.hist_ceiling.is_none()
             && self.items_below == 0
             && self.body_len <= self.view_room
+            && !self.rows_above()
         {
             return;
         }

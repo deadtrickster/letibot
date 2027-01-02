@@ -17,8 +17,8 @@ use super::claude_turn::{
 use super::*;
 use crate::claude_engine::Engine;
 use crate::codex_engine::{
-    self, Choice, Finish, In, Launch, Out, Proc, mid_turn_exit, parse_in, refused_pictures,
-    thread_id_of, turn_input,
+    self, Choice, CompactedBy, Finish, In, Launch, Out, Proc, mid_turn_exit, parse_in,
+    refused_pictures, thread_id_of, turn_input,
 };
 use crate::harness::turns::CapturingSink;
 
@@ -30,6 +30,10 @@ const HANDSHAKE_PATIENCE: Duration = Duration::from_secs(60);
 /// How long a turn that was sent may stay unopened before the turn is given up on. Once Codex
 /// has answered `turn/start` its turn is open and waits on the operator's Stop, not on a clock.
 const OPEN_PATIENCE: Duration = Duration::from_secs(120);
+
+/// The notice at the place Codex folded its context. No transcript moves: the fold is Codex's own.
+const CODEX_COMPACTED: &str =
+    "compacted by Codex: the model goes on from its summary; every row above stays";
 
 /// One app-server per session, kept between turns: the thread and its context live in the
 /// process, and a re-spawn pays the handshake again. A turn takes its process out and puts it
@@ -543,6 +547,8 @@ impl Harness {
         let mut stop_sent = false;
         let mut usage: Option<codex_engine::Usage> = None;
         let mut patch_paths: HashMap<String, Vec<String>> = HashMap::new();
+        // Compactions as the item and as the notification, and how many were said.
+        let (mut by_item, mut by_notification, mut compactions_said) = (0u32, 0u32, 0u32);
         let finish = 'drive: loop {
             if self.stopped.load(Ordering::SeqCst) && opened && !stop_sent {
                 let _ = proc.interrupt();
@@ -603,6 +609,12 @@ impl Harness {
                                         text,
                                     }),
                                     Out::Row(item) => {
+                                        // Codex hands over a command's whole output, so the row
+                                        // takes the bound every other append path takes.
+                                        let item = self
+                                            .bounded_items(std::slice::from_ref(&item))
+                                            .and_then(|mut rows| rows.pop())
+                                            .unwrap_or(item);
                                         self.codex_row_events(
                                             &item,
                                             &turn_id,
@@ -629,6 +641,16 @@ impl Harness {
                                     }
                                     Out::Warn(w) => {
                                         self.hub.warn("codex", w);
+                                    }
+                                    Out::Compacted(by) => {
+                                        match by {
+                                            CompactedBy::Item => by_item += 1,
+                                            CompactedBy::Notification => by_notification += 1,
+                                        }
+                                        if by_item.max(by_notification) > compactions_said {
+                                            compactions_said += 1;
+                                            self.hub.warn("compacted", CODEX_COMPACTED);
+                                        }
                                     }
                                     Out::Thread { id } => {
                                         if proc.thread.is_none() {
@@ -804,6 +826,7 @@ impl Harness {
         if let Some(store) = &self.store {
             let _ = store.set_window(&self.cfg.session_id, Some(window));
         }
+        self.restate_footprint();
         self.publish_settings_quietly();
     }
 }

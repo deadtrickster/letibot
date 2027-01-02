@@ -508,6 +508,8 @@ pub struct App {
     /// The same for the page below the window. Its own field, because the two are independent
     /// questions and a page above that has not come back must not hold up the tail.
     pub(crate) fetch_below: Option<usize>,
+    /// How many rows that page was asked for: what tells a page cut at its start from a stale one.
+    pub(crate) fetch_below_rows: usize,
     /// The page asked for from a transcript this session has LEFT - the history above a fork's base,
     /// named by that transcript and the ordinal it asked from. Its own field because the answer
     /// belongs at the FRONT of the window and not where the base's pages join.
@@ -1845,6 +1847,7 @@ impl App {
             items_below: 0,
             fetch_asked: None,
             fetch_below: None,
+            fetch_below_rows: 0,
             fetch_earlier: None,
             no_more_above: false,
             held_limit: HELD_LIMIT,

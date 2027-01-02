@@ -408,6 +408,18 @@ pub enum Out {
     Finished(Finish),
     /// A `warning` / `error` notification or an `error` item: said, never fatal by itself.
     Warn(String),
+    /// Codex folded its own context: the model goes on from a summary, the thread is the same.
+    Compacted(CompactedBy),
+}
+
+/// Which of the protocol's two words for one compaction this is. Codex sends both, so a reader
+/// counts each kind and never their sum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactedBy {
+    /// The `contextCompaction` item.
+    Item,
+    /// The deprecated `thread/compacted` notification.
+    Notification,
 }
 
 /// `tokenUsage` as the wire carries it: camelCase, a `total` and a `last` of one shape.
@@ -476,9 +488,11 @@ pub fn map_notification(method: &str, params: &Value) -> Vec<Out> {
                     .map(|m| Out::Warn(m.to_string()))
                     .into_iter()
                     .collect(),
+                "contextCompaction" => vec![Out::Compacted(CompactedBy::Item)],
                 _ => item_rows(item).into_iter().map(Out::Row).collect(),
             }
         }
+        "thread/compacted" => vec![Out::Compacted(CompactedBy::Notification)],
         "thread/tokenUsage/updated" => {
             let u = &params["tokenUsage"];
             let mut usage = Usage::of(&u["last"]);

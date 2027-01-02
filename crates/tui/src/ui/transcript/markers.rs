@@ -391,7 +391,7 @@ pub(crate) fn round_answered<'a>(t: &TurnPane, items: &'a [SnapshotItem]) -> Vec
 /// How many of this round's calls the transcript has taken over: one per held tool-result row, in the
 /// order the calls were made. A bodyless row counts - it draws its own header - while a row that HAS a
 /// body must name its call, so a row out of another round cannot hand this one's call over.
-pub(crate) fn settled_rows(t: &TurnPane, items: &[SnapshotItem]) -> usize {
+pub(crate) fn settled_rows(t: &TurnPane, items: &[SnapshotItem], base: usize) -> usize {
     let held: Vec<&SnapshotItem> = t
         .appended
         .iter()
@@ -401,9 +401,24 @@ pub(crate) fn settled_rows(t: &TurnPane, items: &[SnapshotItem]) -> usize {
                 .find(|it| &it.item_id == id && it.kind == "tool_result")
         })
         .collect();
-    let mut n = 0;
+    // The calls whose rows are above the window are the transcript's already, so the count starts at
+    // the call the oldest held row answers.
+    let above = match (t.appended.first(), held.first().map(|r| &r.item)) {
+        (Some(id), Some(Some(TranscriptItem::ToolResult { call_id, .. })))
+            if above_the_window(id, items, base) =>
+        {
+            t.calls
+                .iter()
+                .position(|c| &c.call_id == call_id)
+                .unwrap_or(0)
+        }
+        _ => 0,
+    };
+    let mut n = above;
     while let Some(call) = t.calls.get(n) {
-        let Some(row) = held.get(n) else { break };
+        let Some(row) = held.get(n - above) else {
+            break;
+        };
         if let Some(TranscriptItem::ToolResult { call_id, .. }) = &row.item
             && call_id != &call.call_id
         {
@@ -412,6 +427,19 @@ pub(crate) fn settled_rows(t: &TurnPane, items: &[SnapshotItem]) -> usize {
         n += 1;
     }
     n
+}
+
+/// Whether the row `id` is one the window let go off its top: a row of the transcript the window
+/// ends in, at an ordinal before `base`.
+pub(crate) fn above_the_window(id: &str, items: &[SnapshotItem], base: usize) -> bool {
+    let (Some((transcript, at)), Some(newest)) = (id.rsplit_once('.'), items.last()) else {
+        return false;
+    };
+    newest
+        .item_id
+        .rsplit_once('.')
+        .is_some_and(|(t, _)| t == transcript)
+        && at.parse::<usize>().is_ok_and(|at| at < base)
 }
 
 /// How the live pane knows what is in flight: calls proposed or running with no result row yet, and reasoning

@@ -790,7 +790,8 @@ pub fn summary(
     )
 }
 
-/// The bounds a hub claims, checked. Each entry is `(which bound, the sentence)`. The slack
+/// The bounds a hub claims, checked. Each entry is `(which bound, the sentence)`, the sentence
+/// worded to follow "this session's", which the warning that carries it says. The slack
 /// is the one event a log may hold over its bound between the push and the eviction, and a
 /// head's queue may sit at its gap bound until the demotion that clears it.
 pub fn broken_bounds(c: &HubCensus) -> Vec<(&'static str, String)> {
@@ -810,7 +811,7 @@ pub fn broken_bounds(c: &HubCensus) -> Vec<(&'static str, String)> {
         out.push((
             "head_queue",
             format!(
-                "a head's queue holds {} events against its {} bound",
+                "longest head queue holds {} events against its {} bound",
                 c.head_queue_max, c.head_queue_bound
             ),
         ));
@@ -822,7 +823,7 @@ pub fn broken_bounds(c: &HubCensus) -> Vec<(&'static str, String)> {
         out.push((
             "footprint",
             format!(
-                "this session's harness holds {} against its {} ceiling — transcript {} ({} \
+                "harness holds {} against its {} ceiling — transcript {} ({} \
                  rows), token region {} ({} tokens), trail {} ({} utterances)",
                 human_bytes(f.total() as u64),
                 human_bytes(f.ceiling_bytes as u64),

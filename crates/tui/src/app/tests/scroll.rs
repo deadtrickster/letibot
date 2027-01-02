@@ -6193,7 +6193,11 @@ fn a_page_below_the_window_cut_by_the_byte_bound_asks_for_the_rows_it_left_out()
     let mut a = above_a_base_with_a_lead(0, 20, 40, 30);
     let _ = a.screen(100, 20);
     let (from, count) = asked_for(&a).expect("no page below the window was asked for");
-    assert_eq!((from, count), (60, 30), "the fixture asked for another page");
+    assert_eq!(
+        (from, count),
+        (60, 30),
+        "the fixture asked for another page"
+    );
     a.queued.clear();
 
     a.apply(ServerFrame::RowsFetched {

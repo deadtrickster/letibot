@@ -28,9 +28,25 @@ pub(crate) fn item_from_local_store(item: &mut TranscriptItem) {
     }
 }
 
-pub(crate) fn from_local_store(rows: &mut [letibot_sessionlog::view::SnapshotItem]) {
+/// A row as this head holds it: its pictures read from this box, and a payload past what a stored
+/// row may hold cut to that. A handful of megabyte rows would otherwise be the whole window.
+pub(crate) fn hold_item(item: &mut TranscriptItem) {
+    item_from_local_store(item);
+    if let TranscriptItem::ToolResult { name, payload, .. } = item {
+        let cap = letibot_transcript::stored::cap_for(name);
+        if payload.len() > cap {
+            *payload = letibot_transcript::stored::clip_to_cap(
+                payload,
+                cap,
+                "the session's store holds the rest",
+            );
+        }
+    }
+}
+
+pub(crate) fn hold_rows(rows: &mut [letibot_sessionlog::view::SnapshotItem]) {
     for item in rows.iter_mut().filter_map(|r| r.item.as_mut()) {
-        item_from_local_store(item);
+        hold_item(item);
     }
 }
 
