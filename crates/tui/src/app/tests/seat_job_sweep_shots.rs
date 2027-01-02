@@ -54,6 +54,8 @@ fn row(content: &str, handle: &str) -> TodoEntry {
 
 fn board() -> App {
     let mut a = app();
+    // The terminal's colours, so the frame shows the ink a reader sees.
+    a.cfg.color = true;
     a.session_id = "s1".into();
     a.apply(ServerFrame::Todos {
         seats: vec![SeatBoard {
