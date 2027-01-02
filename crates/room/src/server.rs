@@ -6176,6 +6176,52 @@ impl Server {
                     .collect();
                 Response::History(history)
             }
+            // What a `#<seq>` names. The box counts every room with one counter, so the number
+            // alone finds the line and the answer says where it was said - which is what a link in
+            // a page, a note or a board row needs, because the writer of the ref did not have to
+            // name the room. A read: it moves no cursor and marks nothing seen.
+            Request::ResolveRef { seq } => {
+                let handles = self.handles();
+                let chat = self.inner.chat.lock().expect("the chat lock");
+                let Some(found) = chat.by_seq(*seq) else {
+                    return refuse(None, crate::Refused::UnknownRef { seq: *seq });
+                };
+                // A dm is its two ends' to read, and this box's operator seat is the third reader
+                // of every pair on the box - the reach `Request::Dms` already gives the person, and
+                // the reason a page the person reads can name a dm it is not one end of. A session
+                // that is neither end gets the refusal and nothing else.
+                let may_read = |m: &chat::Message| {
+                    (seat == Seat::Operator && m.room == chat::DM_ROOM)
+                        || self.visible(name, seat, project, m)
+                };
+                if !may_read(&found) {
+                    return refuse(None, crate::Refused::NotVisibleToYou { seq: *seq });
+                }
+                // The line is answered where it was said: the thread read of its own room, under
+                // the same rule, so a reader sees the answer and the question it answers and
+                // nothing it could not have read line by line anyway.
+                let root = found.thread.unwrap_or(found.seq);
+                let mut thread = chat
+                    .read(&found.room, 0, None, Some(root), None, may_read)
+                    .rows;
+                drop(chat);
+                // A thread row older than the ring is not in the read (a thread is a shape the log
+                // does not carry), but the line the ref named always is: a pane that showed a
+                // thread without the line it was opened for would read as a wrong answer.
+                if !thread.iter().any(|m| m.seq == found.seq) {
+                    thread.push(found.clone());
+                    thread.sort_by_key(|m| m.seq);
+                }
+                Response::ResolvedRef {
+                    host: self.seat_host(),
+                    message: self.shown(found, &handles),
+                    root,
+                    thread: thread
+                        .into_iter()
+                        .map(|m| self.shown(m, &handles))
+                        .collect(),
+                }
+            }
             // The blob store is the room's, not a room's: an upload is not gated on which room this
             // seat is in. Its bytes are read back only by the uploader or by a seat that can see a
             // line naming it.
@@ -10101,6 +10147,7 @@ fn is_chat_frame(frame: &Request) -> bool {
             | Request::React { .. }
             | Request::Marks { .. }
             | Request::Dms { .. }
+            | Request::ResolveRef { .. }
             | Request::Roster { .. }
             | Request::Who { .. }
             | Request::Mesh

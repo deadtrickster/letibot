@@ -3176,6 +3176,25 @@ impl Chat {
         self.rings.get(room)?.iter().find(|m| m.seq == seq)
     }
 
+    /// The line with this `seq`, in whichever room of this box's log it lives. The box counts every
+    /// room with one counter, so a `#<seq>` names one line box-wide and the room is part of the
+    /// answer rather than an input to it. Every room's ring is the cheap walk; behind the rings the
+    /// log answers at the seq itself, the same walk a mark pays when it names a line the window has
+    /// dropped. A record answers whole, as a room read does: the row in the ring is its first line
+    /// and a pointer, and this is one of the doors that names it.
+    pub fn by_seq(&self, seq: u64) -> Option<Message> {
+        let mut found = self
+            .rings
+            .values()
+            .find_map(|ring| ring.iter().find(|m| m.seq == seq))
+            .cloned()
+            .or_else(|| self.logged_at(seq).map(|(_, m)| m))?;
+        if let Some(whole) = self.whole_text(found.seq) {
+            found.text = whole.to_string();
+        }
+        Some(found)
+    }
+
     /// The newest `seq` in one room.
     pub fn last_in(&self, room: &str) -> u64 {
         self.rings

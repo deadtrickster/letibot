@@ -2598,3 +2598,219 @@ fn a_note_said_where_seats_are_live_says_it_is_a_note() {
     // The other seat takes it as a note, and the line is in the room either way.
     assert_eq!(b.next().0.text, "the migration is done");
 }
+
+// ---------------------------------------------------------------------------
+// `#<seq>`: one number names one line of this box's log, and the room answers what it is
+// and who may read it.
+// ---------------------------------------------------------------------------
+
+/// The shape of a resolved ref, as a client that only ever had the number sees it.
+fn resolved(r: Response) -> (String, Message, u64, Vec<Message>) {
+    match r {
+        Response::ResolvedRef { host, message, root, thread } => (host, message, root, thread),
+        other => panic!("expected a resolved ref: {other:?}"),
+    }
+}
+
+#[test]
+fn a_ref_names_the_line_and_the_room_the_writer_did_not_name() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a1 = seat(&server, "s-a1", A, Seat::Session);
+    let op = seat(&server, OPERATOR, "", Seat::Operator);
+    let line = said(a1.say("1", "", "the migration is done"));
+
+    // The reader of `#<seq>` had only the number: the answer carries the room with it.
+    let (host, message, root, thread) = resolved(op.call(Request::ResolveRef { seq: line.seq }));
+    assert_eq!(host, "lab2x1", "the answer says which box answered");
+    assert_eq!(message.seq, line.seq);
+    assert_eq!(message.room, project_room(A), "the room is part of the answer");
+    assert_eq!(message.text, "the migration is done");
+    assert_eq!(message.author, "s-a1");
+    assert_eq!(root, line.seq, "a line nobody answered is its own root");
+    assert_eq!(thread.iter().map(|m| m.seq).collect::<Vec<_>>(), vec![line.seq]);
+    server.stop();
+}
+
+#[test]
+fn a_ref_the_box_never_held_is_unknown_ref() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a1 = seat(&server, "s-a1", A, Seat::Session);
+    let op = seat(&server, OPERATOR, "", Seat::Operator);
+    let line = said(a1.say("1", "", "one line, and no other"));
+
+    // The box counts every room with one counter, so a seq it never issued is nowhere - not in a
+    // room the reader was not shown.
+    assert_eq!(
+        refused(op.call(Request::ResolveRef { seq: line.seq + 100 })),
+        Refused::UnknownRef { seq: line.seq + 100 }
+    );
+    server.stop();
+}
+
+#[test]
+fn a_ref_answers_the_thread_the_line_hangs_in() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a1 = seat(&server, "s-a1", A, Seat::Session);
+    let a2 = seat(&server, "s-a2", A, Seat::Session);
+    let op = seat(&server, OPERATOR, "", Seat::Operator);
+    let root = said(a1.say("1", "", "which disk do we link on"));
+    let one = said(a2.call(Request::Say {
+        id: "2".into(),
+        room: String::new(),
+        text: "/build, it is the one with room".into(),
+        to: None,
+        thread: Some(root.seq),
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }));
+    let two = said(a1.call(Request::Say {
+        id: "3".into(),
+        room: String::new(),
+        text: "agreed, /build it is".into(),
+        to: None,
+        thread: Some(root.seq),
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }));
+
+    // A ref to a reply answers the root and the whole thread, oldest first: the line where it was
+    // said, rather than alone.
+    let (_host, message, root_seq, thread) = resolved(op.call(Request::ResolveRef { seq: one.seq }));
+    assert_eq!(message.seq, one.seq, "the ref is answered by its own line");
+    assert_eq!(root_seq, root.seq, "a reply names the root it hangs from");
+    assert_eq!(
+        thread.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![root.seq, one.seq, two.seq],
+        "the thread, oldest first"
+    );
+    server.stop();
+}
+
+#[test]
+fn a_dm_ref_resolves_for_its_two_ends() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a1 = seat(&server, "s-a1", A, Seat::Session);
+    let a2 = seat(&server, "s-a2", A, Seat::Session);
+    let line = said(a1.call(Request::Dm {
+        id: "d1".into(),
+        to: "s-a2".into(),
+        text: "the gate is red and here is why".into(),
+        thread: None,
+        attachments: Vec::new(),
+    }));
+    let _ = a2.next();
+
+    for who in [&a1, &a2] {
+        let (_host, message, root, _thread) = resolved(who.call(Request::ResolveRef { seq: line.seq }));
+        assert_eq!(message.room, "dm", "the answer names the dm the reader had not");
+        assert_eq!(message.text, "the gate is red and here is why");
+        assert_eq!(root, line.seq);
+    }
+    server.stop();
+}
+
+#[test]
+fn the_operator_resolves_a_dm_it_is_not_one_end_of() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let b1 = seat(&server, "s-b1", B, Seat::Session);
+    let cc = seat(&server, "claude-code", "", Seat::External);
+    let op = seat(&server, OPERATOR, "", Seat::Operator);
+    let line = said(b1.call(Request::Dm {
+        id: "d1".into(),
+        to: "claude-code".into(),
+        text: "a word between projects".into(),
+        thread: None,
+        attachments: Vec::new(),
+    }));
+    let _ = cc.next();
+
+    // The person reads every pair on this box - the reach `dms` gives - so a `#<seq>` that stands
+    // for one of them resolves on their screen too.
+    let (_host, message, _root, _thread) = resolved(op.call(Request::ResolveRef { seq: line.seq }));
+    assert_eq!(message.room, "dm");
+    assert_eq!(message.text, "a word between projects");
+    server.stop();
+}
+
+#[test]
+fn a_seat_that_is_neither_end_of_a_dm_gets_nothing_about_it() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a1 = seat(&server, "s-a1", A, Seat::Session);
+    let a2 = seat(&server, "s-a2", A, Seat::Session);
+    let b1 = seat(&server, "s-b1", B, Seat::Session);
+    let cc = seat(&server, "claude-code", "", Seat::External);
+    let line = said(a1.call(Request::Dm {
+        id: "d1".into(),
+        to: "s-a2".into(),
+        text: "the gate is red and here is why".into(),
+        thread: None,
+        attachments: Vec::new(),
+    }));
+    let _ = a2.next();
+
+    for who in [&b1, &cc] {
+        let why = refused(who.call(Request::ResolveRef { seq: line.seq }));
+        assert_eq!(why, Refused::NotVisibleToYou { seq: line.seq });
+        // The refusal names the number it could not answer and nothing that was said.
+        let said_ = why.to_string();
+        assert!(said_.contains("you may not read"), "{said_}");
+        assert!(!said_.contains("gate"), "{said_}");
+        assert!(!said_.contains("s-a2"), "{said_}");
+    }
+    server.stop();
+}
+
+#[test]
+fn a_ref_into_a_room_the_seat_is_not_in_is_not_visible() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a1 = seat(&server, "s-a1", A, Seat::Session);
+    let b1 = seat(&server, "s-b1", B, Seat::Session);
+    let line = said(a1.say("1", "", "a word only project a reads"));
+
+    // A `#<seq>` is box-unique, so a seat that cannot see the room still finds the number exists;
+    // what it does not get is any of what the number stands for.
+    assert_eq!(
+        refused(b1.call(Request::ResolveRef { seq: line.seq })),
+        Refused::NotVisibleToYou { seq: line.seq }
+    );
+    server.stop();
+}
+
+#[test]
+fn resolving_a_ref_marks_nothing_seen() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let b1 = seat(&server, "s-b1", B, Seat::Session);
+    let cc = seat(&server, "claude-code", "", Seat::External);
+    let op = seat(&server, OPERATOR, "", Seat::Operator);
+    let line = said(b1.call(Request::Dm {
+        id: "d1".into(),
+        to: "claude-code".into(),
+        text: "a word between projects".into(),
+        thread: None,
+        attachments: Vec::new(),
+    }));
+    let _ = cc.next();
+
+    let cursor = || match op.call(Request::Inbox {
+        attention: Attention::All,
+        limit: None,
+        after: None,
+    }) {
+        Response::Inbox { cursor, .. } => cursor,
+        other => panic!("{other:?}"),
+    };
+    let before = cursor();
+    let _ = resolved(op.call(Request::ResolveRef { seq: line.seq }));
+    assert_eq!(cursor(), before, "a ref is a read, not an acknowledgement");
+    server.stop();
+}

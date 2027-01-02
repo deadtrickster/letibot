@@ -315,6 +315,18 @@ pub enum Refused {
     UnknownMessage {
         seq: u64,
     },
+    /// A `#<seq>` names a line this box's log has never held. The box counts every room with one
+    /// counter, so the number is either here or it is nowhere: the answer says *no such line* rather
+    /// than sending the reader to look room by room.
+    UnknownRef {
+        seq: u64,
+    },
+    /// A `#<seq>` names a line this caller may not read - a dm of which it is neither end, or a line
+    /// of a room it is not in. The refusal is the whole answer: the room, the author and the words
+    /// are not said, because a refusal that names the room has already told the reader something.
+    NotVisibleToYou {
+        seq: u64,
+    },
     /// A reaction that is not one short word.
     BadReaction {
         max: u64,
@@ -705,6 +717,15 @@ impl fmt::Display for Refused {
                 f,
                 "#{seq} is not a message of this room you can read, so it cannot be pinned or \
                  reacted to"
+            ),
+            Refused::UnknownRef { seq } => write!(
+                f,
+                "#{seq} is not a message this box has: its log never held that seq"
+            ),
+            Refused::NotVisibleToYou { seq } => write!(
+                f,
+                "#{seq} is a message of this box you may not read, so nothing about it is answered \
+                 - not its room, not its author, not its words"
             ),
             Refused::BadReaction { max } => write!(
                 f,

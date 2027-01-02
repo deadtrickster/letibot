@@ -23,8 +23,11 @@ use crate::room::{
 /// [`PromptBasis`]: a number still means the seq, a string names a consent the operator wrote
 /// beforehand. A 18 coordinator parses `because` as a number only, so a string fails its reader -
 /// which is why [`schedule_basis_refusal`] exists beside [`frame_refusal`]. `Welcome.cursor` rides
-/// under an unchanged number: an unknown field an older client ignores rather than misreads.
-pub const ROOM_PROTOCOL_VERSION: u16 = 19;
+/// under an unchanged number: an unknown field an older client ignores rather than misreads. 20
+/// adds `ResolveRef`, the read that answers a `#<seq>` message reference: which line this box's log
+/// holds at that seq, in which room, and whether the asking seat may read it. A 19 coordinator
+/// cannot decode the frame, so [`frame_refusal`] refuses it by name before it is written.
+pub const ROOM_PROTOCOL_VERSION: u16 = 20;
 
 /// The oldest client this coordinator still serves. Only a bump that changes what an old client
 /// is sent unasked raises it. `may_prompt` does not, since a client chooses to send it.
@@ -45,6 +48,9 @@ pub fn frame_since(frame: &str) -> Option<u16> {
         "watch" => Some(16),
         "who" => Some(17),
         "mesh" => Some(18),
+        // A ref read is a frame an older coordinator cannot decode, so it is refused by name before
+        // it is written rather than costing the operator's connection.
+        "resolve_ref" => Some(20),
         _ => None,
     }
 }
@@ -90,6 +96,7 @@ impl Request {
             Request::Nick { .. } => "nick",
             Request::Who { .. } => "who",
             Request::Mesh => "mesh",
+            Request::ResolveRef { .. } => "resolve_ref",
             _ => "",
         }
     }
@@ -426,6 +433,17 @@ pub enum Request {
         #[serde(default)]
         last: Option<u32>,
     },
+    /// What `#<seq>` names: the one line of this box's log with that seq, wherever it was said. The
+    /// box counts every room with one counter, so the number alone names one line and the answer
+    /// says which room holds it. A read - it moves no cursor and marks nothing seen.
+    ///
+    /// The answer is the asking seat's own: a dm resolves for its two ends, and for this box's
+    /// operator seat as well, which reads every pair the way [`Request::Dms`] does. A seat that is
+    /// neither end of a dm is refused with [`Refused::NotVisibleToYou`] and no content; a seq the
+    /// log never held, with [`Refused::UnknownRef`].
+    ResolveRef {
+        seq: u64,
+    },
     /// Who is in a room. [`crate::chat::SEATS`] is no room: it lists the box's queue seats, which
     /// are in none.
     Roster { room: String },
@@ -706,6 +724,7 @@ impl Request {
             | Request::React { .. }
             | Request::Marks { .. }
             | Request::Dms { .. }
+            | Request::ResolveRef { .. }
             | Request::Roster { .. }
             | Request::Who { .. }
             | Request::Mesh
@@ -947,6 +966,21 @@ pub enum Response {
         missed: Vec<MissedMention>,
     },
     History(crate::chat::History),
+    /// The answer to [`Request::ResolveRef`]: the line a `#<seq>` named, the room that holds it, and
+    /// the thread it hangs in as the asking seat may read it.
+    ResolvedRef {
+        /// The box whose log answered, as its seats' ids are spelled: a page that shows rows from
+        /// several boxes says which one a ref stands on.
+        host: String,
+        /// The line the ref named, whole where the room holds the whole of it, drawn as this reader
+        /// sees it - the same `shown` a room read applies.
+        message: crate::chat::Message,
+        /// The root of the thread the line hangs in: its own `seq` when it started the thread.
+        root: u64,
+        /// The thread the line hangs in: its root and its replies, oldest first, only the lines this
+        /// seat may read. A line nobody answered is a thread of one.
+        thread: Vec<crate::chat::Message>,
+    },
     /// The answer to [`Request::Pin`] and [`Request::React`]: the message's marks as they stand.
     Marked {
         room: String,
@@ -1293,6 +1327,7 @@ impl Room {
             | Request::React { .. }
             | Request::Marks { .. }
             | Request::Dms { .. }
+            | Request::ResolveRef { .. }
             | Request::Roster { .. }
             | Request::Who { .. }
             | Request::Mesh
@@ -1384,26 +1419,32 @@ mod tests {
     /// room put away for one it cannot see, a version-12 one may have shipped before `MayPrompt`, a
     /// version-13 one reads no `Nick`, a version-14 one reads no `Seen`, a version-15 one reads no
     /// `Watch`, a version-16 one reads no `Who`, a version-17 one reads no `Mesh`, and a version-18
-    /// one parses `because` as a number and would fail a schedule's name.
+    /// one parses `because` as a number and would fail a schedule's name, and a version-19 one reads
+    /// no `ResolveRef` and is refused that frame by name rather than losing the ref silently.
     #[test]
-    fn the_protocol_is_nineteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 19);
-        assert_eq!(crate::server::protocol(), 19);
+    fn the_protocol_is_twenty() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 20);
+        assert_eq!(crate::server::protocol(), 20);
         assert_eq!(
-            protocol_refusal(19),
+            protocol_refusal(20),
             None,
             "the same build speaks to itself"
         );
         assert_eq!(
+            protocol_refusal(19),
+            None,
+            "a 19 peer speaks to a 20 room and loses nothing it could send"
+        );
+        assert_eq!(
             protocol_refusal(11),
             None,
-            "an 11 client sends nothing 12 through 19 changed"
+            "an 11 client sends nothing 12 through 20 changed"
         );
         let older = protocol_refusal(10).expect("a version-10 client is told");
-        assert!(older.contains("this room speaks protocol 19"), "{older}");
+        assert!(older.contains("this room speaks protocol 20"), "{older}");
         assert!(older.contains("the client is the older"), "{older}");
         assert!(older.contains(CLIENT_UPGRADE), "{older}");
-        let newer = protocol_refusal(20).expect("a newer client is told");
+        let newer = protocol_refusal(21).expect("a newer client is told");
         assert!(newer.contains(ROOM_UPGRADE), "{newer}");
         // And the frames only a newer coordinator is known to read are refused below it by name.
         assert!(frame_refusal(12, "may_prompt").is_some());
@@ -1433,6 +1474,12 @@ mod tests {
             "a 17 coordinator has no `Mesh`"
         );
         assert_eq!(frame_refusal(18, "mesh"), None);
+        assert!(
+            frame_refusal(19, "resolve_ref").is_some(),
+            "a 19 coordinator has no `ResolveRef`, and a ref that was refused for the door to ask \
+             at is worth more than one silently dropped"
+        );
+        assert_eq!(frame_refusal(20, "resolve_ref"), None);
         assert_eq!(frame_refusal(11, "say"), None, "nothing else is gated");
         // The basis is gated on its own, under a frame name an 18 coordinator does know: its
         // `because` is a number there, so a schedule's name must be refused before it is written.
