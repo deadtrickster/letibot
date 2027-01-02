@@ -275,17 +275,30 @@ impl Harness {
         let _ = proc.write(&codex_engine::mcp_elicitation_response_line(id, &answer));
     }
 
-    /// How this session starts its app-server: the shared Codex home (never a copy of it, so
-    /// the ChatGPT login's refresh token stays single), the thread to resume if it has one.
+    /// The Codex home this session runs on: the configured one, else `$HOME/.codex`. One home
+    /// for the box, because the ChatGPT login's refresh token must not be forked by a copy.
+    pub(crate) fn codex_home(&self) -> Option<std::path::PathBuf> {
+        match (&self.cfg.codex_home, std::env::var_os("HOME")) {
+            (Some(home), _) => Some(home.clone()),
+            (None, Some(home)) => Some(std::path::PathBuf::from(home).join(".codex")),
+            (None, None) => None,
+        }
+    }
+
+    /// The box's Codex catalogue for the picker: asked once per home, so a head opening
+    /// `/models` draws the `codex/<model>` rows rather than the engine alone. `true` when the
+    /// rows changed. A box with no `codex` on PATH asks nothing.
+    pub(crate) fn follow_codex_models(&self) -> bool {
+        crate::codex_engine::refresh_models(self.cfg.codex_home.as_deref())
+    }
+
+    /// How this session starts its app-server: the shared Codex home, the thread to resume if
+    /// it has one.
     fn codex_launch(&self) -> Result<Launch, HarnessError> {
-        let codex_home = match (&self.cfg.codex_home, std::env::var_os("HOME")) {
-            (Some(home), _) => home.clone(),
-            (None, Some(home)) => std::path::PathBuf::from(home).join(".codex"),
-            (None, None) => {
-                return Err(HarnessError::Setup(
-                    "Codex needs CODEX_HOME: set `codex_home` or run with a $HOME".into(),
-                ));
-            }
+        let Some(codex_home) = self.codex_home() else {
+            return Err(HarnessError::Setup(
+                "Codex needs CODEX_HOME: set `codex_home` or run with a $HOME".into(),
+            ));
         };
         // The session's MCP servers ride the thread's config: Codex reads none of our
         // files, and the bridge it starts must know whose seat it speaks as. Servers

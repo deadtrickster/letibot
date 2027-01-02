@@ -3297,6 +3297,18 @@ impl Config {
                     labels.push(e.label.clone());
                 }
             }
+            // Codex is the other engine with rows of its own: the engine on Codex's default,
+            // then one per model the box's `model/list` answered. It is offered before any
+            // session is on it, so `/models` finds it where it is not already chosen. Its names
+            // are its labels, so it carries none.
+            let codex = crate::codex_engine::entries();
+            if !names.iter().any(|n| n == "codex") {
+                for e in &codex {
+                    names.push(e.name.clone());
+                    facts.push(e.facts.clone());
+                    labels.push(String::new());
+                }
+            }
             let now = match self.engine {
                 crate::claude_engine::Engine::Claude => self.claude.word(),
                 crate::claude_engine::Engine::Codex => self.codex.word(),

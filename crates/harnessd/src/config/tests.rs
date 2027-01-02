@@ -383,6 +383,41 @@ fn the_models_picker_offers_codex_before_it_is_chosen() {
         facts.choices.get(at).map(String::as_str),
         Some(crate::codex_engine::FACTS)
     );
+    // The box's own `model/list` answers: `codex/<model>` rows join it, the default marked.
+    assert!(
+        crate::codex_engine::refresh_models(Some(&home)),
+        "the fixture's `model/list` answers"
+    );
+    let rows = cfg.settings("", false, &[]);
+    let model = rows.iter().find(|r| r.key == "model").expect("a model row");
+    let facts = rows
+        .iter()
+        .find(|r| r.key == letibot_sessionlog::protocol::MODEL_FACTS_KEY)
+        .expect("a facts row");
+    let at = model
+        .choices
+        .iter()
+        .position(|c| c == "codex/gpt-6.3-astra")
+        .unwrap_or_else(|| panic!("the default model is not a choice: {:?}", model.choices));
+    let default_facts = facts.choices.get(at).expect("one facts line per choice");
+    assert!(
+        default_facts.starts_with(crate::codex_engine::FACTS) && default_facts.contains("default"),
+        "the default model is marked beside its row: {default_facts}"
+    );
+    let other = model
+        .choices
+        .iter()
+        .position(|c| c == "codex/gpt-6.2-sol")
+        .unwrap_or_else(|| panic!("every model the catalogue names: {:?}", model.choices));
+    assert_eq!(
+        facts.choices.get(other).map(String::as_str),
+        Some(crate::codex_engine::FACTS),
+        "a model Codex does not call the default carries the plain line"
+    );
+    assert_ne!(
+        model.value, "codex",
+        "and it is offered before it is chosen"
+    );
     let keyless = rows
         .iter()
         .find(|r| r.key == letibot_sessionlog::protocol::MODEL_KEYLESS_KEY)
@@ -392,6 +427,7 @@ fn the_models_picker_offers_codex_before_it_is_chosen() {
         "Codex needs no key: {}",
         keyless.value
     );
+    crate::codex_engine::forget_catalogue();
     let _ = std::fs::remove_dir_all(&root);
 }
 

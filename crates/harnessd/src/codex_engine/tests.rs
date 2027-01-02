@@ -216,6 +216,60 @@ fn warnings_and_unknown_notifications_are_read_as_they_are() {
 }
 
 #[test]
+fn a_model_list_answer_keeps_the_visible_models_and_marks_the_default() {
+    // The shape of `model/list` (codex 0.180.0): `data` of camelCase models, `isDefault` on
+    // the plan's default, `hidden` on the ones Codex's own picker leaves out.
+    let got = parse_models(&json!({"data": [
+        {"id": "gpt-6.3-astra", "model": "gpt-6.3-astra", "displayName": "GPT-6.3-Astra",
+         "hidden": false, "isDefault": true},
+        {"id": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "hidden": false, "isDefault": false},
+        {"id": "gpt-hidden", "displayName": "Hidden", "hidden": true, "isDefault": false},
+        {"id": "gpt-no-display", "hidden": false},
+        {"model": "only-model"},
+        {"displayName": "no id at all"}
+    ], "nextCursor": null}));
+    assert_eq!(got.len(), 4, "{got:?}");
+    assert_eq!(
+        got[0],
+        Model {
+            id: "gpt-6.3-astra".into(),
+            display: "GPT-6.3-Astra".into(),
+            default: true,
+        }
+    );
+    assert!(!got[1].default, "only one model is the default");
+    assert_eq!(
+        got[2].display, "gpt-no-display",
+        "no display name falls back to the id"
+    );
+    assert_eq!(got[3].id, "only-model", "an older shape names it `model`");
+    assert!(parse_models(&json!({})).is_empty());
+}
+
+#[test]
+fn the_fake_answers_the_boxs_model_list_a_query_asks_for() {
+    let dir = scratch("models");
+    let program = fake_in(&dir);
+    let home = dir.join("codex-home");
+    let got = query_models(&program, &home).expect("the fake answers `model/list`");
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(got[0].id, "gpt-6.3-astra");
+    assert!(got[0].default);
+    assert_eq!(got[1].id, "gpt-6.2-sol");
+    assert!(!got[1].default);
+    // It asked from the home it was given, on the stdio transport, with no billing key.
+    let env = std::fs::read_to_string(dir.join("env")).expect("the fake logged its env");
+    assert!(
+        env.contains(&format!("CODEX_HOME={}", home.display())),
+        "{env}"
+    );
+    assert!(env.contains("OPENAI_API_KEY=unset"), "{env}");
+    let stdin = std::fs::read_to_string(dir.join("stdin")).expect("the fake logged its stdin");
+    assert!(stdin.contains(r#""method":"model/list""#), "{stdin}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_command_item_is_a_call_and_its_result_paired_by_the_item_id() {
     let rows = item_rows(&json!({
         "type": "commandExecution", "id": "cmd1", "command": "ls -la",

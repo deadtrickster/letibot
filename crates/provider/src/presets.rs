@@ -586,15 +586,15 @@ pub const KIMI_CODING: Preset = Preset {
     budget: crate::budget::Budget::NONE,
 };
 
-/// OpenAI itself, on its own protocol. `gpt-6-astra` is the id the API reference's examples use;
-/// the catalogue has no `openai` row, so a box with no operator file has only this to go on.
+/// OpenAI itself, on its own protocol. `gpt-6.3-astra` is the model the operator's plan defaults
+/// to, which is what Codex's own catalogue names as the default too.
 pub const OPENAI: Preset = Preset {
     name: "openai",
     url: "https://api.openai.com/v1/responses",
     key_env: "OPENAI_API_KEY",
     protocol: Protocol::Responses,
     alt_envs: &[],
-    fallback_model: "gpt-6-astra",
+    fallback_model: "gpt-6.3-astra",
     // The Responses API switches thinking with `reasoning.effort`, not a field of this
     // table's shape: `openai::thinking_field` is the chat-completions spelling.
     thinking_field: None,
