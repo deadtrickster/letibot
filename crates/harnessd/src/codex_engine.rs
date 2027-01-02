@@ -300,7 +300,9 @@ pub fn approval_paths(params: &Value, workspace: &Path, known: &[String]) -> Vec
     paths.sort();
     paths.dedup();
     let ws = workspace.display().to_string();
-    paths.sort_by_key(|p| p.starts_with('/') && !p.starts_with(&ws));
+    let outside = |p: &String| p.starts_with('/') && !p.starts_with(&ws);
+    // `false` sorts first: the paths asking outside the workspace lead.
+    paths.sort_by_key(|p| !outside(p));
     paths
 }
 

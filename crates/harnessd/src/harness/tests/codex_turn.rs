@@ -478,7 +478,10 @@ fn a_worktree_starts_codex_workspace_write_scoped_to_it_and_stays_read_only_with
     );
 
     // A session whose workspace is not a worktree keeps read-only and names no writable roots.
+    // The first box's environment guard is dropped first: the lock is not reentrant, so a second
+    // `a_box_with_codex` while `own` still lives would wait on this thread's own write lock.
     drop(h);
+    drop(own);
     let (own_ro, bin_ro) = a_box_with_codex("sandbox-ro");
     let mut cfg_ro = a_cfg(&own_ro);
     cfg_ro.session_id = "s-codex-sandbox-ro".into();
