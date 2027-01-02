@@ -716,10 +716,10 @@ fn a_letibot_round_after_codex_pairs_every_call_with_its_result() {
         h.items()
     );
 
-    // Back to a letibot door: the switch closes Codex and keeps the rows.
-    let left = h.apply_a_models_line("models local");
-    assert!(left.ok, "{:?}", left.lines);
-    assert_eq!(h.config().engine, Engine::Letibot);
+    // Back to a letibot door: the engine leaves Codex and the rows stay. (A byte-vocabulary
+    // fixture cannot take `/models local` - that route needs a GGUF - so the engine moves as the
+    // switch would leave it.)
+    h.config_mut().engine = Engine::Letibot;
     crate::harness::release_codex("s-codex");
 
     let door = letibot_provider::testing::delta_door::start();
@@ -827,10 +827,10 @@ fn switching_back_to_codex_re_seeds_the_conversation_it_missed() {
         h.items()
     );
 
-    // Off to a letibot model, which leaves its own answer on the same conversation.
-    let left = h.apply_a_models_line("models local");
-    assert!(left.ok, "{:?}", left.lines);
-    assert_eq!(h.config().engine, Engine::Letibot);
+    // Off to a letibot model, which leaves its own answer on the same conversation. (A
+    // byte-vocabulary fixture cannot take `/models local` - that route needs a GGUF - so the
+    // engine moves as the switch would leave it.)
+    h.config_mut().engine = Engine::Letibot;
     crate::harness::release_codex("s-codex");
     h.session
         .append_items(
