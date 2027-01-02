@@ -1,0 +1,19 @@
+name = "knative-pr-loop"
+purpose = "Take each new Knative PR and issue from intake to a draft first look: build, unit-test and run it in an untrusted kernel-k8s VM, and leave JSON evidence for every node."
+
+# What the workflow may ask for. A step that names another program is refused, not run.
+#
+# `gh` is the only network read, and only the read verbs the loop needs (`api`, `pr diff
+# --name-only`); a write verb would be a post to GitHub under the operator's name, which this loop
+# never does. `bash` runs this folder's own scripts, and they are where the isolation rule lives:
+# every node that touches a PR's tree goes through `firecode up --untrusted --net --kernel k8s` and
+# `firecode exec --untrusted`, and `bin/guest.sh` refuses a guest that was not started that way.
+# `firecode` itself is not in this list: it is `bash`'s child, reached through `bin/vm.sh`, so the
+# audited path to it is the script, not a bare step.
+#
+# `session` lists the doors a session step may name; `--model` has to be one of them. `glm-coding`
+# is the door the operator runs the current first-look session on.
+[grant]
+exec = ["bash", "gh"]
+session = ["glm-coding", "deepseek", "darwin"]
+progress = "progress.json"
