@@ -1,8 +1,9 @@
-//! A mid-turn `/models NAME when` line is answered with what will happen: a door whose server says
-//! every seat is working is refused where the line is taken (R711), not promised at the ask and
-//! refused at the moment. The operator's report, 2027-01-02: a running session on darwin was
-//! switched to deepseek41 at `next-round` and `now`, the daemon answered "turns go to deepseek41 at
-//! the next round", and every later round stayed on darwin - deepseek41 was full (4/4 seats).
+//! A mid-turn `/models NAME when` line is answered with what will happen: an explicit switch always
+//! applies (the operator's ruling, 2027-01-02: "revert it, if i told it to switch it must
+//! switch"), so a door whose server says every seat is working is entered anyway and the answer
+//! says the turn waits for a seat there. The operator's report: a running session on darwin was
+//! switched to deepseek41 at `next-round` and `now`, and every later round stayed on darwin because
+//! deepseek41's server said 4/4 seats busy.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -51,13 +52,15 @@ fn seat_server(slots: usize, busy: usize) -> (String, Arc<Mutex<(usize, usize)>>
     (url, said)
 }
 
-/// `plain` states no seats, `capped` promises one of them on the same server.
+/// `plain` states no seats, `capped` and `capped2` each promise one of them on the same server.
 fn doors(url: &str) -> String {
     format!(
         "[provider.plain]\nprotocol = \"chat-completions\"\nurl = \"{url}\"\nkey = \"k\"\n\
          model = \"m-plain\"\n\n\
          [provider.capped]\nprotocol = \"chat-completions\"\nurl = \"{url}\"\nkey = \"k\"\n\
-         model = \"m-capped\"\nmax_concurrent = 1\n"
+         model = \"m-capped\"\nmax_concurrent = 1\n\n\
+         [provider.capped2]\nprotocol = \"chat-completions\"\nurl = \"{url}\"\nkey = \"k\"\n\
+         model = \"m-capped2\"\nmax_concurrent = 1\n"
     )
 }
 
@@ -112,10 +115,10 @@ fn open_on_plain(tag: &str, table: &str) -> (Harness, OwnBox) {
     (h, bx)
 }
 
-/// RED before the fix: the poll answered `model_switch_pending` ("turns go to capped/m-capped at
-/// the next round") for a door with no seat free, and the refusal came later at the boundary.
+/// The operator's ruling: an explicit switch always applies, and a full target door means the turn
+/// waits for a seat there. RED on the base, which refused the line at the ask (R711).
 #[test]
-fn a_mid_turn_switch_to_a_full_door_is_refused_at_the_ask() {
+fn a_mid_turn_switch_to_a_full_door_switches_and_waits_for_a_seat() {
     use letibot_turn::steering::SteeringSource;
     let (url, busy) = seat_server(1, 1);
     let (mut h, _bx) = open_on_plain("mid-turn-full", &doors(&url));
@@ -124,64 +127,117 @@ fn a_mid_turn_switch_to_a_full_door_is_refused_at_the_ask() {
     let mut st = h.steering();
     assert!(st.try_next().is_none(), "nothing is said as an interrupt");
     assert!(
-        said(&h, "model_switch_pending").is_empty(),
-        "THE DEFECT: a switch the door will refuse was promised: {:?}",
-        said(&h, "model_switch_pending")
-    );
-    let refused = said(&h, "slash_refused");
-    assert!(
-        refused
-            .iter()
-            .any(|s| s.contains("capped/m-capped is not switched to: all 1 of its seats are working (1/1 busy on the server)")),
-        "the refusal is the answer the asker waits on, with the numbers: {refused:?}"
-    );
-    assert_eq!(h.model_name(), "plain/m-plain", "the session did not move");
-    assert!(h.pending_switch.is_none(), "nothing waits for a moment");
-    assert!(
-        h.switch_ask.pending_row().is_none(),
-        "no pending row is drawn for a switch that will not be made"
-    );
-
-    // `now` on a full door neither cancels the call in flight nor arms the abort for the next one.
-    mid_turn(&mut h, "models capped/m-capped now");
-    assert!(
-        st.try_next().is_none(),
-        "the call in flight is not cancelled for a switch that cannot be made"
-    );
-    assert!(
-        !h.switch_ask.take_abort(),
-        "no abort is armed for the next round either"
-    );
-    assert!(
-        said(&h, "model_switch_pending").is_empty(),
-        "still no promise: {:?}",
-        said(&h, "model_switch_pending")
-    );
-    assert_eq!(
-        said(&h, "slash_refused").len(),
-        2,
-        "both lines answered with the refusal: {:?}",
+        said(&h, "slash_refused").is_empty(),
+        "an explicit switch is never refused: {:?}",
         said(&h, "slash_refused")
     );
-
-    // A seat frees: the same line is taken, promised, and stands at the next round.
-    *busy.lock().unwrap_or_else(|e| e.into_inner()) = (1, 0);
-    letibot_provider::seats::forget();
-    mid_turn(&mut h, "models capped/m-capped next-round");
-    assert!(st.try_next().is_none(), "the line is stashed, not urgent");
+    let promised = said(&h, "model_switch_pending");
     assert!(
-        said(&h, "model_switch_pending")
-            .iter()
-            .any(|s| s.contains("turns go to capped/m-capped at the next round")),
-        "the promise is said once a seat is free: {:?}",
-        said(&h, "model_switch_pending")
+        promised.iter().any(|s| {
+            s.contains("turns go to capped/m-capped at the next round")
+                && s.contains("it is 1/1 busy now, the turn waits for a seat")
+        }),
+        "the answer says the switch stands and the turn waits for a seat: {promised:?}"
     );
+    assert_eq!(h.model_name(), "plain/m-plain", "not applied mid-call");
+    assert!(h.pending_switch.is_some(), "the switch waits for its moment");
+
+    // The boundary takes it, full door or not: the session moves and never stays on the old one.
     h.read_the_asked_switch(crate::harness::switch_ask::ReadAs::Boundary)
         .expect("the boundary reads it");
     assert_eq!(
         h.model_name(),
         "capped/m-capped",
-        "the switch stands at the next round"
+        "an explicit switch applies even when the target door is full"
+    );
+    let applied = said(&h, "model_switch_applied");
+    assert!(
+        applied
+            .iter()
+            .any(|s| s.contains("1/1 busy now, the turn waits for a seat")),
+        "the line that says it applied says the round waits: {applied:?}"
+    );
+
+    // The round on the new door waits for a seat, said, and goes the moment one frees.
+    let freeing = busy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        *freeing.lock().unwrap_or_else(|e| e.into_inner()) = (1, 0);
+    });
+    assert_eq!(
+        h.wait_for_a_seat().expect("the wait ends on a free seat"),
+        crate::harness::seats::SeatWait::Free
+    );
+    let waits = said(&h, "model_seat_wait");
+    assert_eq!(waits.len(), 1, "the wait is said once: {waits:?}");
+    assert!(
+        waits[0].contains("capped") && waits[0].contains("1/1"),
+        "the trouble line names the door and its numbers: {waits:?}"
+    );
+
+    // `now` on another full door cancels the call in flight and applies at the cancelled round.
+    *busy.lock().unwrap_or_else(|e| e.into_inner()) = (1, 1);
+    letibot_provider::seats::forget();
+    mid_turn(&mut h, "models capped2/m-capped2 now");
+    assert!(st.try_next().is_none(), "the line is stashed, not urgent");
+    let urgent = st.try_next().expect("the abort is the next poll's");
+    assert!(urgent.urgent, "the call in flight is cancelled: {urgent:?}");
+    h.read_the_asked_switch(crate::harness::switch_ask::ReadAs::Cancelled)
+        .expect("the cancelled round reads it");
+    assert_eq!(
+        h.model_name(),
+        "capped2/m-capped2",
+        "`now` on a full door applies at the cancelled round"
+    );
+    assert!(
+        said(&h, "slash_refused").is_empty(),
+        "neither line was refused: {:?}",
+        said(&h, "slash_refused")
+    );
+
+    // Between turns the rule is the same: a full door is entered and the answer says the next turn
+    // waits for a seat there.
+    h.prompt_in_flight.store(false, Ordering::SeqCst);
+    let line = h
+        .set_provider(Some(on("capped")))
+        .expect("an explicit switch to a full door applies between turns too");
+    assert!(
+        line.contains("1/1 busy now, the turn waits for a seat"),
+        "the answer says the wait: {line}"
+    );
+    assert_eq!(h.model_name(), "capped/m-capped");
+}
+
+/// The same ruling between turns: a bare `/models NAME` to a full door applies at once, the
+/// answer says the next turn waits for a seat, and the round on the new door waits like any other.
+#[test]
+fn an_explicit_switch_between_turns_to_a_full_door_switches_and_waits_for_a_seat() {
+    let (url, busy) = seat_server(1, 1);
+    let (mut h, _bx) = open_on_plain("between-turns-full", &doors(&url));
+
+    let line = h
+        .set_provider(Some(on("capped")))
+        .expect("an explicit switch to a full door applies between turns");
+    assert_eq!(h.model_name(), "capped/m-capped");
+    assert!(
+        line.contains("1/1 busy now, the turn waits for a seat"),
+        "the answer says the wait with the numbers: {line}"
+    );
+
+    let freeing = busy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        *freeing.lock().unwrap_or_else(|e| e.into_inner()) = (1, 0);
+    });
+    assert_eq!(
+        h.wait_for_a_seat().expect("the wait ends on a free seat"),
+        crate::harness::seats::SeatWait::Free
+    );
+    let waits = said(&h, "model_seat_wait");
+    assert_eq!(waits.len(), 1, "the wait is said once: {waits:?}");
+    assert!(
+        waits[0].contains("capped") && waits[0].contains("1/1"),
+        "the trouble line names the door and its numbers: {waits:?}"
     );
 }
 
