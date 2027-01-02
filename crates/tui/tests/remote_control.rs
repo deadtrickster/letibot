@@ -36,17 +36,17 @@ fn step(link: &mut Link, a: &mut App, keys: &[Key]) {
     link.tick(a, (W, 30), keys, &[], &mut sink);
 }
 
-/// Tick until `poll` answers, or fail: the head drains the daemon's frames in a `tick`.
-fn until<T>(
-    link: &mut Link,
-    a: &mut App,
-    what: &str,
-    mut poll: impl FnMut(&mut App) -> Option<T>,
-) -> T {
-    letibot_sessionlog::testing::wait_for(what, || {
-        step(link, a, &[]);
-        poll(a)
-    })
+/// Tick on the daemon's own frames until `poll` answers: the head blocks on the reader's
+/// channel and each pass applies what the daemon sent, so the wait is the message itself and
+/// no wall clock decides a verdict.
+fn until<T>(link: &mut Link, a: &mut App, mut poll: impl FnMut(&mut App) -> Option<T>) -> T {
+    loop {
+        let mut sink = |_lines: &[String], _cursor| {};
+        link.tick_when_the_daemon_speaks(a, (W, 30), &[], &[], &mut sink);
+        if let Some(got) = poll(a) {
+            return got;
+        }
+    }
 }
 
 /// The keys of one typed line and its Enter, as the driver hands them to `App::key`.
@@ -174,7 +174,7 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
     let world = Daemon1::start("e2e");
     let mut link = Link::open(&world.socket, "", 0, "tui", "dead").expect("attach");
     let mut a = app();
-    until(&mut link, &mut a, "the first Hello", |a| {
+    until(&mut link, &mut a, |a| {
         (!a.session_id().is_empty()).then_some(())
     });
     assert_eq!(
@@ -189,7 +189,7 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
     );
 
     step(&mut link, &mut a, &typed("/remote-control on"));
-    let during = until(&mut link, &mut a, "the verb's answer", |a| {
+    let during = until(&mut link, &mut a, |a| {
         let s = screen(a);
         (s.contains("remote-control: on") && s.contains("exposed to the head API")).then_some(s)
     });
@@ -209,7 +209,7 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
 
     // `status` reports the state without moving it.
     step(&mut link, &mut a, &typed("/remote-control status"));
-    let status = until(&mut link, &mut a, "the status answer", |a| {
+    let status = until(&mut link, &mut a, |a| {
         let s = screen(a);
         s.contains("remote-control: on — the head API lists this session")
             .then_some(s)
@@ -218,7 +218,7 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
 
     // `off` clears the row, the mark and says so.
     step(&mut link, &mut a, &typed("/remote-control off"));
-    let off = until(&mut link, &mut a, "the off answer", |a| {
+    let off = until(&mut link, &mut a, |a| {
         let s = screen(a);
         s.contains("remote-control: off").then_some(s)
     });
@@ -231,7 +231,7 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
 
     // Bare `/remote-control` toggles: back on, and the mark rides with the row.
     step(&mut link, &mut a, &typed("/remote-control"));
-    let on = until(&mut link, &mut a, "the toggle answer", |a| {
+    let on = until(&mut link, &mut a, |a| {
         let s = screen(a);
         (s.contains("remote-control: on") && s.contains("exposed to the head API")).then_some(s)
     });

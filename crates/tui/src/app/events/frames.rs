@@ -547,7 +547,13 @@ impl App {
                     && let Some(s) = &mut self.stopping
                 {
                     s.acked = true;
-                } else if note != letibot_sessionlog::protocol::NOTE_PROMPT_QUEUED {
+                } else if note != letibot_sessionlog::protocol::NOTE_PROMPT_QUEUED
+                    // A slash verb's echo is said from here and its answer is a `Warning` event, which the
+                    // daemon's pump thread writes to the same socket: the two race, so the echo can land
+                    // AFTER the answer it belonged to. Past its own seq the echo is already history - said
+                    // now it would take the answer's line down, which is a reply lost for good.
+                    && !(note.starts_with('/') && seq < self.seq)
+                {
                     // Telling the person who just pressed enter that their prompt was accepted is not
                     // information, and the old head left exactly that sitting on the input line for the
                     // rest of the session. Anything OTHER than the routine acceptance still gets said.

@@ -568,6 +568,55 @@ fn a_slash_reply_renders_as_its_typed_row() {
     assert!(a.notes.len() > notes_before);
 }
 
+/// A slash verb's echo rides the `Accepted` frame the daemon's reader thread writes, and its
+/// answer rides a `Warning` event its pump thread writes: the two race on the one socket, so the
+/// echo can arrive AFTER the answer it echoed. Past its own seq the echo is history, and it must
+/// not take the answer's line down.
+#[test]
+fn a_late_slash_echo_does_not_overwrite_the_verbs_answer() {
+    let hub = Hub::new("s");
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
+    // The daemon appends the acceptance at seq 1, then the verb's answer at seq 2.
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::CommandIssued {
+            head_id: "h1".into(),
+            identity: "dead".into(),
+            command: "slash".into(),
+            client_request_id: "r1".into(),
+            note: "/remote-control status".into(),
+        },
+    )));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Warning {
+            code: "slash".into(),
+            detail: "/remote-control status\nremote-control: on — the head API lists this session \
+                     and can drive it"
+                .into(),
+            compaction: None,
+        },
+    )));
+    let answer = a.screen(120, 20).join("\n");
+    assert!(
+        answer.contains("the head API lists this session"),
+        "{answer}"
+    );
+    // The acceptance frame of that same command, from the other daemon thread and late.
+    a.apply(ServerFrame::Accepted {
+        client_request_id: "r1".into(),
+        seq: 1,
+        note: "/remote-control status".into(),
+    });
+    let after = a.screen(120, 20).join("\n");
+    assert!(
+        after.contains("the head API lists this session"),
+        "the late echo took the answer's line down:\n{after}"
+    );
+}
+
 /// A subprocess's control bytes never reach the terminal: what `/job` returns is whatever the
 /// command wrote - colour, cursor moves, a scroll region - and rendered straight those are
 /// instructions to the operator's terminal from a process nobody vetted.

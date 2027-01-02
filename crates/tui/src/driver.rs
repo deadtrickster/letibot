@@ -494,6 +494,34 @@ impl Link {
         raw: &[u8],
         draw: &mut Draw<'_>,
     ) {
+        self.tick_draining(app, size, keys, raw, draw, None);
+    }
+
+    /// [`Link::tick`] woken by the daemon's own traffic: the reader's channel is waited on, so the
+    /// pass costs no clock and happens the moment a frame arrives. A test waiting for an answer
+    /// waits on the daemon's frame and never on a sleep; a closed channel is the reader gone,
+    /// which the drain below reports the same way [`Link::tick`] does.
+    pub fn tick_when_the_daemon_speaks(
+        &mut self,
+        app: &mut App,
+        size: (usize, usize),
+        keys: &[Key],
+        raw: &[u8],
+        draw: &mut Draw<'_>,
+    ) {
+        let wake = self.rx.recv().ok();
+        self.tick_draining(app, size, keys, raw, draw, wake);
+    }
+
+    fn tick_draining(
+        &mut self,
+        app: &mut App,
+        size: (usize, usize),
+        keys: &[Key],
+        raw: &[u8],
+        draw: &mut Draw<'_>,
+        mut wake: Option<Inbound>,
+    ) {
         // The head's own timer, and the answer this pass needs: no frame arrived for what follows,
         // so time is the only thing that can have moved the screen. A turn in flight or a fold says
         // yes every pass, which is what makes the spinner and the clock tick while the daemon is
@@ -523,7 +551,11 @@ impl Link {
         // counters, which count what reached the TRANSCRIPT and not what reached the head.
         let mut touched = false;
         loop {
-            match self.rx.try_recv() {
+            let next = match wake.take() {
+                Some(inbound) => Ok(inbound),
+                None => self.rx.try_recv(),
+            };
+            match next {
                 Ok(Inbound::Frame(frame)) => {
                     touched = true;
                     if let ServerFrame::Event(env) = &frame {
