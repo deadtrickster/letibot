@@ -283,10 +283,6 @@ impl HubSteering {
                         .nth(1)
                         .unwrap_or_default()
                         .to_string();
-                    ask.stash_line(line, moment);
-                    // Said now, in the pending line's own words: the turn reads the line at its
-                    // next boundary, and a shortcut that answered nothing for a minute reads as a
-                    // click nobody heard.
                     let now = ask
                         .facts
                         .lock()
@@ -294,11 +290,33 @@ impl HubSteering {
                         .as_ref()
                         .map(|f| f.now.clone())
                         .unwrap_or_default();
-                    self.hub.warn(
-                        "model_switch_pending",
-                        super::models::pending_said(&now, &target, moment),
-                    );
-                    ask.note_line_warned(&target, moment);
+                    // Checked before it is promised: a door this session cannot enter is refused
+                    // here, in the answer the asker waits on, and not at the moment it named.
+                    match super::switch_ask::line_to_promise(
+                        &line,
+                        ask.providers_file.as_deref(),
+                        &now,
+                        &self.hub,
+                        moment,
+                    ) {
+                        Err(why) => {
+                            self.hub.warn(
+                                "slash_refused",
+                                format!("/{}\n{why}", crate::slash::echo(&line)),
+                            );
+                        }
+                        Ok(_) => {
+                            ask.stash_line(line, moment);
+                            // Said now, in the pending line's own words: the turn reads the line at
+                            // its next boundary, and a shortcut that answered nothing for a minute
+                            // reads as a click nobody heard.
+                            self.hub.warn(
+                                "model_switch_pending",
+                                super::models::pending_said(&now, &target, moment),
+                            );
+                            ask.note_line_warned(&target, moment);
+                        }
+                    }
                 }
             }
         }
@@ -317,9 +335,23 @@ impl HubSteering {
                     unreachable!("`plain_switch` only hands over a slash line");
                 };
                 let line = line.clone();
-                // Resolved at pickup, not left for the round: a line this turn would refuse has
-                // to be ANSWERED here, because the stalled round is not coming back to answer it.
-                match super::switch_ask::resolve_line(&line, ask.providers_file.as_deref()) {
+                let now = ask
+                    .facts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .map(|f| f.now.clone())
+                    .unwrap_or_default();
+                // Resolved and checked at pickup, not left for the round: a line this turn would
+                // refuse has to be ANSWERED here, because the stalled round is not coming back to
+                // answer it.
+                match super::switch_ask::line_to_promise(
+                    &line,
+                    ask.providers_file.as_deref(),
+                    &now,
+                    &self.hub,
+                    SwitchWhen::Now,
+                ) {
                     Err(why) => {
                         self.hub.warn(
                             "slash_refused",
@@ -328,13 +360,6 @@ impl HubSteering {
                     }
                     Ok((_choice, target, _subagents)) => {
                         ask.stash_line(line.clone(), SwitchWhen::Now);
-                        let now = ask
-                            .facts
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .as_ref()
-                            .map(|f| f.now.clone())
-                            .unwrap_or_default();
                         // Answered to the asker now, in the code `leticode_model` waits on: the
                         // stash's `now` is what will make the sentence true a poll later.
                         self.hub.warn(

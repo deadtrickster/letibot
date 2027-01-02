@@ -247,6 +247,7 @@ mod lost_job_waits;
 mod marks;
 mod misc;
 mod model_switch_cancel;
+mod model_switch_seat;
 mod models_between_turns;
 mod monitor_once;
 mod note_accept;

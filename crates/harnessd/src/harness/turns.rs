@@ -5407,6 +5407,21 @@ impl Harness {
             // applied: the ladder goes on against the model the turn started on, and said now - or a
             // shortcut that answered nothing for a minute reads as a click nobody heard.
             if let Some(moment) = SwitchWhen::of_line(when) {
+                // Checked before it is promised: a door this session cannot enter is refused here,
+                // in the answer the asker waits on, and not at the moment it named.
+                if let Err(why) = super::switch_ask::line_to_promise(
+                    &line,
+                    self.cfg.providers_file.as_deref(),
+                    &self.model_name(),
+                    &self.hub,
+                    moment,
+                ) {
+                    self.hub.warn(
+                        "slash_refused",
+                        format!("/{}\n{why}", crate::slash::echo(&line)),
+                    );
+                    continue;
+                }
                 self.switch_ask.stash_line(line.clone(), moment);
                 // A fold's moment is recorded the way the turn's end is: read here, so it is pended
                 // and said ONCE. The `else` says the pending line's words itself and leaves the round
