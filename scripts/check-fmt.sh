@@ -22,8 +22,9 @@ if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1; then
 fi
 
 # Shell scripts are checked whole, not by touched file: every tracked one is shfmt-clean and the
-# check is cheap. One pinned version through mise, so every host formats alike; a missing one fails,
-# because a skipped check reads as a pass.
+# check is cheap. That includes a workflow plugin's own bash, which is the half that runs against a
+# pull request's tree. One pinned version through mise, so every host formats alike; a missing one
+# fails, because a skipped check reads as a pass.
 SHFMT_VERSION=3.14.1
 # The pinned version already on PATH is used as it is: `mise exec` under a gate's scratch HOME
 # resolves another backend and downloads it, which a rate-limited GitHub refuses.
@@ -35,8 +36,13 @@ elif ! command -v shfmt >/dev/null 2>&1; then
   echo "check-fmt: neither mise nor shfmt found; install shfmt $SHFMT_VERSION" >&2
   exit 1
 fi
-if ! shfmt -i 2 -ci -d scripts/*.sh scripts/letibot scripts/leticode scripts/rrun scripts/etalon-snapshot; then
-  echo "check-fmt: shell scripts are not shfmt-clean; run: shfmt -i 2 -ci -w scripts/*.sh scripts/letibot scripts/leticode scripts/rrun scripts/etalon-snapshot" >&2
+shfmt_paths="scripts/*.sh scripts/letibot scripts/leticode scripts/rrun scripts/etalon-snapshot"
+# A git pathspec's `**` is zero or more directories, so this is every tracked `.sh` under plugins/
+# however deep it sits. Tracked, not globbed on disk: a tree with no plugins passes with nothing.
+plugin_paths=$(git ls-files 'plugins/**/*.sh')
+# shellcheck disable=SC2086 # a space-separated path list that must split, globs included
+if ! shfmt -i 2 -ci -d $shfmt_paths $plugin_paths; then
+  echo "check-fmt: shell scripts are not shfmt-clean; run: shfmt -i 2 -ci -w $shfmt_paths $plugin_paths" >&2
   exit 1
 fi
 echo "check-fmt: shell scripts formatted"

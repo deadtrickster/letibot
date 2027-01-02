@@ -62,18 +62,54 @@ act_dir=${KNATIVE_FIRECODE_DIR:-$HOME/Projects/knative/firecode}
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --run) run=$2; shift 2 ;;
-    --node) node=$2; shift 2 ;;
-    --node-label) node_label=$2; shift 2 ;;
-    --out) out=$2; shift 2 ;;
-    --project) project=$2; shift 2 ;;
-    --kernel) kernel=$2; shift 2 ;;
-    --vcpu) vcpu=$2; shift 2 ;;
-    --mem) mem=$2; shift 2 ;;
-    --pr) pr=$2; shift 2 ;;
-    --repo) repo=$2; shift 2 ;;
-    --script) script=$2; shift 2 ;;
-    --base) base=$2; shift 2 ;;
+    --run)
+      run=$2
+      shift 2
+      ;;
+    --node)
+      node=$2
+      shift 2
+      ;;
+    --node-label)
+      node_label=$2
+      shift 2
+      ;;
+    --out)
+      out=$2
+      shift 2
+      ;;
+    --project)
+      project=$2
+      shift 2
+      ;;
+    --kernel)
+      kernel=$2
+      shift 2
+      ;;
+    --vcpu)
+      vcpu=$2
+      shift 2
+      ;;
+    --mem)
+      mem=$2
+      shift 2
+      ;;
+    --pr)
+      pr=$2
+      shift 2
+      ;;
+    --repo)
+      repo=$2
+      shift 2
+      ;;
+    --script)
+      script=$2
+      shift 2
+      ;;
+    --base)
+      base=$2
+      shift 2
+      ;;
     *)
       echo "vm.sh: $1 is not one of its words" >&2
       exit 2
@@ -145,7 +181,6 @@ add=()
 [ -n "$act_dir" ] && [ -d "$act_dir" ] && add+=(--add-dir "$act_dir")
 
 rc=0
-why=""
 # Whether this node reached `firecode up`. The loop reads it to decide whether there is a VM left to
 # stop: a guest that refused is a VM that exists, and a node that never got this far booted nothing.
 booted=0

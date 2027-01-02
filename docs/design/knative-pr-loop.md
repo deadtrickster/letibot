@@ -256,6 +256,25 @@ what the hand run installed by hand. A stage that finds one missing reports
 `status: "skipped"` with the reason rather than installing it silently — the follow-up is to put them
 in the layer so the e2e node has them the way it has `go`.
 
+## What judges it, and from where
+
+Two halves, and neither of them needs the cluster.
+
+- `crates/letibot/tests/workflow_knative.rs` builds the guest and drives it against a fake `gh` and a
+  fake firecode runner: the shape `--plan` prints, the untrusted argv on every node that touches a
+  pull request's tree, the refusal of a guest that is not untrusted, an answer of the wrong shape, a
+  red build that is review input rather than a failed run, a draft that was never written, and an
+  unchanged head that costs nothing. Eleven tests, and they are what the merge gate runs.
+- `tests/knative-pr-loop.sh` runs the four scripts themselves, with no VM, no `gh` and no cargo: the
+  guest's refusal of both a missing marker and a marker that says `FIRECODE_UNTRUSTED=0`, that `vm.sh`
+  is the only writer of the firecode argv and that every `up` and `exec` it writes carries
+  `--untrusted` and never `--no-jail`, the draft check's three statuses with the hash and the human
+  node key it reports, the state file's line format and the fact that a second `mark` replaces rather
+  than appends, and that the table above names every node `NODES` defines. Thirty-two checks, run from
+  `SUITES` in `crates/tools/tests/shell_suites.rs`.
+- `scripts/check-fmt.sh` shfmt-checks a workflow plugin's `bin/` beside `scripts/`, so this loop's
+  bash is held to the same rule as the launchers, and shellcheck says nothing about any of the five.
+
 ## What this loop does not do
 
 - It does not post to GitHub, and its grant is `bash` and `gh` where the only `gh` calls are `api`

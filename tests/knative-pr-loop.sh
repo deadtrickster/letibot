@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2015 # every check here is `COND && note || fail`; note and fail both answer 0, so the arms are exclusive
+# **What can be proved about the Knative review loop with no VM, no GitHub and no cargo.** The loop
+# (`plugins/workflows/knative-pr-loop/`, `docs/design/knative-pr-loop.md`) is one wasm guest and four
+# bash scripts. `crates/letibot/tests/workflow_knative.rs` drives the guest against fakes and parses
+# its manifest; what that cannot reach is the bash half — the script that writes the firecode argv,
+# the one that refuses a trusted guest, the draft check and the state file — and the drift between
+# the DAG the guest defines and the one the design doc prints. So this suite runs those scripts for
+# real. Nothing here starts a VM, calls `gh` or builds anything: the `gh` a case needs is a stub.
+#
+#   tests/knative-pr-loop.sh      # from the repo root; exits non-zero on a failure
+set -u
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+LOOP="$ROOT/plugins/workflows/knative-pr-loop"
+BIN="$LOOP/bin"
+DOC="$ROOT/docs/design/knative-pr-loop.md"
+BASH="$(command -v bash)"
+
+fails=0
+checks=0
+note() {
+  checks=$((checks + 1))
+  echo "ok   $1"
+}
+fail() {
+  checks=$((checks + 1))
+  echo "FAIL $1"
+  [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/     /'
+  fails=$((fails + 1))
+}
+
+# A scratch tree for the state file, the drafts and the evidence, gone when the suite is done.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/knative-loop-suite.XXXXXX") || {
+  echo "knative-pr-loop: cannot make a scratch directory"
+  exit 1
+}
+trap 'rm -rf "$tmp"' EXIT
+
+# has TEXT PATTERN -- TEXT holds PATTERN as plain text. A function rather than `grep -q` so a pattern
+# that begins with a dash is data and not an option.
+has() { case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac }
+
+# file_has FILE PATTERN -- the same question asked of a file's bytes.
+file_has() { grep -qF -- "$2" "$1" 2>/dev/null; }
+
+# run_it COMMAND... -- joined output in `out`, exit code in `rc`. The suites' cases are all "this is
+# refused, and says so", which is one shape worth a helper.
+out=""
+rc=0
+run_it() {
+  rc=0
+  out=$("$@" 2>&1) || rc=$?
+}
+
+# A `gh` that answers nothing: the loop must treat an unreadable GitHub as a red node, and the stub
+# is what proves that without a token or a network. First on PATH, so it shadows the real one.
+mkdir -p "$tmp/stub"
+printf '#!/usr/bin/env bash\nexit 3\n' >"$tmp/stub/gh"
+chmod +x "$tmp/stub/gh"
+
+# ---------------------------------------------------------------------------------------
+# The four scripts parse. One that does not is a node that dies at the shell and leaves no evidence,
+# which is the worst way for a loop to fail: silently, with nothing in the run page.
+for f in vm.sh guest.sh intake.sh review-check.sh; do
+  if bash -n "$BIN/$f" 2>"$tmp/parse"; then
+    note "bin/$f parses"
+  else
+    fail "bin/$f parses" "$(cat "$tmp/parse")"
+  fi
+done
+
+# ---------------------------------------------------------------------------------------
+# The rule the design rests on, run rather than read. A guest that was not started with `--untrusted`
+# must be refused before it touches a word of a pull request's tree (firecode #13986), and the
+# refusal must be the only thing it prints, so a wrapper cannot mistake a partial run for a node.
+printf 'FIRECODE_UNTRUSTED=0\n' >"$tmp/marker-zero"
+
+run_it env FIRECODE_RUN_ENV="$tmp/marker-absent" "$BASH" "$BIN/guest.sh" checkout \
+  --dir "$tmp/src" --pr 1807 --repo knative-extensions/eventing-rabbitmq
+{ [ "$rc" -eq 2 ] && has "$out" '"event":"refused"' && has "$out" '--untrusted' &&
+  ! has "$out" '"event":"env"'; } &&
+  note "guest.sh refuses a guest with no marker file, and prints nothing before it" ||
+  fail "guest.sh refuses a guest with no marker file" "exit $rc, output: $out"
+
+run_it env FIRECODE_RUN_ENV="$tmp/marker-zero" "$BASH" "$BIN/guest.sh" unit --dir "$tmp/src"
+{ [ "$rc" -eq 2 ] && has "$out" '"event":"refused"' && ! has "$out" '"event":"env"'; } &&
+  note "a marker that says FIRECODE_UNTRUSTED=0 is refused as loudly as no marker" ||
+  fail "a marker that says FIRECODE_UNTRUSTED=0 is refused" "exit $rc, output: $out"
+
+run_it "$BASH" "$BIN/guest.sh" build --dir "$tmp/src"
+{ [ "$rc" -eq 2 ] && has "$out" 'not one of its words'; } &&
+  note "guest.sh has no stage outside its own list" ||
+  fail "guest.sh has no stage outside its own list" "exit $rc, output: $out"
+
+# ---------------------------------------------------------------------------------------
+# vm.sh is the only place the firecode flags are written, and every call it writes is untrusted.
+# These are read off the file rather than run: running them would boot a VM.
+writers=$(grep -lE '^ *firecode (up|exec|down) ' "$BIN"/*.sh 2>/dev/null |
+  sed "s|$BIN/||" | tr '\n' ' ')
+[ "$writers" = "vm.sh " ] &&
+  note "vm.sh is the only script that writes a firecode argv" ||
+  fail "vm.sh is the only script that writes a firecode argv" "these write one: $writers"
+
+red=$(grep -E '^ *firecode (up|exec) ' "$BIN/vm.sh" | grep -v -- '--untrusted' || true)
+[ -z "$red" ] && note "every firecode up and exec vm.sh writes carries --untrusted" ||
+  fail "every firecode up and exec vm.sh writes carries --untrusted" "$red"
+
+red=$(grep -E '^ *firecode ' "$BIN/vm.sh" | grep -E -- '--no-jail|rsync|scp ' || true)
+[ -z "$red" ] && note "vm.sh jails the guest and copies nothing out of it" ||
+  fail "vm.sh jails the guest and copies nothing out of it" "$red"
+
+grep -qE '^kernel=k8s$' "$BIN/vm.sh" && note "the cluster kernel is vm.sh's default, not a request" ||
+  fail "the cluster kernel is vm.sh's default, not a request"
+
+run_it "$BASH" "$BIN/vm.sh" up --no-jail --run r --node n --out "$tmp/out" --project "$tmp/p"
+{ [ "$rc" -eq 2 ] && has "$out" 'not one of its words'; } &&
+  note "--no-jail is refused by vm.sh before any VM is started" ||
+  fail "--no-jail is refused by vm.sh before any VM is started" "exit $rc, output: $out"
+
+run_it "$BASH" "$BIN/vm.sh" bogus --run r --node n --out "$tmp/out" --project "$tmp/p"
+{ [ "$rc" -eq 2 ] && has "$out" 'say up, down'; } && note "vm.sh names the stages it knows" ||
+  fail "vm.sh names the stages it knows" "exit $rc, output: $out"
+
+# A node with no place to put its evidence is refused rather than run: the evidence is the point.
+run_it "$BASH" "$BIN/vm.sh" up --node n --out "$tmp/out" --project "$tmp/p"
+{ [ "$rc" -eq 2 ] && has "$out" '--run is required'; } &&
+  note "vm.sh refuses a node with no --run instead of writing evidence nobody will read" ||
+  fail "vm.sh refuses a node with no --run" "exit $rc, output: $out"
+
+# ---------------------------------------------------------------------------------------
+# The draft, checked rather than trusted: a session that answered `{"path": ...}` made a claim, and
+# this is the node that answers it. All three statuses, and the exit code that goes with each.
+run_it "$BASH" "$BIN/review-check.sh" --path "$tmp/no-such-draft.md" --out "$tmp/out" --run r1 \
+  --node check-draft --node-label "check draft eventing-rabbitmq#1807"
+{ [ "$rc" -eq 1 ] && has "$out" '"status":"missing"'; } &&
+  note "a draft that was never written is reported missing, not empty" ||
+  fail "a draft that was never written is reported missing" "exit $rc, output: $out"
+
+printf '# first look\n' >"$tmp/short.md"
+run_it "$BASH" "$BIN/review-check.sh" --path "$tmp/short.md" --out "$tmp/out" --run r1 \
+  --node check-draft --min-bytes 200
+{ [ "$rc" -eq 1 ] && has "$out" '"status":"fail"' && has "$out" '"bytes":13'; } &&
+  note "a thirteen-byte draft is a fail, and the byte count says why" ||
+  fail "a thirteen-byte draft is a fail" "exit $rc, output: $out"
+
+{
+  printf '# First look: knative-extensions/eventing-rabbitmq#1807\n\n'
+  printf 'The head this run reviewed, what the build and the cluster said, and what is still open.\n'
+  printf 'Long enough by hand that the byte floor is what passes it, not an accident.\n'
+} >"$tmp/draft.md"
+want=$(sha256sum "$tmp/draft.md" | cut -c1-64)
+run_it "$BASH" "$BIN/review-check.sh" --path "$tmp/draft.md" --out "$tmp/out" --run r1 \
+  --node check-draft --node-label "check draft eventing-rabbitmq#1807" --min-bytes 200
+{
+  [ "$rc" -eq 0 ] && has "$out" '"status":"pass"' && has "$out" "\"sha256\":\"$want\"" &&
+    has "$out" '"node":"check draft eventing-rabbitmq#1807"' &&
+    has "$out" '"first_line":"# First look: knative-extensions/eventing-rabbitmq#1807"'
+} && note "a real draft passes, with its hash, its first line and its human node key" ||
+  fail "a real draft passes with its hash and its node key" "want sha $want; exit $rc, output: $out"
+
+# The evidence file is where the node said it was, and it parses: a run page reads it later.
+ev="$tmp/out/r1/check-draft.json"
+if [ -f "$ev" ]; then
+  if python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$ev" 2>"$tmp/ev-err"; then
+    note "the node's evidence is JSON at the path it names"
+  else
+    fail "the node's evidence is JSON at the path it names" "$(cat "$tmp/ev-err")"
+  fi
+else
+  fail "the node's evidence is JSON at the path it names" "$ev was not written"
+fi
+
+run_it "$BASH" "$BIN/review-check.sh" --nope --path "$tmp/draft.md" --out "$tmp/out" --run r1
+{ [ "$rc" -eq 2 ] && has "$out" 'not one of its words'; } &&
+  note "review-check.sh refuses an argument it does not know" ||
+  fail "review-check.sh refuses an argument it does not know" "exit $rc, output: $out"
+
+# ---------------------------------------------------------------------------------------
+# The state file: one line per item, tab separated, `key  sha  status`. It is the only memory the
+# loop has between runs, and a person reads it with `cut`.
+state="$tmp/seen.tsv"
+key="knative-extensions/eventing-rabbitmq#1807"
+run_it "$BASH" "$BIN/intake.sh" mark --state "$state" --out "$tmp/out" --run r1 --node mark \
+  --node-label "mark $key" --repo knative-extensions/eventing-rabbitmq --key "$key" --sha aaa111
+{ [ "$rc" -eq 0 ] && has "$out" '"status":"pass"' && has "$out" "\"key\":\"$key\""; } &&
+  note "mark writes the head back and says so in its evidence" ||
+  fail "mark writes the head back and says so" "exit $rc, output: $out"
+[ "$(<"$state")" = "$(printf '%s\taaa111\tdone' "$key")" ] &&
+  note "the state line is key, sha and done, tab separated" ||
+  fail "the state line is key, sha and done, tab separated" "$(cat "$state")"
+
+run_it "$BASH" "$BIN/intake.sh" mark --state "$state" --out "$tmp/out" --run r1 --node mark \
+  --repo knative-extensions/eventing-rabbitmq --key "$key" --sha bbb222
+{ [ "$(wc -l <"$state" | tr -d '[:space:]')" -eq 1 ] && has "$(<"$state")" bbb222 &&
+  ! has "$(<"$state")" aaa111; } &&
+  note "a second mark replaces the head rather than appending a second line for the item" ||
+  fail "a second mark replaces the head rather than appending" "$(cat "$state")"
+
+run_it "$BASH" "$BIN/intake.sh"
+{ [ "$rc" -eq 2 ] && has "$out" 'say scan or mark'; } && note "intake.sh needs a mode" ||
+  fail "intake.sh needs a mode" "exit $rc, output: $out"
+
+run_it "$BASH" "$BIN/intake.sh" mark --state "$state" --out "$tmp/out" --run r1
+{ [ "$rc" -eq 2 ] && has "$out" '--key and --sha are required'; } &&
+  note "mark without a key and a sha is refused, not a no-op" ||
+  fail "mark without a key and a sha is refused" "exit $rc, output: $out"
+
+# A GitHub that cannot be read is a red node. An empty list here would look like a quiet repository
+# and the loop would mark nothing and report nothing, which is the failure nobody would notice.
+run_it env "PATH=$tmp/stub:$PATH" "$BASH" "$BIN/intake.sh" scan --state "$state" \
+  --out "$tmp/out" --run r2 --repo knative-extensions/eventing-rabbitmq
+if [ "$rc" -eq 1 ] && grep -q 'could not read the pull requests' "$tmp/out/r2/intake.log" 2>/dev/null; then
+  note "a gh that fails is a failed intake, not an empty one"
+else
+  fail "a gh that fails is a failed intake, not an empty one" \
+    "exit $rc, output: $out, log: $(cat "$tmp/out/r2/intake.log" 2>/dev/null)"
+fi
+
+# ---------------------------------------------------------------------------------------
+# The doc and the definition agree. `NODES` is the one place the shape is written; the table is what
+# a person reads before they run the loop, so a node in one and not the other is a lie somewhere.
+if [ ! -f "$DOC" ]; then
+  fail "the design doc is there" "$DOC is missing"
+else
+  # `suffix: "vm up"` becomes the doc's `` `vm up <tag>` ``. Read the list line by line so a two-word
+  # key survives the loop.
+  missing=""
+  while IFS= read -r suffix; do
+    [ -n "$suffix" ] || continue
+    file_has "$DOC" "\`$suffix <tag>\`" || missing="$missing $suffix"
+  done < <(sed -n 's/^ *suffix: "\([^"]*\)".*/\1/p' "$LOOP/src/lib.rs" | grep -v '^$')
+  [ -z "$missing" ] && note "every node the guest defines is in the doc's table" ||
+    fail "every node the guest defines is in the doc's table" "not in the doc:$missing"
+
+  file_has "$DOC" "\`intake\`" && note "the doc names the intake node" ||
+    fail "the doc names the intake node"
+
+  # One entry replaces the two the operator runs today: exactly one cron line and one command line,
+  # naming the loop and every path the loop says it needs.
+  cron=$(grep -c 'when = "cron' "$DOC")
+  [ "$cron" -eq 1 ] && note "the doc prints exactly one cron entry" ||
+    fail "the doc prints exactly one cron entry" "found $cron"
+  cmds=$(grep -c 'run = { command = \[' "$DOC")
+  [ "$cmds" -eq 1 ] && note "and exactly one command, so one entry replaces the two" ||
+    fail "and exactly one command" "found $cmds"
+  entry=$(grep 'run = { command = \[' "$DOC")
+  missing=""
+  for word in workflow run knative-pr-loop --repo --bin --state --out --review-dir --checkout; do
+    has "$entry" "$word" || missing="$missing $word"
+  done
+  [ -z "$missing" ] && note "the entry runs the loop with every path it requires" ||
+    fail "the entry runs the loop with every path it requires" "missing:$missing"
+  file_has "$DOC" '[project.knative.schedule.review-loop]' &&
+    note "the entry is the one the operator pastes under [project.knative.schedule]" ||
+    fail "the entry is named review-loop" "$(grep -n 'review-loop' "$DOC" | head -3)"
+  # The two entries it retires are named, so a reader knows what to delete.
+  file_has "$DOC" 'review-intake' && file_has "$DOC" 'review-firstlook' &&
+    note "the doc names both entries this one replaces" ||
+    fail "the doc names both entries this one replaces"
+fi
+
+echo "knative-pr-loop: $checks checks, $fails failed"
+[ "$fails" -eq 0 ] || exit 1
