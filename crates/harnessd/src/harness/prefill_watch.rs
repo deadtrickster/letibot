@@ -326,17 +326,18 @@ impl Pace {
     }
 
     /// After a poll: production waits out the interval (interruptible by `finish`); a driven watch
-    /// says the poll is done and goes back to its beat.
-    fn rest(&self, stop: &AtomicBool) -> bool {
+    /// says the poll is done and goes back to its beat. Whether the round is over is read at the
+    /// top of the loop, by `before`, so a stop that lands during the wait takes the same path as
+    /// one that lands anywhere else - closing a bar the first token ended included.
+    fn rest(&self, stop: &AtomicBool) {
         if stop.load(Ordering::SeqCst) {
-            return false;
+            return;
         }
         match &self.beat {
-            None => {
-                std::thread::park_timeout(self.every);
-                !stop.load(Ordering::SeqCst)
+            None => std::thread::park_timeout(self.every),
+            Some(b) => {
+                let _ = b.done.send(());
             }
-            Some(b) => b.done.send(()).is_ok(),
         }
     }
 }
@@ -570,9 +571,7 @@ impl PrefillWatch {
                     }
                     Ok(None) => {}
                 }
-                if !pace.rest(&flag) {
-                    break;
-                }
+                pace.rest(&flag);
             }
             if !stream_only {
                 done(last);
@@ -730,23 +729,14 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
     let mut published = false;
     loop {
         if !pace.before(&flag) {
-            // The round can end between two ticks, and a bar the door's last frame closed must
-            // still leave `processed == total` behind it.
-            if round.streamed.load(Ordering::SeqCst)
-                && published
-                && let Some(e) = estimate
-            {
-                publish(&hub, &round, e.done(elapsed()));
-            }
+            close_a_drawn_bar(&hub, &round, estimate, published, elapsed());
             return;
         }
         // The first token closes the bar, and it is checked BEFORE the round-over flag: a round that
         // ends between two ticks must still leave `processed == total` as the last frame the head
         // read, rather than a guess stranded at forty per cent while the answer streams.
         if round.streamed.load(Ordering::SeqCst) {
-            if published && let Some(e) = estimate {
-                publish(&hub, &round, e.done(elapsed()));
-            }
+            close_a_drawn_bar(&hub, &round, estimate, published, elapsed());
             return;
         }
         if round.progress.load(Ordering::SeqCst) || flag.load(Ordering::SeqCst) {
@@ -797,9 +787,25 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
                 publish(&hub, &round, f);
             }
         }
-        if !pace.rest(&flag) {
-            return;
-        }
+        pace.rest(&flag);
+    }
+}
+
+/// Close a bar this watch has drawn at the round's first token: the last frame a head read is the
+/// prompt whole, whichever way the thread leaves the loop - the token seen on a tick, or the round
+/// ending while it waited.
+fn close_a_drawn_bar(
+    hub: &Hub,
+    round: &Round,
+    estimate: Option<Estimate>,
+    published: bool,
+    elapsed: Duration,
+) {
+    if round.streamed.load(Ordering::SeqCst)
+        && published
+        && let Some(e) = estimate
+    {
+        publish(hub, round, e.done(elapsed));
     }
 }
 
@@ -1236,6 +1242,37 @@ mod tests {
         assert!(
             n <= 3,
             "a door that answers nothing is learned, not hammered: {n} asks"
+        );
+    }
+
+    /// The first token and the round's end landing before the watch's next tick still close the
+    /// bar: a stop that arrives while the thread waits ends it the same way a tick that sees the
+    /// token does, and the last frame is the prompt whole. (The race the gate hit: the frame was
+    /// lost when `finish` beat the next poll.)
+    #[test]
+    fn the_first_token_closes_a_drawn_bar_even_when_the_round_ends_with_it() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (at, _asked) = serve_paths(|_| None::<String>);
+        let round = Round {
+            streamed: flag.clone(),
+            ..estimated(140_000, 0)
+        };
+        let (hub, w) = watch(at, true, round);
+        // One guess, drawn by a tick the test asked for.
+        w.advance(60);
+        assert!(w.beat(), "the watch never probed the door");
+        w.advance(1_500);
+        assert!(w.beat(), "the watch never drew its first guess");
+        let drawn = progress(&hub);
+        assert_eq!(drawn.len(), 1, "one guess drawn: {drawn:?}");
+        // The token lands and the round ends at once: no further tick is sent, so the watch learns
+        // of both from the stop alone.
+        flag.store(true, Ordering::SeqCst);
+        w.finish();
+        let seen = progress(&hub);
+        assert!(
+            seen.last().is_some_and(|(p, t)| p == t),
+            "the bar did not close at the round's first token: {seen:?}"
         );
     }
 
