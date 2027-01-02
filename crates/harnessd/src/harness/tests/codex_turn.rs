@@ -22,7 +22,10 @@ fn a_box_with_codex(tag: &str) -> (OwnBox, std::path::PathBuf) {
     let mut own = OwnBox::new(tag, "");
     let bin = own.workspace().join("bin");
     std::fs::create_dir_all(&bin).expect("the fake's directory");
-    std::fs::copy(FAKE, bin.join("codex")).expect("the fake codex");
+    // Through the install guard, never `fs::copy`: the harness spawns this file by name, and a
+    // fork another test thread made while the copy held it open keeps the write descriptor until
+    // its own exec, so that spawn answers `ETXTBSY` for as long as the fork waits for a core.
+    letibot_tools::testing::copy_exec(&bin.join("codex"), std::path::Path::new(FAKE));
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![bin.clone()];
     dirs.extend(std::env::split_paths(&path));

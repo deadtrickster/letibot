@@ -29,16 +29,25 @@ fn scratch(tag: &str) -> PathBuf {
 /// The fake, copied out of the source tree so its log files land in the scratch tree.
 fn fake_in(dir: &Path) -> PathBuf {
     let to = dir.join("codex");
-    std::fs::copy(FAKE, &to).expect("the fake app-server");
+    // Through the install guard, never `fs::copy`: the copy holds the name open for writing for
+    // its whole length and a fork another test thread made keeps that descriptor until its own
+    // exec, so the `Proc::start` below answers `ETXTBSY` for as long as that fork waits for a
+    // core. The guard writes through a child and renames, leaving no writer on the inode.
+    letibot_tools::testing::copy_exec(&to, Path::new(FAKE));
     to
 }
 
-/// One line off the channel, with a bound: a fake that answers too slowly is a failing fake.
+/// How long one line of the fake's output may take before the test calls it a hang. A hang
+/// guard, not a speed limit: the fake is a shell script of a dozen forks, and a saturated box
+/// can put off every one of them. Only a fake that never answers is a failing fake.
+const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// One line off the channel, behind [`HANG_GUARD`].
 fn recv(proc: &Proc) -> In {
     let line = proc
         .lines
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("the fake answers within ten seconds");
+        .recv_timeout(HANG_GUARD)
+        .expect("the fake answers; only a wedged one takes the whole guard");
     parse_in(&line).unwrap_or_else(|| panic!("the fake speaks JSON-RPC: {line}"))
 }
 
@@ -558,17 +567,21 @@ fn the_fake_answers_the_handshake_a_thread_and_a_turn() {
         session: "s-fake".into(),
         extra: vec![],
     };
-    let mut proc = Proc::start(
-        &program,
-        &dir,
-        &launch,
-        [
-            ("PATH".into(), std::env::var_os("PATH").unwrap_or_default()),
-            ("HOME".into(), dir.join("home").into_os_string()),
-            // The daemon's own key, if it has one, must not ride into the child.
-            ("OPENAI_API_KEY".into(), "sk-must-not-pass".into()),
-        ],
-    )
+    // `Proc::start` fails before it forks, so the guard for a file this thread has just written
+    // can retry it: a busy answer starts nothing twice.
+    let mut proc = letibot_tools::testing::start_exec(|| {
+        Proc::start(
+            &program,
+            &dir,
+            &launch,
+            [
+                ("PATH".into(), std::env::var_os("PATH").unwrap_or_default()),
+                ("HOME".into(), dir.join("home").into_os_string()),
+                // The daemon's own key, if it has one, must not ride into the child.
+                ("OPENAI_API_KEY".into(), "sk-must-not-pass".into()),
+            ],
+        )
+    })
     .expect("the fake starts");
     let init = proc
         .request("initialize", json!({"clientInfo": {"name": "letibot"}}))
@@ -664,7 +677,8 @@ fn a_server_request_is_answered_under_the_id_it_came_with_and_the_turn_goes_on()
         session: "s-ask".into(),
         extra: vec![],
     };
-    let mut proc = Proc::start(&program, &dir, &launch, []).expect("the fake starts");
+    let mut proc = letibot_tools::testing::start_exec(|| Proc::start(&program, &dir, &launch, []))
+        .expect("the fake starts");
     let init = proc.request("initialize", json!({})).expect("init");
     assert!(matches!(recv(&proc), In::Response { id, .. } if id == init));
     let started = proc.request("thread/start", json!({})).expect("start");
