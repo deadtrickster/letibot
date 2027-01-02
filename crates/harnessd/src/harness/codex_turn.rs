@@ -304,6 +304,7 @@ impl Harness {
         config.extend(crate::codex_engine::context_window_config(
             self.cfg.codex_context_window,
         ));
+        config.extend(crate::codex_engine::login_shell_config());
         Ok(Launch {
             codex_home,
             model: self.cfg.codex.model.clone(),

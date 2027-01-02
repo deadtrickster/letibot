@@ -423,6 +423,24 @@ fn the_thread_carries_the_context_window_and_its_auto_compact_limit() {
 }
 
 #[test]
+fn the_thread_turns_codex_off_login_shells() {
+    let launch = Launch {
+        codex_home: PathBuf::from("/fixture/codex-home"),
+        model: None,
+        sandbox: DEFAULT_SANDBOX.into(),
+        approval_policy: DEFAULT_APPROVAL.into(),
+        config: login_shell_config(),
+        resume_thread: None,
+        session: "s-one".into(),
+        extra: vec![],
+    };
+    let params = launch.thread_params(Path::new("/fixture/work"));
+    assert_eq!(params["config"]["allow_login_shell"], false);
+    let resumed = launch.resume_params("thread-1", Path::new("/fixture/work"));
+    assert_eq!(resumed["config"]["allow_login_shell"], false);
+}
+
+#[test]
 fn a_worktrees_git_common_dir_is_writable_too() {
     // A linked worktree's `.git` is a file; objects and refs live in the repository's common
     // dir, so `git commit` inside workspace-write needs that dir writable as well.

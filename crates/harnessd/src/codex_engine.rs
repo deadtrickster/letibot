@@ -741,6 +741,13 @@ pub fn context_window_config(window: u64) -> Vec<(String, Value)> {
     ]
 }
 
+/// Per-thread override keeping Codex's shell tool off a login shell: `allow_login_shell =
+/// false` makes an omitted `login` mean `-c`, never `-lc`, so profile scripts do not run in
+/// the sandbox (where one opens a socket and prints `Operation not permitted`).
+pub fn login_shell_config() -> Vec<(String, Value)> {
+    vec![("allow_login_shell".to_string(), json!(false))]
+}
+
 /// How a session's app-server is started and what its thread runs at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Launch {
