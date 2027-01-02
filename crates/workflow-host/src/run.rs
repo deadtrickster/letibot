@@ -9,7 +9,7 @@ use letibot_workflow::{Event, Outcome, Scheduled};
 use sha2::{Digest, Sha256};
 
 use crate::grant::{FILE, Manifest};
-use crate::journal::{Ended, Entry, Journal, Record, Started};
+use crate::journal::{Ended, Entry, Journal, Record, Started, Trigger};
 use crate::{Proc, now_ms, write_atomic};
 
 const MODULE: &str = "module.wasm";
@@ -46,6 +46,9 @@ pub struct State {
     pub history: Vec<Event>,
     pub parked: Option<String>,
     pub ended: Option<Ended>,
+    /// When the journal last said anything. A reader's `updated` is this and not the moment it
+    /// looked: a run that has moved is the fact, and a read is not.
+    pub last_ms: u64,
 }
 
 impl State {
@@ -64,6 +67,7 @@ impl State {
             history: Vec::new(),
             parked: None,
             ended: None,
+            last_ms: first.at_ms,
         };
         for r in rest {
             state.apply(r)?;
@@ -76,6 +80,7 @@ impl State {
     }
 
     fn apply(&mut self, record: &Record) -> Result<(), String> {
+        self.last_ms = record.at_ms;
         let at = |s: &State, key: &str| {
             s.step(key)
                 .ok_or_else(|| format!("record {}: no step `{key}`", record.seq))
@@ -148,6 +153,7 @@ impl Run {
             args: new.args,
             folder: folder.to_string(),
             driver: Proc::me(),
+            trigger: Trigger::me(),
         }))?;
         Ok(Run {
             dir,
@@ -244,7 +250,7 @@ impl View {
 }
 
 /// The directory of one run. The id comes from a command line, and it names one directory of `runs`.
-fn run_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
+pub fn run_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
     let dir = root.join("runs").join(id);
     if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') || !dir.is_dir() {
         return Err(format!("no run `{id}` in {}", root.join("runs").display()));
@@ -255,7 +261,7 @@ fn run_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
 /// One run folder's journal, folded. Read with no lock and nothing written: a last line with no end
 /// is left out rather than cut off, because the process writing it may be one write away from
 /// finishing it, and a reader that cut it off would have rewritten a run it does not own.
-fn state_of(dir: &Path) -> Result<State, String> {
+pub fn state_of(dir: &Path) -> Result<State, String> {
     State::of(&Journal::read(&dir.join(JOURNAL))?)
 }
 
@@ -263,6 +269,8 @@ fn state_of(dir: &Path) -> Result<State, String> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listed {
     pub id: String,
+    /// The run's own directory, so a reader of a listing does not have to rebuild the path.
+    pub dir: PathBuf,
     /// The run, or why its journal could not be read.
     pub state: Result<State, String>,
 }
@@ -278,6 +286,7 @@ pub fn list(root: &Path) -> Vec<Listed> {
         .filter(|e| e.path().is_dir())
         .map(|e| Listed {
             id: e.file_name().to_string_lossy().into_owned(),
+            dir: e.path(),
             state: state_of(&e.path()),
         })
         .collect();

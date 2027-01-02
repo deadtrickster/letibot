@@ -1708,6 +1708,7 @@ dependencies = [
  "letibot-webfetch",
  "letibot-websearch",
  "letibot-wire",
+ "letibot-workflow-host",
  "libc",
  "rano",
  "serde",

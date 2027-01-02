@@ -33,6 +33,9 @@ letibot-dash.workspace = true
 letibot-room.workspace = true
 # The store the package sessions of every daemon on this box are listed from.
 letibot-tokencore.workspace = true
+# `GET /v1/workflows`: the wasm workflow runs on this box, folded by the host's own read view so a
+# run page, `letibot workflow ls` and the TUI pane cannot state two counts for one run.
+letibot-workflow-host.workspace = true
 # head-api's `claude-code` session kind reads Claude Code transcripts through the importer.
 letibot-claude.workspace = true
 serde_json.workspace = true

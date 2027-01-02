@@ -14,7 +14,7 @@ use letibot_workflow::guest::{Command, Ctx, Error, answer};
 use letibot_workflow::{
     CommandResult, ErrorKind, Outcome, Scheduled, SessionResult, Step, StepError,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::board::{Board, FINISHED_KEPT, StoreBoard, merge, rows};
 use crate::driver::{End, Runner, drive};
@@ -507,6 +507,7 @@ fn state_with(run: &str, entries: Vec<Entry>) -> State {
         args: vec![],
         folder: "/".into(),
         driver: Proc { pid: 7, start: 9 },
+        trigger: Default::default(),
     };
     let records: Vec<Record> = std::iter::once(Entry::Started(started))
         .chain(entries)
@@ -950,4 +951,774 @@ fn a_schema_that_points_at_its_own_definitions_is_checked_through_the_point() {
     )
     .unwrap_err();
     assert!(why.contains("the answer.confidence"), "{why}");
+}
+
+// --- the read view: the one fold the CLI, a pane and `GET /v1/workflows` draw themselves from ---
+
+/// A run directory whose journal is written here, so every time a test reads is a time it wrote and
+/// a duration is an exact number rather than a race with the clock. The driver is gone: a reader is
+/// looking at a run nobody is driving, which is the only case a listing has for an old run.
+fn written(root: &Path, id: &str, started_at: u64, rest: &[(u64, Entry)]) -> PathBuf {
+    written_from(
+        root,
+        id,
+        &crate::journal::Started {
+            run: id.into(),
+            workflow: "t".into(),
+            module_sha256: "m".into(),
+            manifest_sha256: "f".into(),
+            args: vec!["--limit".into(), "2".into()],
+            folder: "/work/letibot".into(),
+            driver: GONE,
+            trigger: crate::journal::Trigger {
+                command: "letibot workflow run t --limit 2".into(),
+                session: String::new(),
+            },
+        },
+        started_at,
+        rest,
+    )
+}
+
+fn written_from(
+    root: &Path,
+    id: &str,
+    started: &crate::journal::Started,
+    started_at: u64,
+    rest: &[(u64, Entry)],
+) -> PathBuf {
+    let dir = root.join("runs").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(crate::grant::FILE), MANIFEST).unwrap();
+    let mut lines = String::new();
+    let mut put = |seq: u64, at_ms: u64, entry: &Entry| {
+        let record = Record {
+            seq,
+            at_ms,
+            entry: entry.clone(),
+        };
+        lines.push_str(&serde_json::to_string(&record).unwrap());
+        lines.push('\n');
+    };
+    put(0, started_at, &Entry::Started(started.clone()));
+    for (i, (at_ms, entry)) in rest.iter().enumerate() {
+        put(i as u64 + 1, *at_ms, entry);
+    }
+    std::fs::write(dir.join("journal.ndjson"), lines).unwrap();
+    dir
+}
+
+/// A step asked for after others: the only graph a run has is the one its steps' `after` sets make.
+fn asked_after(key: &str, after: &[&str], step: Step) -> Scheduled {
+    Scheduled {
+        key: key.into(),
+        label: key.into(),
+        after: after.iter().map(|a| a.to_string()).collect(),
+        step,
+    }
+}
+
+fn command(script: &str) -> Step {
+    Step::Command(letibot_workflow::CommandSpec {
+        argv: vec!["sh".into(), "-c".into(), script.into()],
+        cwd: None,
+        deadline_s: 30,
+        idempotent: false,
+    })
+}
+
+fn review(prompt: &str, model: Option<&str>) -> Step {
+    Step::Session(letibot_workflow::SessionSpec {
+        prompt: prompt.into(),
+        schema: Some(json!({"type": "object"})),
+        model: model.map(|m| m.to_string()),
+        cwd: None,
+        deadline_s: 60,
+    })
+}
+
+fn ran(exit: i32) -> Outcome {
+    Outcome::Command(CommandResult {
+        exit,
+        stdout: String::new(),
+        truncated: false,
+        stderr_tail: String::new(),
+        elapsed_ms: 900,
+    })
+}
+
+fn answered(answer: Value) -> Outcome {
+    Outcome::Session(SessionResult {
+        session: "s-17".into(),
+        model: "glm".into(),
+        answer,
+        elapsed_ms: 4200,
+    })
+}
+
+#[test]
+fn a_run_row_says_who_started_it_and_how_long_it_took() {
+    let data = TempDir::new("wf-view-row");
+    let root = crate::root_in(data.path());
+    let dir = written(
+        &root,
+        "wf-t-1",
+        1_000,
+        &[
+            (2_000, Entry::Scheduled(asked("build", "echo a", false))),
+            (
+                3_000,
+                Entry::Dispatched {
+                    key: "build".into(),
+                    attempt: 1,
+                },
+            ),
+            (
+                4_000,
+                Entry::Outcome {
+                    key: "build".into(),
+                    outcome: ran(0),
+                },
+            ),
+            (
+                5_000,
+                Entry::Ended(crate::journal::Ended::Done {
+                    result: json!({"ok": true}),
+                }),
+            ),
+        ],
+    );
+    let rows = crate::view::rows_at(&root, "lab1x2", 9_000);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["run"], json!("wf-t-1"));
+    assert_eq!(row["workflow"], json!("t"));
+    assert_eq!(row["box"], json!("lab1x2"));
+    assert_eq!(row["folder"], json!("/work/letibot"));
+    // The journal said it ended, so the run is done whatever its driver looks like now.
+    assert_eq!(row["state"], json!("done"), "{row}");
+    assert_eq!(row["why"], json!(""));
+    assert_eq!(row["started_ms"], json!(1_000));
+    assert_eq!(
+        row["updated_ms"],
+        json!(5_000),
+        "the journal's last word, not the read's"
+    );
+    assert_eq!(row["took_ms"], json!(4_000));
+    assert_eq!(
+        row["trigger"],
+        json!({
+            "kind": "cli",
+            "command": "letibot workflow run t --limit 2",
+            "session": "",
+        })
+    );
+    assert_eq!(
+        row["driver"],
+        json!({"pid": GONE.pid, "start": GONE.start, "alive": false})
+    );
+    assert_eq!(
+        (
+            row["steps"],
+            row["done"],
+            row["running"],
+            row["queued"],
+            row["failed"]
+        ),
+        (json!(1), json!(1), json!(0), json!(0), json!(0))
+    );
+    assert_eq!(
+        row["stopped_on"],
+        Value::Null,
+        "a run that finished stopped on nothing"
+    );
+    assert_eq!(row["files"]["dir"], json!(dir.display().to_string()));
+    assert_eq!(row["files"]["journal"], json!("journal.ndjson"));
+    assert_eq!(
+        row["files"]["progress"],
+        Value::Null,
+        "this manifest grants none"
+    );
+}
+
+#[test]
+fn a_run_started_before_the_trigger_was_kept_says_it_does_not_know() {
+    let data = TempDir::new("wf-view-old");
+    let root = crate::root_in(data.path());
+    let dir = written(
+        &root,
+        "wf-t-old",
+        1_000,
+        &[(2_000, Entry::Scheduled(asked("build", "echo a", false)))],
+    );
+    // The same journal with the trigger taken out: what every run journaled before the trigger was
+    // kept. It still reads, and it says it does not know who started it.
+    let whole = std::fs::read_to_string(dir.join("journal.ndjson")).unwrap();
+    let mut lines = whole.lines();
+    let first: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let mut entry = first["entry"].clone();
+    assert!(entry.as_object_mut().unwrap().remove("trigger").is_some());
+    let rest: Vec<&str> = lines.collect();
+    let first = serde_json::to_string(&json!({"seq": 0, "at_ms": 1_000, "entry": entry})).unwrap();
+    std::fs::write(
+        dir.join("journal.ndjson"),
+        std::iter::once(first)
+            .chain(rest.iter().map(|l| l.to_string()))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+
+    let rows = crate::view::rows_at(&root, "box", 9_000);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["state"], json!("interrupted"), "{}", rows[0]);
+    assert_eq!(rows[0]["trigger"]["kind"], json!("unknown"));
+    assert_eq!(rows[0]["trigger"]["command"], json!(""));
+
+    // And a session's shell starting it is its own kind, with the session named.
+    let started = crate::journal::Started {
+        run: "wf-t-new".into(),
+        workflow: "t".into(),
+        module_sha256: "m".into(),
+        manifest_sha256: "f".into(),
+        args: vec![],
+        folder: "/".into(),
+        driver: GONE,
+        trigger: crate::journal::Trigger {
+            command: "letibot workflow run t".into(),
+            session: "s-1798738104991017744".into(),
+        },
+    };
+    written_from(&root, "wf-t-new", &started, 900, &[]);
+    let rows = crate::view::rows_at(&root, "box", 9_000);
+    assert_eq!(rows[0]["run"], json!("wf-t-new"), "newest first");
+    assert_eq!(rows[0]["trigger"]["kind"], json!("session"));
+    assert_eq!(
+        rows[0]["trigger"]["session"],
+        json!("s-1798738104991017744")
+    );
+}
+
+#[test]
+fn a_run_is_drawn_with_the_edges_the_guest_asked_for() {
+    let data = TempDir::new("wf-view-dag");
+    let root = crate::root_in(data.path());
+    written(
+        &root,
+        "wf-t-fan",
+        1_000,
+        &[
+            (
+                1_100,
+                Entry::Scheduled(asked_after("top", &[], command("echo top"))),
+            ),
+            (
+                1_200,
+                Entry::Dispatched {
+                    key: "top".into(),
+                    attempt: 1,
+                },
+            ),
+            (
+                1_300,
+                Entry::Outcome {
+                    key: "top".into(),
+                    outcome: ran(0),
+                },
+            ),
+            (
+                1_400,
+                Entry::Scheduled(asked_after(
+                    "left",
+                    &["top"],
+                    review("review left", Some("glm")),
+                )),
+            ),
+            (
+                1_500,
+                Entry::Scheduled(asked_after("right", &["top"], command("echo right"))),
+            ),
+            (
+                1_600,
+                Entry::Dispatched {
+                    key: "left".into(),
+                    attempt: 1,
+                },
+            ),
+            (
+                1_700,
+                Entry::Outcome {
+                    key: "left".into(),
+                    outcome: answered(json!({"verdict": "landed"})),
+                },
+            ),
+            (
+                1_800,
+                Entry::Dispatched {
+                    key: "right".into(),
+                    attempt: 1,
+                },
+            ),
+            (
+                1_900,
+                Entry::Outcome {
+                    key: "right".into(),
+                    outcome: ran(0),
+                },
+            ),
+            (
+                2_000,
+                Entry::Scheduled(asked_after(
+                    "bottom",
+                    &["left", "right"],
+                    command("echo md"),
+                )),
+            ),
+            (
+                2_100,
+                Entry::Dispatched {
+                    key: "bottom".into(),
+                    attempt: 1,
+                },
+            ),
+            (
+                2_200,
+                Entry::Outcome {
+                    key: "bottom".into(),
+                    outcome: ran(0),
+                },
+            ),
+            (
+                2_300,
+                Entry::Ended(crate::journal::Ended::Done {
+                    result: json!({"written": 2}),
+                }),
+            ),
+        ],
+    );
+    let run = crate::view::detail_at(&root, "wf-t-fan", "box", 9_000).unwrap();
+    let keys: Vec<&str> = run["nodes"]
+        .iter()
+        .map(|n| n["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        vec!["top", "left", "right", "bottom"],
+        "the journal's order"
+    );
+    assert_eq!(run["nodes"][3]["after"], json!(["left", "right"]));
+    assert_eq!(
+        run["edges"],
+        json!([
+            {"from": "top", "to": "left"},
+            {"from": "top", "to": "right"},
+            {"from": "left", "to": "bottom"},
+            {"from": "right", "to": "bottom"},
+        ]),
+        "the edges are the `after` sets and nothing else"
+    );
+    let asked_for: usize = run["nodes"]
+        .iter()
+        .map(|n| n["after"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(
+        run["edges"].as_array().unwrap().len(),
+        asked_for,
+        "one list is derived from the other, so the two cannot state two graphs"
+    );
+
+    // A session node carries what was asked of it and what came back, in the same document.
+    let left = &run["nodes"][1];
+    assert_eq!(left["kind"], json!("session"));
+    assert_eq!(left["state"], json!("done"));
+    assert_eq!(left["tone"], json!("good"));
+    assert_eq!(left["session"], json!("s-17"));
+    assert_eq!(left["model"], json!("glm"));
+    assert_eq!(left["started_ms"], json!(1_600));
+    assert_eq!(left["ended_ms"], json!(1_700));
+    assert_eq!(left["took_ms"], json!(100));
+    assert_eq!(
+        left["evidence"]["request"],
+        json!({
+            "kind": "session",
+            "prompt": "review left",
+            "model": "glm",
+            "cwd": null,
+            "deadline_s": 60,
+            "schema": {"type": "object"},
+        })
+    );
+    assert_eq!(left["evidence"]["answer"], json!({"verdict": "landed"}));
+    assert_eq!(left["evidence"]["answer_truncated"], json!(false));
+    assert_eq!(
+        left["evidence"]["exit"],
+        Value::Null,
+        "a session has no exit code"
+    );
+
+    let top = &run["nodes"][0];
+    assert_eq!(top["evidence"]["request"]["kind"], json!("command"));
+    assert_eq!(
+        top["evidence"]["request"]["command"],
+        json!("sh -c echo top")
+    );
+    assert_eq!(top["evidence"]["exit"], json!(0));
+    assert_eq!(top["evidence"]["seen"], json!("unclaimed"));
+    assert_eq!(top["evidence"]["files"]["dir"], json!("steps/0-1"));
+    assert_eq!(
+        top["evidence"]["files"]["stdout"],
+        Value::Null,
+        "nothing was written"
+    );
+    assert_eq!(run["result"], json!({"written": 2}));
+    assert_eq!(run["args"], json!(["--limit", "2"]));
+    assert_eq!(
+        run["grant"],
+        json!({"exec": ["sh", "seq", "sleep"], "session": null}),
+        "`null` is the grant saying no session at all"
+    );
+    assert_eq!(
+        (
+            run["steps"],
+            run["done"],
+            run["running"],
+            run["queued"],
+            run["failed"]
+        ),
+        (json!(4), json!(4), json!(0), json!(0), json!(0))
+    );
+}
+
+#[test]
+fn a_node_stands_the_way_the_runs_own_picture_says_it_stands() {
+    let data = TempDir::new("wf-view-picture");
+    let root = crate::root_in(data.path());
+    let dir = written(
+        &root,
+        "wf-t-1",
+        1_000,
+        &[
+            (
+                1_100,
+                Entry::Scheduled(asked_after("top", &[], command("echo top"))),
+            ),
+            (
+                1_200,
+                Entry::Scheduled(asked_after("left", &["top"], review("review left", None))),
+            ),
+            (
+                1_300,
+                Entry::Dispatched {
+                    key: "top".into(),
+                    attempt: 1,
+                },
+            ),
+            (
+                1_400,
+                Entry::Outcome {
+                    key: "top".into(),
+                    outcome: ran(0),
+                },
+            ),
+        ],
+    );
+    // The same fold the driver writes `progress.json` from, and the fold the read API answers from:
+    // a node cannot stand in one file and somewhere else in the other.
+    let state = crate::run::state_of(&dir).unwrap();
+    let pic = picture(&state, "box");
+    let run = crate::view::detail_at(&root, "wf-t-1", "box", 9_000).unwrap();
+    assert_eq!(run["nodes"].as_array().unwrap().len(), 2);
+    for i in 0..2 {
+        assert_eq!(run["nodes"][i]["key"], pic["nodes"][i]["key"], "node {i}");
+        assert_eq!(run["nodes"][i]["kind"], pic["nodes"][i]["kind"], "node {i}");
+        assert_eq!(
+            run["nodes"][i]["state"], pic["nodes"][i]["state"],
+            "node {i}"
+        );
+        assert_eq!(
+            run["nodes"][i]["started_ms"], pic["nodes"][i]["started_ms"],
+            "node {i}"
+        );
+        assert_eq!(
+            run["nodes"][i]["last_line"], pic["nodes"][i]["last_line"],
+            "node {i}"
+        );
+    }
+    assert_eq!(
+        pic["nodes"][1]["state"],
+        json!("queued"),
+        "left was never dispatched"
+    );
+    assert_eq!(run["nodes"][1]["tone"], json!("idle"));
+    assert_eq!(run["nodes"][1]["started_ms"], Value::Null);
+    assert_eq!(run["nodes"][1]["took_ms"], Value::Null);
+}
+
+#[test]
+fn a_step_the_driver_died_on_is_not_running() {
+    let data = TempDir::new("wf-view-lost");
+    let root = crate::root_in(data.path());
+    let dir = written(
+        &root,
+        "wf-t-1",
+        1_000,
+        &[
+            (
+                1_100,
+                Entry::Scheduled(asked_after("list", &[], command("echo list"))),
+            ),
+            (
+                1_200,
+                Entry::Scheduled(asked_after("md", &["list"], command("echo md"))),
+            ),
+            (
+                1_300,
+                Entry::Dispatched {
+                    key: "list".into(),
+                    attempt: 1,
+                },
+            ),
+        ],
+    );
+    // The runner took it and is gone, and left no result: exactly what a killed driver looks like
+    // from outside the run.
+    let step = dir.join("steps").join("0-1");
+    std::fs::create_dir_all(&step).unwrap();
+    write_json(&step.join("claim.json"), &GONE).unwrap();
+
+    let run = crate::view::detail_at(&root, "wf-t-1", "box", 9_000).unwrap();
+    assert_eq!(run["state"], json!("interrupted"), "{run}");
+    assert!(run["why"].as_str().unwrap().contains("resume"), "{run}");
+    let lost = &run["nodes"][0];
+    assert_eq!(
+        lost["state"],
+        json!("failed"),
+        "nothing is running it, whatever the journal last said"
+    );
+    assert_eq!(lost["tone"], json!("bad"));
+    assert_eq!(lost["error"], json!("outcome_unknown"));
+    assert_eq!(lost["evidence"]["seen"], json!("lost"));
+    assert_eq!(
+        lost["evidence"]["exit"],
+        Value::Null,
+        "whether it ran is not known"
+    );
+    assert_eq!(
+        lost["last_line"], lost["why"],
+        "the one sentence, said once"
+    );
+    assert!(!lost["why"].as_str().unwrap().is_empty());
+    let md = &run["nodes"][1];
+    assert_eq!(md["state"], json!("queued"));
+    assert_eq!(md["tone"], json!("idle"));
+    assert_eq!(md["evidence"]["seen"], json!("unclaimed"));
+    assert_eq!(
+        (
+            run["steps"],
+            run["done"],
+            run["running"],
+            run["queued"],
+            run["failed"]
+        ),
+        (json!(2), json!(0), json!(0), json!(1), json!(1)),
+        "the counts are the nodes: a lost step is not counted as running"
+    );
+    assert_eq!(run["stopped_on"]["key"], json!("list"));
+    assert_eq!(run["stopped_on"]["state"], json!("failed"));
+    assert_eq!(
+        run["result"],
+        Value::Null,
+        "it never ended, so it has no result"
+    );
+}
+
+#[test]
+fn a_command_that_exited_nonzero_is_bad_to_a_reader_though_the_run_finished() {
+    let data = TempDir::new("wf-view-exit");
+    let root = crate::root_in(data.path());
+    let dir = written(
+        &root,
+        "wf-t-1",
+        1_000,
+        &[
+            (
+                1_100,
+                Entry::Scheduled(asked_after("check", &[], command("make check"))),
+            ),
+            (
+                1_200,
+                Entry::Dispatched {
+                    key: "check".into(),
+                    attempt: 1,
+                },
+            ),
+            (
+                1_300,
+                Entry::Outcome {
+                    key: "check".into(),
+                    outcome: ran(3),
+                },
+            ),
+            (
+                1_400,
+                Entry::Ended(crate::journal::Ended::Done {
+                    result: json!({"passed": false}),
+                }),
+            ),
+        ],
+    );
+    let step = dir.join("steps").join("0-1");
+    std::fs::create_dir_all(&step).unwrap();
+    std::fs::write(step.join("stderr"), "3 tests failed\n").unwrap();
+
+    let run = crate::view::detail_at(&root, "wf-t-1", "box", 9_000).unwrap();
+    assert_eq!(
+        run["state"],
+        json!("done"),
+        "the workflow decided, and its word stands"
+    );
+    let node = &run["nodes"][0];
+    assert_eq!(node["state"], json!("done"));
+    assert_eq!(
+        node["tone"],
+        json!("bad"),
+        "a red exit is a problem to a reader"
+    );
+    assert_eq!(node["error"], json!(""), "and not an error to the run");
+    assert_eq!(node["evidence"]["exit"], json!(3));
+    assert_eq!(node["evidence"]["seen"], json!("unclaimed"));
+    assert_eq!(
+        node["evidence"]["files"]["stderr"]["tail"],
+        json!("3 tests failed\n")
+    );
+    assert_eq!(
+        (
+            run["steps"],
+            run["done"],
+            run["running"],
+            run["queued"],
+            run["failed"]
+        ),
+        (json!(1), json!(1), json!(0), json!(0), json!(0))
+    );
+    assert_eq!(run["stopped_on"], Value::Null);
+}
+
+#[test]
+fn a_run_whose_journal_will_not_read_is_said_plainly() {
+    let data = TempDir::new("wf-view-junk");
+    let root = crate::root_in(data.path());
+    let dir = root.join("runs").join("wf-t-junk");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("journal.ndjson"), "{ not a record\n").unwrap();
+
+    let rows = crate::view::rows_at(&root, "box", 9_000);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["run"], json!("wf-t-junk"));
+    assert_eq!(
+        row["workflow"],
+        json!("unknown workflow"),
+        "not a made-up name for a workflow nobody can read"
+    );
+    assert_eq!(row["state"], json!("unreadable"));
+    assert!(row["why"].as_str().unwrap().contains("line 1"), "{row}");
+    assert_eq!(row["steps"], json!(0));
+    assert_eq!(row["stopped_on"], Value::Null);
+    // With no journal to read there is one clock left: the folder's own.
+    let mtime = crate::now_ms();
+    assert!(
+        mtime.saturating_sub(row["started_ms"].as_u64().unwrap()) < 60_000,
+        "the folder's mtime, not nothing: {row}"
+    );
+    assert_eq!(row["took_ms"], Value::Null);
+    assert!(crate::view::detail_at(&root, "wf-t-junk", "box", 9_000).is_err());
+}
+
+#[test]
+fn a_long_stdout_travels_as_a_window_and_says_there_is_more() {
+    let data = TempDir::new("wf-view-window");
+    let root = crate::root_in(data.path());
+    let dir = written(
+        &root,
+        "wf-t-1",
+        1_000,
+        &[
+            (
+                1_100,
+                Entry::Scheduled(asked_after("list", &[], command("ledger list"))),
+            ),
+            (
+                1_200,
+                Entry::Dispatched {
+                    key: "list".into(),
+                    attempt: 1,
+                },
+            ),
+            (
+                1_300,
+                Entry::Outcome {
+                    key: "list".into(),
+                    outcome: ran(0),
+                },
+            ),
+            (
+                1_400,
+                Entry::Ended(crate::journal::Ended::Done {
+                    result: json!("{}"),
+                }),
+            ),
+        ],
+    );
+    let step = dir.join("steps").join("0-1");
+    std::fs::create_dir_all(&step).unwrap();
+    let mut bytes = vec![b'x'; 100_000];
+    bytes.extend(vec![b'y'; 100_000]);
+    std::fs::write(step.join("stdout"), &bytes).unwrap();
+
+    let first = crate::view::step_detail(&root, "wf-t-1", "list", None, None).unwrap();
+    assert_eq!(first["key"], json!("list"));
+    assert_eq!(first["logs"]["stdout"]["bytes"], json!(200_000));
+    assert_eq!(first["logs"]["stdout"]["start"], json!(0));
+    assert_eq!(first["logs"]["stdout"]["end"], json!(128 * 1024));
+    assert_eq!(first["logs"]["stdout"]["more"], json!(true));
+    assert!(
+        first["logs"]["stdout"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with('x')
+    );
+    // The tail a node carries in the run document is a tail, not the file.
+    assert_eq!(
+        first["evidence"]["files"]["stdout"]["bytes"],
+        json!(200_000)
+    );
+    assert_eq!(
+        first["evidence"]["files"]["stdout"]["tail"]
+            .as_str()
+            .unwrap()
+            .len(),
+        8 * 1024
+    );
+
+    let next = crate::view::step_detail(&root, "wf-t-1", "list", Some(131_072), None).unwrap();
+    assert_eq!(next["logs"]["stdout"]["start"], json!(131_072));
+    assert_eq!(next["logs"]["stdout"]["end"], json!(200_000));
+    assert_eq!(next["logs"]["stdout"]["more"], json!(false));
+    assert!(
+        next["logs"]["stdout"]["text"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .all(|c| c == 'y'),
+        "where the reader said to start is where it starts"
+    );
+    assert_eq!(
+        next["logs"]["stderr"],
+        Value::Null,
+        "nothing was written there"
+    );
+    let why = crate::view::step_detail(&root, "wf-t-1", "nope", None, None).unwrap_err();
+    assert!(why.contains("no step `nope`"), "{why}");
 }

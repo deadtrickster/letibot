@@ -56,6 +56,46 @@ pub struct Started {
     /// The folder it was started in, where a command runs unless it names another.
     pub folder: String,
     pub driver: Proc,
+    /// Who asked for it, taken while the process that started it was still here to say. A pid on
+    /// its own is no answer once the run is old: this is the part of the trigger that outlives it.
+    #[serde(default)]
+    pub trigger: Trigger,
+}
+
+/// How a run came to be, as its own driver process knew it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trigger {
+    /// The driver's own command line, as it was typed.
+    #[serde(default)]
+    pub command: String,
+    /// The session whose shell started it, from the mark that shell carries (`LETIBOT_SESSION`).
+    /// Empty when nothing started it but a person at a terminal.
+    #[serde(default)]
+    pub session: String,
+}
+
+impl Trigger {
+    /// What this process was started with. Read here, at the run's first record, because it is the
+    /// only moment both are certain: the command line is this process's own and the mark is the
+    /// environment it was handed.
+    pub fn me() -> Trigger {
+        Trigger {
+            command: std::env::args().collect::<Vec<_>>().join(" "),
+            session: std::env::var(letibot_tools::remote::SESSION_MARK).unwrap_or_default(),
+        }
+    }
+
+    /// What started it, in one word: a session's shell, a terminal, or something this record cannot
+    /// say — which is every run journaled before the trigger was kept.
+    pub fn kind(&self) -> &'static str {
+        if !self.session.is_empty() {
+            "session"
+        } else if !self.command.is_empty() {
+            "cli"
+        } else {
+            "unknown"
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

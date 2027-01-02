@@ -312,6 +312,7 @@ pub mod reply;
 pub mod rooms;
 pub mod seats;
 pub mod term;
+pub mod workflows;
 
 /// Device-code pairing: a LibreChat account links itself to a token without copying one across.
 /// The client-facing half needs no bearer (the device secret is the credential); the operator half
@@ -3973,6 +3974,7 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
         || path == folder_check::PATH_FOLDERS_CHECK
         || path.starts_with(projects::PATH_PROJECTS)
         || path.starts_with(packages::PATH_PACKAGES)
+        || path.starts_with(workflows::PATH_WORKFLOWS)
         || path.starts_with("/v1/sessions/")
         || path.starts_with(PATH_ROOMS)
         || path.starts_with("/v1/seats/")
@@ -4007,6 +4009,9 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
     }
     if let Some(id) = packages::route_of(path) {
         return packages::route(stream, server, &req.method, id.as_deref());
+    }
+    if let Some(route) = workflows::route_of(path) {
+        return workflows::route(stream, server, &req.method, &route, &req.path);
     }
     if path == folder_check::PATH_FOLDERS_CHECK {
         return match req.method.as_str() {

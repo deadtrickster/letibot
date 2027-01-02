@@ -118,11 +118,37 @@ fn why(state: &State) -> Option<&str> {
 
 /// One step as a node: what it is, where it stands, and one line about it.
 fn node(step: &crate::run::StepState, at: u64) -> Value {
-    let kind = match &step.asked.step {
+    let kind = kind(step);
+    let (state, session, model, line) = standing(step);
+    json!({
+        "key": step.asked.key,
+        "kind": kind,
+        "state": state,
+        "session": session,
+        "model": model,
+        "last_line": line,
+        // When this step's own attempt was handed to a runner, from the journal. A step still
+        // waiting for a place has no time of its own, and says so rather than the run's.
+        "started_ms": step.dispatched_ms,
+        "updated_ms": at,
+    })
+}
+
+/// `command` or `session`, in the one word both the picture and the read API use.
+pub(crate) fn kind(step: &crate::run::StepState) -> &'static str {
+    match &step.asked.step {
         Step::Command(_) => "command",
         Step::Session(_) => "session",
-    };
-    let (state, session, model, line) = match &step.outcome {
+    }
+}
+
+/// Where one step stands, in the words every reader is given: `queued`, `running`, `done` or
+/// `failed`, the session that answered and the model it answered on, and one line about it. The
+/// picture and [`crate::view`] both read this, so a node cannot stand in one place and
+/// somewhere else.
+pub(crate) fn standing(step: &crate::run::StepState) -> (&'static str, String, String, String) {
+    let kind = kind(step);
+    match &step.outcome {
         None if step.attempts == 0 => ("queued", String::new(), String::new(), kind.to_string()),
         None => ("running", String::new(), String::new(), kind.to_string()),
         Some(Outcome::Session(r)) => (
@@ -142,23 +168,11 @@ fn node(step: &crate::run::StepState, at: u64) -> Value {
             String::new(),
             line(&words(outcome)),
         ),
-    };
-    json!({
-        "key": step.asked.key,
-        "kind": kind,
-        "state": state,
-        "session": session,
-        "model": model,
-        "last_line": line,
-        // When this step's own attempt was handed to a runner, from the journal. A step still
-        // waiting for a place has no time of its own, and says so rather than the run's.
-        "started_ms": step.dispatched_ms,
-        "updated_ms": at,
-    })
+    }
 }
 
 /// One line, cut where a terminal line would be cut anyway.
-fn line(text: &str) -> String {
+pub(crate) fn line(text: &str) -> String {
     let last = text
         .lines()
         .rev()

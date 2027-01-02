@@ -8,9 +8,9 @@ use std::process::ExitCode;
 use letibot_workflow_host::board::StoreBoard;
 use letibot_workflow_host::driver::{End, ProcessRunner, drive};
 use letibot_workflow_host::grant::{FILE, Manifest};
-use letibot_workflow_host::journal::Ended;
 use letibot_workflow_host::progress::FileProgress;
-use letibot_workflow_host::run::{New, Run, State, View, list};
+use letibot_workflow_host::run::{New, Run, View, list};
+use letibot_workflow_host::view::standing;
 use letibot_workflow_host::{root_in, step};
 
 const USAGE: &str = "\
@@ -383,17 +383,8 @@ fn session_words(models: &[String]) -> String {
     }
 }
 
-/// How a run stands, and why where there is a reason.
-fn standing(state: &State) -> (&'static str, String) {
-    match (&state.ended, &state.parked) {
-        (Some(Ended::Done { .. }), _) => ("done", String::new()),
-        (Some(Ended::Failed { why }), _) => ("failed", why.clone()),
-        (None, Some(why)) => ("stopped", why.clone()),
-        (None, None) if state.driver.alive() => ("running", String::new()),
-        (None, None) => ("interrupted", "its process is gone; resume it".into()),
-    }
-}
-
+/// How a run stands, and why where there is a reason, is the host's one reader's fold
+/// ([`standing`]): the same words in `ls`, in `watch` and in `GET /v1/workflows`.
 fn ls(json: bool) -> Result<ExitCode, String> {
     let runs = list(&root()?);
     if json {
