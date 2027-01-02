@@ -558,13 +558,27 @@ fn decision_address(n: &TodoNeed, w: usize) -> Vec<Line> {
     if !doc.trim().is_empty() {
         at.push(format!("document {}", doc.trim()));
     }
-    let mut text = format!("answered on the page, not here: {}", at.join(" · "));
+    at[0] = format!("answered on the page, not here: {}", at[0]);
     if let Some(p) = progress.as_deref().filter(|p| !p.trim().is_empty()) {
-        text.push_str(&format!(" — {}", p.trim()));
+        at.push(p.trim().to_string());
     }
+    // Packed field by field, so a label never ends one line and its value starts the next.
     let indent = "              ";
-    wrap(&clean_line(&text), w.saturating_sub(indent.len()).max(20))
-        .into_iter()
+    let room = w.saturating_sub(indent.len()).max(20);
+    let mut rows: Vec<String> = Vec::new();
+    for field in at.iter().map(|f| clean_line(f)) {
+        match rows.last_mut() {
+            Some(last)
+                if rano::width::text::width(last) + 3 + rano::width::text::width(&field)
+                    <= room =>
+            {
+                last.push_str(" · ");
+                last.push_str(&field);
+            }
+            _ => rows.extend(wrap(&field, room)),
+        }
+    }
+    rows.into_iter()
         .map(|r| pane::faint(format!("{indent}{r}")))
         .collect()
 }

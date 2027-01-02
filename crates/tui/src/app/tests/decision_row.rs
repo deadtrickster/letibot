@@ -61,7 +61,7 @@ fn a_decision_row_keeps_its_destination_and_cuts_its_title() {
         let frame = a.screen(w, 24);
         let line = line_with(&frame, "answer on page ui-vetting/1-decision-wait-row");
         assert!(
-            line.find("answer on page") < line.find("land the branch"),
+            line.find("answer on page") < line.find("land t"),
             "the destination leads the title at {w}: {line}"
         );
         assert!(
