@@ -739,10 +739,19 @@ impl HeadCommandSink for ImmediateHead {
                 }
                 Ok((_, target, false)) => {
                     let now = self.switch_ask.now_name();
-                    let said = super::models::pending_said(
+                    // The seats read where the line is answered: an explicit switch stands over a
+                    // full door, and the answer says the round waits for a seat there.
+                    let full = super::seats::move_refused_by_name(
+                        &target,
+                        &now,
+                        self.providers_file.as_deref(),
+                        &hub,
+                    );
+                    let said = super::models::pending_said_with(
                         &now,
                         &target,
                         super::models::SwitchWhen::TurnEnd,
+                        full,
                     );
                     hub.warn("model_switch_pending", said.clone());
                     hub.warn("slash", format!("/{}\n{said}", crate::slash::echo(line)));

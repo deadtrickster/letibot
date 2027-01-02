@@ -817,7 +817,7 @@ impl Harness {
         let crate::slash::ModelChoice::Metered(pc) = choice else {
             return;
         };
-        match self.set_provider(Some(pc)) {
+        match self.set_provider_unasked(Some(pc)) {
             Ok(line) => {
                 if let Err(why) = self.persist_provider_choice() {
                     self.hub.warn("model_switch_applied", why);
@@ -940,7 +940,7 @@ impl Harness {
                 self.model_name()
             ));
         };
-        match self.set_provider(Some(pc)) {
+        match self.set_provider_unasked(Some(pc)) {
             Ok(line) => {
                 self.set_limit_row(None);
                 self.limited.remove(&back.model);

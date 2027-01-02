@@ -140,7 +140,10 @@ fn a_mid_turn_switch_to_a_full_door_switches_and_waits_for_a_seat() {
         "the answer says the switch stands and the turn waits for a seat: {promised:?}"
     );
     assert_eq!(h.model_name(), "plain/m-plain", "not applied mid-call");
-    assert!(h.pending_switch.is_some(), "the switch waits for its moment");
+    assert!(
+        h.switch_ask.pending_row().is_some(),
+        "the switch waits for its moment on the pending row"
+    );
 
     // The boundary takes it, full door or not: the session moves and never stays on the old one.
     h.read_the_asked_switch(crate::harness::switch_ask::ReadAs::Boundary)

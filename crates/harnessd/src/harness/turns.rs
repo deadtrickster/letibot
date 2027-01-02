@@ -5407,41 +5407,47 @@ impl Harness {
             // applied: the ladder goes on against the model the turn started on, and said now - or a
             // shortcut that answered nothing for a minute reads as a click nobody heard.
             if let Some(moment) = SwitchWhen::of_line(when) {
-                // Checked before it is promised: a door this session cannot enter is refused here,
-                // in the answer the asker waits on, and not at the moment it named.
-                if let Err(why) = super::switch_ask::line_to_promise(
+                // Resolved and its door's seats read before it is promised: an explicit switch is
+                // never refused (the operator's ruling, 2027-01-02), and a full target door is said
+                // in the answer with the numbers the round will wait behind.
+                match super::switch_ask::line_to_promise(
                     &line,
                     self.cfg.providers_file.as_deref(),
                     &self.model_name(),
                     &self.hub,
                     moment,
                 ) {
-                    self.hub.warn(
-                        "slash_refused",
-                        format!("/{}\n{why}", crate::slash::echo(&line)),
-                    );
-                    continue;
-                }
-                self.switch_ask.stash_line(line.clone(), moment);
-                // A fold's moment is recorded the way the turn's end is: read here, so it is pended
-                // and said ONCE. The `else` says the pending line's words itself and leaves the round
-                // to read the stashed line at its boundary, which would say them a second time.
-                if matches!(moment, SwitchWhen::TurnEnd | SwitchWhen::OnCompaction) {
-                    made |= self
-                        .read_the_asked_switch(ReadAs::Boundary)
-                        .unwrap_or(false);
-                } else {
-                    let target = line
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap_or_default()
-                        .to_string();
-                    let now = self.model_name();
-                    self.hub.warn(
-                        "model_switch_pending",
-                        super::models::pending_said(&now, &target, moment),
-                    );
-                    made = true;
+                    Err(why) => {
+                        self.hub.warn(
+                            "slash_refused",
+                            format!("/{}\n{why}", crate::slash::echo(&line)),
+                        );
+                        continue;
+                    }
+                    Ok(promised) => {
+                        self.switch_ask.stash_line(line.clone(), moment);
+                        // A fold's moment is recorded the way the turn's end is: read here, so it is
+                        // pended and said ONCE. The `else` says the pending line's words itself and
+                        // leaves the round to read the stashed line at its boundary, which would say
+                        // them a second time.
+                        if matches!(moment, SwitchWhen::TurnEnd | SwitchWhen::OnCompaction) {
+                            made |= self
+                                .read_the_asked_switch(ReadAs::Boundary)
+                                .unwrap_or(false);
+                        } else {
+                            let now = self.model_name();
+                            self.hub.warn(
+                                "model_switch_pending",
+                                super::models::pending_said_with(
+                                    &now,
+                                    &promised.target,
+                                    moment,
+                                    promised.full,
+                                ),
+                            );
+                            made = true;
+                        }
+                    }
                 }
                 continue;
             }
@@ -6029,10 +6035,7 @@ impl Harness {
         // `fallback_notice`'s, said by the caller with the provider's own refusal in it.
         let target = model_name_of(&Some(pc.clone()));
         self.refused_door = Some(here.clone());
-        self.pend_switch(Some(pc), target.clone());
-        if let Some(p) = self.pending_switch.as_mut() {
-            p.forced = true;
-        }
+        self.pend_switch_at_said(Some(pc), target.clone(), SwitchWhen::TurnEnd, true, true);
         // A move made for MONEY leaves the way home open: the door it left is out of the way the
         // moment a call on its account succeeds, and the next turn is decided again
         // (`reconsider_the_fallback_home`). Other refusals have no such fact to wait on, so their

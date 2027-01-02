@@ -278,11 +278,6 @@ impl HubSteering {
                     }
                 }
                 Some(moment) => {
-                    let target = line
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap_or_default()
-                        .to_string();
                     let now = ask
                         .facts
                         .lock()
@@ -290,8 +285,9 @@ impl HubSteering {
                         .as_ref()
                         .map(|f| f.now.clone())
                         .unwrap_or_default();
-                    // Checked before it is promised: a door this session cannot enter is refused
-                    // here, in the answer the asker waits on, and not at the moment it named.
+                    // Resolved and its door's seats read before it is promised, so the answer is
+                    // what will happen: an explicit switch always applies, and a full target door
+                    // is said in it with the numbers the round will wait behind.
                     match super::switch_ask::line_to_promise(
                         &line,
                         ask.providers_file.as_deref(),
@@ -305,16 +301,21 @@ impl HubSteering {
                                 format!("/{}\n{why}", crate::slash::echo(&line)),
                             );
                         }
-                        Ok(_) => {
+                        Ok(promised) => {
                             ask.stash_line(line, moment);
                             // Said now, in the pending line's own words: the turn reads the line at
                             // its next boundary, and a shortcut that answered nothing for a minute
                             // reads as a click nobody heard.
                             self.hub.warn(
                                 "model_switch_pending",
-                                super::models::pending_said(&now, &target, moment),
+                                super::models::pending_said_with(
+                                    &now,
+                                    &promised.target,
+                                    moment,
+                                    promised.full,
+                                ),
                             );
-                            ask.note_line_warned(&target, moment);
+                            ask.note_line_warned(&promised.target, moment);
                         }
                     }
                 }
@@ -342,9 +343,9 @@ impl HubSteering {
                     .as_ref()
                     .map(|f| f.now.clone())
                     .unwrap_or_default();
-                // Resolved and checked at pickup, not left for the round: a line this turn would
-                // refuse has to be ANSWERED here, because the stalled round is not coming back to
-                // answer it.
+                // Resolved and its door's seats read at pickup, not left for the round: a line
+                // this turn cannot answer has to be ANSWERED here, because the stalled round is not
+                // coming back to answer it.
                 match super::switch_ask::line_to_promise(
                     &line,
                     ask.providers_file.as_deref(),
@@ -358,7 +359,7 @@ impl HubSteering {
                             format!("/{}\n{why}", crate::slash::echo(&line)),
                         );
                     }
-                    Ok((_choice, target, _subagents)) => {
+                    Ok(promised) => {
                         ask.stash_line(line.clone(), SwitchWhen::Now);
                         // Answered to the asker now, in the code `leticode_model` waits on: the
                         // stash's `now` is what will make the sentence true a poll later.
@@ -367,7 +368,12 @@ impl HubSteering {
                             format!(
                                 "/{}\n{}",
                                 crate::slash::echo(&line),
-                                super::models::pending_said(&now, &target, SwitchWhen::Now)
+                                super::models::pending_said_with(
+                                    &now,
+                                    &promised.target,
+                                    SwitchWhen::Now,
+                                    promised.full
+                                )
                             ),
                         );
                     }
