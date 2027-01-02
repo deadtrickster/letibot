@@ -62,8 +62,8 @@ def load(path: Path = TOKENS) -> dict:
         for field in ("text", "ground"):
             if field not in pair:
                 raise SystemExit(f"tokens.toml [[check]]: no {field}")
-        if pair["text"] not in doc["light"]:
-            raise SystemExit(f"tokens.toml [[check]]: text={pair['text']!r} is not a colour")
+        if pair["text"] not in names:
+            raise SystemExit(f"tokens.toml [[check]]: text={pair['text']!r} is no colour or tint")
         if pair["ground"] not in names:
             raise SystemExit(f"tokens.toml [[check]]: ground={pair['ground']!r} is no colour or tint")
     return doc
@@ -204,7 +204,7 @@ def check_contrast(doc: dict) -> list[str]:
                 )
         for pair in doc.get("check", []):
             ground = ground_colour(values, tints, pair["ground"], theme)
-            ratio = contrast(values[pair["text"]], ground)
+            ratio = contrast(ground_colour(values, tints, pair["text"], theme), ground)
             why = pair.get("why", "")
             print(f"  {theme:5} {pair['text']:8} on {pair['ground']:11} = {ratio:.2f}  {why}")
             if ratio < MIN_CONTRAST:

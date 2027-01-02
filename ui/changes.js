@@ -8,7 +8,9 @@
   const C = window.LETIBOT_CHANGES || { range: { commits: [], files: [], totals: {} }, commits: {}, commits_w: {}, whitespace: {} };
   const state = { sha: null, w: false, sbs: false, focus: 0, focused: false, touched: false };
   const $ = (id) => document.getElementById(id);
-  const narrow = () => window.matchMedia('(max-width: 700px)').matches;
+  // The widths `changes.css` stacks at and offers split view from: one pair, read by both.
+  const narrow = () => window.matchMedia('(max-width: 1099px)').matches;
+  const splitFits = () => !window.matchMedia('(max-width: 1279px)').matches;
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -248,7 +250,7 @@
     const files = data().files || [];
     for (const f of files) {
       const card = LetibotDiff.renderFile(f);
-      if (state.sbs && !narrow()) sideBySide(card, f);
+      if (state.sbs && splitFits()) sideBySide(card, f);
       box.append(card);
     }
     LetibotDiff.watchFade(box);
@@ -397,7 +399,15 @@
       state.touched = true;
     });
   }
-  window.addEventListener('resize', syncDetails);
+  // Crossing the split view's width redraws the cards, so a pressed Side by side follows the room.
+  let split = splitFits();
+  window.addEventListener('resize', () => {
+    syncDetails();
+    if (split !== splitFits()) {
+      split = splitFits();
+      if (state.sbs) renderDiffs();
+    }
+  });
 
   // The theme switch, as every page has it.
   const switch_ = $('switch');

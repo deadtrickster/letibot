@@ -94,13 +94,14 @@ kbd { font: var(--mono); font-size: 11px; border: 1px solid var(--line); border-
 .diff .sbs-row .half.del .no { color: var(--bad); }
 .diff .sbs-row .half.add .no { color: var(--good); }
 /* The sign is what tells the sides apart without colour, so it carries the change's own colour. */
-.diff .sbs-row .half.add .sign { background: var(--add-bg); color: var(--good); }
-.diff .sbs-row .half.del .sign { background: var(--del-bg); color: var(--bad); }
+.diff .sbs-row .half.add .sign { background: var(--add-bg); color: var(--add-ink); }
+.diff .sbs-row .half.del .sign { background: var(--del-bg); color: var(--del-ink); }
 /* A focused file card is where j/k lands: one ring, no shadow. */
 .diff.focused { outline: 2px solid var(--live); outline-offset: -1px; }
 
-/* The phone: one column, in the order a reader needs - what changed, which range, which files. */
-@media (max-width: 700px) {
+/* One column, in the order a reader needs - what changed, which range, which files - up to the
+   width where a 320px list column still leaves the code a typical line. */
+@media (max-width: 1099px) {
   .changes { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 12px; }
   .side, .main-col { display: contents; }
   #commits { order: 1; } #range-head { order: 2; } #files { order: 3; } #diffs { order: 4; }
@@ -110,6 +111,11 @@ kbd { font: var(--mono); font-size: 11px; border: 1px solid var(--line); border-
   .list details > summary { margin-bottom: 0; }
   .list details[open] > summary { margin-bottom: 8px; }
   .keys { display: none; }
+}
+
+/* Split view halves the code pane, so it is offered only where each half still holds a line. */
+@media (max-width: 1279px) {
+  .controls #sbs { display: none; }
 }
 
 /* The list column is 320px on a desk and a phone is narrower still: a long path there drops its

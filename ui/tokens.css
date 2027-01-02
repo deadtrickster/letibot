@@ -10,6 +10,8 @@
   --add-word: color-mix(in srgb, var(--good) 22%, var(--code)); /* 23 light / 28 dark is the ceiling with --comment; the word mark is underlined too */
   --del-bg: color-mix(in srgb, var(--bad) 12%, var(--code));
   --del-word: color-mix(in srgb, var(--bad) 18%, var(--code)); /* 19 light / 30 dark is the ceiling with --comment; the word mark is underlined too */
+  --add-ink: color-mix(in srgb, var(--good) 70%, var(--fg));
+  --del-ink: color-mix(in srgb, var(--bad) 75%, var(--fg));
   --live-bg: color-mix(in srgb, var(--live) 12%, var(--card));
   --line-strong: color-mix(in srgb, var(--fg) 24%, var(--line));
   --sel: color-mix(in srgb, var(--live) 18%, var(--card)); /* 22% drops --dim below 4.5:1 on a picked row */

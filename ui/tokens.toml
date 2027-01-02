@@ -76,6 +76,20 @@ at = 18
 at_dark = 28
 note = "19 light / 30 dark is the ceiling with --comment; the word mark is underlined too"
 
+# The +/- sign's ink on its band: the state colour pulled toward the text colour, because the
+# plain state colour on its own 12% band measured under 4.5:1.
+[[tint]]
+name = "add-ink"
+state = "good"
+ground = "fg"
+at = 70
+
+[[tint]]
+name = "del-ink"
+state = "bad"
+ground = "fg"
+at = 75
+
 [[tint]]
 name = "live-bg"
 state = "live"
@@ -106,6 +120,16 @@ why = "a picked row's secondary text"
 text = "fg"
 ground = "sel"
 why = "a picked row's own text"
+
+[[check]]
+text = "add-ink"
+ground = "add-bg"
+why = "an added line's + sign"
+
+[[check]]
+text = "del-ink"
+ground = "del-bg"
+why = "a removed line's - sign"
 
 [[check]]
 text = "dim"

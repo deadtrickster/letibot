@@ -57,7 +57,7 @@
 .diff .ln .txt { white-space: pre; tab-size: 8; padding: 1px 10px 1px 8px; min-width: 0; }
 .diff .ln.add .sign, .diff .ln.add .txt { background: var(--add-bg); }
 .diff .ln.del .sign, .diff .ln.del .txt { background: var(--del-bg); }
-.diff .ln.add .sign { color: var(--good); } .diff .ln.del .sign { color: var(--bad); }
+.diff .ln.add .sign { color: var(--add-ink); } .diff .ln.del .sign { color: var(--del-ink); }
 /* A changed word inside a changed line, marked on both sides. The ceiling on these grounds is set
    by `--comment` (23% light / 28% dark), so the underline carries the rest of the strength. */
 .diff .w-add { background: var(--add-word); text-decoration: underline;
