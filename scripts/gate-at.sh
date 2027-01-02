@@ -5,7 +5,8 @@
 # install (that one runs after the push), each in gate-env.sh's env, judged by its exit status;
 # `check-fmt.sh main` compares against BASE. docs/gate.md has the rest.
 # After the steps, scripts/check-test-changes.sh refuses a landing that deletes, renames or rewrites
-# a test; LETIBOT_TEST_CHANGES_OK="<the reason>" is the operator's word that carries it.
+# a test; LETIBOT_TEST_CHANGES_OK="approved #<seq>: <the reason>" carries it, #<seq> being a room
+# message by the lead or the operator that names this branch. The author's own sentence does not.
 set -u
 # A gate whose caller named no jobs ran cargo at the core count (32 on lab2x1) and took the box
 # to load 400; default to 8 and run the step below the box's own work. A caller's value wins.

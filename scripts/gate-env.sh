@@ -81,6 +81,12 @@ export PATH
 # two facts that say what the run is compared against (`LETIBOT_GATE_BASE`, and the file of changed
 # paths `LETIBOT_GATE_CHANGED` names), and nothing else of LETIBOT_*. No keys, sockets,
 # XDG_CONFIG_HOME or XDG_CACHE_HOME.
+# **Not kept, on purpose: `LETIBOT_TEST_CHANGES_OK` and the `LETIBOT_TEST_CHANGES_ROOM_*` pair.**
+# A changed test is carried by a citation of a lead's or the operator's room message, and a queue
+# gate has no person in front of it to write one: the reviewer's own `test_changes` verdict is the
+# answer there. A word in the daemon's environment must therefore reach no step of either gate -
+# `tests/test-changes.sh` holds that. `scripts/check-test-changes.sh` is the hand gate's own rung,
+# run outside this environment by `scripts/gate-at.sh`, and it is where an approval is read.
 for n in PATH USER LOGNAME LANG LC_ALL TZ TMPDIR CARGO_TARGET_DIR CARGO_BUILD_JOBS \
   NEXTEST_TEST_THREADS RUST_TEST_THREADS LETIBOT_APPARATUS_REFUSALS \
   LETIBOT_GATE_BASE LETIBOT_GATE_CHANGED; do

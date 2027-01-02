@@ -16,12 +16,15 @@ const SUITES: &[&str] = &[
     "tests/claude-plugin.sh",
     "tests/install.sh",
     "tests/install-gate-build.sh",
+    // The changed-test approval: what a citation of a room message does and does not carry.
+    "tests/test-changes.sh",
     // The fake daemons of the suites above, judged on one property: they cannot outlive the run.
     "tests/fixture-leak.sh",
 ];
 
 /// What a suite is written in. Without both it cannot run at all, so an absence is said out loud
-/// through `apparatus` rather than read as a pass.
+/// through `apparatus` rather than read as a pass. `python3` is one of them because the room
+/// resolver the changed-test check calls is python.
 const NEEDED: &[&str] = &["bash", "python3"];
 
 /// The repository this test was built in - in a landing worktree too, which is where the gate

@@ -65,9 +65,14 @@ fn gate_with(
     let dir = scratch(tag);
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join("scripts")).unwrap();
-    // The scripts gate-at.sh calls by name: the env builder, the step reader, and the changed-test
-    // front that judges the landing after the steps.
-    for s in ["gate-env.sh", "gate-steps.sh", "check-test-changes.sh"] {
+    // The scripts gate-at.sh calls by name: the env builder, the step reader, the changed-test
+    // front that judges the landing after the steps, and the room resolver that front calls.
+    for s in [
+        "gate-env.sh",
+        "gate-steps.sh",
+        "check-test-changes.sh",
+        "room-approval.py",
+    ] {
         let from = root().join("scripts").join(s);
         if from.is_file() {
             std::fs::copy(&from, repo.join("scripts").join(s)).unwrap();
@@ -271,8 +276,43 @@ fn a_landing_that_deletes_a_test_is_not_green() {
     );
 }
 
-/// The operator's word carries a flagged test past the hand gate, and prints the reason it was given:
-/// a green gate that quietly passed a deleted test is the thing this rule exists to stop.
+/// A word the author writes for their own change carries nothing: the citation of a room message
+/// is the approval, and without it the flagged landing stays red with the reason said.
+#[test]
+fn a_word_of_the_authors_own_carries_no_flagged_test() {
+    let r = gate_with(
+        "tc-uncited",
+        &["sh scripts/check-fmt.sh main", "cargo test --workspace"],
+        "echo 'test result: ok. 1 passed; 0 failed'",
+        None,
+        &[(
+            "LETIBOT_TEST_CHANGES_OK",
+            "the operator's word: the behaviour is gone by design",
+        )],
+        Some(A_RS_FILE),
+        Some(FLAGGING_DETECTOR),
+    );
+    assert_eq!(r.code, Some(3), "{}", r.out);
+    assert!(
+        !r.out.lines().any(|l| l.trim() == "GREEN"),
+        "a verdict line was printed: {}",
+        r.out
+    );
+    assert!(
+        r.out.contains("test changes: UNAPPROVED ("),
+        "the refusal says the approval did not hold: {}",
+        r.out
+    );
+    assert!(
+        r.out.contains("no room message cited"),
+        "and why: nothing was cited: {}",
+        r.out
+    );
+}
+
+/// A cited room message carries a flagged test past the hand gate, and the record says who wrote
+/// it: a green gate that quietly passed a deleted test is the thing this rule exists to stop. The
+/// pair here is the shape a resolver that read the room log passes to a box that cannot.
 #[test]
 fn the_operators_word_carries_a_flagged_test_and_says_so() {
     let r = gate_with(
@@ -280,24 +320,41 @@ fn the_operators_word_carries_a_flagged_test_and_says_so() {
         &["sh scripts/check-fmt.sh main", "cargo test --workspace"],
         "echo 'test result: ok. 1 passed; 0 failed'",
         None,
-        &[(
-            "LETIBOT_TEST_CHANGES_OK",
-            "the behaviour is gone by design, agreed in the ask",
-        )],
+        &[
+            (
+                "LETIBOT_TEST_CHANGES_OK",
+                "approved #4211: agreed in the ask",
+            ),
+            ("LETIBOT_TEST_CHANGES_ROOM_SEQ", "4211"),
+            ("LETIBOT_TEST_CHANGES_ROOM_AUTHOR", "operator"),
+            (
+                "LETIBOT_TEST_CHANGES_ROOM_BRANCH",
+                "pk/7/the-flagged-landing",
+            ),
+            (
+                "LETIBOT_TEST_CHANGES_ROOM_TEXT",
+                "approved: the-flagged-landing - the behaviour is gone by design",
+            ),
+            ("LETIBOT_TEST_CHANGES_RESOLVED_BY", "rcheck-iso@lab2x1"),
+        ],
         Some(A_RS_FILE),
         Some(FLAGGING_DETECTOR),
     );
     assert_eq!(r.code, Some(0), "{}", r.out);
     assert!(r.out.contains("GREEN"), "{}", r.out);
     assert!(
-        r.out
-            .contains("test changes: APPROVED on the word in LETIBOT_TEST_CHANGES_OK"),
-        "the approval is on the record: {}",
+        r.out.contains("test changes: APPROVED #4211 by operator"),
+        "the approval and its author are on the record: {}",
         r.out
     );
     assert!(
         r.out.contains("agreed in the ask"),
         "with the reason: {}",
+        r.out
+    );
+    assert!(
+        r.out.contains("rcheck-iso@lab2x1"),
+        "and where the citation was read: {}",
         r.out
     );
 }
