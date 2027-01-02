@@ -500,3 +500,368 @@ fn a_worktree_starts_codex_workspace_write_scoped_to_it_and_stays_read_only_with
         "read-only names no writable roots: {stdin_ro}"
     );
 }
+
+/// The input blocks of every `turn/start` the fake was asked, oldest first: what Codex was told
+/// of each turn, with the carry block and the words as the blocks they arrived as.
+fn what_codex_was_told(bin: &std::path::Path) -> Vec<Vec<String>> {
+    let raw = std::fs::read_to_string(bin.join("stdin")).expect("the fake logged its stdin");
+    raw.lines()
+        .filter_map(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).ok()?;
+            (v["method"] == "turn/start").then(|| {
+                v["params"]["input"]
+                    .as_array()
+                    .map(|blocks| {
+                        blocks
+                            .iter()
+                            .filter_map(|b| b["text"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+        })
+        .collect()
+}
+
+fn words(text: &str) -> TranscriptItem {
+    TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Operator,
+        parts: vec![UserPart::Text { text: text.into() }],
+    }
+}
+
+fn answered(text: &str) -> TranscriptItem {
+    TranscriptItem::Assistant {
+        text: text.into(),
+        tool_calls: vec![],
+        truncated: false,
+    }
+}
+
+fn worked(id: &str, name: &str, args: &str, out: &str) -> [TranscriptItem; 2] {
+    [
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: id.into(),
+                name: name.into(),
+                arguments: args.into(),
+            }],
+            truncated: false,
+        },
+        TranscriptItem::ToolResult {
+            call_id: id.into(),
+            name: name.into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: out.into(),
+            edits: vec![],
+            origin: None,
+            media: None,
+            blobs: vec![],
+            ran_ms: None,
+            decision: None,
+        },
+    ]
+}
+
+/// The conversation a session had before it moved onto Codex.
+fn a_conversation(h: &mut Harness) {
+    let mut rows = vec![
+        words("why is the drawer cut off at the bottom?"),
+        answered("I'll read the drawer's CSS."),
+    ];
+    rows.extend(worked(
+        "c1",
+        "read",
+        "{\"path\":\"src/drawer.css\"}",
+        "line 40: overflow: hidden",
+    ));
+    rows.push(answered("The rule at line 40 clips it."));
+    h.session
+        .append_items(&h.engine, &rows, &mut letibot_turn::events::NullSink)
+        .expect("the conversation appends");
+}
+
+/// The conversation is on letibot's rows; `/models codex` moves the engine onto a thread that
+/// has never seen any of it. The first turn after the switch says it, ahead of the words, once -
+/// and the session's record stays the one conversation.
+#[test]
+fn the_first_codex_turn_after_a_switch_carries_the_conversation_once() {
+    let (own, bin) = a_box_with_codex("carry");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    a_conversation(&mut h);
+
+    let moved = h.run_on_codex(Choice::default(), Vec::new());
+    assert!(moved.ok, "{:?}", moved.lines);
+    assert!(
+        moved
+            .lines
+            .iter()
+            .any(|l| l.contains("the conversation so far goes with the first turn")),
+        "the switch says what the first turn will do: {:?}",
+        moved.lines
+    );
+
+    turn(&mut h, "now on codex").expect("the fake answers the turn");
+    let told = what_codex_was_told(&bin);
+    assert_eq!(told.len(), 1, "one turn/start for one turn: {told:?}");
+    let first = &told[0];
+    assert!(
+        first.len() >= 2,
+        "the carry block, then the words: {first:?}"
+    );
+    assert!(
+        first[0].contains("before it switched to Codex"),
+        "the block says what it is: {}",
+        first[0]
+    );
+    assert!(
+        first[0].contains("operator: why is the drawer cut off at the bottom?"),
+        "{}",
+        first[0]
+    );
+    assert!(
+        first[0].contains("assistant: I'll read the drawer's CSS."),
+        "{}",
+        first[0]
+    );
+    assert!(
+        first[0].contains("- called `read` {\"path\":\"src/drawer.css\"} -> ok: line 40"),
+        "{}",
+        first[0]
+    );
+    assert_eq!(
+        first.last().map(String::as_str),
+        Some("now on codex"),
+        "this turn's words go after the carried conversation: {first:?}"
+    );
+    assert!(
+        !first[0].contains("now on codex"),
+        "what this turn is saying is not carried as what was already said: {}",
+        first[0]
+    );
+
+    // The second turn says nothing about the past: the thread holds it now.
+    turn(&mut h, "and rebuild").expect("the fake answers the turn");
+    let told = what_codex_was_told(&bin);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        !told[1].join("\n").contains("before it switched to Codex"),
+        "one carry per switch: {:?}",
+        told[1]
+    );
+    // One conversation still: the earlier rows and both answers are on this session.
+    assert_eq!(said(&h, "why is the drawer cut off at the bottom?"), 1);
+    assert_eq!(said(&h, "FAKE-CODEX-ANSWER"), 2, "{:?}", h.items());
+    crate::harness::release_codex("s-codex");
+}
+
+/// The switch and the turn are two moments; a daemon restart can land between them. The row is
+/// what keeps the promise, and what keeps it once.
+#[test]
+fn a_restart_between_the_switch_onto_codex_and_its_turn_carries_once() {
+    let (own, bin) = a_box_with_codex("carry-restart");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    a_conversation(&mut h);
+    let moved = h.run_on_codex(Choice::default(), Vec::new());
+    assert!(moved.ok, "{:?}", moved.lines);
+    // A turn's worth of rows after the switch, as a switch made at the end of a turn has.
+    let rows = [words("the last thing said on letibot")];
+    h.session
+        .append_items(&h.engine, &rows, &mut letibot_turn::events::NullSink)
+        .expect("the rows append");
+    drop(h);
+    crate::harness::release_codex("s-codex");
+
+    let mut h = open(&cfg);
+    let restored = h.restore_provider_choice();
+    assert_eq!(restored.as_deref(), Some("restored on Codex"));
+    turn(&mut h, "where were we").expect("the fake answers the turn");
+    let told = what_codex_was_told(&bin);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0][0].contains("operator: why is the drawer cut off at the bottom?"),
+        "a restart does not lose the carry: {}",
+        told[0][0]
+    );
+    turn(&mut h, "still there?").expect("the fake answers the turn");
+    let told = what_codex_was_told(&bin);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        !told[1].join("\n").contains("before it switched to Codex"),
+        "a restart does not earn a second carry: {:?}",
+        told[1]
+    );
+    crate::harness::release_codex("s-codex");
+}
+
+/// A letibot round after Codex's rows are on the transcript is built from them: every tool call
+/// paired with its result, the thought that produced it beside the call, and no orphan result.
+#[test]
+fn a_letibot_round_after_codex_pairs_every_call_with_its_result() {
+    let (own, _bin) = a_box_with_codex("after-codex");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "run FAKE-CODEX-REASON FAKE-CODEX-TOOL and answer")
+        .expect("the fake answers the turn");
+    assert!(
+        h.items()
+            .iter()
+            .any(|i| matches!(i, TranscriptItem::Reasoning { text, .. } if text == "FAKE-THOUGHT")),
+        "the reasoning row is on the transcript: {:?}",
+        h.items()
+    );
+
+    // Back to a letibot door: the switch closes Codex and keeps the rows.
+    let left = h.apply_a_models_line("models local");
+    assert!(left.ok, "{:?}", left.lines);
+    assert_eq!(h.config().engine, Engine::Letibot);
+    crate::harness::release_codex("s-codex");
+
+    let door = letibot_provider::testing::delta_door::start();
+    h.provider = Some(Box::new(super::rolling::delta_provider(
+        &door,
+        own.workspace().join("chain.json"),
+        true,
+        None,
+    )));
+    h.submit_operator("now answer on letibot")
+        .expect("the letibot round answers");
+
+    let posted = door.posted();
+    assert_eq!(posted.len(), 1, "{posted:#?}");
+    let sent = posted[0].body["messages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !sent.is_empty(),
+        "the round carried the conversation: {:#?}",
+        posted[0].body
+    );
+    let mut open: Option<String> = None;
+    let mut saw_call = false;
+    let mut saw_result = false;
+    let mut saw_thought = false;
+    for m in &sent {
+        let whole = m.to_string();
+        assert!(
+            !whole.contains("no result was recorded"),
+            "no synthetic answer was needed: {sent:#?}"
+        );
+        if let Some(calls) = m.get("tool_calls").and_then(|c| c.as_array()) {
+            assert!(
+                open.is_none(),
+                "one call was still open when another opened: {sent:#?}"
+            );
+            let call = &calls[0];
+            let id = call["id"].as_str().expect("a call id").to_string();
+            if call["function"]["name"] == "shell" {
+                saw_call = true;
+                assert!(
+                    call["function"]["arguments"]
+                        .as_str()
+                        .is_some_and(|a| a.contains("FAKE-TOOL-OUTPUT")),
+                    "the call's arguments rode the row: {call:#?}"
+                );
+                assert!(
+                    m["reasoning_content"]
+                        .as_str()
+                        .is_some_and(|r| r.contains("FAKE-THOUGHT")),
+                    "the thought that produced the call sits on its assistant: {m:#?}"
+                );
+                saw_thought = true;
+            }
+            open = Some(id);
+        } else if m["role"] == "tool" {
+            let id = m["tool_call_id"].as_str().expect("a tool_call_id");
+            assert_eq!(
+                open.take().as_deref(),
+                Some(id),
+                "the tool result answers the call above it: {sent:#?}"
+            );
+            if m["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("FAKE-TOOL-OUTPUT"))
+            {
+                saw_result = true;
+            }
+        } else {
+            assert!(
+                open.is_none(),
+                "a text row closed the call window without a result: {sent:#?}"
+            );
+        }
+    }
+    assert!(
+        open.is_none(),
+        "the last call was answered before the round: {sent:#?}"
+    );
+    assert!(saw_call, "the Codex tool call is in the history: {sent:#?}");
+    assert!(saw_result, "its result is paired with it: {sent:#?}");
+    assert!(
+        saw_thought,
+        "the reasoning row rode the assistant it belonged to: {sent:#?}"
+    );
+    crate::harness::release_codex("s-codex");
+}
+
+/// Away from Codex and back: the thread it starts has not seen the rows the conversation earned
+/// in between, so the first turn on it re-seeds the thread with the conversation so far.
+#[test]
+fn switching_back_to_codex_re_seeds_the_conversation_it_missed() {
+    let (own, bin) = a_box_with_codex("back-again");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "first on codex").expect("the fake answers the turn");
+    assert!(
+        h.items().iter().any(
+            |i| matches!(i, TranscriptItem::Assistant { text, .. } if text == "FAKE-CODEX-ANSWER")
+        ),
+        "Codex's answer is one of this session's rows: {:?}",
+        h.items()
+    );
+
+    // Off to a letibot model, which leaves its own answer on the same conversation.
+    let left = h.apply_a_models_line("models local");
+    assert!(left.ok, "{:?}", left.lines);
+    assert_eq!(h.config().engine, Engine::Letibot);
+    crate::harness::release_codex("s-codex");
+    h.session
+        .append_items(
+            &h.engine,
+            &[answered("the answer letibot gave in between")],
+            &mut letibot_turn::events::NullSink,
+        )
+        .expect("the letibot answer appends");
+
+    // And back: the thread starts with the conversation it missed, once.
+    let back = h.apply_a_models_line("models codex");
+    assert!(back.ok, "{:?}", back.lines);
+    assert_eq!(h.config().engine, Engine::Codex);
+    assert!(
+        back.lines
+            .iter()
+            .any(|l| l.contains("the conversation so far goes with the first turn")),
+        "the switch says it re-seeds the thread: {:?}",
+        back.lines
+    );
+    turn(&mut h, "back on codex").expect("the fake answers the turn");
+    let told = what_codex_was_told(&bin);
+    let last = told.last().expect("the turn was written");
+    assert!(
+        last[0].contains("assistant: FAKE-CODEX-ANSWER"),
+        "the re-seed carries what Codex itself said: {}",
+        last[0]
+    );
+    assert!(
+        last[0].contains("assistant: the answer letibot gave in between"),
+        "and what letibot said while Codex was away: {}",
+        last[0]
+    );
+    crate::harness::release_codex("s-codex");
+}
