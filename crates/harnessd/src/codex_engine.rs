@@ -127,8 +127,9 @@ pub fn available() -> bool {
 /// The last catalogue a listing asked for, keyed by the program and home it was asked of: the
 /// picker draws its row on every settings publish, and a spawn per draw is not a listing.
 struct Catalogue {
-    program: PathBuf,
-    home: PathBuf,
+    /// The (program, home) a standalone listing asked, when one did: what makes
+    /// [`refresh_models`] ask each once. `None` until then.
+    asked: Option<(PathBuf, PathBuf)>,
     models: Vec<Model>,
 }
 
@@ -302,7 +303,9 @@ pub fn models() -> Vec<Model> {
 /// Ask the box's Codex for its catalogue, once per (program, home), and keep the answer for
 /// the picker. `home` is the session's own Codex home; `None` asks from a scratch home of its
 /// own, so a listing never reads the operator's `~/.codex` and still gets Codex's built-in
-/// catalogue (the same default model the plan names). `true` when the rows changed.
+/// catalogue (the same default model the plan names). `true` when the rows changed. A running
+/// Codex session answers the same RPC on its own app-server ([`remember_models`]), and that is
+/// what a daemon's picker reads; this door is for a listing with no session open.
 pub fn refresh_models(home: Option<&Path>) -> bool {
     let Some(program) = on_path() else {
         return false;
@@ -316,26 +319,50 @@ pub fn refresh_models(home: Option<&Path>) -> bool {
     };
     {
         let g = catalogue().lock().unwrap_or_else(|e| e.into_inner());
-        if g.as_ref()
-            .is_some_and(|c| c.program == program && c.home == home)
-        {
+        if g.as_ref().is_some_and(|c| {
+            c.asked
+                .as_ref()
+                .is_some_and(|(p, h)| *p == program && *h == home)
+        }) {
             return false;
         }
     }
-    let models = query_models(&program, &home).unwrap_or_default();
+    let queried = query_models(&program, &home);
     if scratch {
         let _ = std::fs::remove_dir_all(&home);
     }
     let mut g = catalogue().lock().unwrap_or_else(|e| e.into_inner());
-    let changed = match g.as_ref() {
-        Some(c) => c.models != models,
-        None => !models.is_empty(),
-    };
-    *g = Some(Catalogue {
-        program,
-        home,
-        models,
+    let c = g.get_or_insert_with(|| Catalogue {
+        asked: None,
+        models: Vec::new(),
     });
+    c.asked = Some((program, home));
+    match queried {
+        Ok(models) => {
+            let changed = c.models != models;
+            c.models = models;
+            changed
+        }
+        // A box whose app-server will not list models keeps whatever a session already told
+        // the picker: a failed listing is not a reason to forget a good catalogue.
+        Err(_) => false,
+    }
+}
+
+/// Keep a catalogue a running Codex session's `model/list` answered, for the picker. `true`
+/// when the rows changed. An answer with no models is nothing, not a wipe.
+pub fn remember_models(result: &Value) -> bool {
+    let models = parse_models(result);
+    if models.is_empty() {
+        return false;
+    }
+    let mut g = catalogue().lock().unwrap_or_else(|e| e.into_inner());
+    let c = g.get_or_insert_with(|| Catalogue {
+        asked: None,
+        models: Vec::new(),
+    });
+    let changed = c.models != models;
+    c.models = models;
     changed
 }
 

@@ -863,3 +863,49 @@ fn switching_back_to_codex_re_seeds_the_conversation_it_missed() {
     );
     crate::harness::release_codex("s-codex");
 }
+
+/// The picker's `codex/<model>` rows come from the app-server's own `model/list`, asked over
+/// the connection the session already holds: after one Codex turn the model row offers the
+/// catalogue's models, the default marked in its facts.
+#[test]
+fn a_codex_turn_fills_the_pickers_codex_models_from_its_own_model_list() {
+    let (own, bin) = a_box_with_codex("catalogue");
+    let cfg = a_cfg(&own);
+    let mut h = open(&cfg);
+    let _ = h.run_on_codex(Choice::default(), Vec::new());
+    turn(&mut h, "hi").expect("the fake answers the turn");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("the fake logged its stdin");
+    assert!(
+        stdin.contains(r#""method":"model/list""#),
+        "the session's own app-server was asked for the catalogue: {stdin}"
+    );
+    let rows = h.config().settings("", false, &[]);
+    let model = rows.iter().find(|r| r.key == "model").expect("a model row");
+    let at = model
+        .choices
+        .iter()
+        .position(|c| c == "codex/gpt-6.3-astra")
+        .unwrap_or_else(|| {
+            panic!(
+                "the catalogue's models join the picker: {:?}",
+                model.choices
+            )
+        });
+    let facts = rows
+        .iter()
+        .find(|r| r.key == letibot_sessionlog::protocol::MODEL_FACTS_KEY)
+        .expect("a facts row");
+    assert!(
+        facts.choices[at].starts_with(crate::codex_engine::FACTS)
+            && facts.choices[at].contains("default"),
+        "the default model is marked beside its row: {:?}",
+        facts.choices[at]
+    );
+    assert!(
+        model.choices.iter().any(|c| c == "codex/gpt-6.2-sol"),
+        "every model the catalogue names is offered: {:?}",
+        model.choices
+    );
+    crate::codex_engine::forget_catalogue();
+    crate::harness::release_codex("s-codex");
+}

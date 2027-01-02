@@ -380,13 +380,6 @@ impl Harness {
         }
     }
 
-    /// The box's Codex catalogue for the picker: asked once per home, so a head opening
-    /// `/models` draws the `codex/<model>` rows rather than the engine alone. `true` when the
-    /// rows changed. A box with no `codex` on PATH asks nothing.
-    pub(crate) fn follow_codex_models(&self) -> bool {
-        crate::codex_engine::refresh_models(self.cfg.codex_home.as_deref())
-    }
-
     /// How this session starts its app-server: the shared Codex home, the thread to resume if
     /// it has one.
     fn codex_launch(&self) -> Result<Launch, HarnessError> {
@@ -504,6 +497,10 @@ impl Harness {
                 });
             }
         }
+        // The box's model catalogue, asked over the app-server already open: the picker draws
+        // `codex/<model>` from the answer the first time one arrives, and no extra process is
+        // spawned for a listing.
+        let _ = proc.request("model/list", serde_json::json!({}));
         Ok(proc)
     }
 
@@ -550,6 +547,15 @@ impl Harness {
                                 if let Out::Warn(w) = out {
                                     self.hub.warn("codex", w);
                                 }
+                            }
+                        }
+                        // The `model/list` asked over this connection, answered while waiting on
+                        // something else: kept for the picker, and the rows republished if new.
+                        Some(In::Response {
+                            id: got, result, ..
+                        }) if got.starts_with("letibot-model/list-") => {
+                            if codex_engine::remember_models(&result) {
+                                self.publish_settings_quietly();
                             }
                         }
                         // An approval raised before a turn exists goes through the same gate.
@@ -665,6 +671,8 @@ impl Harness {
         let mut stop_sent = false;
         let mut usage: Option<codex_engine::Usage> = None;
         let mut patch_paths: HashMap<String, Vec<String>> = HashMap::new();
+        // Whether the `model/list` answer changed the picker's Codex rows this turn.
+        let mut listed = false;
         let finish = 'drive: loop {
             if self.stopped.load(Ordering::SeqCst) && opened && !stop_sent {
                 let _ = proc.interrupt();
@@ -760,7 +768,16 @@ impl Harness {
                                 }
                             }
                         }
-                        // An answer to a request we no longer hold (the old process's, say).
+                        // The `model/list` asked at the handshake, answered during the turn: kept
+                        // for the picker. Any other answer is one to a request we no longer hold
+                        // (the old process's, say).
+                        In::Response { id, result, .. }
+                            if id.starts_with("letibot-model/list-") =>
+                        {
+                            if codex_engine::remember_models(&result) {
+                                listed = true;
+                            }
+                        }
                         In::Response { .. } => {}
                     }
                 }
@@ -822,6 +839,9 @@ impl Harness {
         }
         self.reconcile(&mut events, &drawn.appended);
         self.persist()?;
+        if listed {
+            self.publish_settings_quietly();
+        }
         let stopped = finish.interrupted() || stop_sent;
         let metrics = codex_metrics(&turn_id, &finish, stopped, began);
         if !finish.completed() && !stopped {

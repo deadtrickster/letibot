@@ -2398,12 +2398,6 @@ impl Harness {
                 format!("{why} — the model list keeps the rows it had"),
             );
         }
-        // A head opening the picker is where Codex's own `model/list` is asked for: the rows
-        // carry `codex/<model>` from then on, and a box that has answered before asks nothing.
-        // Only a changed answer republishes; the file's own republish is above.
-        if self.follow_codex_models() {
-            self.publish_settings();
-        }
         followed
     }
 
