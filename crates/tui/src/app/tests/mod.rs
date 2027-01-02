@@ -1527,6 +1527,7 @@ mod commands;
 mod compaction_switch;
 mod composer;
 mod decision_row;
+mod decision_row_shots;
 mod decisions;
 mod detected;
 mod diagnostics;
