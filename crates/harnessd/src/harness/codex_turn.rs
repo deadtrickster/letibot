@@ -12,7 +12,7 @@ use letibot_sessionlog::SessionEvent;
 use letibot_turn::{DeltaTarget, EventSink, FinishReason, TurnEvent, TurnMetrics};
 
 use super::claude_turn::{
-    refused_row, tool_finished, trailing_parts, trailing_rows, trailing_start,
+    carry, refused_row, tool_finished, trailing_parts, trailing_rows, trailing_start,
 };
 use super::*;
 use crate::claude_engine::Engine;
@@ -37,6 +37,13 @@ const OPEN_PATIENCE: Duration = Duration::from_secs(120);
 fn procs() -> &'static Mutex<HashMap<String, Proc>> {
     static P: OnceLock<Mutex<HashMap<String, Proc>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Sessions whose switch onto Codex still owes it the conversation, in this process: the row's
+/// column is the fact a restart reads, and this set is what a store-less session keeps.
+fn carry_owed() -> &'static Mutex<HashSet<String>> {
+    static OWED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    OWED.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 /// Close a session's app-server: the engine was switched away, or the session closed. The thread
@@ -86,6 +93,12 @@ impl Harness {
         if let Err(why) = self.persist_provider_choice() {
             lines.push(why);
         }
+        // Codex opens with no memory of this conversation unless a thread of its own is being
+        // resumed. Say here what the first turn will do about it, and mark it owed so that turn
+        // says it once.
+        if let Some(said) = self.codex_carry_mark() {
+            lines.push(said.into());
+        }
         self.publish_settings();
         let (sandbox, _) = self.codex_sandbox();
         lines.push(format!(
@@ -94,10 +107,6 @@ impl Harness {
             sandbox,
             crate::codex_engine::DEFAULT_APPROVAL
         ));
-        if self.cfg.codex.thread.is_none() {
-            lines
-                .push("it opens a fresh thread: Codex does not see the conversation so far".into());
-        }
         crate::slash::SlashReply { lines, ok: true }
     }
 
@@ -273,6 +282,92 @@ impl Harness {
             &call_id,
         );
         let _ = proc.write(&codex_engine::mcp_elicitation_response_line(id, &answer));
+    }
+
+    /// Mark this session's switch owed, and say what the first turn will do about it. `None` when
+    /// there is nothing to tell: no conversation yet, or the thread being resumed is the one Codex
+    /// already holds this conversation in.
+    fn codex_carry_mark(&self) -> Option<&'static str> {
+        if self.cfg.codex.thread.is_some() {
+            return None;
+        }
+        // The session prompt is seated with, not said: a conversation is what came after it.
+        if !self
+            .items()
+            .iter()
+            .any(|i| !matches!(i, TranscriptItem::System { .. }))
+        {
+            return None;
+        }
+        carry_owed()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(self.cfg.session_id.clone());
+        if let Some(store) = &self.store
+            && let Err(why) = store.set_codex_carry_at(
+                &self.cfg.session_id,
+                Some(letibot_sessionlog::event::now_ms() as i64),
+            )
+        {
+            self.hub.warn(
+                "codex_carry_unrecorded",
+                format!(
+                    "the switch onto Codex could not write that this session's conversation is \
+                     still owed to it ({why}). The next turn of this run carries it; a restart \
+                     before that turn loses the carry and Codex starts without the conversation."
+                ),
+            );
+        }
+        Some("the conversation so far goes with the first turn on the engine")
+    }
+
+    /// The conversation to carry, or `None` when nothing is owed or the rows before this turn
+    /// hold no words. The mark is cleared on every answer but one: a turn with nothing to say owes
+    /// nothing either.
+    fn codex_carry_block(&self) -> Option<String> {
+        if !self.codex_carry_owed() {
+            return None;
+        }
+        // The trailing rows are this turn's own words: they go after the block, not inside it.
+        let end = trailing_start(self.items());
+        let facts = self.harness_facts();
+        let block = carry::block_for(
+            carry::CODEX_HEAD,
+            carry::FOOT,
+            &self.items()[..end],
+            &facts,
+            carry::BUDGET_CHARS,
+        );
+        if block.is_none() {
+            self.codex_carry_paid();
+        }
+        block
+    }
+
+    /// Whether this session moved onto Codex with a conversation its thread has not been told.
+    fn codex_carry_owed(&self) -> bool {
+        let in_memory = carry_owed()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&self.cfg.session_id);
+        let in_the_row = self
+            .store
+            .as_ref()
+            .and_then(|s| s.codex_carry_at(&self.cfg.session_id).ok())
+            .flatten()
+            .is_some();
+        in_memory || in_the_row
+    }
+
+    /// The conversation has been said, or there was nothing to say.
+    fn codex_carry_paid(&self) {
+        carry_owed()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.cfg.session_id);
+        if let Some(store) = &self.store {
+            let _ = store.set_codex_carry_at(&self.cfg.session_id, None);
+        }
     }
 
     /// The Codex home this session runs on: the configured one, else `$HOME/.codex`. One home
@@ -487,7 +582,15 @@ impl Harness {
         }
         // Codex cannot see the pictures yet; say so in the turn it reads, not only in the row.
         context.extend(refused);
+        // The first turn after a switch says the conversation the thread never saw, ahead of the
+        // words and in the same turn, so Codex reads one turn that has a past it was told.
+        let carry = self.codex_carry_block();
+        if let Some(block) = &carry {
+            context.insert(0, block.clone());
+        }
         let mut proc = self.codex_take()?;
+        // A turn id from an earlier turn is not this one's: the response below names it.
+        proc.turn = None;
         let mut params = serde_json::json!({
             "threadId": proc.thread.clone().unwrap_or_default(),
             "input": turn_input(&context, &words),
@@ -508,10 +611,16 @@ impl Harness {
             }
         };
         let out = self.codex_drive(&mut proc, &asked);
+        // Paid for once the turn opened: a refused `turn/start` sent nothing to Codex, so the
+        // next turn still owes it.
+        let opened = proc.turn.is_some();
         // The process comes back with whatever it is while it can still answer; a dead one is
         // dropped and the next turn starts a new one on the stored thread.
         if proc.usable() {
             self.codex_put(proc);
+        }
+        if carry.is_some() && (out.is_ok() || opened) {
+            self.codex_carry_paid();
         }
         out
     }
