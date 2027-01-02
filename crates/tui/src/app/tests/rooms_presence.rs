@@ -226,3 +226,74 @@ fn the_at_offer_folds_the_queue_seat_and_the_finished_package_and_keeps_the_away
         "the away seat is offered as away, not dropped"
     );
 }
+
+/// The roster the fold is vetted on, as the coordinator's `roster` reply sends it: two people, a
+/// package whose session closed, the review queue's seat and the room's own coordinator. Seeded as
+/// JSON rather than as `Member` values so the same test draws the branch and the base alike - on
+/// the base the two verdicts are not fields yet, and the rows come back.
+fn fold_scene() -> App {
+    let mut a = opened(1_000);
+    reply(&mut a, rooms_reply(&[("host", 5, 0, 0)]));
+    reply(
+        &mut a,
+        json!({"type": "roster", "room": "host", "rows": [
+            {"name": "alice", "id": "s-alice", "kind": "session", "connected": true,
+             "project": "letibot", "label": "alice",
+             "seat": {"state": "in_turn", "since_ms": 1, "connected": true,
+                      "says": "in turn 12m", "doing": "crates/room/src/seat.rs"}},
+            {"name": "carol", "id": "s-carol", "kind": "session", "connected": false,
+             "project": "letibot", "label": "carol"},
+            {"name": "decode-tolerant-rows", "id": "s-pkg", "kind": "session",
+             "connected": false, "closed": true, "project": "letibot",
+             "label": "decode-tolerant-rows"},
+            {"name": "s-gatekeeper-letibot", "id": "s-gatekeeper-ab12cd34ef56",
+             "kind": "session", "connected": true, "infra": true, "project": "letibot",
+             "label": "gatekeeper", "seat": {"state": "idle", "since_ms": 1, "connected": true,
+                      "says": "idle 4m", "doing": ""}},
+            {"name": "s-room-lab2x1", "id": "s-room-lab2x1", "kind": "session",
+             "connected": true, "infra": true, "project": "", "label": "the room"},
+        ]}),
+    );
+    a
+}
+
+/// The frames the presence fold is vetted by, at the terminal sizes the operator reads: the
+/// members column, and the composer's `@` offer with the same roster behind it.
+///
+/// `LETIBOT_SHOTS_DIR=<dir> cargo test -p letibot-tui --lib rooms_fold_shots -- --ignored` writes
+/// one `.html` per scene per size and a contact sheet per scene; `scripts/tui-reflow-png.sh <dir>`
+/// turns those into PNGs with headless Chrome, and `make-diff.py` the before/after pair. Ignored:
+/// it asserts nothing, and a gate that ran it would pass a test that proved nothing.
+#[test]
+#[ignore]
+fn rooms_fold_shots() {
+    let Some(dir) = std::env::var_os("LETIBOT_SHOTS_DIR").map(std::path::PathBuf::from) else {
+        eprintln!("rooms_fold_shots: LETIBOT_SHOTS_DIR is not set; wrote nothing");
+        return;
+    };
+    const SIZES: [(usize, usize); 3] = [(80, 24), (120, 36), (94, 48)];
+    for (scene, offer) in [("members", false), ("at-offer", true)] {
+        let mut sheet = String::new();
+        for (w, h) in SIZES {
+            let mut a = fold_scene();
+            a.cfg.color = true;
+            if offer {
+                a.set_composer("@");
+                assert!(a.rooms_complete(), "the `@` opens the roster at {w}x{h}");
+            }
+            let rows = a.screen(w, h);
+            std::fs::write(
+                dir.join(format!("rooms-{scene}-{w}x{h}.html")),
+                super::reflow_shot::page(&rows, w, h),
+            )
+            .expect("the frame");
+            sheet.push_str(&super::reflow_shot::block(&rows, &format!("{w}×{h}")));
+        }
+        let (sw, sh) = super::reflow_shot::sheet_size(&SIZES);
+        std::fs::write(
+            dir.join(format!("rooms-{scene}-contact.html")),
+            super::reflow_shot::document_with(&sheet, sw, sh),
+        )
+        .expect("the sheet");
+    }
+}
