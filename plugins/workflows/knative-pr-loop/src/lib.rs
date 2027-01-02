@@ -7,7 +7,7 @@
 //!   --state ~/.local/state/letibot/knative-pr-loop/seen.tsv \
 //!   --out ~/letibot-build/reviews/loop \
 //!   --review-dir ~/letibot-build/reviews \
-//!   --checkout ~/Projects/knative/pr --max 2 --model glm-coding
+//!   --checkout ~/Projects/knative/pr --max 2 --model mia
 //! ```
 //!
 //! One run does this:
@@ -52,9 +52,10 @@ export_workflow!(knative_pr_loop);
 /// The evidence shape's version, so a page can tell what it is reading.
 const SCHEMA: u8 = 1;
 
-/// The door a session answers on when `--model` does not say: the one the operator runs the
-/// current first-look session on.
-const DEFAULT_MODEL: &str = "glm-coding";
+/// The door a session answers on when `--model` does not say. A cron loop fires around the clock,
+/// including the weekday peak where the cloud doors are off-limits or rationed, so the default is a
+/// local door; the grant names both this and the door the operator's own first-look runs on.
+const DEFAULT_MODEL: &str = "mia";
 
 /// Reviews one run has in flight when `--max` does not say. A review wants a VM of its own.
 const DEFAULT_MAX: usize = 2;
