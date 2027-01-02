@@ -197,6 +197,35 @@ run_it "$BASH" "$BIN/intake.sh" mark --state "$state" --out "$tmp/out" --run r1 
   note "a second mark replaces the head rather than appending a second line for the item" ||
   fail "a second mark replaces the head rather than appending" "$(cat "$state")"
 
+# The loop walks up to `--max` items at once, so several chains can reach `mark` in the same moment.
+# `mark` is a read-modify-write of the whole file, and an unlocked one loses a line: the item whose
+# mark was lost is reviewed again two hours later, which is a silent, repeating cost. Sixteen at a
+# time is what loses one when the write is not serialised.
+conc="$tmp/conc.tsv"
+: >"$conc"
+pids=()
+for i in $(seq 1 16); do
+  "$BASH" "$BIN/intake.sh" mark --state "$conc" --out "$tmp/out" --run r3 --node "mark$i" \
+    --repo knative-extensions/eventing-rabbitmq --key "knative-extensions/eventing-rabbitmq#$i" \
+    --sha "sha$i" >/dev/null 2>&1 &
+  pids+=("$!")
+done
+for p in "${pids[@]}"; do
+  wait "$p"
+done
+keys=$(cut -f1 "$conc" | sort -u | wc -l | tr -d '[:space:]')
+[ "$keys" -eq 16 ] && note "sixteen marks at once leave sixteen lines: the state write is serialised" ||
+  fail "sixteen marks at once leave sixteen lines" "$keys of 16 survived: $(tr '\t' ' ' <"$conc")"
+
+# The state file's folder is the loop's own and does not exist the first time it runs: a node that
+# fails because a directory was never made is a setup step nobody remembered, not a fact about GitHub.
+run_it "$BASH" "$BIN/intake.sh" mark --state "$tmp/first/run/seen.tsv" --out "$tmp/out" --run r1 \
+  --node mark --repo knative-extensions/eventing-rabbitmq --key "knative-extensions/eventing-rabbitmq#1807" \
+  --sha ccc333
+{ [ "$rc" -eq 0 ] && [ -f "$tmp/first/run/seen.tsv" ]; } &&
+  note "mark makes the state file's folder rather than failing on it" ||
+  fail "mark makes the state file's folder" "exit $rc, output: $out"
+
 run_it "$BASH" "$BIN/intake.sh"
 { [ "$rc" -eq 2 ] && has "$out" 'say scan or mark'; } && note "intake.sh needs a mode" ||
   fail "intake.sh needs a mode" "exit $rc, output: $out"
