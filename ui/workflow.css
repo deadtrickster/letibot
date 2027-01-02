@@ -4,13 +4,21 @@
    cannot disagree. */
 
 :root {
-  /* Tints the pages draw, each a state colour over a ground the tokens already name. */
-  --good-bg: color-mix(in srgb, var(--good) 12%, var(--card));
-  --bad-bg: color-mix(in srgb, var(--bad) 12%, var(--card));
-  --odd-bg: color-mix(in srgb, var(--odd) 12%, var(--card));
-  --idle-bg: color-mix(in srgb, var(--idle) 12%, var(--card));
+  /* Tints the pages draw, each a state colour over a ground the tokens already name. On the near
+     white light ground a 12% wash dropped the state ink under 4.5:1 (a green word on its own tint
+     read 4.32:1); at 8% every state word holds 4.56:1 and the dim ink 5.27:1. On the dark card
+     12% was measured at 5.35:1 or better, so dark keeps it. */
+  --tint: 8%;
+  --good-bg: color-mix(in srgb, var(--good) var(--tint), var(--card));
+  --bad-bg: color-mix(in srgb, var(--bad) var(--tint), var(--card));
+  --odd-bg: color-mix(in srgb, var(--odd) var(--tint), var(--card));
+  --idle-bg: color-mix(in srgb, var(--idle) var(--tint), var(--card));
   --line-2: var(--line-strong);
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --tint: 12%; }
+}
+:root[data-theme="dark"] { --tint: 12%; }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
