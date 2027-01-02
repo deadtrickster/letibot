@@ -141,6 +141,8 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     (85, Arm::Additive), // owner.standing: a defaulted column an older reader never names, so every
     // owner already here reads as the ordinary bound it has always been under
     (86, Arm::Additive), // project/project_repo/repo_checkout: new shared tables, never named
+    (87, Arm::Additive), // session.codex_carry_at: a NULLed column an older reader never names, so
+                         // a switch it wrote nothing for reads to it as nothing owed
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],
