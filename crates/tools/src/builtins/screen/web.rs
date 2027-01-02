@@ -1256,7 +1256,7 @@ mod tests {
             run.contains("\"${SCREEN_SETTLE_BOUND:-$SCREEN_WAIT}\""),
             "the helper is not handed the settle bound"
         );
-        assert!(super::SETTLE_BOUND_MS >= 10_000);
+        const { assert!(super::SETTLE_BOUND_MS >= 10_000) };
     }
 
     /// Both kinds of pass drive one browser with one set of flags: the keychain
