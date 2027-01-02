@@ -49,6 +49,27 @@ impl App {
         if v.error.is_none() {
             v.scroll = scroll;
         }
+        // A seat's handle repeats across seats, so its title carries the job's name and the seat.
+        if let Some(seat) = v.seat.as_deref() {
+            let rano_title = format!("job output — {}", rano::agent::text::clean_line(&v.job));
+            if let Some(first) = lines.first_mut()
+                && first.plain() == rano_title
+            {
+                let name = self
+                    .seat_boards
+                    .iter()
+                    .find(|b| b.seat == seat)
+                    .and_then(|b| b.jobs.iter().find(|j| j.handle == v.job))
+                    .map(|j| j.name.trim().to_string())
+                    .filter(|n| !n.is_empty());
+                let mut title = rano_title;
+                if let Some(name) = name {
+                    title.push_str(&format!(" · {name}"));
+                }
+                title.push_str(&format!(" · {}", self.seat_handle(seat)));
+                *first = rano::agent::pane::title(rano::agent::text::clean_line(&title));
+            }
+        }
         let mut out = head;
         out.extend(text_rows(&lines, p));
         out

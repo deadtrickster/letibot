@@ -570,14 +570,15 @@ const MONITORS: &[Binding] = &[
     LIST_PAGE,
     WHEEL,
 ];
+// The scroll keys side by side, so the bar joins them into one run and keeps room at 80.
 const JOB_OUT: &[Binding] = &[
     b(UPDOWN, Always, Act::Scroll, Text("scroll")),
+    PAGE,
+    WHEEL,
     b(&[On::Right], Empty, Act::PageOut, Text("next page")),
     b(&[On::Left], Empty, Act::PageOut, Text("back")),
     b(&[On::Enter], Always, Act::PageOut, Text("reads on")),
     b(&[On::Delete], Empty, Act::KillJob, Text("kills it")),
-    PAGE,
-    WHEEL,
 ];
 // The channel list takes the arrows and everything typed is the message: no Enter binding
 // while anything is typed, so the composer's Enter posts - and on an empty composer Enter
@@ -1110,7 +1111,11 @@ impl App {
         // Esc goes back to whatever is under this surface, and a job's output or a child's
         // read can be opened from the todos pane's `waits on` link as well as from its own list  -
         // so when the surface below is the todos pane, the bar says so instead of the fixed words.
-        out.push(self.esc_hint(s));
+        // On those two reads the way back leads: a narrow bar is cut from its end.
+        match s {
+            Surface::JobOut | Surface::SubOut => out.insert(0, self.esc_hint(s)),
+            _ => out.push(self.esc_hint(s)),
+        }
         out.join(" · ")
     }
 

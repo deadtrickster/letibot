@@ -161,7 +161,7 @@ impl App {
         let group_row = done_group_line(&mut full, group_after, group_done, self.todos_fold_done);
         // The seats' boards go between the session's plan and the repo's file: a reader passes the
         // plan, then what the seats' own heads are doing, then what the project intends.
-        let (seats, seat_waits) = self.seat_board_lines();
+        let (seats, seat_waits) = self.seat_board_lines(w);
         let mut seat_at = full.lines.len();
         if !seats.is_empty() {
             seat_at = full
@@ -171,7 +171,7 @@ impl App {
                 .unwrap_or(full.lines.len());
             splice_rows(&mut full, seat_at, seats);
         }
-        let content = full.clone().trimmed(w);
+        let mut content = full.clone().trimmed(w);
         // The pane row each drawn board row landed on - the block under the add control, with the
         // group line taking a row of its own between the two halves. Everything that reads a row's
         // place reads it from here, not from its index on the board.
@@ -207,6 +207,13 @@ impl App {
                 .min(self.todos_stop_rows.len().saturating_sub(1));
             if let Some(row) = self.todos_stop_rows.get(at).copied() {
                 self.scroll_into_view(row);
+            }
+        }
+        // A link reads as one: the words a click opens take the link colour, not the row's faint.
+        let skip = "waits on ".chars().count();
+        for l in &self.todos_wait_links {
+            if let Some(line) = content.lines.get_mut(l.row) {
+                paint_cols(line, l.from + skip, l.to, Role::Info);
             }
         }
         text_rows(&content.lines, self.cfg.palette())
@@ -436,7 +443,7 @@ impl App {
     /// the seat in another process writes this board and nothing here can act on a row of it. The
     /// second half is the link of every row whose job the seat's own table names: the block index
     /// the row was built at and what it opens, which the caller places after the splice.
-    pub(crate) fn seat_board_lines(&self) -> (Vec<Line>, Vec<(usize, WaitOn)>) {
+    pub(crate) fn seat_board_lines(&self, w: usize) -> (Vec<Line>, Vec<(usize, WaitOn)>) {
         let mut out: Vec<Line> = Vec::new();
         let mut waits: Vec<(usize, WaitOn)> = Vec::new();
         // One fold for the whole pane: the same `d` that folds this session's rows folds a seat's.
@@ -460,10 +467,16 @@ impl App {
             // The board is filed under the seat's ID; the operator reads the handle the room prints
             // that seat by, and the short id at its box only where no roster row names it.
             let who = clean_line(&self.seat_handle(&board.seat));
-            out.push(pane::faint(format!(
+            // The short form where the long one would be cut, so the point survives 80 columns.
+            let long = format!(
                 "  {who} — a Claude Code seat's board, {open} open{also} — the seat writes it, this \
                  pane reads it{read}:"
-            )));
+            );
+            out.push(pane::faint(if rano::width::text::width(&long) <= w {
+                long
+            } else {
+                format!("  {who} — seat board, {open} open{also}, read only{read}:")
+            }));
             if board.todos.is_empty() {
                 out.push(pane::faint("    none yet."));
             }
@@ -474,7 +487,7 @@ impl App {
                 if folded && matches!(t.status, TodoStatus::Completed | TodoStatus::Cancelled) {
                     continue;
                 }
-                let (line, link) = self.seat_row(t, board);
+                let (line, link) = self.seat_row(t, board, w);
                 if let Some(w) = link {
                     waits.push((out.len(), w));
                 }
@@ -504,6 +517,7 @@ impl App {
         &self,
         t: &TodoEntry,
         board: &letibot_sessionlog::event::SeatBoard,
+        w: usize,
     ) -> (Line, Option<WaitOn>) {
         let mark = match t.status {
             TodoStatus::Pending => TodoMark::Open,
@@ -548,12 +562,24 @@ impl App {
             Some(w) => format!(" · waits on {}", clean_line(&w)),
             None => String::new(),
         };
+        // The title gives way before the job's name: the chip is the row's one door.
+        let margin = "         ";
+        let author = format!("— {who}");
+        let fixed = margin.len()
+            + 3
+            + 1
+            + 2
+            + rano::width::text::width(&author)
+            + rano::width::text::width(&waiting);
+        let words = clean_line(&words);
+        let room = w.saturating_sub(fixed).max(12);
+        let words = rano::width::text::truncate(&words, room);
         let line = Line::new(vec![
             // The session rows' own margin: two for the row, two for the cursor this row never takes,
             // and the four the number would stand in - so a seat's row and a session's line up.
-            Span::raw("         "),
+            Span::raw(margin),
             mark.span(),
-            Span::raw(format!(" {}  ", clean_line(&words))),
+            Span::raw(format!(" {words}  ")),
             Span::role(format!("— {who}"), Role::Faint),
             Span::role(waiting, Role::Faint),
         ]);
@@ -779,6 +805,43 @@ fn insert_row(content: &mut rano::agent::pane::PaneLines, at: usize, line: Line)
             *row += 1;
         }
     }
+}
+
+/// Columns `from..to` of `line` redrawn in `role`, the spans around them kept as they were.
+fn paint_cols(line: &mut Line, from: usize, to: usize, role: Role) {
+    if from >= to {
+        return;
+    }
+    let mut out: Vec<Span> = Vec::with_capacity(line.spans.len() + 2);
+    let mut col = 0usize;
+    for span in std::mem::take(&mut line.spans) {
+        let mut runs: [String; 3] = Default::default();
+        for ch in span.content.chars() {
+            let part = if col < from {
+                0
+            } else if col < to {
+                1
+            } else {
+                2
+            };
+            runs[part].push(ch);
+            col += rano::width::text::width(ch.encode_utf8(&mut [0; 4]));
+        }
+        for (k, run) in runs.into_iter().enumerate() {
+            if run.is_empty() {
+                continue;
+            }
+            out.push(if k == 1 {
+                Span::role(run, role)
+            } else {
+                Span {
+                    content: run,
+                    style: span.style,
+                }
+            });
+        }
+    }
+    line.spans = out;
 }
 
 /// `insert_row` for a block: the seats' boards are several rows at once, and every stop the pane
