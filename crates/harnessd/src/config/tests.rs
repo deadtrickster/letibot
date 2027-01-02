@@ -328,6 +328,73 @@ fn the_model_row_lists_claude_code_and_its_models_when_claude_is_on_the_path() {
     );
 }
 
+/// The operator typed `codex` in the /models picker on a session that was not on it and the card
+/// answered "0 matches": the daemon's model row carried Claude Code's entries and no Codex ones, so
+/// the engine was absent from the picker until it was already chosen. On a box with `codex` on PATH
+/// the picker offers it before any session is on it - the plain engine row with its facts first,
+/// then one `codex/<model>` row per model the box's own `model/list` names, the default marked.
+#[test]
+fn the_models_picker_offers_codex_before_it_is_chosen() {
+    let mut env = letibot_testenv::EnvGuard::lock();
+    let root = std::env::temp_dir().join(format!(
+        "letibot-codex-picker-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).expect("a scratch bin");
+    // The fixture's fake app-server answers `model/list` and logs beside itself, in this test's
+    // own tree - never the operator's `~/.codex`.
+    let fake = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/codex_engine/fixtures/fake-codex-app-server"
+    );
+    letibot_tools::testing::copy_exec(&bin.join("codex"), std::path::Path::new(fake));
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    env.set("HOME", &home);
+    env.remove("CODEX_HOME");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
+    env.set("PATH", std::env::join_paths(dirs).expect("a PATH"));
+    let cfg = Config::for_this_box(&root);
+    // Before any catalogue has answered: the plain engine row is still offered, with its facts.
+    let rows = cfg.settings("", false, &[]);
+    let model = rows.iter().find(|r| r.key == "model").expect("a model row");
+    let facts = rows
+        .iter()
+        .find(|r| r.key == letibot_sessionlog::protocol::MODEL_FACTS_KEY)
+        .expect("a facts row");
+    let at = model
+        .choices
+        .iter()
+        .position(|c| c == "codex")
+        .unwrap_or_else(|| {
+            panic!(
+                "`codex` is not a choice before it is chosen: {:?}",
+                model.choices
+            )
+        });
+    assert_eq!(
+        facts.choices.get(at).map(String::as_str),
+        Some(crate::codex_engine::FACTS)
+    );
+    let keyless = rows
+        .iter()
+        .find(|r| r.key == letibot_sessionlog::protocol::MODEL_KEYLESS_KEY)
+        .expect("a keyless row");
+    assert!(
+        keyless.value.split(',').any(|k| k.trim() == "codex"),
+        "Codex needs no key: {}",
+        keyless.value
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The picker's self-hosted group comes from the file: a `hosting = "self"` door with no key, one
 /// with `key = "none"`, and fleet blocks; a cloud door with a key is not ours. A fleet block whose
 /// server is gone is dropped; a self-hosted door or `local` that is down stays and is named down.
