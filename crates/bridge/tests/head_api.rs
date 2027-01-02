@@ -3884,6 +3884,97 @@ fn a_card_raised_with_no_completion_attached_is_notified_once() {
     );
 }
 
+/// Publishes `k` of this session's own questions onto its hub, as open cards waiting on nobody.
+fn open_cards(world: &World, k: usize) -> Vec<String> {
+    let hub = world.registry.get(&world.session).expect("the hub");
+    (0..k)
+        .map(|i| {
+            let req_id = format!("q-{}-{:04}", world.session, 100 + i);
+            hub.publish(own_question(&req_id, &world.session, &["yes", "no"]));
+            req_id
+        })
+        .collect()
+}
+
+/// Raises one card after the watch is attached and waits for its push. The outbox is one FIFO
+/// thread, so once this push has arrived every push queued before it has too.
+fn raise_and_wait(world: &World, stub: &NotifyStub) -> String {
+    let req_id = format!("q-{}-0999", world.session);
+    let hub = world.registry.get(&world.session).expect("the hub");
+    hub.publish(own_question(&req_id, &world.session, &["later", "never"]));
+    wait_until("the new card's push", || {
+        stub.seen()
+            .iter()
+            .any(|c| c.body["req_id"] == req_id.as_str())
+    });
+    req_id
+}
+
+/// Operator regression 2027-01-02: `/remote-control on` in a head with 9 open cards flooded the
+/// phone and the browser with 9 notifications. The backlog is one push that counts it.
+#[test]
+fn turning_remote_control_on_over_k_open_cards_sends_one_notification() {
+    const K: usize = 9;
+    let _env = lock_env();
+    let world = World::start("rcflood", vec![Script::Text("unused".into())]);
+    let stub = NotifyStub::start();
+    start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A} owner\n"),
+        "notify-rc",
+    );
+    let backlog = open_cards(&world, K);
+    expose(&world);
+    wait_until("the watch head attaches", || watch_attached(&world));
+    let later = raise_and_wait(&world, &stub);
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "one backlog push, one new card: {seen:?}");
+    assert_eq!(seen[0].body["type"], "card", "{}", seen[0].body);
+    assert_eq!(seen[0].body["open_cards"], K, "{}", seen[0].body);
+    assert_eq!(
+        seen[0].body["req_id"],
+        backlog[K - 1].as_str(),
+        "the push names the newest card: {}",
+        seen[0].body
+    );
+    assert_eq!(seen[1].body["req_id"], later.as_str(), "{}", seen[1].body);
+    assert!(
+        seen[1].body.get("open_cards").is_none(),
+        "a single new card is a plain card push: {}",
+        seen[1].body
+    );
+}
+
+/// A head-api restart (every deploy) over an exposed session with K open cards pushes none of
+/// them again: they were announced before it started. Only a card raised afterwards is pushed.
+#[test]
+fn a_restarted_head_api_over_k_open_cards_pushes_none_of_them() {
+    const K: usize = 9;
+    let _env = lock_env();
+    let world = World::start("rcrestart", vec![Script::Text("unused".into())]);
+    expose(&world);
+    open_cards(&world, K);
+    let stub = NotifyStub::start();
+    start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A} owner\n"),
+        "notify-rs",
+    );
+    wait_until("the watch head attaches", || watch_attached(&world));
+    let later = raise_and_wait(&world, &stub);
+
+    let seen = stub.seen();
+    assert_eq!(
+        seen.len(),
+        1,
+        "only the card raised after the restart: {seen:?}"
+    );
+    assert_eq!(seen[0].body["req_id"], later.as_str(), "{}", seen[0].body);
+}
+
 #[test]
 fn a_card_delivered_by_a_completion_request_is_not_notified() {
     let _env = lock_env();
