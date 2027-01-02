@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use letibot_harnessd::config::{Config, Seat};
-use letibot_harnessd::{Daemon, Dialect, Parts, Sessions};
+use letibot_harnessd::{Daemon, Dialect, OutcomeSaid, Parts, Sessions};
+use letibot_sessionlog::hub::CommandKind;
 use letibot_sessionlog::registry::Registry;
 
 use letibot_tui::app::{App, Key};
@@ -36,17 +37,52 @@ fn step(link: &mut Link, a: &mut App, keys: &[Key]) {
     link.tick(a, (W, 30), keys, &[], &mut sink);
 }
 
-/// Tick on the daemon's own frames until `poll` answers: the head blocks on the reader's
-/// channel and each pass applies what the daemon sent, so the wait is the message itself and
-/// no wall clock decides a verdict.
-fn until<T>(link: &mut Link, a: &mut App, mut poll: impl FnMut(&mut App) -> Option<T>) -> T {
+/// Tick once on the daemon's next frame. `false` is the link closed, which must fail a wait
+/// instead of letting it block on traffic that is never coming.
+fn tick_on_a_frame(link: &mut Link, a: &mut App) -> bool {
+    let mut sink = |_lines: &[String], _cursor| {};
+    link.tick_when_the_daemon_speaks(a, (W, 30), &[], &[], &mut sink)
+}
+
+/// Tick on the daemon's own frames until `poll` answers. The wait is the reader's channel and
+/// the verdict is what the head applied: no wall clock decides it, and a link that closes is a
+/// failure rather than a hang.
+fn until<T>(
+    link: &mut Link,
+    a: &mut App,
+    what: &str,
+    mut poll: impl FnMut(&mut App) -> Option<T>,
+) -> T {
     loop {
-        let mut sink = |_lines: &[String], _cursor| {};
-        link.tick_when_the_daemon_speaks(a, (W, 30), &[], &[], &mut sink);
         if let Some(got) = poll(a) {
             return got;
         }
+        assert!(
+            tick_on_a_frame(link, a),
+            "the link closed while waiting for {what}:\n{}",
+            screen(a)
+        );
     }
+}
+
+/// Type one slash line and read its answer: the daemon's court reports when it has finished the
+/// verb (its answer is published under the hub's head at that moment), and the head ticks on the
+/// daemon's frames until it has read up to that seq. Event-driven on both sides: a link that
+/// closes fails, and a reply the head dropped is already applied, so the screen says so.
+fn ask(world: &Daemon1, link: &mut Link, a: &mut App, line: &str) -> String {
+    step(link, a, &typed(line));
+    let at = world
+        .said
+        .recv()
+        .expect("the daemon's court finished the verb and is still running");
+    while a.seq < at {
+        assert!(
+            tick_on_a_frame(link, a),
+            "the link closed before the head read the answer to `{line}` (seq {at}):\n{}",
+            screen(a)
+        );
+    }
+    screen(a)
 }
 
 /// The keys of one typed line and its Enter, as the driver hands them to `App::key`.
@@ -99,6 +135,10 @@ struct Daemon1 {
     store: PathBuf,
     session: String,
     registry: Arc<Registry>,
+    /// One `u64` per `/remote-control` verb the court finished: the log's head at that moment.
+    /// The answer is already published under it, so the test waits on the daemon's own word and
+    /// on the head's frames instead of on a clock - a reply that is lost fails, never hangs.
+    said: std::sync::mpsc::Receiver<u64>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -134,6 +174,10 @@ impl Daemon1 {
             .expect("a fresh registry takes the session");
         let daemon = Daemon::serve(registry.clone(), &socket).expect("the socket binds");
         let worker_registry = registry.clone();
+        let said_registry = registry.clone();
+        let said_session = session.clone();
+        let (said_tx, said) = std::sync::mpsc::channel();
+        let said_tx = std::sync::Mutex::new(said_tx);
         let cfg = world_cfg(&worktree, &socket, &store, &session);
         let worker = std::thread::spawn(move || {
             let parts: &'static Parts = Box::leak(Box::new(
@@ -142,7 +186,22 @@ impl Daemon1 {
             *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
             let mut sessions = Sessions::open_first(parts, cfg, worker_registry)
                 .expect("the daemon opens a session");
-            daemon.run(&mut sessions, |_, _| {});
+            daemon.run(&mut sessions, move |who, outcome| {
+                let OutcomeSaid::Command(cmd, _) = outcome else {
+                    return;
+                };
+                // Our own verbs only: the daemon submits none of its own into this session.
+                if who != said_session
+                    || !matches!(&cmd.kind, CommandKind::Slash { line } if line.starts_with("remote-control"))
+                {
+                    return;
+                }
+                if let Some(hub) = said_registry.get(&said_session)
+                    && let Ok(tx) = said_tx.lock()
+                {
+                    let _ = tx.send(hub.head_seq());
+                }
+            });
             daemon.shutdown();
         });
         Daemon1 {
@@ -151,6 +210,7 @@ impl Daemon1 {
             store,
             session,
             registry,
+            said,
             worker: Some(worker),
         }
     }
@@ -174,7 +234,7 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
     let world = Daemon1::start("e2e");
     let mut link = Link::open(&world.socket, "", 0, "tui", "dead").expect("attach");
     let mut a = app();
-    until(&mut link, &mut a, |a| {
+    until(&mut link, &mut a, "the first Hello", |a| {
         (!a.session_id().is_empty()).then_some(())
     });
     assert_eq!(
@@ -188,11 +248,11 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
         "not exposed, no mark and no line:\n{before}"
     );
 
-    step(&mut link, &mut a, &typed("/remote-control on"));
-    let during = until(&mut link, &mut a, |a| {
-        let s = screen(a);
-        (s.contains("remote-control: on") && s.contains("exposed to the head API")).then_some(s)
-    });
+    let during = ask(&world, &mut link, &mut a, "/remote-control on");
+    assert!(
+        during.contains("remote-control: on") && during.contains("exposed to the head API"),
+        "the verb's answer is on the screen:\n{during}"
+    );
     assert!(
         !during.contains("unknown command"),
         "the head had no verb of its own to refuse:\n{during}"
@@ -208,20 +268,19 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
     );
 
     // `status` reports the state without moving it.
-    step(&mut link, &mut a, &typed("/remote-control status"));
-    let status = until(&mut link, &mut a, |a| {
-        let s = screen(a);
-        s.contains("remote-control: on — the head API lists this session")
-            .then_some(s)
-    });
+    let status = ask(&world, &mut link, &mut a, "/remote-control status");
+    assert!(
+        status.contains("remote-control: on — the head API lists this session"),
+        "the status answer is on the screen:\n{status}"
+    );
     assert!(has_mark(&status), "status moved nothing:\n{status}");
 
     // `off` clears the row, the mark and says so.
-    step(&mut link, &mut a, &typed("/remote-control off"));
-    let off = until(&mut link, &mut a, |a| {
-        let s = screen(a);
-        s.contains("remote-control: off").then_some(s)
-    });
+    let off = ask(&world, &mut link, &mut a, "/remote-control off");
+    assert!(
+        off.contains("remote-control: off"),
+        "the off answer is on the screen:\n{off}"
+    );
     assert!(off.contains("hidden from the head API"), "{off}");
     assert!(!has_mark(&off), "the mark goes with the row:\n{off}");
     assert!(
@@ -230,11 +289,11 @@ fn remote_control_from_a_head_answers_and_draws_the_mark() {
     );
 
     // Bare `/remote-control` toggles: back on, and the mark rides with the row.
-    step(&mut link, &mut a, &typed("/remote-control"));
-    let on = until(&mut link, &mut a, |a| {
-        let s = screen(a);
-        (s.contains("remote-control: on") && s.contains("exposed to the head API")).then_some(s)
-    });
+    let on = ask(&world, &mut link, &mut a, "/remote-control");
+    assert!(
+        on.contains("remote-control: on") && on.contains("exposed to the head API"),
+        "the toggle answer is on the screen:\n{on}"
+    );
     assert!(has_mark(&on), "the bare toggle drew no mark:\n{on}");
     assert!(
         store.remote_control(&world.session).unwrap_or(false),

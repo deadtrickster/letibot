@@ -498,9 +498,9 @@ impl Link {
     }
 
     /// [`Link::tick`] woken by the daemon's own traffic: the reader's channel is waited on, so the
-    /// pass costs no clock and happens the moment a frame arrives. A test waiting for an answer
-    /// waits on the daemon's frame and never on a sleep; a closed channel is the reader gone,
-    /// which the drain below reports the same way [`Link::tick`] does.
+    /// pass costs no clock and happens the moment a frame arrives. `false` is the link closed - the
+    /// reader gone, or the head told its socket is down - so a loop waiting for an answer ends in
+    /// a failure rather than blocking on traffic that is never coming.
     pub fn tick_when_the_daemon_speaks(
         &mut self,
         app: &mut App,
@@ -508,9 +508,11 @@ impl Link {
         keys: &[Key],
         raw: &[u8],
         draw: &mut Draw<'_>,
-    ) {
+    ) -> bool {
         let wake = self.rx.recv().ok();
+        let spoke = wake.is_some();
         self.tick_draining(app, size, keys, raw, draw, wake);
+        spoke && !app.detached()
     }
 
     fn tick_draining(
