@@ -285,6 +285,26 @@ fn a_codex_session_of_heavy_hidden_rows_scrolls_back_to_its_first_prompt() {
     );
 }
 
+/// Every page lands above the one before it. The second page used to land under the first, so a
+/// reader two pages up read the session out of order.
+#[test]
+fn the_pages_above_a_window_join_it_in_the_sessions_order() {
+    let mut a = attached();
+    let _ = settle(&mut a);
+    for _ in 0..40 {
+        if a.items_base == 0 {
+            break;
+        }
+        a.key(Key::PageUp);
+        let _ = settle(&mut a);
+    }
+    assert_eq!(a.items_base, 0, "the first row was not reached");
+    assert_eq!(a.items_lead, 0, "the base's own rows were counted above it");
+    let held: Vec<&str> = a.items.iter().map(|it| it.item_id.as_str()).collect();
+    let session: Vec<String> = (0..ROWS).map(|i| format!("s#t0.{i}")).collect();
+    assert_eq!(held, session, "the rows are not in the session's order");
+}
+
 /// What a head shows when it has room is the conversation, not blank rows under a stub of it.
 #[test]
 fn a_window_that_draws_less_than_a_screen_is_filled_from_the_rows_above_it() {

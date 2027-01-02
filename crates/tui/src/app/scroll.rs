@@ -1384,9 +1384,9 @@ impl App {
             crate::app::media::hold_rows(&mut rows);
             // The page lands where the base begins, which is not the front of the list when a
             // resume republished the transcripts a compaction put behind it: those rows are above
-            // the base, and a page of the base belongs under them.
+            // the base, and a page of the base belongs under them. The page is the base's own, so
+            // the lead stays: counted into it, the next page would land under this one.
             self.items.splice(lead..lead, rows);
-            self.items_lead += n;
             self.items_base = from;
             // Everything indexed by row moves down by the page, and the anchor is a row: without
             // this the reader's held row would be a page's worth of rows away from their screen.
