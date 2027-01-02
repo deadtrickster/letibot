@@ -9664,11 +9664,12 @@ fn the_seats_default_list_folds_the_queue_seat_the_room_machinery_and_a_finished
     assert_ne!(pkg, Value::Null, "`all` answers the package: {shown:?}");
     assert_eq!(pkg["closed"], json!(true), "{pkg}");
     assert_eq!(pkg["live"], json!(false), "{pkg}");
-    // The row the base listing showed as a live agent: connected, and closed all the same.
+    // The row the base listing showed as a live agent: connected (`live` on a seat row), and
+    // closed all the same.
     let stale = row_of(&shown, STALE_SEAT);
     assert_ne!(stale, Value::Null, "`all` answers it: {shown:?}");
     assert_eq!(stale["closed"], json!(true), "{stale}");
-    assert_eq!(stale["connected"], json!(true), "{stale}");
+    assert_eq!(stale["live"], json!(true), "{stale}");
     assert_eq!(
         row_of(&shown, &session_seat)["closed"],
         json!(false),

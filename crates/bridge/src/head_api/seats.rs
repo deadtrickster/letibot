@@ -560,8 +560,9 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
     // it out. `?all=1` shows it.
     out["infra"] = json!(letibot_room::lease::is_room_infrastructure(&session));
     // A package whose session the coordinator's tree no longer holds. The tree is the only place
-    // that knows, so this is the coordinator's word on the row, not this head's guess from a socket:
-    // an offline seat a person may talk to again is not closed, and a finished one is.
+    // that knows, so this is the coordinator's word on the row and not this head's guess from a
+    // socket - one outlives the session it carried until the next ping fails. A seat the tree says
+    // nothing about keeps the answer it arrived with.
     out["closed"] = json!(row["closed"].as_bool().unwrap_or(false));
     // What a listing folds packages by: how many seats this one started, and - when it is itself
     // somebody's package - whose. `parent` is spelled the way an `id` is, so the two rows join.
