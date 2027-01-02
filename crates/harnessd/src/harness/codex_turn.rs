@@ -649,7 +649,7 @@ impl Harness {
                                         }
                                         if by_item.max(by_notification) > compactions_said {
                                             compactions_said += 1;
-                                            self.hub.warn("codex_compacted", CODEX_COMPACTED);
+                                            self.hub.warn("compacted:codex", CODEX_COMPACTED);
                                         }
                                     }
                                     Out::Thread { id } => {

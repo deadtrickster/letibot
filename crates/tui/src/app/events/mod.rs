@@ -520,7 +520,7 @@ impl App {
             if w.code == "resume_failed" || w.code == "open_failed" {
                 self.restore_refused(&w.detail, false);
             }
-            let n = if w.code == "codex_compacted" {
+            let n = if w.code == "compacted:codex" {
                 Note::Folded(w)
             } else {
                 Note::Warned(w)

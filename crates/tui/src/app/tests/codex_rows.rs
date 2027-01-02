@@ -363,7 +363,7 @@ fn compacted(seq: u64, ts: u64) -> letibot_sessionlog::event::Envelope {
         seq,
         ts,
         SessionEvent::warning(
-            "codex_compacted",
+            "compacted:codex",
             format!("{NOTICE}; the rows above stay as history"),
         ),
     )

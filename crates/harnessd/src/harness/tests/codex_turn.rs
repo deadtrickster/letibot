@@ -551,7 +551,7 @@ fn codex_compacting_its_context_is_said_once_and_keeps_every_row() {
         h.hub
             .warnings()
             .iter()
-            .filter(|w| w.code == "codex_compacted")
+            .filter(|w| w.code == "compacted:codex")
             .count()
     };
     assert_eq!(compactions(&h), 0);

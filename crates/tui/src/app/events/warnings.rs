@@ -337,7 +337,7 @@ impl App {
                     self.queued.push(Action::Settings);
                 }
                 // Codex folded its own thread and no fork says so: the seam is drawn here.
-                if code == "codex_compacted" {
+                if code == "compacted:codex" {
                     let n = Note::Folded(Warned { code, detail, ts });
                     if holds(&self.notes, &n) {
                         return Disposition::Filtered;

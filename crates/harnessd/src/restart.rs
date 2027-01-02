@@ -2684,7 +2684,7 @@ mod journal_tests {
         letibot_tokencore::store::Store::open(&path).unwrap();
         let first = Hub::new("s-codex-compacted");
         StoreDisclosures::attach(&first, &path);
-        let said = first.warn("codex_compacted", "where Codex folded its thread");
+        let said = first.warn("compacted:codex", "where Codex folded its thread");
         assert!(first.disclosures_settled(std::time::Duration::from_secs(30)));
         drop(first);
         let second = Hub::new("s-codex-compacted");
@@ -2692,7 +2692,7 @@ mod journal_tests {
         assert_eq!(
             second.snapshot().warnings,
             vec![letibot_sessionlog::view::Warned {
-                code: "codex_compacted".into(),
+                code: "compacted:codex".into(),
                 detail: "where Codex folded its thread".into(),
                 ts: said.ts,
             }]
