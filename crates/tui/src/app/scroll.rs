@@ -237,6 +237,10 @@ impl App {
         // `(row, class, lines)`: the block is prepended to the history, so the records must be made
         // here.
         let mut built: Vec<Built> = Vec::new();
+        // The notes filed under the rows this walk draws, newest first: `(seam, note index)`.
+        let mut noted: Vec<(usize, usize)> = Vec::new();
+        // A buffer with nothing in it: the forward walk has drawn none of these notes.
+        let bare = self.hist_upto <= self.hist_floor;
         // Read once, before the loop: the walk needs it per row and recomputing it there
         // would be a scan of `items` for every row drawn.
         let newest_payload = self.newest_payload_row();
@@ -297,6 +301,14 @@ impl App {
                 break;
             }
             k -= 1;
+            noted.extend(
+                self.notes
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, (place, _))| *place == Placed::Seam(k + 1))
+                    .map(|(i, _)| (k + 1, i)),
+            );
             // The row just passed over joins the round below it: a result answers a call, the
             // model's own row ends the round, anything else leaves the set alone - `round_results`'
             // own ladder. A walk from the very end passes over no row: `k + 1` is past the list.
@@ -472,6 +484,21 @@ impl App {
                 }
                 Some(_) if !bg_open => (RowClass::Other, Vec::new()),
                 _ => match unseen {
+                    // A compaction note stands for this run, as on the forward walk.
+                    Some((start, end))
+                        if start == k
+                            && crate::ui::transcript::markers::fold_summary_row(
+                                &self.items,
+                                &self.notes,
+                                self.visibility,
+                                |n| !self.is_retired(n),
+                                start,
+                                end,
+                            )
+                            .is_some() =>
+                    {
+                        (body_class, body)
+                    }
                     Some((start, _)) if start == k => {
                         let mut rows = vec![
                             marker
@@ -493,13 +520,30 @@ impl App {
             }
         }
         let rendered = self.hist_floor - k;
-        if !built.is_empty() {
+        noted.retain(|(_, i)| !self.is_retired(&self.notes[*i].1));
+        if !built.is_empty() || !noted.is_empty() {
             // Assemble in forward order, with the separator the forward walk puts
             // *before* a row whose kind changed.
             let mut block: Vec<String> = Vec::new();
             let mut fresh: Vec<Span> = Vec::new();
             let mut prev: Option<RowClass> = None;
+            let mut cards: Vec<crate::app::diff_popup::NoteCard> = Vec::new();
+            let mut put_note = |block: &mut Vec<String>, i: usize| {
+                let (lines, card) = crate::ui::drawn_note(&cfg, &self.notes[i].1);
+                if !block.is_empty() {
+                    block.push(String::new());
+                }
+                cards.extend(card.map(|c| crate::app::diff_popup::NoteCard {
+                    at: block.len(),
+                    ..c
+                }));
+                block.extend(lines);
+            };
             for (row, class, rows) in built.iter().rev() {
+                while let Some((_, i)) = noted.pop_if(|(at, _)| *at <= *row) {
+                    put_note(&mut block, i);
+                    prev = Some(RowClass::Other);
+                }
                 if gap_before(prev, *class) {
                     block.push(String::new());
                 }
@@ -513,6 +557,10 @@ impl App {
                 });
                 block.extend(rows.iter().cloned());
                 prev = Some(*class);
+            }
+            while let Some((_, i)) = noted.pop() {
+                put_note(&mut block, i);
+                prev = Some(RowClass::Other);
             }
             // And one at the seam: the row this block now precedes is the old head.
             if !self.hist_lines.is_empty()
@@ -532,6 +580,8 @@ impl App {
             for c in &mut self.note_cards {
                 c.at += shifted;
             }
+            cards.append(&mut self.note_cards);
+            self.note_cards = cards;
             fresh.append(&mut self.spans);
             self.spans = fresh;
             if let Some(f) = first {
@@ -544,7 +594,19 @@ impl App {
         self.hist_upto = self
             .hist_upto
             .max(self.hist_ceiling.unwrap_or(self.items.len()));
+        if bare {
+            // Every note this far is drawn or is above the rows drawn: the forward walk starts past it.
+            self.note_upto = self.first_note_past(self.hist_upto);
+        }
         rendered
+    }
+
+    /// Where the forward walk's note cursor stands once every seam down to `row` is accounted for.
+    fn first_note_past(&self, row: usize) -> usize {
+        self.notes
+            .iter()
+            .position(|(place, _)| matches!(place, Placed::Seam(at) if *at > row))
+            .unwrap_or(self.notes.len())
     }
 
     /// How many transcript rows this head has rendered. `hist_upto` counts every row
@@ -1174,11 +1236,8 @@ impl App {
             self.hist_ceiling = Some(first_gone);
             self.hist_class = self.spans.last().map(|s| s.class);
             // The notes those rows drew are drawn again with them.
-            self.note_upto = self
-                .notes
-                .iter()
-                .position(|(p, _)| !matches!(p, Placed::Seam(at) if *at < first_gone))
-                .unwrap_or(self.notes.len());
+            // One filed right above the cut kept its line.
+            self.note_upto = self.first_note_past(first_gone);
             return freed;
         }
         let (mut freed, mut n) = (0, 0);
@@ -1373,6 +1432,7 @@ impl App {
             self.items.extend(rows);
             // A row appended while the page was in flight is one this head still does not hold.
             self.items_below = self.items_below.saturating_sub(n);
+            self.seat_compactions();
             return;
         }
         // A page above: the ask's answer joins the window at its front, or nowhere.
@@ -1420,6 +1480,7 @@ impl App {
                 self.hist_upto = 0;
             }
             self.restate_marker_run();
+            self.seat_compactions();
             return;
         }
         // The page was empty or short, so what is above cannot be reached: empty means nothing is above, short means a

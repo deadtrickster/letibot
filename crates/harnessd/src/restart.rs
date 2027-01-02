@@ -2673,6 +2673,33 @@ mod journal_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Where Codex folded its thread is recorded nowhere else, so its notice outlives the daemon.
+    #[test]
+    fn a_codex_compactions_notice_survives_restart() {
+        let dir =
+            std::env::temp_dir().join(format!("letibot-codex-compacted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sessions.db");
+        letibot_tokencore::store::Store::open(&path).unwrap();
+        let first = Hub::new("s-codex-compacted");
+        StoreDisclosures::attach(&first, &path);
+        let said = first.warn("codex_compacted", "where Codex folded its thread");
+        assert!(first.disclosures_settled(std::time::Duration::from_secs(30)));
+        drop(first);
+        let second = Hub::new("s-codex-compacted");
+        StoreDisclosures::attach(&second, &path);
+        assert_eq!(
+            second.snapshot().warnings,
+            vec![letibot_sessionlog::view::Warned {
+                code: "codex_compacted".into(),
+                detail: "where Codex folded its thread".into(),
+                ts: said.ts,
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A prompt the worker took is still journaled until its row is stored: a daemon killed
     /// between the take and the persist (a busy store holds the persist for up to half an hour)
     /// must find the prompt again.

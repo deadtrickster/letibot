@@ -336,6 +336,21 @@ impl App {
                     }
                     self.queued.push(Action::Settings);
                 }
+                // Codex folded its own thread and no fork says so: the seam is drawn here.
+                if code == "codex_compacted" {
+                    let n = Note::Folded(Warned { code, detail, ts });
+                    if holds(&self.notes, &n) {
+                        return Disposition::Filtered;
+                    }
+                    if self.items_below == 0 {
+                        self.file_note(n);
+                    } else {
+                        // The rows it follows were let go below the window: placed when they return.
+                        self.notes.push((Placed::Before, n));
+                        self.cap_notes();
+                    }
+                    return Disposition::Rendered;
+                }
                 // The model answering NOW, on the daemon's word rather than a request: the `model`
                 // row moved on somebody else's act, and a name is state, not a finding to file.
                 if code == letibot_sessionlog::protocol::MODEL_SET {

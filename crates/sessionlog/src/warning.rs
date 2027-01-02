@@ -119,6 +119,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // Housekeeping the session does by design: nothing here is the reader's line answered.
     ("auto_compact", Class::Routine, Action::Nothing),
     ("compacted", Class::Routine, Action::Nothing),
+    // Codex folded its own thread: no transcript forks, so the notice alone marks the place.
+    ("codex_compacted", Class::Routine, Action::Nothing),
     // A compact layer's pin past the budget was cut, and the cut said: the budget doing its job.
     ("compaction_pin_cut", Class::Routine, Action::Nothing),
     // A fold about to run, and why: the wall, a refusal for length, which fold was chosen. A
@@ -1831,11 +1833,13 @@ pub fn developer_log(code: &str, detail: &str) -> Option<String> {
 }
 
 /// Whether a code's sentence is kept across a daemon restart: a failure filed in `/notes` whose
-/// action says how to recover. Live state and a refused line are over by the next daemon.
+/// action says how to recover, or a Codex compaction, whose place in the rows nothing else records.
+/// Live state and a refused line are over by the next daemon.
 pub fn is_durable(code: &str) -> bool {
-    matches!(action(code), Action::Do(_))
-        && class(code).is_failure()
-        && destination(code) == Go::Notes
+    code == "codex_compacted"
+        || matches!(action(code), Action::Do(_))
+            && class(code).is_failure()
+            && destination(code) == Go::Notes
 }
 
 /// [`class`], as the role it is drawn in.

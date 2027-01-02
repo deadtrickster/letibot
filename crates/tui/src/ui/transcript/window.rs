@@ -1154,23 +1154,14 @@ impl App {
                     // Every note but a pane's ending is a card's one line, and a click opens it
                     // whole: where it is, kept for the click map, with the card's own title.
                     let n = &notes[*note_upto].1;
-                    let lines = note_lines(cfg, n);
-                    let popup = note_card(n).map(|(card, text, _)| (text, (card.title, card.role)));
+                    let (lines, card) = drawn_note(cfg, n);
                     if !hist_lines.is_empty() {
                         hist_lines.push(String::new());
                     }
-                    if let Some((text, title)) = popup {
-                        note_cards.push(crate::app::diff_popup::NoteCard {
-                            at: hist_lines.len(),
-                            lines: lines.len(),
-                            text,
-                            title,
-                            code: match n {
-                                crate::app::Note::Warned(w) => Some(w.code.clone()),
-                                _ => None,
-                            },
-                        });
-                    }
+                    note_cards.extend(card.map(|c| crate::app::diff_popup::NoteCard {
+                        at: hist_lines.len(),
+                        ..c
+                    }));
                     hist_lines.extend(lines);
                     *hist_class = Some(RowClass::Other);
                 }

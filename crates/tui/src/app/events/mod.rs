@@ -479,6 +479,8 @@ impl App {
             std::mem::take(&mut self.notes)
                 .into_iter()
                 .map(|(place, note)| match place {
+                    // Placed again below by its own clock: the snapshot's window may start elsewhere.
+                    _ if matches!(note, Note::Folded(_)) => (Placed::Before, note),
                     Placed::Seam(at) if at <= self.items.len() => (Placed::Seam(at), note),
                     // Beside the conversation is beside it whatever rows the snapshot holds: it
                     // never named a row, so a replaced transcript does not make it prior.
@@ -518,7 +520,11 @@ impl App {
             if w.code == "resume_failed" || w.code == "open_failed" {
                 self.restore_refused(&w.detail, false);
             }
-            let n = Note::Warned(w);
+            let n = if w.code == "codex_compacted" {
+                Note::Folded(w)
+            } else {
+                Note::Warned(w)
+            };
             if holds(&mine, &n) {
                 continue;
             }
@@ -538,6 +544,7 @@ impl App {
         before.append(&mut mine);
         self.notes = before;
         self.note_upto = 0;
+        self.seat_compactions();
         // A decision that gated a settled row rides that row rather than vanishing with the live card. The
         // ids are round-positional, so the match is best-effort: walking newest first, each decision goes to the
         // most recent result row carrying its id, and rows older than the window render without the approval.

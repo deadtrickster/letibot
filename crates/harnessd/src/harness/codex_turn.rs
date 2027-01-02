@@ -33,7 +33,7 @@ const OPEN_PATIENCE: Duration = Duration::from_secs(120);
 
 /// The notice at the place Codex folded its context. No transcript moves: the fold is Codex's own.
 const CODEX_COMPACTED: &str =
-    "compacted by Codex: the model goes on from its summary; every row above stays";
+    "compacted here - Codex goes on from its own summary; the rows above stay as history";
 
 /// One app-server per session, kept between turns: the thread and its context live in the
 /// process, and a re-spawn pays the handshake again. A turn takes its process out and puts it
@@ -649,7 +649,7 @@ impl Harness {
                                         }
                                         if by_item.max(by_notification) > compactions_said {
                                             compactions_said += 1;
-                                            self.hub.warn("compacted", CODEX_COMPACTED);
+                                            self.hub.warn("codex_compacted", CODEX_COMPACTED);
                                         }
                                     }
                                     Out::Thread { id } => {

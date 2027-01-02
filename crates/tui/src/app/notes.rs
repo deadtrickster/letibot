@@ -88,9 +88,51 @@ impl App {
         self.cap_notes();
     }
 
+    /// Put each Codex compaction this head has no row for at the row it happened after, by the log's
+    /// clock. One from before the oldest held row stays [`Placed::Before`] until a page holds its row.
+    pub(crate) fn seat_compactions(&mut self) {
+        let mut i = 0;
+        while i < self.notes.len() {
+            let at = match &self.notes[i] {
+                (Placed::Before, Note::Folded(w)) => self
+                    .items
+                    .iter()
+                    .rposition(|r| r.ts != 0 && r.ts <= w.ts)
+                    .map(|row| row + 1)
+                    // Under the last held row with the tail let go: its own row may be below.
+                    .filter(|at| *at < self.items.len() || self.items_below == 0),
+                _ => None,
+            };
+            let Some(at) = at else {
+                i += 1;
+                continue;
+            };
+            let (_, n) = self.notes.remove(i);
+            let to = self
+                .notes
+                .iter()
+                .position(|(place, _)| matches!(place, Placed::Seam(there) if *there > at))
+                .unwrap_or(self.notes.len());
+            self.notes.insert(to, (Placed::Seam(at), n));
+            // The forward walk's cursor stays past every note it has passed, and past one above the
+            // rows drawn: the backward walk draws that one.
+            if i < self.note_upto {
+                self.note_upto -= 1;
+            }
+            if to < self.note_upto {
+                self.note_upto += 1;
+            } else if at <= self.hist_floor && !self.hist_lines.is_empty() {
+                self.note_upto = to + 1;
+            }
+            if to <= i {
+                i += 1;
+            }
+        }
+    }
+
     /// The cap on the note list, as one function because filing has two doors now: a cap written into
     /// one of them is a list that grows through the other for the life of the box.
-    fn cap_notes(&mut self) {
+    pub(crate) fn cap_notes(&mut self) {
         while self.notes.len() > NOTES_KEPT {
             self.notes.remove(0);
             self.note_upto = self.note_upto.saturating_sub(1);
@@ -634,6 +676,8 @@ pub(crate) enum Note {
         /// How many of them the head is holding above the seam.
         kept: usize,
     },
+    /// Where Codex folded its own context: the model goes on from a summary, and no row moved.
+    Folded(Warned),
     /// How a turn ended when the ending is news (failed, interrupted, cut short), kept as a row
     /// once the next turn replaces the pane that drew it.
     Ended {
@@ -730,6 +774,7 @@ pub(crate) fn note_kind(n: &Note) -> Option<&str> {
         | Note::Answered { .. }
         | Note::Pane { .. }
         | Note::Compacted { .. }
+        | Note::Folded(_)
         | Note::Ended { .. } => None,
     }
 }
@@ -786,19 +831,20 @@ pub(crate) fn note_key(n: &Note) -> String {
         // One fork is one seam, named by the transcript it left: two folds of one conversation are
         // two markers and as many as the history has boundaries.
         Note::Compacted { parent, .. } => format!("f|{parent}"),
+        Note::Folded(w) => format!("c|{}", w.ts),
         Note::Ended { turn_id, .. } => format!("e|{turn_id}"),
     }
 }
 
 /// Is this announcement already one this head holds? One identity for a disclosure, and it is [`note_key`]'s rather
 /// than a second rule, since the same announcement has to mean the same thing to the walk, the listing and the file.
-/// The rows a kept turn ending is filed at: each one closes a run of hidden rows, so a marker
-/// never counts two turns' work across a stop line.
+/// The rows a kept turn ending or a Codex compaction is filed at: each one closes a run of hidden
+/// rows, so a marker never counts work from both sides of the line.
 pub(crate) fn ended_seams(notes: &[(Placed, Note)]) -> Vec<usize> {
     notes
         .iter()
         .filter_map(|(place, n)| match (place, n) {
-            (Placed::Seam(at), Note::Ended { .. }) => Some(*at),
+            (Placed::Seam(at), Note::Ended { .. } | Note::Folded(_)) => Some(*at),
             _ => None,
         })
         .collect()

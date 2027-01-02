@@ -98,6 +98,9 @@ pub(crate) fn note_view(n: &Note) -> view::Note {
         Note::Compacted { kept, .. } => view::Note::NotRun {
             detail: compacted_line(*kept),
         },
+        Note::Folded(w) => view::Note::NotRun {
+            detail: w.detail.clone(),
+        },
         Note::Ended { state, .. } => view::Note::NotRun {
             detail: ended_text(state),
         },
@@ -132,6 +135,26 @@ pub(crate) fn note_lines(cfg: &RenderConfig, n: &Note) -> Vec<String> {
         Some(rows) => rows,
         None => text_rows(&note_view(n).lines(cfg.width), cfg.palette()),
     }
+}
+
+/// A note's lines and the card a click on them opens, for the two walks that draw the history. The
+/// caller says where the lines went.
+pub(crate) fn drawn_note(
+    cfg: &RenderConfig,
+    n: &Note,
+) -> (Vec<String>, Option<crate::app::diff_popup::NoteCard>) {
+    let lines = note_lines(cfg, n);
+    let card = note_card(n).map(|(card, text, _)| crate::app::diff_popup::NoteCard {
+        at: 0,
+        lines: lines.len(),
+        text,
+        title: (card.title, card.role),
+        code: match n {
+            Note::Warned(w) => Some(w.code.clone()),
+            _ => None,
+        },
+    });
+    (lines, card)
 }
 
 /// The mark and the role a warning's lead is drawn in, both from the log's own class: the mark is
@@ -226,7 +249,7 @@ pub(crate) fn note_card(
         Note::Pane { .. } => None,
         // A seam is a sentence on the screen and nothing to open: the rows it names are above it,
         // and they are a scroll away rather than a click.
-        Note::Compacted { .. } => None,
+        Note::Compacted { .. } | Note::Folded(_) => None,
         // Drawn whole, in the turn footer's own words, like the pane it replaces.
         Note::Ended { .. } => None,
     }
