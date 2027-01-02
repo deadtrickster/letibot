@@ -736,8 +736,20 @@ fn one_daemon_has_one_master_and_git_has_another() {
 /// Twelve sessions on one host close at once, and each brings its branch back with a `git fetch` over the
 /// git master. That ssh is git's own, so the call gate cannot count it: twelve at once is the eleventh
 /// session sshd refuses, and a branch that did not come back is a subagent's work left behind.
+///
+/// The master holds every fetch until eight have reached it and the test lets them go, so the eight the
+/// gate admits at once are in the ledger however a loaded box orders twelve closes: how many of them
+/// overlap in time is the scheduler's answer, and the promise is about the gate's. The wait ends on
+/// eight arrivals or on every close coming back with fewer, so a gate that admitted two says so.
 #[test]
 fn a_fanout_of_fetches_never_asks_one_git_master_for_the_eleventh() {
+    const CLOSES: usize = 12;
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "a far side with `flock` and `mkfifo`, which is what holds a fetch and says it got there",
+        on_path("flock") && on_path("mkfifo"),
+    ) else {
+        return;
+    };
     let fake = Fake::new(
         "git-master",
         "if [[ $last == *git-upload-pack* ]]; then\n\
@@ -751,22 +763,53 @@ fn a_fanout_of_fetches_never_asks_one_git_master_for_the_eleventh() {
              echo 'channel 11: open failed: administratively prohibited: open failed' >&2\n\
              exit 255\n\
            fi\n\
-           sleep 0.3\n\
+           printf 'arrived\\n' > '@DIR@/arrived'\n\
+           flock -x '@DIR@/gate' true\n\
          fi",
     );
     let (repo, paths) = repo_and_paths(&fake.dir.join("rig"));
+    // The gate is shut before the first close runs, so no fetch passes it: the test opens it once
+    // eight have said they arrived.
+    let gate = Gate::shut(&fake.path("gate"));
+    let fanout = std::sync::Arc::new(Fanout::new());
+    let pipe = named_pipe(&fake, "arrived");
+    let told = fanout.clone();
+    std::thread::spawn(move || arrivals_at(&pipe, told));
+
     let mut backends = Vec::new();
-    for i in 0..12 {
+    for i in 0..CLOSES {
         let mut spec = spec_for(&fake, &repo, &paths, Duration::from_secs(120));
         spec.name = format!("s-{i:02}abcdef");
         backends.push(SshBackend::place(&spec).unwrap_or_else(|e| panic!("placement {i}: {e}")));
     }
     let backends = std::sync::Arc::new(backends);
     let mut threads = Vec::new();
-    for i in 0..12 {
+    for i in 0..CLOSES {
         let b = backends.clone();
-        threads.push(std::thread::spawn(move || b[i].close()));
+        let fanout = fanout.clone();
+        threads.push(std::thread::spawn(move || {
+            let said = b[i].close();
+            fanout.note_return();
+            said
+        }));
     }
+
+    // Eight fetches at once is what the git gate admits - MaxSessions minus the two the master
+    // keeps - so eight reach the master while the gate is shut, and a ninth waits in this
+    // process's queue for a slot. Nothing here is timed: the wait ends on the fetches' own
+    // lines, or on every close coming back with fewer, which is said here and not waited out.
+    fanout.until("eight fetches to reach the git master", |seen| {
+        seen.arrived >= 8 || seen.returned == CLOSES
+    });
+    assert!(
+        fanout.arrived() >= 8,
+        "only {} of the eight fetches the git gate admits at once reached the master, and all \
+         {CLOSES} closes had returned: the gate stopped admitting eight",
+        fanout.arrived()
+    );
+    // Let the eight go; the closes still queued take the slots they free.
+    drop(gate);
+
     let mut said = Vec::new();
     for (i, t) in threads.into_iter().enumerate() {
         said.push(t.join().unwrap_or_else(|_| panic!("thread {i} panicked")));
@@ -780,6 +823,14 @@ fn a_fanout_of_fetches_never_asks_one_git_master_for_the_eleventh() {
             "session {i}'s branch came back: {s}"
         );
     }
+    // One fetch per close: the four that queued behind the eight took the slots they freed, and
+    // no close asked the master twice.
+    assert_eq!(
+        fake.count("git-upload-pack"),
+        CLOSES,
+        "one fetch per close: {} in the ledger",
+        fake.count("git-upload-pack")
+    );
     assert_eq!(
         fake.refusals(),
         0,
@@ -787,17 +838,131 @@ fn a_fanout_of_fetches_never_asks_one_git_master_for_the_eleventh() {
          and the most it was asked for at once was {}",
         fake.peak_packs()
     );
-    assert!(
-        fake.peak_packs() <= 8,
-        "at most eight fetches at once, which is MaxSessions minus the two the master keeps: \
-         peak was {}",
+    // Eight at once and never a ninth, counted by the master itself: it held every fetch until the
+    // test had seen eight, so this is the gate's admission and not the overlap a loaded box chanced on.
+    assert_eq!(
+        fake.peak_packs(),
+        8,
+        "eight fetches were at the git master at once, which is MaxSessions minus the two the \
+         master keeps, and never a ninth: the peak was {}",
         fake.peak_packs()
     );
-    assert!(
-        fake.peak_packs() >= 3,
-        "the load was real: twelve closes overlapped, and the peak was {}",
-        fake.peak_packs()
-    );
+}
+
+/// A named pipe in the fake's directory: a blocking read on it is the event, so nothing sleeps
+/// for a fetch to reach the master.
+fn named_pipe(fake: &Fake, name: &str) -> PathBuf {
+    let path = fake.path(name);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    assert!(made, "mkfifo {} failed", path.display());
+    path
+}
+
+/// One line down the pipe per fetch that opened it to say it reached the master. The pipe is
+/// opened again when a writer closes it, and a line split across two reads waits in `seen`,
+/// because a reader that dropped what it had already taken would lose an arrival.
+fn arrivals_at(pipe: &Path, arrived: std::sync::Arc<Fanout>) {
+    use std::io::Read as _;
+    let mut seen = String::new();
+    let mut buf = [0u8; 256];
+    loop {
+        while let Some(at) = seen.find('\n') {
+            let _ = seen.drain(..=at);
+            arrived.note_arrival();
+        }
+        let Ok(mut saying) = std::fs::File::open(pipe) else {
+            return;
+        };
+        match saying.read(&mut buf) {
+            // The writer closed: the next open waits for the next fetch to say it arrived.
+            Ok(0) => continue,
+            Ok(n) => seen.push_str(&String::from_utf8_lossy(&buf[..n])),
+            Err(_) => return,
+        }
+    }
+}
+
+/// The two events the fanout's wait is made of - a fetch that reached the master, and a close
+/// that has come back - counted under one lock so either wakes the wait. Waiting on the arrivals
+/// alone would wait the patience out when the gate admits fewer than eight.
+struct Fanout {
+    seen: std::sync::Mutex<Seen>,
+    woken: std::sync::Condvar,
+}
+
+/// What a fanout has told the test so far.
+#[derive(Default)]
+struct Seen {
+    arrived: usize,
+    returned: usize,
+}
+
+impl Fanout {
+    fn new() -> Fanout {
+        Fanout {
+            seen: std::sync::Mutex::new(Seen::default()),
+            woken: std::sync::Condvar::new(),
+        }
+    }
+
+    fn note_arrival(&self) {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).arrived += 1;
+        self.woken.notify_all();
+    }
+
+    fn note_return(&self) {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).returned += 1;
+        self.woken.notify_all();
+    }
+
+    fn arrived(&self) -> usize {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).arrived
+    }
+
+    /// Wait until `enough` of what it counts holds. Nothing here measures a clock: the wait ends
+    /// on a fetch's own line or on a close coming back, and the patience is only how long a run
+    /// may take before the test calls the event it never saw.
+    fn until(&self, what: &str, enough: impl Fn(&Seen) -> bool) {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        while !enough(&seen) {
+            let (guard, waited) = self
+                .woken
+                .wait_timeout(seen, letibot_tools::testing::PATIENCE)
+                .unwrap_or_else(|e| e.into_inner());
+            seen = guard;
+            assert!(
+                !waited.timed_out(),
+                "waited {:?} for {what}, which never happened: {} fetch(es) arrived and {} \
+                 close(s) returned",
+                letibot_tools::testing::PATIENCE,
+                seen.arrived,
+                seen.returned
+            );
+        }
+    }
+}
+
+/// The gate every fetch of the fanout waits at, held shut by the test: one lock, so opening it
+/// lets through every fetch that has reached it. The unlock is the drop, so a test that panics
+/// while the gate is shut leaves no fetch holding on until the transfer's five minutes are up.
+struct Gate(std::fs::File);
+
+impl Gate {
+    fn shut(path: &Path) -> Gate {
+        let file = std::fs::File::create(path).expect("the gate's file");
+        file.lock().expect("the gate is held shut");
+        Gate(file)
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 /// A fetch whose session the multiplexer refused never reached the remote, and a fetch is idempotent:
