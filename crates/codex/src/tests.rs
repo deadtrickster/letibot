@@ -276,7 +276,7 @@ fn an_absent_home_and_an_unknown_id_are_said_as_themselves() {
         "the sentence names the path: {err}"
     );
     let src = Source::open(&home).unwrap();
-    let err = src.tree(OTHER).err().expect("no rollout").to_string();
+    let err = src.tree(OTHER).expect_err("no rollout").to_string();
     assert!(err.contains("Codex has no rollout"), "{err}");
     assert!(err.contains(OTHER), "{err}");
     let _ = std::fs::remove_dir_all(&home);

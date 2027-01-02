@@ -245,7 +245,7 @@ fn a_conversation_answered_on_another_model_handed_to_codex_is_imported_again_on
     let own = OwnBox::new("codex-round-trip", "");
     let home = own.workspace().join("codex-home");
     let cwd = own.workspace().display().to_string();
-    let rollout_rows = vec![
+    let rollout_rows = [
         user_message("RT-QUESTION"),
         serde_json::json!({
             "timestamp": "2026-12-26T10:00:02.000Z",

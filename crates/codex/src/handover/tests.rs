@@ -361,7 +361,7 @@ fn the_return_trip_keeps_every_turn_once() {
         "sessions/2026/12/26/rollout-2026-12-26T10-00-00-{ID}.jsonl"
     ));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let lines = vec![
+    let lines = [
         serde_json::json!({"timestamp":"2026-12-26T10:00:00.000Z","type":"session_meta","payload":{
             "session_id": ID, "id": ID, "timestamp":"2026-12-26T10:00:00.000Z",
             "cwd": "/w/project", "originator":"codex_exec", "cli_version":"0.180.0",
