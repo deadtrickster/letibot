@@ -61,7 +61,7 @@ RUN for t in cargo rustc rustdoc rustup rustfmt cargo-fmt cargo-clippy clippy-dr
 # The llama.cpp fork crates/llama/build.rs reads at its default path, built CPU-only. Its test
 # vocabularies and docs are dropped (~130 MB); the build reads neither.
 RUN mkdir -p /home/dead/Projects; \
-    git clone --depth 1 https://github.com/deadtrickster/llama.cpp.git /home/dead/Projects/llama.cpp; \
+    git clone --depth 1 -b leti https://github.com/letiflow/serve.git /home/dead/Projects/llama.cpp; \
     cd /home/dead/Projects/llama.cpp; \
     rm -rf models docs; \
     cmake -B build-glm -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF -DLLAMA_CURL=OFF \

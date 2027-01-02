@@ -68,14 +68,14 @@ RUN set -eux; apt-get update; apt-get install -y --no-install-recommends libsqli
 
 # ── The llama.cpp checkout crates/llama/build.rs insists on ──────────────────────────────────────
 #
-# The FORK — deadtrickster/llama.cpp — because letibot-llama links that one's libllama. Cloned to
+# The FORK — letiflow/serve — because letibot-llama links that one's libllama. Cloned to
 # the absolute path the build reads BY DEFAULT (DEFAULT_LLAMA_DIR in crates/llama/build.rs), which is
 # why nothing here sets LETIBOT_LLAMA_DIR: the path IS the default, and recreating it says less than
 # an override. /home/dead/Projects does not exist in the guest at all, so the mkdir is load-bearing.
 #
 # GUARDED, because a layer's lines must be RE-RUNNABLE: the stamp is per FILE, not per line, so any
 # edit to this file re-runs every line below it — and a bare git clone fails the second time.
-RUN set -eux; mkdir -p /home/dead/Projects; if [ ! -d /home/dead/Projects/llama.cpp/.git ]; then git clone --depth 1 https://github.com/deadtrickster/llama.cpp.git /home/dead/Projects/llama.cpp; fi; test -f /home/dead/Projects/llama.cpp/include/llama.h
+RUN set -eux; mkdir -p /home/dead/Projects; if [ ! -d /home/dead/Projects/llama.cpp/.git ]; then git clone --depth 1 -b leti https://github.com/letiflow/serve.git /home/dead/Projects/llama.cpp; fi; test -f /home/dead/Projects/llama.cpp/include/llama.h
 
 # ── The real library, built once and cached ──────────────────────────────────────────────────────
 #

@@ -121,7 +121,7 @@ jobs:
         run: |
           set -eu
           git clone --depth 1 --branch "$LLAMA_REF" \
-            https://github.com/deadtrickster/llama.cpp llama.cpp
+            https://github.com/letiflow/serve llama.cpp
           cmake -S llama.cpp -B llama.cpp/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_CUDA=OFF \
@@ -163,7 +163,7 @@ jobs:
         run: |
           set -eu
           git clone --depth 1 --branch "$LLAMA_REF" \
-            https://github.com/deadtrickster/llama.cpp llama.cpp
+            https://github.com/letiflow/serve llama.cpp
           cmake -S llama.cpp -B llama.cpp/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_METAL=OFF \
