@@ -14,14 +14,29 @@
 # is too wide is harmless, and one that is too narrow is not. With no list, the script asks git.
 #
 # Exit 0 nothing flagged · 3 tests changed, so not GREEN · 2 the diff cannot be read.
-# LETIBOT_TEST_CHANGES_OK="<the reason>" is the operator's approval of the listed changes:
-# it is printed on the gate's record, and the gate goes on.
+# LETIBOT_TEST_CHANGES_OK="approved #<seq>: <the reason>" is the approval of the listed changes.
+# Since the operator's ruling of 2027-01-01 it is not a sentence the author of the change writes:
+# #<seq> is a ROOM MESSAGE, resolved against the room's own log by scripts/room-approval.py, and it
+# is accepted only when the LEAD or the OPERATOR wrote it and it names this branch. A wording with
+# no citation, a message by the package's own seat, and a lead's word for another branch are all
+# UNAPPROVED: the tests still run, and the verdict is not GREEN.
 #
 # Not a `Merge gate:` step. Those steps are read from the TARGET, so a step added on a branch
 # cannot gate the branch that adds it — and the queue would run it on every branch, where the
 # reviewer is the one who answers for a changed test. This is the hand gate's own rule.
 
 set -eu
+
+# The refusal every UNAPPROVED path ends with: what a landing has to do to become green, in the
+# one place it is written.
+not_green() {
+  echo ""
+  echo "GATE NOT GREEN: a test was deleted, renamed or rewritten over \`$1..$2\`."
+  echo "  A deleted test deletes the guarantee it was the only proof of. Either restore it, or"
+  echo "  have the lead or the operator approve the rewrite in the room and cite what they said:"
+  echo "    LETIBOT_TEST_CHANGES_OK=\"approved #<seq>: <why this rewrite is intended>\" $0 $1 $2"
+  echo "  #<seq> is a room message that names this branch, by the lead or by the operator."
+}
 
 BASE=${1:-}
 HEAD=${2:-origin/main}
@@ -108,17 +123,71 @@ if [ "$rc" -eq 0 ]; then
   exit 0
 fi
 
-# Flagged. Only a person's word (the operator's or the lead's) carries a changed test past this gate;
-# the reason must name whose word it is, since this script cannot know.
+# Flagged. Only a person's word carries a changed test past this gate - and since 2027-01-01 that
+# word is a CITATION of a room message, because a package can write any reason and did: three
+# self-approved in one day, one of them "the operator's word" over words the operator never said.
 printf '%s\n' "$out"
-if [ -n "${LETIBOT_TEST_CHANGES_OK:-}" ]; then
-  echo "test changes: APPROVED on the word in LETIBOT_TEST_CHANGES_OK — $LETIBOT_TEST_CHANGES_OK"
-  echo "  the reason is on this gate's record; a reviewer who never saw the list still can."
+ok_word=${LETIBOT_TEST_CHANGES_OK:-}
+if [ -z "$ok_word" ]; then
+  echo "test changes: UNAPPROVED (no approval was offered)"
+  not_green "$BASE" "$HEAD"
+  exit 3
+fi
+
+# The names the cited message has to carry: this branch, and - when the branch is scoped, as a
+# package's `pk/<id>/<slug>` is - the package name a person writes instead of the whole ref.
+branch=${LETIBOT_TEST_CHANGES_BRANCH:-$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || true)}
+pkg=${branch##*/}
+names="$branch"
+[ "$pkg" = "$branch" ] || names="$names $pkg"
+
+# The resolver travels with this script; a repository that carries the check but not the resolver is
+# a tree this rule was not installed into, and that is said rather than passed off as a refusal.
+resolver=""
+for c in "$(dirname "$0")/room-approval.py" "$repo/scripts/room-approval.py"; do
+  if [ -f "$c" ]; then
+    resolver=$c
+    break
+  fi
+done
+if [ -z "$resolver" ]; then
+  echo "test changes: UNAPPROVED (scripts/room-approval.py is not beside this script)"
+  not_green "$BASE" "$HEAD"
+  exit 3
+fi
+python=$(command -v python3 || true)
+if [ -z "$python" ]; then
+  echo "test changes: UNAPPROVED (python3 is not on PATH, so the room citation cannot be read)"
+  not_green "$BASE" "$HEAD"
+  exit 3
+fi
+
+# Two ways the citation is judged. A box with the room log reads the message itself. A box without
+# one - a check box the run was sshed to - takes the pair the resolver read where the log IS, and
+# that pair is judged by the same two rules: who wrote it, and whether it names this branch. The
+# record says which of the two it was, because they are not the same weight.
+TAB=$(printf '\t')
+# shellcheck disable=SC2086 # $names is split on purpose: the branch and its package are two names.
+if [ -n "${LETIBOT_TEST_CHANGES_ROOM_SEQ:-}" ] || [ -n "${LETIBOT_TEST_CHANGES_RESOLVED_BY:-}" ]; then
+  line=$("$python" "$resolver" resolved $names 2>&1) || true
+else
+  line=$("$python" "$resolver" resolve "$ok_word" $names 2>&1) || true
+fi
+kind=${line%%"$TAB"*}
+rest=${line#*"$TAB"}
+if [ "$kind" = "approved" ]; then
+  seq=${rest%%"$TAB"*}
+  rest=${rest#*"$TAB"}
+  author=${rest%%"$TAB"*}
+  rest=${rest#*"$TAB"}
+  origin=${rest%%"$TAB"*}
+  cited=${rest#*"$TAB"}
+  echo "test changes: APPROVED #$seq by $author — $ok_word"
+  echo "  $origin"
+  echo "  the cited message: $cited"
   exit 0
 fi
-echo ""
-echo "GATE NOT GREEN: a test was deleted, renamed or rewritten over \`$BASE..$HEAD\`."
-echo "  A deleted test deletes the guarantee it was the only proof of. Either restore it, or"
-echo "  say the rewrite is intended:"
-echo "    LETIBOT_TEST_CHANGES_OK=\"<why this rewrite is intended>\" $0 $BASE $HEAD"
+why=${rest:-the resolver said nothing}
+echo "test changes: UNAPPROVED ($why)"
+not_green "$BASE" "$HEAD"
 exit 3

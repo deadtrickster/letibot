@@ -92,9 +92,20 @@ sh scripts/install-gate-build.sh
   NOT a step of this block: the steps are read from `main`, so a branch could not gate itself, and in
   the queue the reviewer already answers for a changed test. It asks `letibot-test-changes` (the
   workspace bin these steps build) what the landing DELETES, RENAMES or REWRITES over `BASE..HEAD`,
-  and a scripted run has nobody to ask: any flag is `GATE NOT GREEN`, with the test named. The
-  operator's own word carries a flagged landing past a HAND run - `LETIBOT_TEST_CHANGES_OK="<why>"`,
-  printed on the record beside the reason.
+  and a scripted run has nobody to ask: any flag is `GATE NOT GREEN`, with the test named.
+  **What carries a flagged landing is a citation, not a sentence the author writes:
+  `LETIBOT_TEST_CHANGES_OK="approved #<seq>: <why>"`** (ruled 2027-01-01, after three packages
+  self-approved in one day, one of them attributing its own words to the operator). `#<seq>` is a
+  message in the room's own log - the record `room_read` reads - and `scripts/room-approval.py`
+  resolves it read-only and accepts it only when the author is the lead seat
+  (`LETIBOT_TEST_CHANGES_LEADS`, default `cc@letibot,letibot@lab2x1`, matched with the seat's box
+  suffix too) or `operator`, and the message names this branch or its package name. Anything else -
+  no citation, a message by the package's own seat, a lead's word for another branch - prints
+  `test changes: UNAPPROVED (<why>)`, the tests still run, and the verdict is not GREEN. A run on a
+  box with no room log (`rcheck-iso.sh`, a check box) takes the pair the resolver read where the log
+  IS and is judged by the same two rules, with the record naming who resolved it; the merge queue
+  reads the variable nowhere, and `scripts/gate-env.sh` keeps it out of every step of both gates,
+  because a queue gate has no person in front of it to write an approval.
 - The build and the install are here, not below, because the install is the LANDING's: it copies
   what this gate built into `target/release` after the push (`install-gate-build`), and a project
   whose quick gate does not build has nothing to install. `Full gate` keeps the same line, where it
