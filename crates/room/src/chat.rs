@@ -62,6 +62,52 @@ pub fn project_of_room(room: &str) -> Option<&str> {
         .filter(|k| crate::is_project_key(k))
 }
 
+/// What a `#<seq>` names: one line of one box's log. The box counts every room with one counter,
+/// so the number alone names one line there and the room is part of the answer, not an input to it
+/// - which is why a writer of a ref never had to name the room. The host half is said only to name
+/// *another* box: `lab1x1#12171` on a page that shows rows from both boxes, where a bare `#12171`
+/// would stand for this one's line and be read as a different message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageRef {
+    /// The box whose log holds the line, or `None` for the box being asked.
+    pub host: Option<String>,
+    /// The line's seq.
+    pub seq: u64,
+}
+
+impl MessageRef {
+    /// Read a ref as a person wrote it: `#12171`, `12171`, or `lab1x1#12171`. Surrounding space and
+    /// a trailing sentence punctuation are not part of it. Anything else is not a ref - a word, no
+    /// digits, a second `#` - and the caller says so in its own words: this returns `None` rather
+    /// than guessing a number, because a ref that resolved to the wrong line is worse than one that
+    /// was refused.
+    pub fn parse(text: &str) -> Option<MessageRef> {
+        let text = text.trim().trim_end_matches(['.', ',', ':', ';']);
+        let (host, digits) = match text.split_once('#') {
+            Some((host, digits)) => (
+                (!host.trim().is_empty()).then(|| host.trim().to_string()),
+                digits,
+            ),
+            None => (None, text),
+        };
+        let seq = digits.trim().parse::<u64>().ok()?;
+        // A seq is minted from 1, so `#0` names nothing and is read as a malformed ref.
+        (seq > 0).then_some(MessageRef { host, seq })
+    }
+}
+
+impl std::fmt::Display for MessageRef {
+    /// The one canonical spelling of a ref: `#12171`, or `lab1x1#12171` when a box was named. A
+    /// resolver answers with this, so a reader who wrote `12171` and one who wrote ` #12171 ` key on
+    /// the same string.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.host {
+            Some(host) => write!(f, "{host}#{}", self.seq),
+            None => write!(f, "#{}", self.seq),
+        }
+    }
+}
+
 /// The longest a nick may be, in bytes. A nick is read in a roster row beside a session's title.
 pub const NICK_MAX: usize = 24;
 /// How many numbered variants of a taken nick [`next_nick`] offers before it gives up.

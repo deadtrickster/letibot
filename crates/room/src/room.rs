@@ -327,6 +327,13 @@ pub enum Refused {
     NotVisibleToYou {
         seq: u64,
     },
+    /// A `#<seq>` named another box (`lab1x1#12171` read on lab2x1). This box cannot answer for
+    /// another's log - the peer link carries messages, not reads - and the refusal names the door
+    /// that can: that box's own resolver.
+    RefOtherBox {
+        seq: u64,
+        host: String,
+    },
     /// A reaction that is not one short word.
     BadReaction {
         max: u64,
@@ -726,6 +733,11 @@ impl fmt::Display for Refused {
                 f,
                 "#{seq} is a message of this box you may not read, so nothing about it is answered \
                  - not its room, not its author, not its words"
+            ),
+            Refused::RefOtherBox { seq, host } => write!(
+                f,
+                "#{seq} names {host}, which is not this box: ask {host}'s own door - its \
+                 /v1/rooms/ref answers for its own log"
             ),
             Refused::BadReaction { max } => write!(
                 f,

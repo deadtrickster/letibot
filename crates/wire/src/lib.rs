@@ -52,6 +52,8 @@ pub const ROUTE_NAMES: &[&str] = &[
     "projects.get",
     "rooms.list",
     "rooms.read",
+    // What a `#<seq>` names: the line, its room, its thread, the page this box shows it on.
+    "rooms.ref",
     "rooms.say",
     "rooms.events",
     "rooms.who",

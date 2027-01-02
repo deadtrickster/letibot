@@ -18,8 +18,8 @@ use std::time::Duration;
 use letibot_room::chat::Presence;
 use letibot_room::client::Client;
 use letibot_room::{
-    Attachment, Event, MarkView, Marks, Message, OPERATOR, Refused, Request, Response, RoomInfo,
-    SayKind, Seat, SeatId, Speaker,
+    Attachment, Event, MarkView, Marks, Message, MessageRef, OPERATOR, Refused, Request, Response,
+    RoomInfo, SayKind, Seat, SeatId, Speaker,
 };
 use serde_json::{Value, json};
 
@@ -65,7 +65,11 @@ impl RoomError {
         match self {
             RoomError::Refused { code, why } => (
                 match code.as_str() {
-                    "unknown_chat_room" | "unknown_room" | "not_your_room" | "unknown_blob" => 404,
+                    "unknown_chat_room" | "unknown_room" | "not_your_room" | "unknown_blob"
+                    | "unknown_ref" | "ref_other_box" => 404,
+                    // The line exists and this reader is not one of the ones it was said to. The
+                    // room said nothing about it, and neither does this door.
+                    "not_visible_to_you" => 403,
                     _ => 400,
                 },
                 code.clone(),
@@ -241,6 +245,59 @@ impl Rooms {
                 }))
             }
             other => Err(wrong_answer("the room's messages", &other)),
+        }
+    }
+
+    /// What a `#<seq>` names: the line, the room that holds it, the root of the thread it hangs in,
+    /// the thread, and the page this box's chat shows it on. The box counts every room with one
+    /// counter, so the number alone names one line and the room comes back with it - which is the
+    /// whole reason a writer of a ref never had to name the room.
+    ///
+    /// A ref that is not a ref is refused here, before a frame is sent, with `invalid_ref`; one that
+    /// names another box comes back `ref_other_box` naming the door that can answer, because the
+    /// peer link carries messages, not reads. A read in the room's own rule: it moves no cursor and
+    /// marks nothing seen.
+    pub fn resolve_ref(&self, text: &str) -> Result<Value, RoomError> {
+        let Some(found) = MessageRef::parse(text) else {
+            return Err(RoomError::Refused {
+                code: "invalid_ref".into(),
+                why: format!(
+                    "`{text}` is not a message reference: `#12171`, or `lab1x1#12171` when the ref \
+                     names another box"
+                ),
+            });
+        };
+        let request = Request::ResolveRef {
+            seq: found.seq,
+            host: found.host.clone(),
+        };
+        match self.ask(&request)? {
+            Response::ResolvedRef {
+                host,
+                message,
+                root,
+                thread,
+            } => {
+                // The line's own row at the top level, so a chip needs no second read, and the
+                // thread under it. Where a room read's row carries `thread` as the root's seq, here
+                // `root` is that seq and `thread` is the rows: the answer is an anchor with its
+                // thread, not a row in one.
+                let mut answer = message_row(&message);
+                answer["ref"] = json!(
+                    MessageRef {
+                        host: None,
+                        seq: message.seq,
+                    }
+                    .to_string()
+                );
+                answer["host"] = json!(host);
+                answer["root"] = json!(root);
+                answer["excerpt"] = json!(excerpt(&message.text));
+                answer["url"] = json!(message_url(&message.room, message.seq));
+                answer["thread"] = json!(thread.iter().map(message_row).collect::<Vec<_>>());
+                Ok(answer)
+            }
+            other => Err(wrong_answer("a message reference", &other)),
         }
     }
 
@@ -711,6 +768,29 @@ pub fn read_marks(value: &str) -> Vec<(String, u64)> {
             (!room.is_empty()).then(|| (room.to_string(), seq))
         })
         .collect()
+}
+
+/// How much of a line a chip shows before it sends the reader to the whole of it.
+pub const EXCERPT_CHARS: usize = 160;
+
+/// The line as a chip reads it: its first line, cut to [`EXCERPT_CHARS`] with an ellipsis when there
+/// was more. The whole of it is the answer's `text`.
+fn excerpt(text: &str) -> String {
+    let first = text.lines().next().unwrap_or_default().trim();
+    let kept: String = first.chars().take(EXCERPT_CHARS).collect();
+    if first.chars().count() > EXCERPT_CHARS {
+        format!("{kept}…")
+    } else {
+        kept
+    }
+}
+
+/// The page this box's chat shows one message on: `/room/<room>?msg=<seq>`, the room percent-encoded
+/// because a project room's id holds a `/` of its own. A client that hosts its own view builds the
+/// link from `room` and `seq` and may ignore this; the box answers it so a resolved ref is a link a
+/// reader can follow rather than an argument to make again.
+fn message_url(room: &str, seq: u64) -> String {
+    format!("/room/{}?msg={seq}", room.replace('/', "%2F"))
 }
 
 /// One message, as the chat reads it: the facts a line is drawn from, and the rows it is about.

@@ -242,6 +242,8 @@ pub const SEAT_TODO_ANSWER_TAIL: &str = "/todos/answer";
 pub const SEAT_MESSAGES_TAIL: &str = "/messages";
 /// The caller's own room read marks, kept here so every device of one account agrees.
 pub const PATH_ROOMS_READ: &str = "/v1/rooms/read";
+/// What a `#<seq>` names: the line, its room, its thread, and the page this box shows it on.
+pub const PATH_ROOMS_REF: &str = "/v1/rooms/ref";
 /// The coordinator's blob store: `POST` one picture, `GET …/{id}` its bytes.
 pub const PATH_ROOMS_BLOBS: &str = "/v1/rooms/blobs";
 /// Everything on this box waiting on the operator, in one list.
@@ -4066,6 +4068,14 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
+    // A `#<seq>` a page, a note or a board row names: one line of this box's log, with the room it
+    // was said in. Answered before the room paths, because the ref names no room - the answer does.
+    if path == PATH_ROOMS_REF {
+        return match req.method.as_str() {
+            "GET" => rooms_ref_route(stream, server, &req.path),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
     if let Some(room) = room_path(path) {
         return match req.method.as_str() {
             "GET" => rooms_read_route(stream, server, &room, &req.path),
@@ -5086,6 +5096,27 @@ fn rooms_read_route(stream: &mut TcpStream, server: &Server, room: &str, path_an
     };
     match server.rooms.read(room, since, last, thread, before) {
         Ok(history) => reply::json(stream, 200, None, &history),
+        Err(why) => room_error(stream, &why),
+    }
+}
+
+/// `GET /v1/rooms/ref?ref=%2312171` (owner-only): what a `#<seq>` names. The box counts every room
+/// with one counter, so the number alone names one line and the answer carries the room with it, the
+/// root the line hangs from, the thread, and the page this box's chat shows the line on. A ref may
+/// name another box (`lab1x1#12171`); this one answers for its own log and refuses the other by name,
+/// naming the door to ask. A read: it moves no cursor and marks nothing seen.
+fn rooms_ref_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
+    let Some(raw) = query_param(path_and_query, "ref") else {
+        return api_error(
+            stream,
+            400,
+            "invalid_ref",
+            "`ref` is the reference itself: `?ref=%2312171` for `#12171`, or `%23lab1x1%23…` for a \
+             line on another box",
+        );
+    };
+    match server.rooms.resolve_ref(&raw) {
+        Ok(found) => reply::json(stream, 200, None, &found),
         Err(why) => room_error(stream, &why),
     }
 }

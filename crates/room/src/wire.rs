@@ -443,6 +443,12 @@ pub enum Request {
     /// log never held, with [`Refused::UnknownRef`].
     ResolveRef {
         seq: u64,
+        /// The box the ref named, when the writer named one: `lab1x1` out of `lab1x1#12171`. `None`
+        /// is this box. A box answers for its own log - the peer link carries messages, not reads -
+        /// so a ref that names another is refused with [`Refused::RefOtherBox`], naming the door
+        /// that can answer, rather than guessed at from a relayed copy of the line.
+        #[serde(default)]
+        host: Option<String>,
     },
     /// Who is in a room. [`crate::chat::SEATS`] is no room: it lists the box's queue seats, which
     /// are in none.

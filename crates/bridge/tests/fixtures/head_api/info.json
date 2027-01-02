@@ -47,6 +47,7 @@
     "projects.get",
     "rooms.list",
     "rooms.read",
+    "rooms.ref",
     "rooms.say",
     "rooms.events",
     "rooms.who",

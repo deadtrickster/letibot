@@ -2607,9 +2607,19 @@ fn a_note_said_where_seats_are_live_says_it_is_a_note() {
 /// The shape of a resolved ref, as a client that only ever had the number sees it.
 fn resolved(r: Response) -> (String, Message, u64, Vec<Message>) {
     match r {
-        Response::ResolvedRef { host, message, root, thread } => (host, message, root, thread),
+        Response::ResolvedRef {
+            host,
+            message,
+            root,
+            thread,
+        } => (host, message, root, thread),
         other => panic!("expected a resolved ref: {other:?}"),
     }
+}
+
+/// `#<seq>` on this box, which is what a bare ref says: the box part is said only to name another.
+fn resolve(who: &Seated, seq: u64) -> Response {
+    who.call(Request::ResolveRef { seq, host: None })
 }
 
 #[test]
@@ -2621,14 +2631,22 @@ fn a_ref_names_the_line_and_the_room_the_writer_did_not_name() {
     let line = said(a1.say("1", "", "the migration is done"));
 
     // The reader of `#<seq>` had only the number: the answer carries the room with it.
-    let (host, message, root, thread) = resolved(op.call(Request::ResolveRef { seq: line.seq }));
+    let (host, message, root, thread) = resolved(resolve(&op, line.seq));
     assert_eq!(host, "lab2x1", "the answer says which box answered");
     assert_eq!(message.seq, line.seq);
-    assert_eq!(message.room, project_room(A), "the room is part of the answer");
+    assert_eq!(
+        message.room,
+        project_room(A),
+        "the room is part of the answer"
+    );
     assert_eq!(message.text, "the migration is done");
-    assert_eq!(message.author, "s-a1");
+    // The row is drawn as the room draws every row it hands a reader: the author spelled `name@box`.
+    assert_eq!(message.author, "s-a1@lab2x1");
     assert_eq!(root, line.seq, "a line nobody answered is its own root");
-    assert_eq!(thread.iter().map(|m| m.seq).collect::<Vec<_>>(), vec![line.seq]);
+    assert_eq!(
+        thread.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![line.seq]
+    );
     server.stop();
 }
 
@@ -2643,8 +2661,10 @@ fn a_ref_the_box_never_held_is_unknown_ref() {
     // The box counts every room with one counter, so a seq it never issued is nowhere - not in a
     // room the reader was not shown.
     assert_eq!(
-        refused(op.call(Request::ResolveRef { seq: line.seq + 100 })),
-        Refused::UnknownRef { seq: line.seq + 100 }
+        refused(resolve(&op, line.seq + 100)),
+        Refused::UnknownRef {
+            seq: line.seq + 100
+        }
     );
     server.stop();
 }
@@ -2680,7 +2700,7 @@ fn a_ref_answers_the_thread_the_line_hangs_in() {
 
     // A ref to a reply answers the root and the whole thread, oldest first: the line where it was
     // said, rather than alone.
-    let (_host, message, root_seq, thread) = resolved(op.call(Request::ResolveRef { seq: one.seq }));
+    let (_host, message, root_seq, thread) = resolved(resolve(&op, one.seq));
     assert_eq!(message.seq, one.seq, "the ref is answered by its own line");
     assert_eq!(root_seq, root.seq, "a reply names the root it hangs from");
     assert_eq!(
@@ -2707,8 +2727,11 @@ fn a_dm_ref_resolves_for_its_two_ends() {
     let _ = a2.next();
 
     for who in [&a1, &a2] {
-        let (_host, message, root, _thread) = resolved(who.call(Request::ResolveRef { seq: line.seq }));
-        assert_eq!(message.room, "dm", "the answer names the dm the reader had not");
+        let (_host, message, root, _thread) = resolved(resolve(who, line.seq));
+        assert_eq!(
+            message.room, "dm",
+            "the answer names the dm the reader had not"
+        );
         assert_eq!(message.text, "the gate is red and here is why");
         assert_eq!(root, line.seq);
     }
@@ -2733,7 +2756,7 @@ fn the_operator_resolves_a_dm_it_is_not_one_end_of() {
 
     // The person reads every pair on this box - the reach `dms` gives - so a `#<seq>` that stands
     // for one of them resolves on their screen too.
-    let (_host, message, _root, _thread) = resolved(op.call(Request::ResolveRef { seq: line.seq }));
+    let (_host, message, _root, _thread) = resolved(resolve(&op, line.seq));
     assert_eq!(message.room, "dm");
     assert_eq!(message.text, "a word between projects");
     server.stop();
@@ -2757,7 +2780,7 @@ fn a_seat_that_is_neither_end_of_a_dm_gets_nothing_about_it() {
     let _ = a2.next();
 
     for who in [&b1, &cc] {
-        let why = refused(who.call(Request::ResolveRef { seq: line.seq }));
+        let why = refused(resolve(who, line.seq));
         assert_eq!(why, Refused::NotVisibleToYou { seq: line.seq });
         // The refusal names the number it could not answer and nothing that was said.
         let said_ = why.to_string();
@@ -2779,7 +2802,7 @@ fn a_ref_into_a_room_the_seat_is_not_in_is_not_visible() {
     // A `#<seq>` is box-unique, so a seat that cannot see the room still finds the number exists;
     // what it does not get is any of what the number stands for.
     assert_eq!(
-        refused(b1.call(Request::ResolveRef { seq: line.seq })),
+        refused(resolve(&b1, line.seq)),
         Refused::NotVisibleToYou { seq: line.seq }
     );
     server.stop();
@@ -2810,7 +2833,7 @@ fn resolving_a_ref_marks_nothing_seen() {
         other => panic!("{other:?}"),
     };
     let before = cursor();
-    let _ = resolved(op.call(Request::ResolveRef { seq: line.seq }));
+    let _ = resolved(resolve(&op, line.seq));
     assert_eq!(cursor(), before, "a ref is a read, not an acknowledgement");
     server.stop();
 }

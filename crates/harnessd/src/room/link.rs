@@ -1926,6 +1926,26 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
             None => format!("question #{} is still open", question.id),
         },
         Response::Refused { why, .. } => return Err(why.to_string()),
+        // `#<seq>` resolved: the line the number stood for, in the room its writer did not have to
+        // name. A long line is not repeated whole here - the caller that wants the rest reads the
+        // room, which answers whole.
+        Response::ResolvedRef {
+            host,
+            message,
+            root,
+            thread,
+        } => {
+            let first = message.text.lines().next().unwrap_or_default();
+            let shown: String = first.chars().take(200).collect();
+            format!(
+                "#{seq} is [{room}] by `{author}`: {shown} — thread of {n}, rooted at #{root}, on \
+                 {host}",
+                seq = message.seq,
+                room = message.room,
+                author = message.author,
+                n = thread.len(),
+            )
+        }
         // The tree, acknowledged - a membership is a set, so the sentence says how big the one
         // the room now holds is.
         Response::Members { count } => {

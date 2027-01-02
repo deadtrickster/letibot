@@ -6180,7 +6180,22 @@ impl Server {
             // alone finds the line and the answer says where it was said - which is what a link in
             // a page, a note or a board row needs, because the writer of the ref did not have to
             // name the room. A read: it moves no cursor and marks nothing seen.
-            Request::ResolveRef { seq } => {
+            Request::ResolveRef { seq, host } => {
+                // A ref that names another box is not this log's line to answer: the peer link
+                // carries messages, not reads, so a seq on another box is only known there. The
+                // refusal names the door that can answer rather than passing back a relayed copy of
+                // a line, which is a copy of a row and not the row's room.
+                if let Some(named) = host.as_deref().filter(|h| {
+                    crate::id::short_name(h) != crate::id::short_name(&self.seat_host())
+                }) {
+                    return refuse(
+                        None,
+                        crate::Refused::RefOtherBox {
+                            seq: *seq,
+                            host: crate::id::short_name(named),
+                        },
+                    );
+                }
                 let handles = self.handles();
                 let chat = self.inner.chat.lock().expect("the chat lock");
                 let Some(found) = chat.by_seq(*seq) else {
@@ -10765,8 +10780,8 @@ mod tests {
     /// spells the number rather than the constant, so a wire change that misses a pin is a quiet lie
     /// about what two binaries share.
     #[test]
-    fn the_room_speaks_protocol_nineteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 19);
+    fn the_room_speaks_protocol_twenty() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 20);
         // And the refusal names which side is older, in both directions.
         assert_eq!(
             crate::wire::protocol_refusal(11),
@@ -10775,7 +10790,7 @@ mod tests {
         );
         let old = crate::wire::protocol_refusal(10).expect("10 is too old");
         assert!(old.contains("the client is the older"), "{old}");
-        let new = crate::wire::protocol_refusal(20).expect("20 is not 19");
+        let new = crate::wire::protocol_refusal(21).expect("21 is not 20");
         assert!(new.contains("this room is the older"), "{new}");
         assert_eq!(crate::wire::protocol_refusal(12), None, "12 is served too");
         assert!(

@@ -210,6 +210,9 @@ impl OperatorSeat {
                 | Request::React { .. }
                 | Request::Marks { .. }
                 | Request::Dms { .. }
+                // A `#<seq>` in a row a head draws: the head has the number and no door of its own
+                // to the coordinator, and the person's seat is the reader the ref is written for.
+                | Request::ResolveRef { .. }
                 | Request::Roster { .. }
                 | Request::Inbox { .. }
                 | Request::Ack { .. }
