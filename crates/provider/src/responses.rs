@@ -1448,7 +1448,7 @@ impl ResponsesProvider {
         ));
         let mut acc = Accumulator::default();
         let mut aborted = false;
-        let mut progress = Progress::new(self.answer);
+        let mut progress = Progress::new(self.answer, crate::clock::Clock::wall());
         for line in reader.lines() {
             let line = line.map_err(|e| {
                 BackendError::unreachable(format!("mid-stream: {e}"), Some(e.kind()))

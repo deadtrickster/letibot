@@ -4,6 +4,8 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use crate::clock::Clock;
+
 /// The longest a silence goes before the door's health is asked.
 const EVERY: Duration = Duration::from_secs(10);
 
@@ -22,8 +24,14 @@ pub(crate) struct Vitals {
 
 impl Vitals {
     /// Watch `url` through silences of up to `silence`, the deadline they would otherwise run to.
-    pub(crate) fn new(url: &str, silence: Duration) -> Vitals {
-        let every = (silence / 4).min(EVERY);
+    /// On a driven clock (a test's) the health is never asked: the probe's own cadence is the wall
+    /// clock's, and a verdict must not turn on how fast a loaded box answered it.
+    pub(crate) fn new(url: &str, silence: Duration, clock: Clock) -> Vitals {
+        let every = if clock.is_driven() {
+            Duration::ZERO
+        } else {
+            (silence / 4).min(EVERY)
+        };
         Vitals {
             url: url.to_string(),
             every,

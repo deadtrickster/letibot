@@ -462,7 +462,7 @@ impl GeminiProvider {
             resp.into_body().into_reader(),
             silence_bound(self.stream_silence, self.answer),
         );
-        let mut progress = Progress::new(self.answer);
+        let mut progress = Progress::new(self.answer, crate::clock::Clock::wall());
         for line in BufReader::new(body).lines() {
             let line = line.map_err(|e| {
                 BackendError::unreachable(format!("mid-stream: {e}"), Some(e.kind()))

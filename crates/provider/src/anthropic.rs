@@ -312,39 +312,45 @@ impl AnthropicProvider {
         );
         // No dead-connection bound: this client does not ask a door to talk while it works, so a
         // silence here proves nothing about the connection.
-        let resp = off_thread(on_delta, None, None, move || {
-            // A signal is not the provider failing: the same one retry the OpenAI client takes.
-            let mut interrupted = false;
-            loop {
-                let mut post = agent.post(&url);
-                if let Some(b) = &bearer {
-                    post = post.header("Authorization", b);
-                }
-                // A door the operator runs may carry no key: an empty `x-api-key` is still a header.
-                if let Some(k) = &key {
-                    post = post.header("x-api-key", k);
-                }
-                match post
-                    .header("anthropic-version", API_VERSION)
-                    .header("Content-Type", "application/json")
-                    .header("Accept", "text/event-stream")
-                    // Kimi's plan admits coding clients by this header (`kimi-coding` is a Messages
-                    // door to it), and our own name is the honest one on every other door.
-                    .header("User-Agent", crate::kimi::USER_AGENT)
-                    .send(sent.as_bytes())
-                {
-                    Ok(resp) => break Ok(resp),
-                    Err(ureq::Error::Io(e))
-                        if e.kind() == std::io::ErrorKind::Interrupted && !interrupted =>
+        let resp = off_thread(
+            on_delta,
+            None,
+            None,
+            crate::clock::Clock::wall(),
+            move || {
+                // A signal is not the provider failing: the same one retry the OpenAI client takes.
+                let mut interrupted = false;
+                loop {
+                    let mut post = agent.post(&url);
+                    if let Some(b) = &bearer {
+                        post = post.header("Authorization", b);
+                    }
+                    // A door the operator runs may carry no key: an empty `x-api-key` is still a header.
+                    if let Some(k) = &key {
+                        post = post.header("x-api-key", k);
+                    }
+                    match post
+                        .header("anthropic-version", API_VERSION)
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "text/event-stream")
+                        // Kimi's plan admits coding clients by this header (`kimi-coding` is a Messages
+                        // door to it), and our own name is the honest one on every other door.
+                        .header("User-Agent", crate::kimi::USER_AGENT)
+                        .send(sent.as_bytes())
                     {
-                        interrupted = true;
-                    }
-                    Err(e) => {
-                        break Err(BackendError::unreachable(e.to_string(), io_kind(&e)));
+                        Ok(resp) => break Ok(resp),
+                        Err(ureq::Error::Io(e))
+                            if e.kind() == std::io::ErrorKind::Interrupted && !interrupted =>
+                        {
+                            interrupted = true;
+                        }
+                        Err(e) => {
+                            break Err(BackendError::unreachable(e.to_string(), io_kind(&e)));
+                        }
                     }
                 }
-            }
-        })??;
+            },
+        )??;
         let status = resp.status().as_u16();
         // Every header the answer carried, read before the body consumes the response.
         let headers = crate::refusals::headers_of(resp.headers());
@@ -406,7 +412,7 @@ impl AnthropicProvider {
         ));
         let mut acc = stream::Accumulator::default();
         let mut aborted = false;
-        let mut progress = Progress::new(self.answer);
+        let mut progress = Progress::new(self.answer, crate::clock::Clock::wall());
         loop {
             let line = match lines.recv_timeout(BEAT) {
                 Ok(Some(line)) => line,

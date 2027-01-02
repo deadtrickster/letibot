@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 use letibot_backend::{BackendError, Delta, StreamFlow};
 use serde_json::Value;
 
+use crate::clock::Clock;
+
 /// How long a silent wait goes before the caller is asked whether to stop.
 pub(crate) const BEAT: std::time::Duration = std::time::Duration::from_millis(250);
 
@@ -36,28 +38,43 @@ pub(crate) struct Progress {
     at: Instant,
     /// The last prefill counter seen.
     processed: Option<u64>,
+    clock: Clock,
 }
 
 impl Progress {
-    pub(crate) fn new(budget: Duration) -> Progress {
+    pub(crate) fn new(budget: Duration, clock: Clock) -> Progress {
         Progress {
             budget,
-            at: Instant::now(),
+            at: clock.start(),
             processed: None,
+            clock,
         }
     }
 
     /// The request moved on.
     pub(crate) fn moved(&mut self) {
-        self.at = Instant::now();
+        let now = self.clock.now();
+        self.moved_at(now);
+    }
+
+    /// The request moved on at `now`: one clock read per beat, so a thread preempted between two
+    /// reads cannot turn a beat that just moved into one that made no progress.
+    pub(crate) fn moved_at(&mut self, now: Instant) {
+        self.at = now;
     }
 
     /// Take one event, once it is handled, so a slow caller is not counted as the door's silence.
     pub(crate) fn saw(&mut self, event: &Value) -> Result<(), BackendError> {
+        let now = self.clock.now();
+        self.saw_at(event, now)
+    }
+
+    /// [`Progress::saw`] at `now`.
+    pub(crate) fn saw_at(&mut self, event: &Value, now: Instant) -> Result<(), BackendError> {
         if self.is_progress(event) {
-            self.moved();
+            self.moved_at(now);
         }
-        self.check()
+        self.check_at(now)
     }
 
     /// Whether `event` is progress: anything but a keepalive or a prefill counter said again. An
@@ -78,7 +95,13 @@ impl Progress {
 
     /// The failure of a stream that made no progress for the budget.
     pub(crate) fn check(&self) -> Result<(), BackendError> {
-        if self.at.elapsed() < self.budget {
+        let now = self.clock.now();
+        self.check_at(now)
+    }
+
+    /// [`Progress::check`] at `now`.
+    pub(crate) fn check_at(&self, now: Instant) -> Result<(), BackendError> {
+        if now.saturating_duration_since(self.at) < self.budget {
             return Ok(());
         }
         Err(BackendError::unreachable(
@@ -126,10 +149,11 @@ pub(crate) fn off_thread<T: Send + 'static>(
     on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
     mut vitals: Option<crate::vitals::Vitals>,
     dead: Option<Duration>,
+    clock: Clock,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, BackendError> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let began = Instant::now();
+    let began = clock.now();
     std::thread::spawn(move || {
         let _ = tx.send(work());
     });
@@ -140,10 +164,8 @@ pub(crate) fn off_thread<T: Send + 'static>(
                 if on_delta(&Delta::Idle) == StreamFlow::Stop {
                     return Err(BackendError::Aborted);
                 }
-                if vitals
-                    .as_mut()
-                    .is_some_and(|v| v.gone(std::time::Instant::now()))
-                {
+                let now = clock.now();
+                if vitals.as_mut().is_some_and(|v| v.gone(now)) {
                     return Err(BackendError::unreachable(
                         "the server went away before it answered: its health check fails",
                         Some(crate::queue_position::LOST_KIND),
@@ -154,7 +176,7 @@ pub(crate) fn off_thread<T: Send + 'static>(
                 // The waiting thread is left as an `Aborted` leaves its own: the agent's deadlines
                 // end it, and the socket closes with it.
                 if let Some(after) = dead
-                    && began.elapsed() >= after
+                    && now.saturating_duration_since(began) >= after
                 {
                     return Err(dead_connection(after));
                 }

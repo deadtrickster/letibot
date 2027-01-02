@@ -13,6 +13,7 @@ use crate::beat::{
     BEAT, Progress, dead_connection, error_text, lines_off_thread, off_thread, silence_bound,
     silent_body_unless,
 };
+use crate::clock::Clock;
 use crate::keys::Credentials;
 use crate::presets::{Preset, ThinkingOff};
 use crate::vitals::Vitals;
@@ -127,6 +128,9 @@ pub struct OpenAiProvider {
     /// named — a fixture, a client built without a file — and its requests are uncounted, as
     /// they were before the key existed.
     seat: Option<(String, Option<std::path::PathBuf>)>,
+    /// The time every bound this client keeps is judged on: the wall clock, or the clock a test
+    /// drives so the verdict is the same whatever the box is doing.
+    clock: Clock,
 }
 
 /// What a provider learned that a person has to read. The KIND is here rather than in the
@@ -214,6 +218,7 @@ impl OpenAiProvider {
             pinned: None,
             delta: None,
             seat: None,
+            clock: Clock::wall(),
         }
     }
 
@@ -401,12 +406,21 @@ impl OpenAiProvider {
         crate::agent::build(config)
     }
 
+    /// The response-head timeout the HTTP agent is built with: the first-byte deadline on the wall
+    /// clock, and a wait no box's load decides on a driven clock (the round's own checks read it).
+    fn agent_head(&self) -> Duration {
+        if self.clock.is_driven() {
+            return Duration::from_secs(600);
+        }
+        self.first_byte.min(self.answer)
+    }
+
     /// How long an answer may go without progress, and the ceiling on the wait for its head, over
     /// the default of [`DEFAULT_ANSWER_TIMEOUT`]. A caller that must react to a model API timeout sets its own
     /// patience here rather than waiting ten minutes for a deadline nobody chose.
     pub fn with_response_timeout(mut self, answer: Duration) -> Self {
         self.answer = answer;
-        self.agent = Self::agent(self.first_byte.min(answer));
+        self.agent = Self::agent(self.agent_head());
         self
     }
 
@@ -415,7 +429,15 @@ impl OpenAiProvider {
     /// failure in a minute, and an answer still streaming at that point is not.
     pub fn with_first_byte(mut self, first_byte: Duration) -> Self {
         self.first_byte = first_byte;
-        self.agent = Self::agent(first_byte.min(self.answer));
+        self.agent = Self::agent(self.agent_head());
+        self
+    }
+
+    /// Read every deadline this client keeps off `clock`. A driven clock is a test's: the bounds
+    /// move only where the test advances them, so a loaded box cannot decide the verdict.
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self.agent = Self::agent(self.agent_head());
         self
     }
 
@@ -1338,14 +1360,16 @@ impl OpenAiProvider {
             over_ingest_limit(self.preset.name, payload.len());
         }
         let sent = payload.to_string();
-        let vitals = self.self_hosted.then(|| Vitals::new(&self.url, head));
+        let vitals = self
+            .self_hosted
+            .then(|| Vitals::new(&self.url, head, self.clock.clone()));
         // The wait for the head carries the dead-connection bound only on a door this process has
         // heard put bytes on the stream while it had no answer: such a door cannot go silent here
         // and still be a live connection. Read now, because nothing arrives during this phase to be
         // heard; the stream's own half re-reads it as its bytes come in.
         let dead = (self.self_hosted && crate::liveness::speaks_while_working(&self.authority()))
             .then_some(self.dead_connection);
-        off_thread(on_delta, vitals, dead, move || {
+        off_thread(on_delta, vitals, dead, self.clock.clone(), move || {
             let mut retried = 0u32;
             loop {
                 let mut posted = agent
@@ -1600,7 +1624,8 @@ impl OpenAiProvider {
         // Serialised once and kept, so a refusal can say how large the request was
         // without paying for a second pass over a body that may be megabytes.
         let payload = body.to_string();
-        let started = missed.as_ref().map_or_else(Instant::now, |m| m.started);
+        let clock = self.clock.clone();
+        let started = missed.as_ref().map_or_else(|| clock.start(), |m| m.started);
         use crate::delta_turns::{self as dt, Missed, Outcome, Plan};
         let delta = self.delta.as_ref().filter(|_| self.self_hosted);
         let door = (self.preset.name, self.model.as_str(), self.url.as_str());
@@ -1713,7 +1738,13 @@ impl OpenAiProvider {
         let mut queue = Queue::start(self, &headers, silence, sent_payload.len());
         let lines = lines_off_thread(silent_body_unless(
             resp.into_body().into_reader(),
-            silence,
+            // A driven clock owns the silence bound too: the reader's own wall timeout would be a
+            // verdict the box's load decides.
+            if clock.is_driven() {
+                Duration::ZERO
+            } else {
+                silence
+            },
             queue.held.clone(),
         ));
         let mut acc = Accumulator::new(self.markup());
@@ -1728,17 +1759,17 @@ impl OpenAiProvider {
         let mut reported: Option<dt::Reported> = None;
         // The last line that was not a queue signal: after `: seated` the stream's silence bound
         // is counted from it, since the door may keep restating the seat.
-        let mut last_said = Instant::now();
-        let mut progress = Progress::new(self.answer);
+        let mut last_said = clock.start();
+        let mut progress = Progress::new(self.answer, clock.clone());
         // The last byte the door sent, of any kind: the answer's, a progress frame's, a comment its
         // queue wrote. On a door known to talk while it works, a gap here is a connection that died
         // with no FIN and no RST, and nothing else in this round will ever say so.
-        let mut last_byte = Instant::now();
+        let mut last_byte = clock.start();
         // Whether an answer has begun. Before it the door's own progress is what its silence means;
         // after it the stream's silence bound is the judge, and this bound stands aside.
         let mut answered = false;
         loop {
-            let now = Instant::now();
+            let now = clock.now();
             if (queue.wait.waiting() || self.self_hosted) && queue.vitals.gone(now) {
                 if queue.wait.waiting() {
                     return Err(queue.lost("it went quiet and its health check fails"));
@@ -1764,14 +1795,14 @@ impl OpenAiProvider {
             }
             // No budget runs while the door says the request is still in its queue.
             if queue.wait.waiting() {
-                progress.moved();
+                progress.moved_at(now);
                 // And while it stands there the door is asked how much longer the wait runs, so the
                 // head can say more than a position: one ask at a time, no fresher than ETA_ASK.
                 if let Some(ms) = queue.estimate.tick(&self.url, queue.restated) {
                     queue.tell_eta(ms);
                 }
             }
-            progress.check()?;
+            progress.check_at(now)?;
             let line = match lines.recv_timeout(BEAT) {
                 Ok(Some(line)) => line,
                 Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -1791,7 +1822,7 @@ impl OpenAiProvider {
                     // door heard talking with no answer owes one. Neither asks once the answer began.
                     if let Some(after) = dead
                         && !answered
-                        && last_byte.elapsed() >= after
+                        && now.saturating_duration_since(last_byte) >= after
                     {
                         if queue.wait.waiting() {
                             if !crate::liveness::restates_its_place(&queue.host) {
@@ -1811,7 +1842,7 @@ impl OpenAiProvider {
                 }
             };
             queue.vitals.heard();
-            last_byte = Instant::now();
+            last_byte = clock.now();
             let line = match line {
                 Ok(line) => line,
                 // A restarted door or router cuts every queued stream at once.
@@ -1833,6 +1864,11 @@ impl OpenAiProvider {
                     crate::liveness::heard_restating_its_place(&queue.host);
                 }
                 queue.observe(seen);
+                // The answer's own budget starts at the seat (the wait was exempt), so a seat that
+                // arrives between two beats resets it here rather than at the last beat before it.
+                if restated && !queue.wait.waiting() {
+                    progress.moved_at(clock.now());
+                }
                 // The door has now spoken about its queue in a line of its own: if it carries the
                 // estimate there, `observe` has already switched the ask off.
                 queue.restated = true;
@@ -1846,7 +1882,7 @@ impl OpenAiProvider {
                 continue;
             }
             if !line.trim().is_empty() {
-                last_said = Instant::now();
+                last_said = clock.now();
             }
             let Some(data) = line.strip_prefix("data:") else {
                 continue;
@@ -1929,10 +1965,11 @@ impl OpenAiProvider {
             if aborted {
                 break;
             }
+            let at = clock.now();
             if spoke {
-                progress.moved();
+                progress.moved_at(at);
             } else {
-                progress.saw(&chunk)?;
+                progress.saw_at(&chunk, at)?;
             }
         }
         if aborted {
@@ -2011,7 +2048,7 @@ impl OpenAiProvider {
                 sink(&turn);
             }
         }
-        let wall_ms = started.elapsed().as_millis() as u64;
+        let wall_ms = clock.now().saturating_duration_since(started).as_millis() as u64;
         Ok(acc.finish_resolved(
             resolved,
             &self.model,
@@ -2044,6 +2081,7 @@ struct Queue<'a> {
     restated: bool,
     /// The door's own estimate of the wait, asked while the request stands in the line.
     estimate: Estimate,
+    clock: Clock,
 }
 
 /// What a door's `GET /sched/eta` answered: the number, that it has no such route, or that it
@@ -2094,17 +2132,19 @@ struct Estimate {
     /// When the wait began. The door is given one `ETA_ASK` to put the number on the line it
     /// already sends before it is asked for one separately.
     since: Instant,
+    clock: Clock,
 }
 
 impl Estimate {
     /// A door we do not host is never asked: its queue is not ours to read, and it has no route.
-    fn new(self_hosted: bool, n: u64) -> Estimate {
+    fn new(self_hosted: bool, n: u64, clock: Clock) -> Estimate {
         Estimate {
             n,
             off: !self_hosted,
             in_flight: None,
-            next: Instant::now(),
-            since: Instant::now(),
+            next: clock.start(),
+            since: clock.start(),
+            clock,
         }
     }
 
@@ -2132,14 +2172,17 @@ impl Estimate {
                 }
             }
         }
-        if Instant::now() < self.next {
+        if self.clock.now() < self.next {
             return None;
         }
         // The line the door sends for its place is the cheap answer, and it comes on a beat of its
         // own: a door that carries the number there says so within the first second, and asking it
         // before that is a connect thrown away. A door that admits by header and then says nothing
         // of its queue is still asked - nothing else will ever say the number.
-        if !restated && self.since.elapsed() < crate::queue_position::ETA_ASK {
+        if !restated
+            && self.clock.now().saturating_duration_since(self.since)
+                < crate::queue_position::ETA_ASK
+        {
             return None;
         }
         let at = authority_of(url);
@@ -2149,11 +2192,27 @@ impl Estimate {
         }
         let (tx, rx) = channel();
         let n = self.n;
+        let asked_at = at.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(eta_of_door(&at, n));
+            let _ = tx.send(eta_of_door(&asked_at, n));
         });
+        if self.clock.is_driven() {
+            // A driven clock is a test's: waiting for this ask's own answer is the point, and it is
+            // what keeps the route and the number in the same order at any load.
+            let est = rx.recv().unwrap_or(Est::NoneNow);
+            self.next = self.clock.now() + crate::queue_position::ETA_ASK;
+            return match est {
+                Est::Has(ms) => Some(ms),
+                Est::NoneNow => None,
+                Est::Absent => {
+                    self.off = true;
+                    eta_route(&at, false);
+                    None
+                }
+            };
+        }
         self.in_flight = Some(rx);
-        self.next = Instant::now() + crate::queue_position::ETA_ASK;
+        self.next = self.clock.now() + crate::queue_position::ETA_ASK;
         None
     }
 }
@@ -2215,15 +2274,20 @@ impl<'a> Queue<'a> {
                 .map(|(_, v)| v.as_str())
         };
         let mut q = Queue {
-            wait: qp::Wait::new(Instant::now()),
+            wait: qp::Wait::new(p.clock.start()),
             host: p.authority(),
             notes: p.notes.as_ref(),
             early: get(qp::POSITION_HEADER).is_some(),
             outcome: "failed",
             held: Default::default(),
-            vitals: Vitals::new(&p.url, silence),
+            vitals: Vitals::new(&p.url, silence, p.clock.clone()),
             restated: false,
-            estimate: Estimate::new(p.self_hosted, qp::prompt_tokens(payload_bytes)),
+            estimate: Estimate::new(
+                p.self_hosted,
+                qp::prompt_tokens(payload_bytes),
+                p.clock.clone(),
+            ),
+            clock: p.clock.clone(),
         };
         if let Some(seen) = qp::from_headers(get(qp::POSITION_HEADER), get(qp::DEPTH_HEADER)) {
             q.observe(seen);
@@ -2242,7 +2306,7 @@ impl<'a> Queue<'a> {
         ) {
             self.estimate.off = true;
         }
-        let changed = self.wait.observe(&seen, Instant::now());
+        let changed = self.wait.observe(&seen, self.clock.now());
         // The number the head is told is the one the wait holds: a place restated by a door that
         // says no estimate keeps the one we asked for, rather than blinking out of the row.
         let seen = match seen {
@@ -2311,7 +2375,7 @@ impl Drop for Queue<'_> {
         let Some(notes) = self.notes.filter(|_| self.wait.signalled()) else {
             return;
         };
-        let now = Instant::now();
+        let now = self.clock.now();
         let wait = std::mem::replace(&mut self.wait, qp::Wait::new(now));
         let r = wait.report(&self.host, self.outcome, now);
         let said = format!(
