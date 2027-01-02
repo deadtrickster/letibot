@@ -374,6 +374,73 @@ fn the_launch_names_the_stdio_transport_and_the_thread_runs_at_its_sandbox() {
 }
 
 #[test]
+fn a_worktrees_git_common_dir_is_writable_too() {
+    // A linked worktree's `.git` is a file; objects and refs live in the repository's common
+    // dir, so `git commit` inside workspace-write needs that dir writable as well.
+    let dir = scratch("gitmeta");
+    let main = dir.join("main");
+    let gitdir = main.join(".git/worktrees/wt");
+    std::fs::create_dir_all(&gitdir).expect("gitdir");
+    std::fs::write(gitdir.join("commondir"), "../..\n").expect("commondir");
+    let wt = dir.join("wt");
+    std::fs::create_dir_all(&wt).expect("wt");
+    std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).expect(".git");
+    let (_, config) = sandbox_policy(Some(&wt), Some(&dir.join("scratch")));
+    let roots = config[0].1.as_array().expect("roots");
+    let common = main.join(".git");
+    let expected = common.display().to_string();
+    assert!(
+        roots.iter().any(|r| r.as_str() == Some(expected.as_str())),
+        "the common git dir is a writable root: {roots:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_worktree_sandbox_is_workspace_write_scoped_to_the_tree_and_its_scratch() {
+    let (sandbox, config) = sandbox_policy(
+        Some(Path::new("/wt/package")),
+        Some(Path::new("/scratch/session")),
+    );
+    assert_eq!(sandbox, WORKSPACE_WRITE);
+    assert_eq!(
+        config,
+        vec![(
+            "sandbox_workspace_write.writable_roots".into(),
+            json!(["/wt/package", "/scratch/session"])
+        )]
+    );
+    let launch = Launch {
+        codex_home: PathBuf::from("/fixture/codex-home"),
+        model: None,
+        sandbox,
+        approval_policy: DEFAULT_APPROVAL.into(),
+        config,
+        resume_thread: None,
+        session: "s-one".into(),
+        extra: vec![],
+    };
+    let params = launch.thread_params(Path::new("/wt/package"));
+    assert_eq!(params["sandbox"], "workspace-write");
+    assert_eq!(
+        params["config"]["sandbox_workspace_write.writable_roots"],
+        json!(["/wt/package", "/scratch/session"])
+    );
+    // A resumed thread keeps the boundary it was started under.
+    let resumed = launch.resume_params(
+        "019c1f5e-0000-7000-8000-000000000f4c",
+        Path::new("/wt/package"),
+    );
+    assert_eq!(resumed["threadId"], "019c1f5e-0000-7000-8000-000000000f4c");
+    assert_eq!(resumed["sandbox"], "workspace-write");
+    assert_eq!(resumed["config"], params["config"]);
+    // No worktree: read-only, and no writable roots at all.
+    let (sandbox, config) = sandbox_policy(None, Some(Path::new("/scratch/session")));
+    assert_eq!(sandbox, DEFAULT_SANDBOX);
+    assert!(config.is_empty());
+}
+
+#[test]
 fn the_turn_input_is_one_text_block_per_context_block_then_the_words() {
     let blocks = turn_input(&["a note from the daemon".into(), "  ".into()], "the words");
     assert_eq!(blocks.len(), 2);

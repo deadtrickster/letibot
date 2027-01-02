@@ -1647,6 +1647,10 @@ pub fn resolved_model_name(spec: &str, file: Option<&std::path::Path>) -> Result
     if let Some(choice) = crate::claude_engine::Choice::parse(word) {
         return Ok(choice.name());
     }
+    // Codex is an engine too, not a door: the word goes to the session's `/models` as it is.
+    if let Some(choice) = crate::codex_engine::Choice::parse(word) {
+        return Ok(choice.name());
+    }
     let cat = letibot_provider::catalogue::Catalogue::load();
     let name = match resolve_named(word, file, &cat) {
         Named::Door { name, model, .. } => format!("{name}/{model}"),
@@ -2212,6 +2216,20 @@ mod tests {
             why.contains("`nonesuch` is not a provider this box knows")
                 && why.contains("this fleet declares: dense78"),
             "{why}"
+        );
+    }
+
+    /// Codex is an engine word too, not a door the resolver can answer: `/models codex` keeps it.
+    #[test]
+    fn a_codex_word_resolves_as_the_engine_it_is() {
+        let f = fleet_file("a_codex_word_resolves_as_the_engine_it_is");
+        assert_eq!(
+            resolved_model_name("codex", Some(&f)).as_deref(),
+            Ok("codex")
+        );
+        assert_eq!(
+            resolved_model_name("codex/gpt-5.3-codex", Some(&f)).as_deref(),
+            Ok("codex/gpt-5.3-codex")
         );
     }
 

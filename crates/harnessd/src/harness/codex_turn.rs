@@ -87,10 +87,11 @@ impl Harness {
             lines.push(why);
         }
         self.publish_settings();
+        let (sandbox, _) = self.codex_sandbox();
         lines.push(format!(
             "turns now run on Codex (`codex app-server`, sandbox {}, approvals {}): it runs \
              its own tools; letibot keeps the rows, the cards and Stop",
-            crate::codex_engine::DEFAULT_SANDBOX,
+            sandbox,
             crate::codex_engine::DEFAULT_APPROVAL
         ));
         if self.cfg.codex.thread.is_none() {
@@ -98,6 +99,17 @@ impl Harness {
                 .push("it opens a fresh thread: Codex does not see the conversation so far".into());
         }
         crate::slash::SlashReply { lines, ok: true }
+    }
+
+    /// The sandbox this session's Codex runs in and the config that scopes it: a linked worktree
+    /// gets `workspace-write` on that tree and its scratch; a session with no worktree stays
+    /// `read-only`. Neither ever widens to the whole home.
+    fn codex_sandbox(&self) -> (String, Vec<(String, serde_json::Value)>) {
+        let worktree = self.cfg.workspace.join(".git").is_file();
+        crate::codex_engine::sandbox_policy(
+            worktree.then_some(self.cfg.workspace.as_path()),
+            Some(self.cfg.model_scratch().as_path()),
+        )
     }
 
     /// How this session starts its app-server: the shared Codex home (never a copy of it, so
@@ -116,7 +128,7 @@ impl Harness {
         // files, and the bridge it starts must know whose seat it speaks as. Servers
         // Codex's config shape cannot hold are said, not quietly dropped.
         let (servers, _) = crate::mcp::specs(&crate::mcp::servers(&self.cfg).0);
-        let (config, left_out) =
+        let (mut config, left_out) =
             crate::codex_engine::mcp_thread_config(&self.cfg.session_id, &servers);
         if !left_out.is_empty() {
             self.hub.warn(
@@ -124,10 +136,12 @@ impl Harness {
                 format!("Codex runs this session without {}", left_out.join("; ")),
             );
         }
+        let (sandbox, sandbox_config) = self.codex_sandbox();
+        config.extend(sandbox_config);
         Ok(Launch {
             codex_home,
             model: self.cfg.codex.model.clone(),
-            sandbox: crate::codex_engine::DEFAULT_SANDBOX.to_string(),
+            sandbox,
             approval_policy: crate::codex_engine::DEFAULT_APPROVAL.to_string(),
             config,
             resume_thread: self.cfg.codex.thread.clone(),
@@ -172,7 +186,10 @@ impl Harness {
             }
         }
         let (method, params) = match &proc.thread.clone().or_else(|| launch.resume_thread.clone()) {
-            Some(id) => ("thread/resume", serde_json::json!({ "threadId": id })),
+            Some(id) => (
+                "thread/resume",
+                launch.resume_params(id, &self.cfg.workspace),
+            ),
             None => ("thread/start", launch.thread_params(&self.cfg.workspace)),
         };
         let asked = match proc.request(method, params) {

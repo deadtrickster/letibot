@@ -158,7 +158,10 @@ fn write_record(d: &Daemon, pid: u32, model: Option<&str>) -> std::io::Result<Pa
     // What answers the turns, in one spelling: a bare door name is the door and the model it
     // sends, so a record that said `deepseek` never says which model that was.
     let answers = match model {
-        Some(m) if letibot_harnessd::claude_engine::Choice::parse(m.trim()).is_some() => {
+        Some(m)
+            if letibot_harnessd::claude_engine::Choice::parse(m.trim()).is_some()
+                || letibot_harnessd::codex_engine::Choice::parse(m.trim()).is_some() =>
+        {
             m.trim().to_string()
         }
         Some(m) => match letibot_harnessd::slash::model_named(m, None) {
@@ -393,11 +396,13 @@ fn daemon_args_for(
         args.push("--where".into());
         args.push("firecode".into());
     }
-    // Claude Code is an engine the session's `/models` moves to, never the metered `--provider`
-    // the resolver reads `claude` as: the daemon's own default stands until then.
-    let claude =
-        model.is_some_and(|m| letibot_harnessd::claude_engine::Choice::parse(m.trim()).is_some());
-    if let Some(m) = model.filter(|m| !m.trim().is_empty() && !claude) {
+    // Claude Code and Codex are engines the session's `/models` moves to, never the metered
+    // `--provider` the resolver reads their words as: the daemon's own default stands until then.
+    let engine = model.is_some_and(|m| {
+        letibot_harnessd::claude_engine::Choice::parse(m.trim()).is_some()
+            || letibot_harnessd::codex_engine::Choice::parse(m.trim()).is_some()
+    });
+    if let Some(m) = model.filter(|m| !m.trim().is_empty() && !engine) {
         // The tree's one rule for what a name means. A bare door is `--provider NAME` and the
         // daemon resolves its default model, so the two cannot disagree about `deepseek`;
         // `deepseek/MODEL` names both; anything else is the local binding `--model` means.
@@ -1862,6 +1867,19 @@ mod tests {
         let d = a_daemon();
         for model in ["claude", "claude/opus"] {
             let args = daemon_args(&d, Some(model), "allow-all", &Placement::Host, None);
+            assert!(
+                !args.iter().any(|a| a == "--provider" || a == "--model"),
+                "{model}: {args:?}"
+            );
+        }
+    }
+
+    /// The same for Codex: the engine word is not a provider or a local binding to the daemon.
+    #[test]
+    fn a_codex_start_names_no_provider_to_the_daemon() {
+        let d = a_daemon();
+        for model in ["codex", "codex/gpt-5.3-codex"] {
+            let args = daemon_args(&d, Some(model), "read-only", &Placement::Host, None);
             assert!(
                 !args.iter().any(|a| a == "--provider" || a == "--model"),
                 "{model}: {args:?}"
